@@ -747,6 +747,7 @@ export function HomeScreen(props: HomeScreenProps) {
     if (isOrchestratorSectionItem(item)) {
       return (
         <OrchestratorSectionRow
+          onOpenThread={props.onOpenThread}
           item={item}
           pane={sidebarSurface ? "sidebar" : "screen"}
           selectedThreadKey={selectedThreadKey}

@@ -572,10 +572,10 @@ function OrchestratorChatCard({
         </OpenChatButton>
 
         <div className="grid shrink-0 items-center justify-items-end">
-          <span className="col-start-1 row-start-1 text-muted-foreground text-xs tabular-nums transition-opacity pointer-coarse:hidden group-hover/chat-card:invisible group-hover/chat-card:opacity-0 group-focus-within/chat-card:invisible group-focus-within/chat-card:opacity-0">
+          <span className="col-start-1 row-start-1 text-muted-foreground text-xs tabular-nums pointer-coarse:hidden group-hover/chat-card:invisible group-hover/chat-card:opacity-0 group-focus-within/chat-card:invisible group-focus-within/chat-card:opacity-0">
             <RelativeTime at={activityAt} />
           </span>
-          <div className="col-start-1 row-start-1 flex items-center gap-0.5 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover/chat-card:opacity-100 group-focus-within/chat-card:opacity-100">
+          <div className="col-start-1 row-start-1 flex items-center gap-0.5 opacity-0 pointer-coarse:opacity-100 group-hover/chat-card:opacity-100 group-focus-within/chat-card:opacity-100">
             {ownChat ? null : <PeekChatButton hostRef={hostRef} chat={chat} />}
             {showSettle ? (
               <SharedTooltipTrigger
