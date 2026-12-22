@@ -284,6 +284,17 @@ function onlyOpenStatsChanged(
   );
 }
 
+function queuesUserMessage(item: OrchestrationV2ThreadStreamItem) {
+  if (item.kind !== "event") return false;
+  const { event } = item;
+  return (
+    (event.type === "run.created" && event.payload.status === "queued") ||
+    (event.type === "message.updated" &&
+      event.payload.role === "user" &&
+      event.payload.createdBy === "user")
+  );
+}
+
 // A cache written by an older codec may have lost the claim version. Only
 // advertise Retry after a live event or snapshot establishes its authority.
 function restoreThread(projection: OrchestrationV2ThreadProjection) {
@@ -1242,6 +1253,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             refreshQueue();
           }
           checkReplayedQueue = false;
+        } else if (!resyncing && items.some(queuesUserMessage)) {
+          // The cancellation may have reached only the outbox, so no later event would show Retry.
+          refreshQueue();
         }
       }),
     );

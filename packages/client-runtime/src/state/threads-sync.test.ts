@@ -2456,58 +2456,67 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
-  it.effect("checks a newly replayed queue once and keeps a live start streaming", () =>
-    Effect.gen(function* () {
-      const { waiting } = queuedRecoveryFixture();
-      const harness = yield* makeHarness({
-        cached: { ...waiting, runs: waiting.runs.slice(0, 1), messages: [] },
-        completionMarker: true,
-        initialConfig: Effect.succeed({
-          environment: { capabilities: { queueSettlementRetry: true } },
-        }),
-      });
-      yield* awaitSubscriptionCount(harness, 1);
-      expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
-      yield* Queue.offerAll(harness.inputs, [
-        {
-          kind: "event",
-          sequence: 8,
-          event: {
-            id: EventId.make("queue-run"),
-            threadId: THREAD_ID,
-            occurredAt: v2Now,
-            type: "run.created",
-            payload: waiting.runs[1]!,
+  it.effect.each(["replayed", "live"] as const)(
+    "checks a newly %s queue once and keeps a live start streaming",
+    (arrival) =>
+      Effect.gen(function* () {
+        const { waiting } = queuedRecoveryFixture();
+        const harness = yield* makeHarness({
+          cached: { ...waiting, runs: waiting.runs.slice(0, 1), messages: [] },
+          completionMarker: true,
+          initialConfig: Effect.succeed({
+            environment: { capabilities: { queueSettlementRetry: true } },
+          }),
+        });
+        yield* awaitSubscriptionCount(harness, 1);
+        expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+        const queued: Array<OrchestrationV2ThreadStreamItem> = [
+          {
+            kind: "event",
+            sequence: 8,
+            event: {
+              id: EventId.make("queue-run"),
+              threadId: THREAD_ID,
+              occurredAt: v2Now,
+              type: "run.created",
+              payload: waiting.runs[1]!,
+            },
           },
-        },
-        {
-          kind: "event",
-          sequence: 9,
-          event: {
-            id: EventId.make("queue-message"),
-            threadId: THREAD_ID,
-            occurredAt: v2Now,
-            type: "message.updated",
-            payload: waiting.messages[0]!,
+          {
+            kind: "event",
+            sequence: 9,
+            event: {
+              id: EventId.make("queue-message"),
+              threadId: THREAD_ID,
+              occurredAt: v2Now,
+              type: "message.updated",
+              payload: waiting.messages[0]!,
+            },
           },
-        },
-        synchronized(),
-      ]);
-      yield* awaitSubscriptionCount(harness, 2);
-      expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBeUndefined();
-      yield* Queue.offerAll(harness.inputs, [
-        snapshot(waiting, 9),
-        synchronized(),
-        titleUpdated("Live again", 10),
-      ]);
-      const next = yield* awaitThreadState(
-        harness.observed,
-        (value) => Option.getOrNull(value.data)?.thread.title === "Live again",
-      );
-      expect(Option.getOrThrow(next.data).runs[0]).toEqual(waiting.runs[0]);
-      expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
-      expect(yield* Ref.get(harness.loaderCalls)).toBe(0);
-    }),
+        ];
+        if (arrival === "live") {
+          yield* Queue.offer(harness.inputs, synchronized());
+          yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+        }
+        yield* Queue.offerAll(
+          harness.inputs,
+          arrival === "live" ? queued : [...queued, synchronized()],
+        );
+        yield* awaitSubscriptionCount(harness, 2);
+        expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBeUndefined();
+        yield* Queue.offerAll(harness.inputs, [
+          snapshot(waiting, 9),
+          synchronized(),
+          titleUpdated("Live again", 10),
+        ]);
+        const next = yield* awaitThreadState(
+          harness.observed,
+          (value) => Option.getOrNull(value.data)?.thread.title === "Live again",
+        );
+        expect(Option.getOrThrow(next.data).runs[0]).toEqual(waiting.runs[0]);
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
+        expect(yield* Ref.get(harness.loaderCalls)).toBe(0);
+      }),
   );
 
   it.effect("refreshes a queued recovery even when cancellation wrote no thread event", () =>
