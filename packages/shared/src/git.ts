@@ -355,10 +355,10 @@ export function isBareGitConfig(configText: string): boolean {
   for (const rawLine of gitConfigLines(configText)) {
     let line = rawLine.trim();
     // Git accepts the first setting on the section header's own line.
-    const header = /^\[\s*([^\]]*?)\s*\](.*)$/s.exec(line);
-    if (header !== null) {
-      inCore = header[1]!.toLowerCase() === "core";
-      line = header[2]!.trim();
+    const headerEnd = line.startsWith("[") ? line.indexOf("]") : -1;
+    if (headerEnd !== -1) {
+      inCore = line.slice(1, headerEnd).trim().toLowerCase() === "core";
+      line = line.slice(headerEnd + 1).trim();
     }
     if (!inCore) continue;
     const match = /^bare\s*(?:=(.*)|[#;].*)?$/is.exec(line);

@@ -62,6 +62,18 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
 
 // Up to three short block comments may sit before the path; the bounds keep each match's scan constant.
 const COMMENT_GAP = String.raw`\s*(?:\/\*(?:[^*]|\*(?!\/)){0,256}\*\/\s*){0,3}`;
+// `request.replace(/#.*$/, "")` in linear time: the first `#` after the last line break.
+function withoutFragment(request: string): string {
+  const lastBreak = Math.max(
+    request.lastIndexOf("\n"),
+    request.lastIndexOf("\r"),
+    request.lastIndexOf("\u2028"),
+    request.lastIndexOf("\u2029"),
+  );
+  const hash = request.indexOf("#", lastBreak + 1);
+  return hash === -1 ? request : request.slice(0, hash);
+}
+
 const IMPORT_SPECIFIER = new RegExp(
   String.raw`(?:\bfrom|\bimport|\brequire\s*\()${COMMENT_GAP}(?:\(${COMMENT_GAP})?(?:"([^"]+)"|'([^']+)')`,
   "g",
@@ -104,7 +116,7 @@ function importedPaths(
       const isRelative = request.startsWith(".");
       const isRelativeRequire = isRelative && match[0].startsWith("require");
       // CommonJS treats # as part of the filename, unlike relative ES module URLs.
-      const specifier = isRelative && !isRelativeRequire ? request.replace(/#.*$/, "") : request;
+      const specifier = isRelative && !isRelativeRequire ? withoutFragment(request) : request;
       const resolvedPath = isRelative ? resolveRelative(path, specifier) : specifier;
       if (specifier === "" || resolvedPath === null) continue;
       // `.` or `..` that lands on the repository root can only mean its index file, and a required

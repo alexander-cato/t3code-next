@@ -700,7 +700,25 @@ const PARAGRAPH_INTERRUPTION_PATTERN =
   /^(?:>|`{3,}(?![^`]*`)|~{3,}|(?:[-+*]|\d{1,9}[.)])(?: |$)|#{1,6}(?: |$)|([-*_]) *(?:\1 *){2,}$)/;
 
 const FOOTNOTE_DEFINITION_PATTERN = /^\[\^(?:\\[\\[\]]|\\(?![\\[\]])|[^ \t\r\n\\[\]]){1,999}\]: */;
-const TABLE_DELIMITER_PATTERN = /^\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$/;
+// Matches /^\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$/ without its quadratic backtracking on spaces.
+function isTableDelimiterRow(line: string): boolean {
+  let index = line.startsWith("|") ? 1 : 0;
+  for (;;) {
+    while (line[index] === " ") index++;
+    if (line[index] === ":") index++;
+    const dashes = index;
+    while (line[index] === "-") index++;
+    if (index === dashes) return false;
+    if (line[index] === ":") index++;
+    while (line[index] === " ") index++;
+    if (index === line.length) return true;
+    if (line[index] !== "|") return false;
+    index++;
+    let rest = index;
+    while (line[rest] === " ") rest++;
+    if (rest === line.length) return true;
+  }
+}
 
 const BLOCKQUOTE = 0;
 // A recovered list block continues within the original code block's four-column prefix.
@@ -721,7 +739,7 @@ function isTableDelimiter(header: string, line: string): boolean {
   return (
     header.trimEnd() !== "|" &&
     (line.includes("|") || line.includes(":")) &&
-    TABLE_DELIMITER_PATTERN.test(line) &&
+    isTableDelimiterRow(line) &&
     tableColumnCount(line) === tableColumnCount(header)
   );
 }
