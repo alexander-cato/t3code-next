@@ -81,6 +81,13 @@ import { providerTurnCapabilities } from "./CommandPolicy.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { deliveryFacts } from "@t3tools/shared/taskStages";
+import * as GitManager from "../git/GitManager.ts";
+import { OrchestratorStore } from "../orchestrators/OrchestratorStore.ts";
+import { settlementDelivered } from "../git/checkoutDelivery.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -1634,6 +1641,57 @@ const make = Effect.gen(function* () {
     return settledResult(yield* readRuns.pipe(Effect.flatMap(evaluate)));
   });
 
+  const driver = Option.getOrUndefined(yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver));
+  const projectsForSettlement = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProjectStore.ProjectStoreV2),
+  );
+  const assignmentStore = Option.getOrUndefined(yield* Effect.serviceOption(OrchestratorStore));
+  const settlementTerminals = Option.getOrUndefined(
+    yield* Effect.serviceOption(TerminalManager.TerminalManager),
+  );
+  const settlementGit = Option.getOrUndefined(yield* Effect.serviceOption(GitManager.GitManager));
+  const canSelfSettle = Effect.fn("ThreadManagement.canSelfSettle")(
+    function* (threadId: ThreadId) {
+      const thread = yield* orchestrator.getThreadShell(threadId);
+      if (!thread || !driver) return false;
+      if ((thread.linkedPullRequest || thread.branchPullRequest) && !thread.pullRequests?.length)
+        return false;
+      const cwd =
+        thread.worktreePath ??
+        (projectsForSettlement &&
+          Option.getOrUndefined(yield* projectsForSettlement.getShell(thread.projectId))
+            ?.workspaceRoot);
+      if (!cwd || !assignmentStore || !settlementTerminals || !settlementGit) return false;
+      const delivery = yield* settlementDelivered(driver, settlementGit, cwd, thread);
+      if (!delivery) return false;
+      const latest = yield* orchestrator.getThreadShell(threadId);
+      if (
+        !latest ||
+        latest.autoSettleDisabledAt ||
+        latest.pinnedAt ||
+        latest.settledOverride === "active" ||
+        DateTime.toEpochMillis(latest.updatedAt) !== DateTime.toEpochMillis(thread.updatedAt)
+      )
+        return false;
+      const settings = resolveProjectSettings(
+        yield* serverSettings.getSettings,
+        thread.projectId,
+      ).settings;
+      if (!settings.sidebarAutoSettleOnMerge && settings.sidebarAutoSettleAfterDays === null)
+        return false;
+      if (
+        !settings.sidebarAutoSettleOnMerge &&
+        settings.sidebarAutoSettleKeepPullRequests &&
+        delivery.hasPullRequest
+      )
+        return false;
+      const assignment = yield* assignmentStore.task(threadId);
+      if (assignment && !deliveryFacts(assignment, latest).complete) return false;
+      return !(yield* settlementTerminals.hasActiveSubprocess({ threadId }));
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const settleAfterRun: ThreadManagementServiceShape["settleAfterRun"] = Effect.fn(
     "orchestrationV2.threadManagement.settleAfterRun",
   )(function* (input) {
@@ -1744,7 +1802,7 @@ const make = Effect.gen(function* () {
           return true;
       }
       const latest = latestRun(records);
-      if (latest === undefined) return true;
+      if (latest === undefined || !(yield* canSelfSettle(input.threadId))) return true;
       return yield* orchestrator
         .settleThreadIfUnchanged({
           commandId: CommandId.make(`server:settle-after-run:${input.runId}:${sequence}`),
@@ -1789,6 +1847,13 @@ const make = Effect.gen(function* () {
         runId: shell.activeRunId,
       }).pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(layerScope));
       return { settlesWhenTurnEnds: true } as const;
+    }
+    if (input.byOwnAgent && !(yield* canSelfSettle(input.threadId))) {
+      return yield* new Orchestrator.OrchestratorDispatchError({
+        commandId: input.commandId,
+        commandType: "thread.settle",
+        cause: "Checkout delivery could not be verified",
+      });
     }
     const result = yield* dispatch({
       type: "thread.settle",

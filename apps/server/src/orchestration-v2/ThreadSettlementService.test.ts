@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -19,7 +20,11 @@ import {
   gitManagerTestLayer,
   pullRequestServiceTestLayer,
 } from "../../testkit/PullRequestFixtures.ts";
+import { checkoutDelivered } from "../git/checkoutDelivery.ts";
 import * as OrchestratorStore from "../orchestrators/OrchestratorStore.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
@@ -88,7 +93,7 @@ function shell(overrides: Partial<SettlementShell> = {}): SettlementShell {
 }
 
 function persistedLink(
-  state: "open" | "merged" | null,
+  state: "open" | "merged" | "closed" | null,
   linkedAt: DateTime.Utc,
 ): NonNullable<SettlementShell["pullRequests"]>[number] {
   return {
@@ -225,7 +230,7 @@ describe("resolveAutoSettlementAt", () => {
     ).toEqual(thread.latestRunCompletedAt);
   });
 
-  it("keeps threads with a PR from inactivity settlement only when asked", () => {
+  it("keeps threads with unresolved legacy links until the merge is confirmed", () => {
     const input = {
       thread: shell({
         latestUserMessageAt: at(-4 * DAY_MS),
@@ -248,7 +253,7 @@ describe("resolveAutoSettlementAt", () => {
         ...input,
         autoSettleKeepPullRequests: false,
       }),
-    ).toEqual(at(-4 * DAY_MS));
+    ).toBeNull();
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({
         ...input,
@@ -257,7 +262,7 @@ describe("resolveAutoSettlementAt", () => {
     ).toEqual(at(-4 * DAY_MS));
   });
 
-  it("settles an idle thread with an open persisted link only while retention is off", () => {
+  it("keeps an idle thread with an open persisted link even with retention off", () => {
     const input = {
       thread: shell({
         latestUserMessageAt: at(-4 * DAY_MS),
@@ -269,7 +274,7 @@ describe("resolveAutoSettlementAt", () => {
       autoSettleOnMerge: true,
       autoSettleKeepPullRequests: false,
     };
-    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toEqual(at(-4 * DAY_MS));
+    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({
         ...input,
@@ -286,7 +291,7 @@ describe("resolveAutoSettlementAt", () => {
     ).toBeNull();
   });
 
-  it("settles an idle thread whose link was never synced only while retention is off", () => {
+  it("keeps an idle thread whose link was never synced even with retention off", () => {
     const input = {
       thread: shell({
         latestUserMessageAt: at(-4 * DAY_MS),
@@ -298,7 +303,7 @@ describe("resolveAutoSettlementAt", () => {
       autoSettleOnMerge: true,
       autoSettleKeepPullRequests: false,
     };
-    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toEqual(at(-4 * DAY_MS));
+    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({
         ...input,
@@ -403,9 +408,10 @@ describe("resolveAutoSettlementAt", () => {
         ...input,
         thread: shell(),
         pullRequest: { state: "closed", closedAt: DateTime.formatIso(at(-1)) },
-        autoSettleOnMerge: false,
+        autoSettleOnMerge: true,
+        autoSettleAfterDays: 0,
       }),
-    ).toEqual(shell().createdAt);
+    ).toBeNull();
   });
 });
 
@@ -505,6 +511,76 @@ describe("worktreeUsedByOtherThread", () => {
 
 it.live("settles a merged link but keeps a pending installation open", () =>
   Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    const repo = yield* fs.makeTempDirectoryScoped();
+    for (const args of [
+      ["init", "-b", "nightly"],
+      [
+        "-c",
+        "user.email=test@example.test",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "initial",
+      ],
+      ["remote", "add", "origin", repo],
+    ]) {
+      yield* git.execute({ operation: "test.fixture", cwd: repo, args });
+    }
+    const command = (args: string[]) =>
+      git.execute({ operation: "test.delivery", cwd: repo, args });
+    const feature = shell({
+      branch: "feature",
+      pullRequests: [persistedLink("merged", at(-60000))],
+    });
+    yield* command(["checkout", "-b", "feature"]);
+    yield* fs.writeFileString(repo + "/file", "local");
+    yield* command(["add", "file"]);
+    yield* command([
+      "-c",
+      "user.email=test@example.test",
+      "-c",
+      "user.name=Test",
+      "commit",
+      "-m",
+      "feature",
+    ]);
+    yield* command(["branch", "main"]);
+    const origin = yield* fs.makeTempDirectoryScoped();
+    yield* command(["clone", "--bare", "--branch", "nightly", repo, origin]);
+    yield* command(["remote", "set-url", "origin", origin]);
+    expect(yield* checkoutDelivered(git, repo, "remove", feature)).toBe(false);
+    expect(yield* checkoutDelivered(git, repo, "settle", shell({ branch: "nightly" }))).toBe(false);
+    expect(
+      yield* checkoutDelivered(
+        git,
+        repo,
+        "settle",
+        shell({
+          branch: "feature",
+          pullRequests: [
+            persistedLink("closed", at(-60000)),
+            { ...persistedLink("open", at(-50000)), number: 43 },
+          ],
+        }),
+      ),
+    ).toBe(false);
+    expect(yield* checkoutDelivered(git, repo, "settle", feature)).toBe(false);
+    expect(yield* checkoutDelivered(git, repo, "settle", shell({ branch: "feature" }))).toBe(true);
+    yield* command(["push", "origin", "feature:nightly"]);
+    expect(yield* checkoutDelivered(git, repo, "remove", feature)).toBe(true);
+    yield* command(["push", "origin", "--delete", "main"]);
+    expect(yield* checkoutDelivered(git, repo, "remove", feature)).toBe(true);
+    yield* command(["update-index", "--assume-unchanged", "file"]);
+    yield* fs.writeFileString(repo + "/file", "hidden");
+    expect(yield* checkoutDelivered(git, repo, "settle", feature)).toBe(false);
+    yield* command(["update-index", "--no-assume-unchanged", "file"]);
+    yield* command(["restore", "file"]);
+    yield* command(["checkout", "nightly"]);
+    yield* command(["merge", "--ff-only", "feature"]);
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const eventSink = yield* EventSink.EventSinkV2;
     const projects = yield* ProjectStore.ProjectStoreV2;
@@ -526,7 +602,7 @@ it.live("settles a merged link but keeps a pending installation open", () =>
       payload: {
         projectId,
         title: "Project",
-        workspaceRoot: "/repo",
+        workspaceRoot: repo,
         defaultModelSelection: null,
         scripts: [],
         createdAt,
@@ -535,14 +611,65 @@ it.live("settles a merged link but keeps a pending installation open", () =>
     });
     const finished = ThreadId.make("merged-link");
     const installing = ThreadId.make("install");
-    for (const threadId of [installing, finished]) {
+    const dirty = ThreadId.make("merged-dirty");
+    const ahead = ThreadId.make("merged-ahead");
+    const terminal = ThreadId.make("merged-busy");
+    const disabled = ThreadId.make("merged-disabled");
+    const stale = ThreadId.make("fresh-closed");
+    const kept = ThreadId.make("fresh-merged");
+    const keptProject = ProjectId.make("project-kept");
+    const disabledProject = ProjectId.make("project-disabled");
+    const checkoutIds = new Map<string, ThreadId>();
+    const inspected = new Set<ThreadId>();
+    for (const threadId of [installing, finished, dirty, ahead, terminal, disabled, stale, kept]) {
+      const worktreePath =
+        threadId === installing || threadId === finished
+          ? null
+          : yield* fs.makeTempDirectoryScoped();
+      if (worktreePath !== null) {
+        yield* git.execute({
+          operation: "test.worktree",
+          cwd: repo,
+          args: ["worktree", "add", "-b", threadId, worktreePath],
+        });
+        checkoutIds.set(worktreePath, threadId);
+        if (threadId === dirty || threadId === ahead)
+          yield* fs.writeFileString(worktreePath + "/new.txt", "later");
+        if (threadId === ahead) {
+          yield* git.execute({
+            operation: "test.stage",
+            cwd: worktreePath,
+            args: ["add", "new.txt"],
+          });
+          yield* git.execute({
+            operation: "test.commit",
+            cwd: worktreePath,
+            args: [
+              "-c",
+              "user.email=test@example.test",
+              "-c",
+              "user.name=Test",
+              "commit",
+              "-m",
+              "later",
+            ],
+          });
+        }
+      }
       yield* eventSink.write({
         events: [
           threadCreatedEvent(
             `created:${threadId}`,
-            makeThread(threadId, at(-DAY_MS), {
-              projectId,
-              pullRequests: [persistedLink("merged", at(-60_000))],
+            makeThread(threadId, at(threadId === kept ? -30 * DAY_MS : -DAY_MS), {
+              projectId:
+                threadId === kept
+                  ? keptProject
+                  : threadId === disabled
+                    ? disabledProject
+                    : projectId,
+              worktreePath,
+              branch: null,
+              pullRequests: threadId === kept ? [] : [persistedLink("merged", at(-60_000))],
             }),
           ),
         ],
@@ -568,19 +695,76 @@ it.live("settles a merged link but keeps a pending installation open", () =>
       Stream.runHead,
       Effect.forkChild({ startImmediately: true }),
     );
-    const service = yield* ThreadSettlementService.make;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const terminals = yield* TerminalManager.TerminalManager;
+    const service = yield* ThreadSettlementService.make.pipe(
+      Effect.provideService(GitVcsDriver.GitVcsDriver, {
+        ...git,
+        execute: (input) =>
+          git.execute(input).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                const id = checkoutIds.get(input.cwd);
+                if (id && input.args.includes("ls-remote")) inspected.add(id);
+              }),
+            ),
+          ),
+      }),
+      Effect.provideService(TerminalManager.TerminalManager, {
+        ...terminals,
+        hasActiveSubprocess: ({ threadId }) =>
+          Effect.succeed(threadId === terminal && inspected.has(terminal)),
+      }),
+      Effect.provideService(ServerSettings.ServerSettingsService, {
+        ...settings,
+        getSettings: settings.getSettings.pipe(
+          Effect.map((value) => ({
+            ...value,
+            projectSettingsOverrides: {
+              [keptProject]: {
+                sidebarAutoSettleOnMerge: false,
+                sidebarAutoSettleAfterDays: 1,
+                sidebarAutoSettleKeepPullRequests: true,
+              },
+              ...(inspected.has(disabled)
+                ? { [disabledProject]: { sidebarAutoSettleOnMerge: false } }
+                : {}),
+            },
+          })),
+        ),
+      }),
+    );
     yield* service.start();
     yield* Fiber.join(settled);
     yield* service.drain;
     expect((yield* projections.getThread(finished)).settledOverride).toBe("settled");
-    expect((yield* projections.getThread(installing)).settledOverride).toBeNull();
+    expect(inspected.has(kept) && inspected.has(terminal) && inspected.has(disabled)).toBe(true);
+    for (const id of [installing, dirty, ahead, terminal, disabled, stale, kept]) {
+      expect((yield* projections.getThread(id)).settledOverride).toBeNull();
+    }
   }).pipe(
     Effect.scoped,
     Effect.provide(
       Layer.mergeAll(
         OrchestratorStore.layer,
         PendingSettleScripts.layer,
-        gitManagerTestLayer(),
+        gitManagerTestLayer({
+          branchPullRequest: ({ branch }, options) =>
+            Effect.succeed(
+              (branch === "fresh-closed" || branch === "fresh-merged") && options?.freshGitState
+                ? {
+                    state: branch === "fresh-closed" ? "closed" : "merged",
+                    headRef: branch,
+                    baseRef: "nightly",
+                    number: 43,
+                    title: "Closed",
+                    url: "https://example.test/owner/repository/pull/43",
+                    repositoryKey: null,
+                    updatedAt: "2026-06-10T12:00:00.000Z",
+                  }
+                : null,
+            ),
+        }),
         pullRequestServiceTestLayer(),
       ).pipe(
         Layer.provideMerge(

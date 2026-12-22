@@ -108,6 +108,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly cwd: string;
   readonly worktreePath: string;
   readonly force: boolean;
+  readonly beforeRemoval?: Effect.Effect<boolean> | undefined;
   readonly allowUntracked?: boolean;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
@@ -157,6 +158,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     Effect.orElseSucceed(() => false),
   );
   if (!linked) {
+    if (input.beforeRemoval) return yield* refuse("worktree registration changed");
     return yield* input.run(
       [
         // Git's own check honors status.showUntrackedFiles=no and would delete untracked files.
@@ -294,12 +296,18 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
       env: boundEnv,
     });
-    if (status.stdout !== "" || status.stdoutTruncated)
+    if (
+      status.stdout !== "" ||
+      status.stdoutTruncated ||
+      (input.beforeRemoval && (status.stderr || status.stderrTruncated))
+    )
       return yield* refuse(
         `'${worktreePath}' contains modified or untracked files, use --force to delete it`,
       );
   }
 
+  if (input.beforeRemoval && !(yield* input.beforeRemoval))
+    return yield* refuse("checkout or cleanup policy changed since inspection");
   const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
   const folderFailure = yield* removeFolder(worktreePath).pipe(
     Effect.mapError(failedToDelete),

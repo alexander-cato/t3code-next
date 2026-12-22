@@ -248,6 +248,7 @@ export class TaskFolders extends Context.Service<
       ) => Effect.Effect<{
         readonly keep: string | null;
         readonly force: boolean;
+        readonly beforeRemoval?: Effect.Effect<boolean> | undefined;
         readonly allowUntracked?: boolean;
       }>;
     }) => Effect.Effect<TaskFolderRemoval, TaskFolderError>;
@@ -1048,12 +1049,14 @@ const make = Effect.gen(function* () {
     force: boolean,
     deleteBranch: string | undefined,
     allowUntracked = false,
+    beforeRemoval?: Effect.Effect<boolean>,
   ) {
     yield* git.removeWorktree({
       cwd: checkout.repositoryPath,
       path: checkout.worktreePath,
       force,
       allowUntracked,
+      beforeRemoval,
     });
     if (deleteBranch !== undefined) {
       yield* git
@@ -1083,7 +1086,12 @@ const make = Effect.gen(function* () {
     let remaining = taskFolder.repositories;
     const inspect = (checkout: TaskFolderCheckout, phase: "teardown" | "remove") =>
       input.inspect?.(checkout, phase) ??
-      Effect.succeed({ keep: null, force: input.force, allowUntracked: false });
+      Effect.succeed({
+        keep: null,
+        force: input.force,
+        allowUntracked: false,
+        beforeRemoval: undefined,
+      });
     // The project's own teardown goes first; what it leaves is removed below as usual. Only when
     // every checkout may go: the command cannot be told which ones to keep.
     const layout = laidOut
@@ -1136,7 +1144,7 @@ const make = Effect.gen(function* () {
         }
         return true;
       }
-      const { keep, force, allowUntracked } = yield* inspect(checkout, "remove");
+      const { keep, force, allowUntracked, beforeRemoval } = yield* inspect(checkout, "remove");
       if (keep !== null) {
         kept.push({ path: checkout.worktreePath, reason: keep });
         return false;
@@ -1149,6 +1157,7 @@ const make = Effect.gen(function* () {
           ? undefined
           : input.deleteBranch,
         allowUntracked,
+        beforeRemoval,
       ).pipe(
         Effect.as(true),
         Effect.tap(() => Effect.sync(() => removed.push(checkout.worktreePath))),

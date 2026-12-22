@@ -46,6 +46,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "./config.ts";
+import { checkoutDelivered } from "./git/checkoutDelivery.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -1041,7 +1042,7 @@ const make = Effect.gen(function* () {
     const flagged: Array<{ readonly mode: string; readonly id: string; readonly file: string }> =
       [];
     let overflow: string | null = null;
-    yield* git.execute({
+    const listing = yield* git.execute({
       operation: "StorageCleanup.hiddenTrackedChanges",
       cwd,
       args: ["-c", "core.quotePath=false", "ls-files", "-s", "-v"],
@@ -1052,7 +1053,10 @@ const make = Effect.gen(function* () {
         onStdoutLine: (line) =>
           Effect.sync(() => {
             const match = /^(\S) (\d+) ([0-9a-f]+) \d\t(.*)$/s.exec(line);
-            if (match === null) return;
+            if (match === null || !match[4] || !/^[A-Za-z]$/.test(match[1]!)) {
+              overflow = "malformed index listing";
+              return;
+            }
             if (match[2] === "160000") {
               if (!gitlinks) return;
               const file = match[4]!;
@@ -1071,6 +1075,7 @@ const make = Effect.gen(function* () {
           }),
       },
     });
+    if (listing.stderr || listing.stderrTruncated) return "incomplete index listing";
     if (overflow !== null) return overflow;
     const reason = (file: string) => `has uncommitted changes hidden from git status (${file})`;
     // Quoted names (control characters, quotes, backslashes) and names that are not valid UTF-8
@@ -1138,13 +1143,41 @@ const make = Effect.gen(function* () {
     return path.basename(resolved) === ".git" ? path.dirname(resolved) : resolved;
   });
 
+  // Vite's dependency optimizer writes this constant marker. Directory names alone cannot
+  // distinguish generated files from edits, credentials or local databases.
+  const viteMarker = '{\n  "type": "module"\n}\n';
+  const rebuildableIgnoredFile = Effect.fnUntraced(
+    function* (cwd: string, entry: string, prefix: string) {
+      const relative = prefix + entry;
+      if (
+        !/(?:^|\/)\.vite\/deps\/package\.json$/.test(relative) ||
+        /(?:^|\/)(?:\.data|vendor|CSQLCipher|\.env[^/]*|\.ssh|\.aws|\.config|credentials?|secrets?|settings)(?:\/|$)/i.test(
+          relative,
+        ) ||
+        entry.includes("\uFFFD")
+      )
+        return false;
+      const root = yield* fs.realPath(cwd);
+      const target = path.resolve(root, entry);
+      if (!inside(root, target) || (yield* fs.realPath(target)) !== target) return false;
+      const info = yield* fs.stat(target);
+      return (
+        info.type === "File" &&
+        Number(info.size) === viteMarker.length &&
+        (yield* fs.readFileString(target)) === viteMarker
+      );
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const localChangesReason = Effect.fn("StorageCleanup.localChangesReason")(function* (
     cwd: string,
-    rules: WorktreeCleanupRules,
+    _rules: WorktreeCleanupRules,
     /** Paths of checkouts inspected on their own; a gitlink there may differ only on disk. */
     nestedCheckouts: ReadonlySet<string> = new Set(),
     /** Reuse the streamed index listing when submodule inspection follows. */
     gitlinks?: Gitlink[],
+    prefix = "",
   ) {
     const status = yield* git.execute({
       operation: "StorageCleanup.localChanges",
@@ -1154,13 +1187,12 @@ const make = Effect.gen(function* () {
         "--porcelain=v1",
         "-z",
         "--ignore-submodules=none",
-        rules.worktreeKeepWhen === "tracked-changes"
-          ? "--untracked-files=no"
-          : "--untracked-files=normal",
+        "--untracked-files=normal",
       ],
       maxOutputBytes: 64 * 1024,
       appendTruncationMarker: true,
     });
+    if (status.stderr || status.stderrTruncated) return "git status reported a warning";
     if (status.stdoutTruncated) return "local changes exceed the inspection limit";
     const records = status.stdout.split("\0").filter(Boolean);
     let count = 0;
@@ -1171,12 +1203,9 @@ const make = Effect.gen(function* () {
       if (/^[RC]|^.[RC]/.test(record)) i++;
     }
     if (count > 0) return `has uncommitted changes (${count} ${count === 1 ? "file" : "files"})`;
-    const hidden = yield* hiddenTrackedChange(
-      cwd,
-      rules.worktreeKeepWhen === "tracked-changes" ? undefined : gitlinks,
-    );
+    const hidden = yield* hiddenTrackedChange(cwd, gitlinks);
     if (hidden !== null) return hidden;
-    if (rules.worktreeKeepWhen !== "any-local-files") return null;
+
     const file = yield* Effect.scoped(
       Effect.gen(function* () {
         const found = yield* Deferred.make<string | null, GitCommandError>();
@@ -1191,7 +1220,6 @@ const make = Effect.gen(function* () {
               "--others",
               "--ignored",
               "--exclude-standard",
-              "--directory",
             ],
             maxOutputBytes: 64 * 1024,
             appendTruncationMarker: true,
@@ -1199,21 +1227,35 @@ const make = Effect.gen(function* () {
             progress: {
               onStdoutLine: (line) => {
                 const entry = line.startsWith('"') ? unquoteGitPatchPath(line) : line;
-                return entry === "" || /(^|\/)node_modules\/$/.test(entry)
-                  ? Effect.void
-                  : Deferred.succeed(found, entry).pipe(Effect.asVoid);
+                if (
+                  entry === "" ||
+                  (entry.endsWith("/") && nestedCheckouts.has(entry.slice(0, -1)))
+                )
+                  return Effect.void;
+                return rebuildableIgnoredFile(cwd, entry, prefix).pipe(
+                  Effect.flatMap((verified) =>
+                    verified
+                      ? Effect.void
+                      : Deferred.succeed(found, prefix + entry).pipe(Effect.asVoid),
+                  ),
+                );
               },
             },
           })
           .pipe(
             Effect.onExit((exit) =>
               Exit.isSuccess(exit)
-                ? Deferred.succeed(found, null)
+                ? Deferred.succeed(
+                    found,
+                    exit.value.stderr || exit.value.stderrTruncated ? "incomplete listing" : null,
+                  )
                 : Deferred.failCause(found, exit.cause),
             ),
             Effect.forkScoped,
           );
-        const firstIgnored = yield* Deferred.await(found);
+        const firstIgnored = yield* Deferred.await(found).pipe(
+          Effect.orElseSucceed(() => "listing failed"),
+        );
         yield* Fiber.interrupt(fiber);
         return firstIgnored;
       }),
@@ -1327,7 +1369,8 @@ const make = Effect.gen(function* () {
       }
       // Check files after walking stored history to shorten the gap before forced removal.
       for (const submodule of paths) {
-        const changes = yield* localChangesReason(submodule, rules, undefined, gitlinks);
+        const prefix = path.relative(cwd, submodule).split(path.sep).join("/") + "/";
+        const changes = yield* localChangesReason(submodule, rules, undefined, gitlinks, prefix);
         if (changes !== null) return { force: false, reason: `submodule ${changes}` };
       }
       const force = stored || paths.length > 0;
@@ -1353,8 +1396,10 @@ const make = Effect.gen(function* () {
             (yield* fs.realPath(target)) !== path.resolve(target) ||
             (yield* fs.stat(target)).type !== "Directory"
           )
-            return { force: false, reason: "submodule has local files" };
-          if (path.basename(target) === "node_modules") continue;
+            return {
+              force: false,
+              reason: `submodule has local files (${path.relative(root, target)})`,
+            };
           const names = yield* fs.readDirectory(target);
           inspected += names.length;
           for (const name of names) unchecked.push(path.join(target, name));
@@ -1388,7 +1433,7 @@ const make = Effect.gen(function* () {
 
   // Git deletes a checkout before its metadata under `<repository>/.git/worktrees`. When the
   // metadata then cannot be deleted, no checkout is left for a sweep to find and Git may no longer
-  // list the worktree, so the leftover is written down here and retried until it is gone.
+  // list the worktree, so the leftover is reported here until it is gone.
   const leftoversPath = path.join(config.stateDir, "storage-cleanup-leftovers.json");
   // Only a missing file is empty: an unreadable one may hold records a write would replace.
   const readLeftovers = fs.readFileString(leftoversPath).pipe(
@@ -1430,20 +1475,7 @@ const make = Effect.gen(function* () {
       Effect.logWarning("storage cleanup could not record leftover git metadata", { error }),
     ),
   );
-  const removeLeftover = Effect.fn("StorageCleanup.removeLeftover")(function* (adminDir: string) {
-    // Pruning by hand frees the name, and a worktree recreated since may have taken it.
-    const gitFile = yield* fs.readFileString(path.join(adminDir, "gitdir")).pipe(
-      Effect.map((gitdir) => path.resolve(adminDir, gitdir.trim())),
-      Effect.option,
-    );
-    if (Option.isSome(gitFile) && (yield* fs.exists(gitFile.value))) {
-      const current = yield* worktreeAdminDir(path.dirname(gitFile.value));
-      if ((yield* fs.realPath(current)) === (yield* fs.realPath(adminDir))) return false;
-    }
-    yield* fs.remove(adminDir, { recursive: true });
-    return true;
-  });
-  const retryLeftovers = Effect.fn("StorageCleanup.retryLeftovers")(function* (
+  const reportLeftovers = Effect.fn("StorageCleanup.reportLeftovers")(function* (
     entries: StorageCleanupReportEntry[],
   ) {
     const leftovers = yield* readLeftovers;
@@ -1451,28 +1483,12 @@ const make = Effect.gen(function* () {
     for (const leftover of leftovers) {
       const { adminDir, entry } = leftover;
       if (!(yield* fs.exists(adminDir).pipe(Effect.orElseSucceed(() => true)))) continue;
-      const failure = yield* removeLeftover(adminDir).pipe(
-        Effect.map((removed) => {
-          if (removed)
-            entries.push({
-              ...entry,
-              outcome: "removed",
-              reason: "Deleted git metadata an earlier cleanup left behind",
-            });
-          return null;
-        }),
-        Effect.catch((error) => Effect.succeed(error)),
-      );
-      if (failure === null) continue;
+      // Legacy records carry no registration identity. Even an identical backlink can be reused.
       remaining.push(leftover);
       entries.push({
         ...entry,
-        outcome: "failed",
-        reason: `Git metadata at ${adminDir} could not be deleted: ${cleanupFailureReason(failure)}`,
-      });
-      yield* Effect.logWarning("storage cleanup failed for leftover git metadata", {
-        threadId: entry.threadId,
-        error: failure,
+        outcome: "kept",
+        reason: `Cannot verify original Git registration at ${adminDir}`,
       });
     }
     if (remaining.length !== leftovers.length)
@@ -1603,10 +1619,42 @@ const make = Effect.gen(function* () {
       return merged.exitCode === 0 ? null : "has commits that are not merged or pushed";
     });
     // The checks a single worktree passes before removal, for one checkout of a task folder.
+    const removalGuard = Effect.fn("StorageCleanup.removalGuard")(function* (
+      cwd: string,
+      expectedHead: string,
+      rules: WorktreeCleanupRules,
+      settingsChanged: Effect.Effect<boolean, ServerSettingsError>,
+      nestedCheckouts?: ReadonlySet<string>,
+    ) {
+      const admin = yield* worktreeAdminDir(cwd);
+      const registration = yield* fs.stat(admin);
+      const ref = yield* fs.readFileString(path.join(admin, "HEAD"));
+      const backlink = yield* fs.readFileString(path.join(admin, "gitdir"));
+      return Effect.gen(function* () {
+        const links: Gitlink[] = [];
+        if ((yield* localChangesReason(cwd, rules, nestedCheckouts, links)) !== null) return false;
+        if ((yield* submoduleRemoval(cwd, rules, links)).reason !== null) return false;
+        const current = yield* fs.stat(admin);
+        if (
+          Option.isNone(registration.ino) ||
+          !Equal.equals(current.ino, registration.ino) ||
+          !Equal.equals(current.birthtime, registration.birthtime) ||
+          current.dev !== registration.dev ||
+          (yield* worktreeAdminDir(cwd)) !== admin ||
+          (yield* fs.readFileString(path.join(admin, "HEAD"))) !== ref ||
+          (yield* fs.readFileString(path.join(admin, "gitdir"))) !== backlink ||
+          (yield* git.resolveCommit({ cwd, revision: "HEAD" })).commitSha !== expectedHead
+        )
+          return false;
+        return !(yield* settingsChanged);
+      }).pipe(Effect.orElseSucceed(() => false));
+    });
+
     const inspectCheckout = Effect.fn("StorageCleanup.inspectCheckout")(
       function* (
         checkoutPath: string,
         phase: "teardown" | "remove",
+        owner: Pick<OrchestrationV2ThreadShell, "branch" | "pullRequests"> | undefined,
         rules: WorktreeCleanupRules,
         settingsChanged: Effect.Effect<boolean, ServerSettingsError>,
         /** Under the merge and unchanged rules, why this checkout's commits would be lost. */
@@ -1614,6 +1662,15 @@ const make = Effect.gen(function* () {
         nestedCheckouts: ReadonlySet<string> = new Set(),
         mergedHead?: string,
       ) {
+        const expectedHead = (yield* git.resolveCommit({ cwd: checkoutPath, revision: "HEAD" }))
+          .commitSha;
+        const beforeRemoval = yield* removalGuard(
+          checkoutPath,
+          expectedHead,
+          rules,
+          settingsChanged,
+          nestedCheckouts,
+        );
         const gitlinks: Gitlink[] = [];
         const reason =
           (yield* worktreePathReason(checkoutPath)) ??
@@ -1632,7 +1689,11 @@ const make = Effect.gen(function* () {
         // Measuring takes time, and what follows deletes ignored files under these rules.
         if (yield* settingsChanged)
           return { keep: "settings changed since check", force: false, bytes };
-        // Before anything is deleted: a submodule may be the reason this checkout stays whole.
+
+        if (!(yield* checkoutDelivered(git, checkoutPath, "remove", owner, expectedHead)))
+          return { keep: "integration into the default branch is unproven", force: false, bytes };
+        const changed = yield* localChangesReason(checkoutPath, rules, nestedCheckouts);
+        if (changed !== null) return { keep: changed, force: false, bytes };
         const submodules = yield* submoduleRemoval(
           checkoutPath,
           rules,
@@ -1646,7 +1707,7 @@ const make = Effect.gen(function* () {
         return {
           keep: force ? yield* localChangesReason(checkoutPath, rules, nestedCheckouts) : null,
           force,
-          allowUntracked: rules.worktreeKeepWhen === "tracked-changes",
+          beforeRemoval,
           bytes,
         };
       },
@@ -2123,6 +2184,7 @@ const make = Effect.gen(function* () {
                       inspectCheckout(
                         checkout.worktreePath,
                         phase,
+                        checkout.worktreePath === taskFolder.projectPath ? thread : undefined,
                         settings,
                         settingsChangedSinceCheck,
                         projectHead === null
@@ -2472,6 +2534,14 @@ const make = Effect.gen(function* () {
               head.commitSha
             )
               return keep("commit changed since check");
+            const beforeRemoval = yield* removalGuard(
+              worktreePath,
+              head.commitSha,
+              settings,
+              settingsChangedSinceCheck,
+            );
+            if (!(yield* checkoutDelivered(git, worktreePath, "remove", thread, head.commitSha)))
+              return keep("integration into the default branch is unproven");
             const gitlinks: Gitlink[] = [];
             const finalChanges = yield* localChangesReason(
               worktreePath,
@@ -2495,7 +2565,7 @@ const make = Effect.gen(function* () {
               worktreePath,
               // Git requires force for submodules; recursive checks above cannot make removal atomic.
               force: submodules.force,
-              allowUntracked: settings.worktreeKeepWhen === "tracked-changes",
+              beforeRemoval,
               execute: git.execute,
               run: cleanupGit,
             }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
@@ -2916,7 +2986,7 @@ const make = Effect.gen(function* () {
     yield* cleanCheckpointRefs().pipe(
       Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
     );
-    yield* retryLeftovers(entries).pipe(
+    yield* reportLeftovers(entries).pipe(
       Effect.catch((error) =>
         Effect.gen(function* () {
           entries.push({
