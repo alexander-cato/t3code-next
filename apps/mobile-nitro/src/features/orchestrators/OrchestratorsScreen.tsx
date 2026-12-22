@@ -30,6 +30,8 @@ import {
   projectWorkPage,
   PROJECT_TASK_STATES,
   projectTaskStateLabel,
+  projectRowStatus,
+  projectStandingKey,
   projectTaskDetails,
   type OrchestratorWorkItem,
   uniqueOrchestratorHistory,
@@ -56,7 +58,7 @@ import {
   type ProjectTaskState,
   type ScopedProjectRef,
   type ScopedThreadRef,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -163,6 +165,12 @@ function EnvironmentRows(props: {
   const canWrite = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const now = useNowMinuteMs();
   const shells = useAtomValue(environmentThreadShells.quietThreadShellsAtom);
+  const standings = useAtomValue(orchestrators.projectStandingsAtom);
+  const openWorking = useOpenWorkThread();
+  const theme = useTheme();
+  const byId = new Map(
+    shells.filter((chat) => chat.environmentId === environmentId).map((chat) => [chat.id, chat]),
+  );
   const requests = new Map<ProjectId, number>();
   let total = 0;
   for (const chat of orchestratorInbox(
@@ -183,6 +191,60 @@ function EnvironmentRows(props: {
       .filter((lead) => lead.environmentId === environmentId)
       .map((lead) => [lead.projectId, lead.threadId]),
   );
+  const workingControl = (project: EnvironmentProject) => {
+    if (!read || requests.has(project.id)) return null;
+    const lead = leads.get(project.id);
+    const shell = lead && byId.get(lead);
+    const status = projectRowStatus(
+      standings.get(projectStandingKey({ environmentId, projectId: project.id })),
+      shell ? { shell } : null,
+      { canWriteSourceControl: canWrite },
+    );
+    const threads = status?.kind === "working" ? status.threads : undefined;
+    const first = threads?.[0];
+    if (!threads || !first) return null;
+    const label = description(projectTaskStateLabel("working", m), String(threads.length));
+    const select = (id: string) => {
+      const target = byId.get(ThreadId.make(id));
+      if (target)
+        openWorking({
+          environmentId: target.environmentId,
+          threadId: target.id,
+          title: target.title,
+          subtitle: project.title,
+        });
+    };
+    return (
+      <View
+        layout={{
+          maxWidth: "36%",
+          minWidth: 48,
+          minHeight: 48,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <Text
+          fontSize={14}
+          lineHeight={18}
+          color={theme.primaryText}
+          numberOfLines={2}
+          textAlign="center"
+        >
+          {label}
+        </Text>
+        <MenuOverlay
+          accessibilityTitle={description(
+            label,
+            threads.length === 1 ? first.title : m(msg("Select a thread")),
+          )}
+          items={threads.map(({ id, title }) => ({ id, title, on: false, group: label }))}
+          {...(threads.length === 1 ? { onPress: () => select(first.id) } : {})}
+          onSelect={select}
+        />
+      </View>
+    );
+  };
   const [opening, setOpening] = useState(false);
   const open = async (project: EnvironmentProject, known: ThreadId | undefined, all = false) => {
     if (opening) return;
@@ -244,6 +306,7 @@ function EnvironmentRows(props: {
                 onPress={() => void open(project, leads.get(project.id))}
               />
             </View>
+            {workingControl(project)}
             {global !== undefined && read ? (
               <View layout={{ maxWidth: "44%" }}>
                 <Button
