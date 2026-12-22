@@ -3866,7 +3866,7 @@
   "c0de756bfd28035a": "Keine MCP-Server gefunden",
   "db6d9be9e4adf903": "Weder Claude, Codex, Grok Build, Kiro, Antigravity noch fx nennt einen in seiner Konfiguration.",
   "5b58929ccaaf1135": "SSE-Transport",
-  "1101221103453c1d": "Added",
+  "1101221103453c1d": "Hinzugefügt",
   "cef1b6a90a93731d": "Nicht unterstützt",
   "fcd156036dc2d6e9": "Der Arbeitsordner konnte nicht geändert werden.",
   "771498d98b72af60": "Dieser Thread wird in einem leeren Ordner fortgesetzt. Der Gesprächsverlauf bleibt erhalten.",
@@ -14815,14 +14815,12 @@
   "4c1b8ddfb9254418": "Noch keine Chats. Sag dem Orchestrator, was erledigt werden soll.",
   "764dfb165791b02e": "Wird aktualisiert…",
   "eee7d2e73ea2c1eb": [
-    "Updated",
+    "Aktualisiert vor",
     " ",
     {
       "i": 1,
       "v": "v"
-    },
-    " ",
-    "ago"
+    }
   ],
   "126cbf095a74fc95": "Orchestrator",
   "849cb5f34ffccc35": "Hört auf",

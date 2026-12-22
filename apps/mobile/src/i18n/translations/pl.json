@@ -4008,7 +4008,7 @@
   "c0de756bfd28035a": "Nie znaleziono serwerów MCP",
   "db6d9be9e4adf903": "Żaden z Claude, Codex, Grok Build, Kiro, Antigravity ani fx nie wymienia serwera w swojej konfiguracji.",
   "5b58929ccaaf1135": "Transport SSE",
-  "1101221103453c1d": "Added",
+  "1101221103453c1d": "Dodane",
   "cef1b6a90a93731d": "Nieobsługiwany",
   "fcd156036dc2d6e9": "Nie udało się zmienić obszaru roboczego.",
   "771498d98b72af60": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
@@ -15912,14 +15912,14 @@
   "4c1b8ddfb9254418": "Nie ma jeszcze czatów. Powiedz orkiestratorowi, co ma zostać zrobione.",
   "764dfb165791b02e": "Aktualizowanie…",
   "eee7d2e73ea2c1eb": [
-    "Updated",
+    "Zaktualizowano",
     " ",
     {
       "i": 1,
       "v": "v"
     },
     " ",
-    "ago"
+    "temu"
   ],
   "126cbf095a74fc95": "Orkiestrator",
   "849cb5f34ffccc35": "Nasłuchuje",

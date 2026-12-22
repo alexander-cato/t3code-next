@@ -3889,7 +3889,7 @@
   "c0de756bfd28035a": "Nenhum servidor MCP encontrado",
   "db6d9be9e4adf903": "Nem Claude, Codex, Grok Build, Kiro, Antigravity nem fx citam algum na configuração.",
   "5b58929ccaaf1135": "Transporte SSE",
-  "1101221103453c1d": "Added",
+  "1101221103453c1d": "Adicionado",
   "cef1b6a90a93731d": "Sem suporte",
   "fcd156036dc2d6e9": "Não foi possível alterar o espaço de trabalho.",
   "771498d98b72af60": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
@@ -14773,14 +14773,12 @@
   "4c1b8ddfb9254418": "Nenhum chat ainda. Diga ao orquestrador o que você quer que seja feito.",
   "764dfb165791b02e": "Atualizando…",
   "eee7d2e73ea2c1eb": [
-    "Updated",
+    "Atualizado há",
     " ",
     {
       "i": 1,
       "v": "v"
-    },
-    " ",
-    "ago"
+    }
   ],
   "126cbf095a74fc95": "Orquestrador",
   "849cb5f34ffccc35": "Ouvindo",

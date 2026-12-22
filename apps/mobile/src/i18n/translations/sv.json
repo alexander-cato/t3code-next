@@ -3865,7 +3865,7 @@
   "c0de756bfd28035a": "Inga MCP-servrar hittades",
   "db6d9be9e4adf903": "Varken Claude, Codex, Grok Build, Kiro, Antigravity eller fx anger någon i sin konfiguration.",
   "5b58929ccaaf1135": "SSE-transport",
-  "1101221103453c1d": "Added",
+  "1101221103453c1d": "Tillagd",
   "cef1b6a90a93731d": "Stöds inte",
   "fcd156036dc2d6e9": "Det gick inte att byta arbetsyta.",
   "771498d98b72af60": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
@@ -14631,14 +14631,14 @@
   "4c1b8ddfb9254418": "Inga chattar än. Berätta för orkestreraren vad du vill ha gjort.",
   "764dfb165791b02e": "Uppdaterar…",
   "eee7d2e73ea2c1eb": [
-    "Updated",
+    "Uppdaterad för",
     " ",
     {
       "i": 1,
       "v": "v"
     },
     " ",
-    "ago"
+    "sedan"
   ],
   "126cbf095a74fc95": "Orkestrerare",
   "849cb5f34ffccc35": "Lyssnar",
