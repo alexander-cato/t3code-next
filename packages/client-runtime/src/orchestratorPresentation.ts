@@ -1070,11 +1070,12 @@ export function projectStandings(
     standing.recentlyUsed = Date.parse(at) >= usedSince;
   }
   for (const thread of threads) {
+    const listed = isListedThreadLineage(thread.lineage);
     if (
       thread.archivedAt !== null ||
       thread.deletedAt !== null ||
       isGlobalOrchestratorThreadId(thread.id) ||
-      !isListedThreadLineage(thread.lineage)
+      (!listed && thread.lineage.sideChat !== true)
     ) {
       continue;
     }
@@ -1090,6 +1091,8 @@ export function projectStandings(
         ? thread.latestUserMessageAt
         : thread.latestUserAuthoredMessageAt;
     if (usedAt != null && Date.parse(usedAt) >= usedSince) standingOf(key).recentlyUsed = true;
+    // A side chat has no row of its own, but writing in it is using the project.
+    if (!listed) continue;
     if (isOrchestratorThreadId(thread.id)) {
       if (effectiveSnoozed(thread, { now }) || thread.settledOverride === "settled") continue;
       const status = orchestratorChatStatus(thread);

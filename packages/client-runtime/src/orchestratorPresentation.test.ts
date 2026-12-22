@@ -818,6 +818,9 @@ it("keeps a project in the main group while it has open work or the user used it
     expect(shelf([{ ...used, runtime: { ...used.runtime!, status: "running" } }])).toBe("working");
     expect(shelf([{ ...used, settledOverride: "settled" }])).toBe("working");
     expect(shelf([{ ...used, id: lead }])).toBe("working");
+    const side = { ...used, lineage: { ...used.lineage, sideChat: true } };
+    expect(shelf([side])).toBe("working");
+    expect(projectStandings([side], new Map()).get(key)?.chats.idle).toEqual([]);
     expect(shelf([chat({ latestUserAuthoredMessageAt: longAgo })])).toBe("projects");
     expect(shelf([chat({ latestUserAuthoredMessageAt: longAgo, hasPendingApprovals: true })])).toBe(
       "needs-you",
