@@ -16,6 +16,7 @@ import {
   projectedSubagentsToRuntime,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+import type { PendingSubagentRequest } from "@t3tools/client-runtime/state/models";
 import { deriveProviderSubagentStatus } from "@t3tools/client-runtime/state/thread-execution";
 import {
   deriveThreadRelationshipGraph,
@@ -78,6 +79,8 @@ import {
   useThreadRelationshipShells,
   useReopenedRemoteTasks,
   useRemoteSubagentTitles,
+  useSubagentUserRequests,
+  useThreadRunRequestedAt,
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
   useThreadHasSubagents,
@@ -100,7 +103,12 @@ import { useEnvironmentQuery } from "../../state/query";
 import { AgentElapsed } from "./AgentElapsed";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
-import { reconcileProjectedSubagent } from "./threadSubagentsPanel.logic";
+import {
+  delegatedRowGroup,
+  orderSubagentRows,
+  reconcileProjectedSubagent,
+  workerRowGroup,
+} from "./threadSubagentsPanel.logic";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useOwnerWindow } from "../../lib/ownerWindow";
@@ -129,7 +137,8 @@ function ThreadLineageRowList(props: { label: string; children: ReactNode }) {
   return (
     <ul
       aria-label={props.label}
-      className="m-0 max-h-[13.5rem] list-none overflow-y-auto p-0 has-data-workflow-expanded:max-h-[min(28rem,55dvh)] [[data-thread-details-panel]:not([data-density=full])_&]:max-h-[7rem]"
+      // Scroll anchoring would follow a row to its new place when its status changes.
+      className="m-0 max-h-[13.5rem] list-none overflow-y-auto [overflow-anchor:none] p-0 has-data-workflow-expanded:max-h-[min(28rem,55dvh)] [[data-thread-details-panel]:not([data-density=full])_&]:max-h-[7rem]"
     >
       {props.children}
     </ul>
@@ -138,6 +147,9 @@ function ThreadLineageRowList(props: { label: string; children: ReactNode }) {
 
 const isFinishedAgentStatus = (status: string | null | undefined) =>
   ["completed", "failed", "error", "cancelled", "interrupted", "idle"].includes(status ?? "");
+
+const subagentRequestLabel = (request: PendingSubagentRequest, m: MessageResolver) =>
+  orchestratorChatStatusLabel({ phase: request === "approval" ? "approval" : "question" }, m);
 
 function relationshipHint(
   edge: ThreadRelationshipEdge,
@@ -220,6 +232,7 @@ const selectShellTitle = (shell: { readonly title: string } | null) =>
 function RemoteSubagentRow(props: {
   readonly agent: RemoteSubagent;
   readonly title: string | undefined;
+  readonly request: PendingSubagentRequest | null;
   /** The thread that delegated the task; its environment holds the link and its panel shows the read. */
   readonly parentRef: ScopedThreadRef;
   readonly provider: ServerProvider | undefined;
@@ -282,7 +295,9 @@ function RemoteSubagentRow(props: {
             </span>
             <span className="shrink-0 tabular-nums">
               ·{" "}
-              {showElapsed ? (
+              {props.request ? (
+                subagentRequestLabel(props.request, m)
+              ) : showElapsed ? (
                 <AgentElapsed agent={timing} compact />
               ) : (
                 threadRelationshipStatusLabel(status, m)
@@ -642,6 +657,23 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       ? remoteCandidates.map((agent) => threadKey(agent.remoteChild))
       : [],
   );
+  const remoteKeys = props.showSubagents
+    ? remoteCandidates.map((agent) => threadKey(agent.remoteChild))
+    : [];
+  const remoteRunRequestedAt = useThreadRunRequestedAt(remoteKeys);
+  const remoteRunRequestedAtByKey = new Map(
+    remoteKeys.map((key, index) => [key, remoteRunRequestedAt[index] ?? null]),
+  );
+  const requestKeys = props.showSubagents
+    ? [
+        ...[...active, ...previous].map(({ threadId }) =>
+          threadKey({ environmentId: props.environmentId, threadId }),
+        ),
+        ...remoteKeys,
+      ]
+    : [];
+  const userRequests = useSubagentUserRequests(requestKeys);
+  const requestByKey = new Map(requestKeys.map((key, index) => [key, userRequests[index] ?? null]));
   const { remoteActive = [], remotePrevious = [] } = groupBy(
     remoteCandidates.filter((agent) => remoteTitles.get(threadKey(agent.remoteChild)) !== null),
     (remote) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
@@ -811,13 +843,18 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
         ? null
         : (graph.nodes.get(mergeTargetThreadId)?.thread?.title ?? null);
 
+  // The family read is fresher than an archived snapshot's copy of an omitted child.
+  const relatedThread = (threadId: ThreadId) => {
+    const thread = graph.nodes.get(threadId)?.thread ?? null;
+    return liveShellIds.has(threadId) ? thread : (familyShellById.get(threadId) ?? thread);
+  };
+
+  const requestOf = (threadId: ThreadId) =>
+    requestByKey.get(threadKey({ environmentId: props.environmentId, threadId })) ?? null;
+
   const renderRelationshipRow = ({ threadId, edge }: ThreadRelationshipWalkRow) => {
     const node = graph.nodes.get(threadId);
-    // The family read is fresher than an archived snapshot's copy of an omitted child.
-    const childThread =
-      (liveShellIds.has(threadId) ? node?.thread : familyShellById.get(threadId)) ??
-      node?.thread ??
-      null;
+    const childThread = relatedThread(threadId);
     const isSubagent = edge.kind === "subagent";
     const isMergeTarget = threadId === mergeTargetThreadId;
     const isParent = isParentThreadRelationship(edge, props.threadId);
@@ -842,6 +879,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     const failed = rowStatus === "failed" || rowStatus === "error";
     // A parked agent is idle but alive; it reads as waiting instead of its finished time.
     const parked = projectedAgent?.parked === true;
+    const request = requestOf(threadId);
     const canStop =
       agent &&
       (agent.origin === "app_owned" ||
@@ -929,6 +967,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           <ArrowRightIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
         )}
         {agent &&
+        request === null &&
         !isFinishedAgentStatus(rowStatus) &&
         !parked &&
         (deriveSubagentElapsedMs(agent, 0) !== null || canStopWorkflow) ? (
@@ -945,7 +984,9 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
                 : `shrink-0 text-2xs ${failed ? "text-destructive" : "text-muted-foreground"} ${trailingVisibilityClass}`
             }
           >
-            {threadRelationshipStatusLabel(parked ? "waiting" : rowStatus, m)}
+            {request
+              ? subagentRequestLabel(request, m)
+              : threadRelationshipStatusLabel(parked ? "waiting" : rowStatus, m)}
           </span>
         ) : null}
       </>
@@ -1080,6 +1121,101 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     );
   };
 
+  const delegatedRow = (row: ThreadRelationshipWalkRow) => {
+    const child = relatedThread(row.threadId);
+    const projected = subagentsByThreadId.get(row.threadId);
+    const agent = reconcileProjectedSubagent(projected, child);
+    const createdAt = child ? DateTime.formatIso(child.createdAt) : null;
+    return {
+      group: requestOf(row.threadId)
+        ? ("request" as const)
+        : delegatedRowGroup(projected?.parked ? "waiting" : row.edge.status),
+      at: agent?.completedAt ?? agent?.startedAt ?? createdAt,
+      node: renderRelationshipRow(row),
+    };
+  };
+
+  const workerRow = ({ agent, shell }: (typeof workers)[number]) => {
+    const status = shell ? orchestratorChatStatus(shell) : null;
+    const finished = status ? status.phase === "settled" : agent.settled;
+    const label = finished
+      ? gt({ context: "subagent task outcome" })`Finished`
+      : status
+        ? orchestratorChatStatusLabel(status, m)
+        : null;
+    const run = shell?.latestRun;
+    const title = shell?.title || agent.title || gt`Subagent`;
+    return {
+      group: status
+        ? workerRowGroup(status)
+        : agent.settled
+          ? ("finished" as const)
+          : ("open" as const),
+      at:
+        (finished ? shell?.settledAt : null) ??
+        run?.completedAt ??
+        run?.requestedAt ??
+        shell?.createdAt,
+      node: (
+        <li key={agent.threadId} className="group relative flex h-8 items-center rounded-lg">
+          <ThreadDetailsControl
+            size="sm"
+            variant="ghost"
+            part="row"
+            {...trigger((intent) => openSideThreadRow(agent.threadId, intent))}
+          >
+            <ThreadRelationshipIcon
+              status={shell?.source.activityRunStatus ?? shell?.source.status ?? null}
+            />
+            <span
+              className="min-w-0 flex-1 truncate text-left text-sm font-medium leading-4 text-foreground/85"
+              dir={textDirection(title)}
+            >
+              {title}
+            </span>
+            {label ? (
+              <span className="max-w-1/2 truncate text-2xs text-muted-foreground">{label}</span>
+            ) : null}
+          </ThreadDetailsControl>
+        </li>
+      ),
+    };
+  };
+
+  const remoteRow = (remote: RemoteSubagent) => {
+    const key = threadKey(remote.remoteChild);
+    const endedOrStartedAt = remote.completedAt ?? remote.startedAt;
+    const request = requestByKey.get(key) ?? null;
+    return {
+      group: request ? ("request" as const) : delegatedRowGroup(remote.status),
+      // A reopened task drops its old run's times, so its linked thread's new run dates it.
+      at: endedOrStartedAt
+        ? DateTime.formatIso(endedOrStartedAt)
+        : remoteRunRequestedAtByKey.get(key),
+      node: (
+        <RemoteSubagentRow
+          key={remote.id}
+          agent={remote}
+          title={remoteTitles.get(threadKey(remote.remoteChild)) ?? undefined}
+          request={request}
+          parentRef={ref}
+          provider={providersByEnvironment
+            .get(remote.remoteChild.environmentId)
+            ?.find((entry) => entry.instanceId === remote.providerInstanceId)}
+          anyInstanceBadge={hasInstanceBadge(providerEntries)}
+        />
+      ),
+    };
+  };
+
+  const subagentRows = subagentsVisible
+    ? [
+        ...[...active, ...previous].map(delegatedRow),
+        ...workers.map(workerRow),
+        ...[...remoteActive, ...remotePrevious].map(remoteRow),
+      ]
+    : [];
+
   const panelLabel = subagentsOpen
     ? gt`Close right panel`
     : gt({ context: "current orchestrator tasks" })`Work`;
@@ -1169,57 +1305,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           actions={panelAction}
         >
           <ThreadLineageRowList label={gt`Subagents`}>
-            {active.map(renderRelationshipRow)}
-            {workers.map(({ agent, shell }) => {
-              const status = shell ? orchestratorChatStatus(shell) : null;
-              const finished = status ? status.phase === "settled" : agent.settled;
-              const label = finished
-                ? gt({ context: "subagent task outcome" })`Finished`
-                : status
-                  ? orchestratorChatStatusLabel(status, m)
-                  : null;
-              return (
-                <li
-                  key={agent.threadId}
-                  className="group relative flex h-8 items-center rounded-lg"
-                >
-                  <ThreadDetailsControl
-                    size="sm"
-                    variant="ghost"
-                    part="row"
-                    {...trigger((intent) => openSideThreadRow(agent.threadId, intent))}
-                  >
-                    <ThreadRelationshipIcon
-                      status={shell?.source.activityRunStatus ?? shell?.source.status ?? null}
-                    />
-                    <span
-                      className="min-w-0 flex-1 truncate text-left text-sm font-medium leading-4 text-foreground/85"
-                      dir={textDirection(shell?.title || agent.title || gt`Subagent`)}
-                    >
-                      {shell?.title || agent.title || gt`Subagent`}
-                    </span>
-                    {label ? (
-                      <span className="max-w-1/2 truncate text-2xs text-muted-foreground">
-                        {label}
-                      </span>
-                    ) : null}
-                  </ThreadDetailsControl>
-                </li>
-              );
-            })}
-            {[...remoteActive, ...remotePrevious].map((remote) => (
-              <RemoteSubagentRow
-                key={remote.id}
-                agent={remote}
-                title={remoteTitles.get(threadKey(remote.remoteChild)) ?? undefined}
-                parentRef={ref}
-                provider={providersByEnvironment
-                  .get(remote.remoteChild.environmentId)
-                  ?.find((entry) => entry.instanceId === remote.providerInstanceId)}
-                anyInstanceBadge={hasInstanceBadge(providerEntries)}
-              />
-            ))}
-            {previous.map(renderRelationshipRow)}
+            {orderSubagentRows(subagentRows).map((row) => row.node)}
           </ThreadLineageRowList>
         </ThreadDetailsSection>
       ) : null}
