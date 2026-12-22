@@ -49,6 +49,7 @@ import {
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type { ThreadLaunchInput } from "../orchestration-v2/ThreadLaunchService.ts";
 import { importHubs } from "./hubImport.ts";
+import * as OrchestratorReports from "./OrchestratorReports.ts";
 import * as OrchestratorContext from "./OrchestratorContext.ts";
 import { agentNote, globalOrchestratorNote, orchestratorNote } from "./orchestratorPrompt.ts";
 
@@ -62,6 +63,9 @@ export interface AgentRow {
   /** The last news the orchestrator was told, as `OrchestratorService` keys it. */
   readonly reported: string | null;
   readonly reportDigest?: string | null;
+  readonly handoffKey?: string | null;
+  readonly retryAt?: number | null;
+  readonly awaitingNotice?: number;
   readonly task?: OrchestratorTask;
 }
 
@@ -237,6 +241,7 @@ export class OrchestratorStore extends Context.Service<
     readonly orchestrators: Effect.Effect<ReadonlyArray<Coordinator>>;
     readonly global: Effect.Effect<Coordinator | null>;
     readonly globalDirectory: string;
+    readonly handoffReports: Effect.Success<ReturnType<typeof OrchestratorReports.make>>;
     readonly projectTaskRows: (
       input: ProjectTasksInput,
       limit: number,
@@ -269,6 +274,8 @@ export class OrchestratorStore extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<ThreadId>>;
     readonly add: (row: AgentRow) => Effect.Effect<void>;
     readonly remove: (threadId: ThreadId) => Effect.Effect<void>;
+    /** Forgets a membership whose launch is about to start again. Its result is still owed. */
+    readonly clearMembership: (threadId: ThreadId) => Effect.Effect<void>;
     readonly setReported: (
       row: AgentRow,
       reported: string | null,
@@ -306,7 +313,7 @@ export class OrchestratorStore extends Context.Service<
 export const make = Effect.fnUntraced(function* (
   projections: Pick<
     ProjectionStore.ProjectionStoreV2["Service"],
-    "getThreadShell" | "getShellSnapshot"
+    "getThreadShell" | "getShellSnapshot" | "getTimelinePage"
   >,
 ) {
   const sql = yield* SqlClient.SqlClient;
@@ -525,6 +532,23 @@ export const make = Effect.fnUntraced(function* (
       ? `${scope} preferences (apply only within the user's authorization, more specific instructions take precedence): ${encodeText(text)}`
       : "";
 
+  const orchestrators = sql<Coordinator>`
+    SELECT thread_id AS threadId, project_id AS projectId, title, created_at AS createdAt
+    FROM orchestration_v2_projection_threads
+    WHERE thread_id >= 'orchestrator:' AND thread_id < 'orchestrator;' AND thread_id NOT GLOB 'orchestrator:global:*'
+      AND archived_at IS NULL AND deleted_at IS NULL
+    ORDER BY created_at DESC
+  `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.orDie,
+    // Unarchiving an old one leaves two; the newest is the project's.
+    Effect.map((rows) =>
+      rows.filter(
+        (row, index) => rows.findIndex((other) => other.projectId === row.projectId) === index,
+      ),
+    ),
+  );
+
   return OrchestratorStore.of({
     global,
     globalDirectory,
@@ -642,22 +666,8 @@ export const make = Effect.fnUntraced(function* (
         nextOffset: rows.length > PAGE_SIZE ? offset + PAGE_SIZE : null,
       };
     }),
-    orchestrators: sql<Coordinator>`
-      SELECT thread_id AS threadId, project_id AS projectId, title, created_at AS createdAt
-      FROM orchestration_v2_projection_threads
-      WHERE thread_id >= 'orchestrator:' AND thread_id < 'orchestrator;' AND thread_id NOT GLOB 'orchestrator:global:*'
-        AND archived_at IS NULL AND deleted_at IS NULL
-      ORDER BY created_at DESC
-    `.pipe(
-      NodeSqliteClient.readOnly,
-      Effect.orDie,
-      // Unarchiving an old one leaves two; the newest is the project's.
-      Effect.map((rows) =>
-        rows.filter(
-          (row, index) => rows.findIndex((other) => other.projectId === row.projectId) === index,
-        ),
-      ),
-    ),
+    orchestrators,
+    handoffReports: yield* OrchestratorReports.make(projections, global, orchestrators),
     hasOrchestratorHistory: Effect.fn("OrchestratorStore.hasOrchestratorHistory")(
       function* (projectId) {
         const rows = yield* sql`
@@ -672,9 +682,12 @@ export const make = Effect.fnUntraced(function* (
     ),
     listedAgents,
     agents: sql<Omit<AgentRow, "task"> & { task: string | null }>`
-      SELECT thread_id AS threadId, orchestrator_thread_id AS orchestratorThreadId,
-             added_by AS addedBy, reported,report_digest AS reportDigest,task
-      FROM orchestrator_agents
+      SELECT a.thread_id AS threadId, a.orchestrator_thread_id AS orchestratorThreadId,
+             a.added_by AS addedBy, a.reported, a.report_digest AS reportDigest, a.task,
+             w.handoff_id AS handoffKey, w.retry_at AS retryAt,
+             (w.worker_id IS NOT NULL AND w.notice_id IS NULL) AS awaitingNotice
+      FROM orchestrator_agents a LEFT JOIN orchestrator_report_workers w
+        ON w.worker_id=a.thread_id AND w.lead_id=a.orchestrator_thread_id AND w.withdrawn=0 AND a.added_by='orchestrator'
     `.pipe(
       NodeSqliteClient.readOnly,
       Effect.orDie,
@@ -701,6 +714,10 @@ export const make = Effect.fnUntraced(function* (
     }, Effect.orDie),
     projectChats,
     add: Effect.fnUntraced(function* (row) {
+      yield* sql`UPDATE orchestrator_report_workers SET withdrawn=1 WHERE worker_id=${row.threadId}
+        AND (lead_id<>${row.orchestratorThreadId} OR ${row.addedBy}<>'orchestrator')`.pipe(
+        Effect.orDie,
+      );
       const now = DateTime.formatIso(yield* DateTime.now);
       yield* sql`
         INSERT INTO orchestrator_agents
@@ -711,9 +728,14 @@ export const make = Effect.fnUntraced(function* (
           added_at=excluded.added_at, reported=excluded.reported, report_digest=NULL
       `.pipe(Effect.orDie);
     }),
-    remove: Effect.fnUntraced(function* (threadId) {
+    clearMembership: Effect.fnUntraced(function* (threadId) {
       yield* sql`DELETE FROM orchestrator_agents WHERE thread_id = ${threadId}`.pipe(Effect.orDie);
     }),
+    remove: Effect.fnUntraced(function* (threadId) {
+      yield* sql`UPDATE orchestrator_report_workers SET withdrawn=1
+        WHERE worker_id=${threadId}`;
+      yield* sql`DELETE FROM orchestrator_agents WHERE thread_id = ${threadId}`;
+    }, Effect.orDie),
     setReported: Effect.fnUntraced(function* (row, reported, digest = null) {
       yield* sql`
         UPDATE orchestrator_agents SET reported = ${reported}, report_digest=${digest}
@@ -749,9 +771,13 @@ export const make = Effect.fnUntraced(function* (
     dequeue: Effect.fnUntraced(function* (threadId) {
       const removed = yield* sql<{ readonly threadId: ThreadId }>`
         DELETE FROM orchestrator_queue WHERE thread_id = ${threadId} RETURNING thread_id AS threadId
-      `.pipe(Effect.orDie);
+      `;
+      if (removed.length)
+        yield* sql`UPDATE orchestrator_report_workers SET withdrawn=1 WHERE worker_id=${threadId}
+          AND NOT EXISTS (SELECT 1 FROM orchestrator_agents a WHERE a.thread_id=${threadId}
+            AND a.orchestrator_thread_id=orchestrator_report_workers.lead_id AND a.added_by='orchestrator')`;
       return removed.length > 0;
-    }),
+    }, Effect.orDie),
     agentLimit,
     agentLimits,
     setAgentLimit: Effect.fnUntraced(function* (projectId, limit) {

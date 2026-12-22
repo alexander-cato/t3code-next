@@ -11,6 +11,7 @@ import OrchestratorQueue from "./ForkMigrations/130_OrchestratorQueue.ts";
 import ScheduledTaskRunHistory from "./ForkMigrations/131_ScheduledTaskRunHistory.ts";
 import OrchestratorTasks from "./ForkMigrations/132_OrchestratorTasks.ts";
 import Todos from "./ForkMigrations/133_Todos.ts";
+import OrchestratorReports from "./ForkMigrations/134_OrchestratorReports.ts";
 
 export const forkLedger = "t3_fork_migrations";
 export const forkEntries = [
@@ -25,6 +26,7 @@ export const forkEntries = [
   [131, "ScheduledTaskRunHistory", ScheduledTaskRunHistory],
   [132, "OrchestratorTasks", OrchestratorTasks],
   [133, "Todos", Todos],
+  [134, "OrchestratorReports", OrchestratorReports],
 ] as const;
 
 export const forkManifest = forkEntries.map(([id, name]) => [id, name] as const);

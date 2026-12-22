@@ -167,8 +167,10 @@ export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>)
 const historyReads = Semaphore.makeUnsafe(2);
 
 /** A read over many threads or a whole timeline. Only two run at once; the rest wait their turn. */
+export const withHistoryPermit = historyReads.withPermits(1);
+
 export const readsHistory = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
-  reads((params: P) => historyReads.withPermits(1)(handle(params)));
+  reads((params: P) => withHistoryPermit(handle(params)));
 
 export const readsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare((params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))), undefined);
@@ -262,13 +264,13 @@ export interface AllowedOnce<P, Subject, R> {
  */
 export const writesThreads = <P extends object, A, E, R, R2 = never>(
   threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
-  handle: (params: P) => Effect.Effect<A, E, R>,
+  handle: (params: P, caller: Caller) => Effect.Effect<A, E, R>,
   allowedOnce?: AllowedOnce<P, OrchestrationV2ThreadShell, R2>,
 ) => {
   // Modes can rise after this check; the orchestrator rechecks under lock and records refusal before handlers wrap errors.
-  const within = Effect.fnUntraced(function* (params: P, limits: CallerLimits) {
+  const within = Effect.fnUntraced(function* (params: P, caller: Caller, limits: CallerLimits) {
     const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
-    return yield* handle(params).pipe(
+    return yield* handle(params, caller).pipe(
       Effect.provideService(DispatchModeLimit, { ...limits, refused }),
       Effect.catch((error) =>
         Effect.flatMap(Ref.get(refused), (refusal) =>
@@ -317,14 +319,14 @@ export const writesThreads = <P extends object, A, E, R, R2 = never>(
             _limits: CallerLimits | undefined,
             files: ReadonlyArray<string> | undefined,
           ) =>
-            within(params, limits).pipe(
+            within(params, caller, limits).pipe(
               Effect.provideService(OneTimeAccess.OneTimeAccess, { limits, files }),
             ),
         };
       }
       yield* assertSameLink(caller, target);
     }
-    return { allowed: within(params, caller.limits) };
+    return { allowed: within(params, caller, caller.limits) };
   });
   return declare(
     (params: P) => OneTimeAccess.once(params, attempt(params)),
