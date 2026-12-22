@@ -6186,6 +6186,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             settledOverride: "settled",
+            unreadAfterSettlement: undefined,
             settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
             // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
             limitRecovery: thread.limitRecovery
@@ -6212,6 +6213,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             settledOverride: "active",
+            unreadAfterSettlement: undefined,
             settledAt: null,
             unsettledAt: alreadyPinnedActive
               ? (thread.unsettledAt ?? null)
@@ -6261,7 +6263,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             settledOverride:
               thread.settledOverride === "settled" ? "active" : thread.settledOverride,
             settledAt: thread.settledOverride === "settled" ? null : thread.settledAt,
-            ...(thread.settledOverride === "settled" ? { unsettledAt: now } : {}),
+            ...(thread.settledOverride === "settled"
+              ? { unsettledAt: now, unreadAfterSettlement: undefined }
+              : {}),
             snoozedUntil: null,
             snoozedAt: null,
             lastSnoozeWakeAt: thread.snoozedUntil == null ? thread.lastSnoozeWakeAt : now,
@@ -6331,6 +6335,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...previousThread,
             lastVisitedAt: markUnreadVisitedAt,
             readResetId: command.commandId,
+            ...(thread.settledOverride === "settled" || thread.settledAt != null
+              ? { unreadAfterSettlement: true as const }
+              : {}),
             ...(markUnreadPosition === undefined ? {} : { readPosition: markUnreadPosition }),
             ...(snoozeExpired
               ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: thread.snoozedUntil }
@@ -9179,6 +9186,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
         settledOverride: null,
+        unreadAfterSettlement: undefined,
         settledAt: null,
         unsettledAt:
           projection.thread.settledOverride === "active"

@@ -184,6 +184,7 @@ export function decideGuestShareCommand(input: {
             ...thread,
             guestShare,
             settledOverride: null,
+            unreadAfterSettlement: undefined,
             settledAt: null,
             unsettledAt: now,
             updatedAt: now,

@@ -798,6 +798,7 @@ export function applySidebarThreadDrop<
       pinOrderKey: null,
       activeOrderKey: null,
       settledOverride: "settled",
+      unreadAfterSettlement: undefined,
       settledAt: wasSettled ? (thread.settledAt ?? now) : now,
       unsettledAt: thread.activeOrderKey == null ? thread.unsettledAt : null,
     };
@@ -914,6 +915,7 @@ type ThreadStatusInput = Pick<
   lastVisitedAt?: string | null | undefined;
   readonly settledOverride?: "settled" | "active" | null;
   readonly settledAt?: string | null;
+  readonly unreadAfterSettlement?: true | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   source?:
     | Pick<

@@ -36,6 +36,7 @@ export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRu
   readonly lastVisitedAt?: string | null | undefined;
   readonly settledOverride?: "settled" | "active" | null;
   readonly settledAt?: string | null;
+  readonly unreadAfterSettlement?: true | undefined;
   readonly source?:
     | Pick<
         EnvironmentThreadShell["source"],

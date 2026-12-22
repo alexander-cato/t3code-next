@@ -57,6 +57,7 @@ type NeedsYouShell = Pick<
   | "snoozedAt"
   | "settledOverride"
   | "settledAt"
+  | "unreadAfterSettlement"
   | "lastVisitedAt"
   | "updatedAt"
 >;

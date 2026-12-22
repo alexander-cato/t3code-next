@@ -526,6 +526,7 @@ export const layer: Layer.Layer<
             payload: {
               ...thread,
               settledOverride: null,
+              unreadAfterSettlement: undefined,
               settledAt: null,
               unsettledAt: now,
               updatedAt: now,

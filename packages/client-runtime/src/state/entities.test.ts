@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  OrchestrationV2ThreadShellJson,
   MessageId,
   NodeId,
   ProviderDriverKind,
@@ -8,6 +9,7 @@ import {
   RuntimeRequestId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -19,6 +21,7 @@ import {
 } from "./models.ts";
 import { v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { deriveLatestThreadRun, deriveThreadRuntime } from "./threadExecution.ts";
+import { markUnread, settle } from "./threadShellUpdates.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { derivePendingThreadRequests } from "./threadRequests.ts";
@@ -53,6 +56,32 @@ describe("V2 client presentation", () => {
     for (const dates of [{ latestRunCompletedAt: settledAt }, {}, { settledOverride: null }]) {
       const reloaded = presentThreadShell(environmentId, { ...shell, ...dates });
       expect(hasUnseenRunFailure({ ...reloaded, lastVisitedAt: null })).toBe(false);
+    }
+  });
+
+  it("honors mark unread after settlement until a visit or another settlement, including on reload", () => {
+    const at = DateTime.makeUnsafe("2026-11-29T11:30:00.000Z");
+    const shell = {
+      ...v2ThreadShell,
+      latestRunId: RunId.make("failed"),
+      status: "failed" as const,
+      latestRunCompletedAt: at,
+      lastVisitedAt: at,
+    };
+    const settled = settle(shell, DateTime.add(at, { minutes: 10 }), true);
+    const unread = markUnread(settled, DateTime.add(at, { minutes: 20 }), true);
+    const again = settle(unread, DateTime.add(at, { minutes: 30 }), true);
+    const codec = Schema.fromJsonString(OrchestrationV2ThreadShellJson);
+    for (const [row, expected] of [
+      [settled, false],
+      [unread, true],
+      [{ ...unread, lastVisitedAt: at }, false],
+      [again, false],
+    ] as const) {
+      const reloaded = Schema.decodeSync(codec)(Schema.encodeSync(codec)(row));
+      for (const current of [row, reloaded]) {
+        expect(hasUnseenRunFailure(presentThreadShell(environmentId, current))).toBe(expected);
+      }
     }
   });
 

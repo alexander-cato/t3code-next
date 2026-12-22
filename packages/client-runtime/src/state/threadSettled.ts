@@ -532,12 +532,13 @@ export function hasUnseenRunFailure(
     readonly lastVisitedAt?: string | null | undefined;
     readonly settledOverride?: EnvironmentThreadShell["settledOverride"];
     readonly settledAt?: string | null;
+    readonly unreadAfterSettlement?: true | undefined;
   },
 ): boolean {
   const run = thread.latestRun;
   if (run?.status !== "failed") return false;
   const failedAtMs = Date.parse(run.completedAt ?? run.startedAt ?? run.requestedAt ?? "");
-  if (thread.settledAt != null) {
+  if (!thread.unreadAfterSettlement && thread.settledAt != null) {
     const settledAtMs = Date.parse(thread.settledAt);
     if (Number.isFinite(settledAtMs) && (Number.isNaN(failedAtMs) || failedAtMs <= settledAtMs))
       return false;
