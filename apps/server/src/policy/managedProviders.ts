@@ -423,6 +423,12 @@ export function makeManagedProviders(
       sideChatModelSelection: allowedSelection(settings, settings.sideChatModelSelection)
         ? settings.sideChatModelSelection
         : null,
+      speechPostProcessingModelSelection: allowedSelection(
+        settings,
+        settings.speechPostProcessingModelSelection,
+      )
+        ? settings.speechPostProcessingModelSelection
+        : null,
     };
     cache.set(settings, result);
     return result;

@@ -29,7 +29,7 @@ import { selectActiveRightPanel, useRightPanelStore } from "../../rightPanelStor
 import { orchestratorEnvironment } from "../../state/orchestrators";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import ChatMarkdown from "../ChatMarkdown";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -303,6 +303,7 @@ function ContextFileGroup({
   readonly onOpen: (path: string) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   return (
     <section className="grid min-w-0 grid-cols-1 gap-1.5">
       {heading ? (
@@ -350,7 +351,7 @@ function ContextFileGroup({
                   ) : null}
                 </span>
                 <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-                  {formatRelativeTimeLabel(file.updatedAt)}
+                  {formatRelativeTimeLabel(file.updatedAt, messages)}
                 </span>
               </button>
             </li>

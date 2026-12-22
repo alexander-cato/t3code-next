@@ -75,7 +75,7 @@ import {
   useHasSecretProvidersEnvironment,
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
-import { needsAttention } from "./toolsSettings.logic";
+import { needsAttention } from "@t3tools/client-runtime/tools-settings";
 import { useMcpServerEntries } from "./useMcpServerEntries";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 

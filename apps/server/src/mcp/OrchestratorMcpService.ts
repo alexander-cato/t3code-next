@@ -1,4 +1,4 @@
-import { graphemePrefix, graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import {
   CommandId,
@@ -210,15 +210,7 @@ const THREAD_RESULT_MAX_BYTES = 30_000;
 const THREAD_READ_ATTACHMENTS_PER_ITEM = 4;
 
 function promptTitle(prompt: string): string {
-  const line = firstLineTitle(prompt) ?? "";
-  if (line.length <= 80) return line;
-  // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
-  let title = "";
-  for (const { segment } of graphemeSegmenter().segment(line)) {
-    if (title.length + segment.length > 80) break;
-    title += segment;
-  }
-  return title;
+  return graphemePrefix(firstLineTitle(prompt) ?? "", 80);
 }
 
 interface ResolvedTarget {
@@ -1034,21 +1026,7 @@ function threadTitle(input: {
       .split(/[\r\n\u2028\u2029]/, 1)[0]
       ?.trim();
   if (!detail) return placeholderThreadTitle(input.parentTitle, input.index);
-  if (detail.length <= 80) return detail;
-  const kept: string[] = [];
-  let length = 0;
-  let next = "";
-  for (const { segment } of graphemeSegmenter().segment(detail)) {
-    if (length + segment.length > 77) {
-      next = segment;
-      break;
-    }
-    kept.push(segment);
-    length += segment.length;
-  }
-  // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
-  while (kept.length > 0 && /^\p{M}/u.test(next)) next = kept.pop() ?? "";
-  return `${kept.join("")}...`;
+  return detail.length <= 80 ? detail : `${graphemePrefix(detail, 77)}...`;
 }
 
 function threadSettlement(
@@ -1182,6 +1160,7 @@ function listItemFromShell(
     relationshipToParent: shell.lineage.relationshipToParent,
     ...orchestratorMcpThreadReadOnly(shell),
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
+    ...(shell.archivedAt == null ? {} : { archivedAt: DateTime.formatIso(shell.archivedAt) }),
     itemCount: shell.visibleItemCount,
     createdAt: DateTime.formatIso(shell.createdAt),
     updatedAt: DateTime.formatIso(shell.updatedAt),
@@ -2610,7 +2589,7 @@ const make = Effect.gen(function* () {
       acknowledgeTerminal &&
       terminal &&
       task.completionDelivery?.state !== "acknowledged" &&
-      task.completionDelivery?.state !== "disposed"
+      (task.completionDelivery?.state !== "disposed" || task.completionDelivery.sharedRemoteResult)
     ) {
       const parentProjection = yield* loadCallerRecords(scope.thread.threadId, ["runs"]);
       const observingRun = ThreadManagementService.latestActiveRun({
@@ -4113,6 +4092,7 @@ const make = Effect.gen(function* () {
       }
       const listFailure = (error: unknown) =>
         failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
+      const archived = input.archived === true;
       // An empty list is no filter: clients that fill every optional field send `[]`.
       const statuses =
         input.statuses === undefined || input.statuses.length === 0
@@ -4131,8 +4111,10 @@ const make = Effect.gen(function* () {
           threadId,
           projectId: projectId ?? undefined,
           includeSubagents: input.includeSubagents !== false,
+          archived,
           // The index can rule out inactive threads. Shells still determine the exact status.
           liveCandidatesOnly:
+            !archived &&
             statuses !== null &&
             [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status)),
         })
@@ -4160,10 +4142,14 @@ const make = Effect.gen(function* () {
         threads.length === 0
           ? Effect.succeed([])
           : threadManagement
-              .getShellSnapshot({ location: "active", threadIds: threads.map(({ id }) => id) })
+              .getShellSnapshot({
+                location: archived ? "archive" : "active",
+                threadIds: threads.map(({ id }) => id),
+              })
               .pipe(
                 Effect.map((snapshot) => {
-                  const shellsById = new Map(snapshot.threads.map((shell) => [shell.id, shell]));
+                  const shells = archived ? snapshot.archivedThreads : snapshot.threads;
+                  const shellsById = new Map(shells.map((shell) => [shell.id, shell]));
                   return threads.flatMap(({ id }) => shellsById.get(id) ?? []);
                 }),
                 Effect.mapError(listFailure),
@@ -4402,6 +4388,22 @@ const make = Effect.gen(function* () {
                   ),
           ),
         );
+      // The key alone names the send, so a replay under it would drop a different message unseen.
+      // Compare with what the first send stored, not the message a user may since have edited;
+      // with its events pruned, the replay stands.
+      const sent = result.dispatch.storedEvents.find(
+        ({ event }) => event.type === "message.updated" && event.payload.id === messageId,
+      )?.event;
+      if (
+        result.dispatch.replayed === true &&
+        sent?.type === "message.updated" &&
+        sent.payload.text !== input.message
+      ) {
+        return yield* failure(
+          "invalid_request",
+          `clientRequestId ${input.clientRequestId} was already used for a different message, so this message was not sent. Use a new clientRequestId.`,
+        );
+      }
       return {
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),

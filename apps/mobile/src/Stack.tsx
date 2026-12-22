@@ -139,6 +139,7 @@ import {
   SettingsScheduledTaskNewRouteScreen,
   SettingsScheduledTaskEditRouteScreen,
 } from "./features/settings/SettingsScheduledTasksRouteScreen";
+import { SettingsToolsRouteScreen } from "./features/settings/SettingsToolsRouteScreen";
 import {
   SettingsTodoRouteScreen,
   SettingsTodosRouteScreen,
@@ -224,6 +225,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsTodos: msg("Your to-dos"),
   SettingsTodo: msg("Edit to-do"),
   SettingsScheduledTasks: msg("Scheduled tasks"),
+  SettingsTools: msg("Tools"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
   SettingsScheduledTaskBranch: msg("Base branch"),
@@ -423,6 +425,11 @@ const SETTINGS_SCREENS = {
   }),
   SettingsTodo: createNativeStackScreen({
     screen: SettingsTodoRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsTools: createNativeStackScreen({
+    screen: SettingsToolsRouteScreen,
+    linking: "settings/tools",
     options: settingsPage(),
   }),
   SettingsScheduledTasks: createNativeStackScreen({

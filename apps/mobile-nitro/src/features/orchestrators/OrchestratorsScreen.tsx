@@ -93,7 +93,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, showAlert } from "../../ui/uikit.ts";
-import { relativeTime } from "../home/threadRowStatus.ts";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { openThreadPullRequest } from "../thread/git/threadGit.ts";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 
@@ -579,7 +579,7 @@ function WorkRow({
             scope,
             orchestratorWorkLabel(item, m),
             stage && !task ? taskStageCompactLabel(stage, m) : null,
-            relativeTime(item.updatedAt, now, m),
+            formatCompactRelativeTime(item.updatedAt, m, now),
           )}
           chevron
           onPress={open}
@@ -856,7 +856,7 @@ function Delivery({
                 orchestratorEvidenceLabel(proof.stage, m),
                 proof.target,
                 proof.detail,
-                expanded ? relativeTime(proof.at, now, m) : null,
+                expanded ? formatCompactRelativeTime(proof.at, m, now) : null,
               )}
             </Text>
           ))}
@@ -1012,7 +1012,7 @@ export function TaskCard({
           subtitle={description(
             item ? projectWorkStateLabel(item, m) : archived ? m(msg("Archived")) : null,
             item ? owner : project,
-            relativeTime(row.updatedAt, now, m),
+            formatCompactRelativeTime(row.updatedAt, m, now),
           )}
           disabled={archived && !canRestore}
           chevron

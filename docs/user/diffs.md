@@ -25,7 +25,7 @@ Open files from agent file links, the file picker, or the Diff pane to read or e
 
 - Supports syntax-highlighted code/JSON, rendered and raw views for Markdown, HTML, CSV, and TSV, PDF previews, and ZIP browsing. Large files open automatically when the app and environment run on the same machine. If a remote file exceeds the preview download limit, select **Load anyway**.
 - Files outside the workspace open read-only.
-- Edits save automatically; `Cmd+S` / `Ctrl+S` saves right away.
+- Edits save automatically; `Cmd+S` / `Ctrl+S` saves right away. If an agent changes the same file while you edit it, CCode keeps both texts and asks which one to use.
 - Turn on the [IDE editor](./ide-editor.md) for problems, quick fixes, rename, go to definition, and JavaScript debugging. Line review comments stay in the standard editor.
 
 ## Inline review comments

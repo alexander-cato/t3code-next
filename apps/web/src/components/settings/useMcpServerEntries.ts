@@ -1,11 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  listMcpServerEntries,
+  projectMcpServerConfigs,
+} from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { useMessages } from "gt-react";
 
 import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { listMcpServerEntries, projectMcpServerConfigs } from "./toolsSettings.logic";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 
 /** The rows of Settings → MCP servers, which the sidebar's count reads too. */

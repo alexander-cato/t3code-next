@@ -18,6 +18,7 @@ import { type ReactNode, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { formatEnvironmentQueryError } from "../../state/query";
+import { useManagedPolicy } from "../../state/managedPolicy";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -37,6 +38,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
+import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import {
   canTurnOffNative,
@@ -46,6 +48,8 @@ import {
   mcpEntryState,
   mcpServerAddress,
   mcpServerNote,
+  mcpServerNoteCopy,
+  mcpServerStartup,
   mcpSignInTargets,
   nativeSourceOn,
   offersSignIn,
@@ -53,10 +57,9 @@ import {
   sameServerSettings,
   type McpServerEntry,
   type McpServerFailure,
-  type McpServerNoteKind,
   type McpSignInTarget,
   type SavedMcpServer,
-} from "./toolsSettings.logic";
+} from "@t3tools/client-runtime/tools-settings";
 
 /** What the page lets this connection change, and why not when it can't. */
 export interface McpServerControls {
@@ -375,15 +378,13 @@ function NativeSwitch({
   const gt = useGT();
   const off = controls.settings !== null && isAgentMcpServerOff(controls.settings, entry.name);
   const reason = nativeSwitchReason(controls, gt);
+  const locked = controls.lockedReason("disabledAgentMcpServers");
   return (
-    <EditControl
-      lockedReason={controls.lockedReason("disabledAgentMcpServers")}
-      disabledReason={reason}
-    >
+    <EditControl lockedReason={locked} disabledReason={reason}>
       <Button
         variant={variant}
         size="sm"
-        disabled={!controls.canEdit || reason !== undefined}
+        disabled={!controls.canEdit || reason !== undefined || locked !== undefined}
         aria-label={`${label} · ${entry.name}`}
         onClick={() => controls.onSwitchNative(entry.name, !off)}
       >
@@ -489,6 +490,7 @@ function McpServerDetails({
       {address === undefined ? null : (
         <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{address}</p>
       )}
+      <ServerStartup entry={entry} controls={controls} />
       <ul className="space-y-1">
         {entry.failures
           .filter((failure) => !told(failure))
@@ -555,6 +557,50 @@ function McpServerDetails({
         ))}
       </ul>
     </div>
+  );
+}
+
+/** Claude starts a command server on first use unless the user asks for it in every session. */
+function ServerStartup({
+  entry,
+  controls,
+}: {
+  readonly entry: McpServerEntry;
+  readonly controls: McpServerControls;
+}) {
+  const update = useAtomCommand(serverEnvironment.updateSettings);
+  const policy = useManagedPolicy(controls.environmentId);
+  if (!controls.canManage || controls.projectId !== undefined) return null;
+  const copy = entry.saved.find(({ project }) => project === undefined);
+  const native = entry.native.find(
+    (server) =>
+      server.name === entry.name &&
+      !isAgentMcpServerInT3(
+        server,
+        Object.fromEntries(entry.saved.map(({ name, config }) => [name, config])),
+      ),
+  );
+  const name = copy?.name ?? entry.name;
+  const server = copy?.config ?? native;
+  const startup = mcpServerStartup(controls.settings, policy, name, server);
+  if (!startup) return null;
+  const locked =
+    copy === undefined ? false : controls.lockedReason(savedPath(copy, undefined)) !== undefined;
+  return (
+    <label className="flex w-fit items-center gap-2 text-xs text-muted-foreground">
+      <Switch
+        size="sm"
+        disabled={!controls.canEdit || locked || startup.disabled}
+        checked={startup.value}
+        onCheckedChange={(eager) =>
+          void update({
+            environmentId: controls.environmentId,
+            input: { patch: { setMcpServerEager: { name, eager } } },
+          })
+        }
+      />
+      <T>Start with every Claude session</T>
+    </label>
   );
 }
 
@@ -744,7 +790,7 @@ function SavedLine({
     !config.enabled && status?.signIn !== "signed-in"
       ? gt({ context: "MCP server status" })`Off`
       : note !== null
-        ? savedServerDetail(note, projectId !== undefined, gt)
+        ? m(mcpServerNoteCopy(note, projectId !== undefined).detail)
         : status?.signIn === "signed-in"
           ? gt({ context: "MCP server status" })`Signed in`
           : offersSignIn(status)
@@ -968,37 +1014,6 @@ const settingsDifference = (
   transport: McpServerTransport | undefined,
   gt: ReturnType<typeof useGT>,
 ) => (transport?.type === "http" ? gt`Different headers` : gt`Different environment values`);
-
-function savedServerDetail(
-  note: McpServerNoteKind,
-  project: boolean,
-  gt: ReturnType<typeof useGT>,
-): string {
-  switch (note) {
-    case "signed-in-turned-off":
-      return gt`Turned off in settings. CCode still holds its sign-in.`;
-    case "signed-in-local":
-      return gt`Runs on this machine. CCode still holds its sign-in.`;
-    case "signed-in-insecure":
-      return gt`Plain HTTP to another machine; CCode won't send it a sign-in. CCode still holds its sign-in.`;
-    case "unreachable":
-      return gt`Couldn't reach it to check for a sign-in.`;
-    case "headers":
-      return project
-        ? gt`Uses the headers set here. Every agent in this project gets it.`
-        : gt`Uses the headers set here. Every agent gets it.`;
-    case "no-sign-in":
-      return project
-        ? gt`Needs no sign-in. Every agent in this project gets it.`
-        : gt`Needs no sign-in. Every agent gets it.`;
-    case "local":
-      return gt`Runs on this machine; agents start it themselves.`;
-    case "insecure":
-      return gt`Plain HTTP to another machine; CCode won't send it a sign-in.`;
-    case "turned-off":
-      return gt`Turned off in settings.`;
-  }
-}
 
 function useRemoveMcpServerDialog({
   environmentId,

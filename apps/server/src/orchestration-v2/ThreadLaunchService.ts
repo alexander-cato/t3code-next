@@ -49,6 +49,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import {
+  branchNameFromTitle,
   buildTemporaryWorktreeBranchName,
   flattenTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
@@ -741,11 +742,36 @@ const make = Effect.gen(function* () {
     yield* Effect.gen(function* () {
       const initialMessage = input.initialMessage;
       const generateBranchNameFor = Effect.fn("ThreadLaunchService.generateBranchNameFor")(
-        function* (cwd: string, message: ThreadLaunchInitialMessage) {
+        function* (cwd: string, message: ThreadLaunchInitialMessage, useModel: boolean) {
           const settings = resolveProjectSettings(
             yield* serverSettings.getSettings,
             input.projectId,
           ).settings;
+          // The agent waits for this name, so a title that somebody chose for the work gives it
+          // without a model. One that only repeats the start of the prompt was not chosen.
+          // With automatic naming off, a semantic branch falls back to static, so a title names it.
+          if (
+            settings.branchNamingMode === "static" ||
+            (!useModel && settings.branchNamingMode === "semantic")
+          ) {
+            const { thread } = yield* threads.getThreadRecords(threadId, []);
+            const name =
+              (thread.titleRenamed === true ||
+                thread.lineage.relationshipToParent === "subagent") &&
+              !message.text.trimStart().startsWith(thread.title.replace(/\.{3}$/, ""))
+                ? branchNameFromTitle(thread.title)
+                : null;
+            if (name !== null) {
+              return {
+                branch: formatGeneratedBranchName(name, {
+                  mode: "static",
+                  prefix: settings.branchNamePrefix,
+                  instructions: "",
+                }),
+              };
+            }
+          }
+          if (!useModel) return null;
           const modelSelection =
             settings.sourceControlWriterModelSelection === null
               ? settings.textGenerationModelSelection
@@ -787,6 +813,10 @@ const make = Effect.gen(function* () {
             )
           : null;
       const generateName = needsName && namingSettings?.automaticNamingEnabled === true;
+      // A chosen title names the branch without a model, so it does even with automatic naming off.
+      const nameBranch =
+        generateName ||
+        (needsName && namingSettings !== null && namingSettings.branchNamingMode !== "custom");
       let branch: string | null;
       if (generatedTemporaryBranch) {
         const uuid = yield* randomUuidV4;
@@ -811,7 +841,7 @@ const make = Effect.gen(function* () {
           : null;
       // The agent waits for this LLM call; start it now so it overlaps fetch, checkout and setup.
       const branchName =
-        generateName &&
+        nameBranch &&
         initialMessage !== undefined &&
         (input.workspaceStrategy.type === "worktree" || worktreePath !== null) &&
         branch !== null &&
@@ -819,6 +849,7 @@ const make = Effect.gen(function* () {
           ? yield* generateBranchNameFor(
               worktreePath ?? project.workspaceRoot,
               initialMessage,
+              generateName,
             ).pipe(Effect.forkIn(preparationScope))
           : null;
       if (branchName !== null) stopBranchName = Fiber.interrupt(branchName);
@@ -1092,7 +1123,7 @@ const make = Effect.gen(function* () {
       }
 
       if (
-        generateName &&
+        nameBranch &&
         worktreePath !== null &&
         branch !== null &&
         initialMessage !== undefined &&
@@ -1102,11 +1133,13 @@ const make = Effect.gen(function* () {
         const worktreeCwd = worktreePath;
         const generatedName =
           branchName === null
-            ? generateBranchNameFor(worktreeCwd, initialMessage)
+            ? generateBranchNameFor(worktreeCwd, initialMessage, generateName)
             : Fiber.join(branchName);
         branchRename = yield* generatedName.pipe(
-          Effect.flatMap(({ branch: newBranch }) =>
+          Effect.flatMap((named) =>
             Effect.gen(function* () {
+              if (named === null) return;
+              const newBranch = named.branch;
               // Finish the rename and all shared thread updates before cleanup or retry.
               // A reused task folder renames as a whole only when the thread owns all of it.
               const existingFolder =

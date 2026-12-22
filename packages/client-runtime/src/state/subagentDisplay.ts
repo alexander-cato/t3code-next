@@ -201,6 +201,82 @@ export function subagentDetailPreview(input: {
 
 const CHILD_TASK_ENDED = /^Child task ended with status\b/i;
 
+const isLineBreak = (char: string | undefined) =>
+  char === "\n" || char === "\r" || char === "\u2028" || char === "\u2029";
+
+/**
+ * Replaces each `[label](destination)` or `![label](destination)` with its label, where a
+ * destination holds escapes and one level of parentheses. Same result as
+ * /!?\[([^\]]+)(?:$|\](\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\))?)/g, but each scan
+ * result is memoized by position, so unclosed destinations cost linear rather than quadratic time.
+ */
+function linkLabels(markdown: string): string {
+  if (!markdown.includes("](")) return markdown;
+  const length = markdown.length;
+  const unknown = -2;
+  const failed = -1;
+  // Index of the destination's closing `)`, and the index after a nested group's `)`.
+  const destinationEnds = new Int32Array(length + 1).fill(unknown);
+  const nestedEnds = new Int32Array(length + 1).fill(unknown);
+  const scan = (from: number, ends: Int32Array, nested: boolean): number => {
+    const visited: number[] = [];
+    let index = from;
+    let result = failed;
+    for (;;) {
+      if (ends[index] !== unknown) {
+        result = ends[index]!;
+        break;
+      }
+      visited.push(index);
+      const char = markdown[index];
+      if (char === undefined) break;
+      if (char === ")") {
+        result = nested ? index + 1 : index;
+        break;
+      }
+      if (char === "\\") {
+        if (index + 1 < length && !isLineBreak(markdown[index + 1])) {
+          index += 2;
+          continue;
+        }
+        break;
+      }
+      if (char === "(") {
+        if (nested) break;
+        const after = scan(index + 1, nestedEnds, true);
+        if (after === failed) break;
+        index = after;
+        continue;
+      }
+      index++;
+    }
+    for (const position of visited) ends[position] = result;
+    return result;
+  };
+
+  let text = "";
+  let copied = 0;
+  let searchFrom = 0;
+  for (;;) {
+    const open = markdown.indexOf("[", searchFrom);
+    if (open === -1) break;
+    if (open + 1 === length || markdown[open + 1] === "]") {
+      searchFrom = open + 1;
+      continue;
+    }
+    const close = markdown.indexOf("]", open + 1);
+    if (close === -1) break;
+    const start = open > searchFrom && markdown[open - 1] === "!" ? open - 1 : open;
+    searchFrom = close + 1;
+    if (markdown[close + 1] !== "(") continue;
+    const end = scan(close + 2, destinationEnds, false);
+    if (end === failed) continue;
+    text += markdown.slice(copied, start) + markdown.slice(open + 1, close);
+    copied = searchFrom = end + 1;
+  }
+  return text + markdown.slice(copied);
+}
+
 /**
  * Markdown as the text it stands for, lines kept. Headings and bullets are read per line, so this
  * runs before anything joins the lines: after that a `#` in a sentence looks like a heading.
@@ -208,8 +284,7 @@ const CHILD_TASK_ENDED = /^Child task ended with status\b/i;
 function markdownText(markdown: string): string {
   if (!/[[#*`_-]/.test(markdown)) return markdown;
   return (
-    markdown
-      .replace(/!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
+    linkLabels(markdown)
       .replace(/^[ \t]*[-*][ \t]+/gm, "")
       .replace(/^[ \t]{0,3}#{1,6}[ \t]+(?=\S)/gm, "")
       // Odd parts are code spans, where `*` and `_` are literal.
