@@ -11,6 +11,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, orchestratorRequestRowsAtom } from "../../state/threads";
 import { questionKey } from "@t3tools/client-runtime/state/question-inbox";
 import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
+import { questionEmphasis } from "@t3tools/client-runtime/project-work";
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useEnvironment } from "../../state/environments";
@@ -110,11 +111,14 @@ export function QuestionAnswer({
   request,
   composer = false,
   shortcuts = false,
+  work = false,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly request: ThreadPendingUserInput;
   readonly composer?: boolean;
   readonly shortcuts?: boolean;
+  /** In a Work list: the asking sentence stands out, and a reply opens on request. */
+  readonly work?: boolean;
 }) {
   const gt = useGT();
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
@@ -128,7 +132,7 @@ export function QuestionAnswer({
     supportsQuestionAttachments: environment?.serverConfig != null,
   });
   const action = questionInbox.actions(threadRef, request, state, activePendingDraftAnswers);
-  const [expanded, setExpanded] = useState(false);
+  const [replying, setReplying] = useState<string | null>(null);
   const sending = state.status === "sending";
   const disabled = !canOperate || !live || request.responseCapability === "not_resumable";
   const pendingProps = {
@@ -150,17 +154,22 @@ export function QuestionAnswer({
         const draft = action.drafts[question.id];
         const custom = draft?.customAnswer ?? "";
         const header = !card && question.header !== question.question ? question.header : "";
+        const replyLabel = work ? gt`Your reply` : gt`Custom answer`;
         const inputProps = {
-          autoFocus: composer && expanded,
-          "aria-label": [header, gt`Custom answer`].filter(Boolean).join(" · "),
-          placeholder: gt`Custom answer`,
+          autoFocus: replying === question.id,
+          "aria-label": [header, replyLabel].filter(Boolean).join(" · "),
+          placeholder: replyLabel,
           readOnly: sending || disabled,
           value: custom,
           onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
             action.edit(question, event.target.value),
         };
         const showInput =
-          !composer || expanded || custom.length > 0 || (draft?.attachmentCount ?? 0) > 0;
+          !(composer || work) ||
+          replying === question.id ||
+          custom.length > 0 ||
+          (draft?.attachmentCount ?? 0) > 0;
+        const asked = work ? questionEmphasis(question.question) : null;
         return (
           <div key={question.id} className="grid min-w-0 gap-2">
             {header && (
@@ -168,11 +177,17 @@ export function QuestionAnswer({
                 {header}
               </div>
             )}
-            {!composer && (
+            {asked ? (
+              <p dir="auto" className="wrap-anywhere whitespace-pre-line text-muted-foreground">
+                {asked.before}
+                <strong className="font-medium text-foreground">{asked.ask}</strong>
+                {asked.after}
+              </p>
+            ) : !composer ? (
               <div dir="auto" className="wrap-anywhere text-sm font-medium">
                 {question.question}
               </div>
-            )}
+            ) : null}
             {card?.links?.length ? (
               <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
                 {card.links.map((link) => (
@@ -197,7 +212,15 @@ export function QuestionAnswer({
                     key={value}
                     size="sm-multiline"
                     className="max-w-full"
-                    variant={recommended || selected ? "default" : "outline"}
+                    variant={
+                      work
+                        ? selected
+                          ? "default"
+                          : "secondary"
+                        : recommended || selected
+                          ? "default"
+                          : "outline"
+                    }
                     aria-pressed={action.direct ? undefined : selected}
                     data-answer-shortcut={shortcut}
                     {...pendingProps}
@@ -206,7 +229,13 @@ export function QuestionAnswer({
                   >
                     {shortcut && <Kbd>{shortcut}</Kbd>}
                     <span className="min-w-0 wrap-anywhere" dir="auto">
-                      {recommended ? gt`${{ option: label }} (recommended)` : label}
+                      {recommended && !work ? gt`${{ option: label }} (recommended)` : label}
+                      {recommended && work ? (
+                        <>
+                          {" "}
+                          <span className="ms-1 text-xs font-normal opacity-72">{gt`Recommended`}</span>
+                        </>
+                      ) : null}
                       {description && description !== label && (
                         <span className="block text-xs font-normal">{description}</span>
                       )}
@@ -224,8 +253,10 @@ export function QuestionAnswer({
                   variant="ghost"
                   size="sm"
                   disabled={disabled || sending}
-                  onClick={() => setExpanded(true)}
-                >{gt`Other…`}</Button>
+                  onClick={() => setReplying(question.id)}
+                >
+                  {work ? gt`Write a reply` : gt`Other…`}
+                </Button>
               )}
               {request.dismissible && request.questions.length === 1 && (
                 <SharedTooltipTrigger
@@ -274,7 +305,9 @@ export function QuestionAnswer({
                     {...pendingProps}
                     disabled={disabled || !action.canSendCustom}
                     onClick={(event) => void action.send(event.detail !== 0)}
-                  >{gt`Send answer`}</Button>
+                  >
+                    {work ? gt({ context: "verb, sends a reply" })`Send` : gt`Send answer`}
+                  </Button>
                 )}
               </div>
             )}

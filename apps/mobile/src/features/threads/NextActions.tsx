@@ -1,6 +1,7 @@
 import { useProjects } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { questionKey, reconcileQuestionQueue } from "@t3tools/client-runtime/state/question-inbox";
+import { questionEmphasis } from "@t3tools/client-runtime/project-work";
 import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
 import { questionAttachmentDraftKey } from "../../state/question-attachments";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
@@ -203,15 +204,19 @@ export function QuestionAnswer({
   threadRef,
   request,
   canOperate = true,
+  work = false,
   onInputFocusChange,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly request: ThreadPendingUserInput;
+  /** In a Work list: the asking sentence stands out, and a reply opens on request. */
+  readonly work?: boolean;
   readonly canOperate?: boolean;
   readonly onInputFocusChange?: ((focused: boolean) => void) | undefined;
 }) {
   const gt = useGT();
   const openThread = useOpenLinkedThread();
+  const [replying, setReplying] = useState<string | null>(null);
   const allowed = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const live = useAtomValue(environmentThreadDetails.statusAtom(threadRef)) === "live";
   const state = useAtomValue(questionInbox.answerAtom(questionKey(threadRef, request)));
@@ -225,16 +230,31 @@ export function QuestionAnswer({
     state.status === "sending" ||
     request.responseCapability === "not_resumable";
   return (
-    <View className="gap-1 rounded-xl border border-border bg-card p-2">
+    <View className={work ? "gap-2" : "gap-1 rounded-xl border border-border bg-card p-2"}>
       {request.questions.map((question) => {
         const draft = action.drafts[question.id];
         const custom = draft?.customAnswer ?? "";
         const header = !card && question.header !== question.question ? question.header : "";
         const multiline = question.initialAnswer !== undefined;
+        const replyLabel = work ? gt`Your reply` : gt`Custom answer`;
+        const showInput =
+          !work ||
+          replying === question.id ||
+          custom.length > 0 ||
+          (draft?.attachmentCount ?? 0) > 0;
+        const asked = work ? questionEmphasis(question.question) : null;
         return (
           <View key={question.id} className="gap-1.5">
             {header ? <AppText className="text-xs text-foreground-muted">{header}</AppText> : null}
-            <AppText className="text-foreground font-t3-medium">{question.question}</AppText>
+            {asked ? (
+              <AppText className="text-foreground-muted">
+                {asked.before}
+                <AppText className="font-t3-medium text-foreground">{asked.ask}</AppText>
+                {asked.after}
+              </AppText>
+            ) : (
+              <AppText className="text-foreground font-t3-medium">{question.question}</AppText>
+            )}
             {card?.links?.map(({ label, url }) => (
               <AppText
                 key={url}
@@ -262,7 +282,9 @@ export function QuestionAnswer({
                   <View key={value} className="gap-1.5">
                     <Button
                       size="compact"
-                      tone={selected || label === card?.recommended ? "primary" : "secondary"}
+                      tone={
+                        selected || (!work && label === card?.recommended) ? "primary" : "secondary"
+                      }
                       label={selected ? `✓ ${title}` : title}
                       disabled={disabled}
                       onPress={() => void action.choose(question, value)}
@@ -276,6 +298,15 @@ export function QuestionAnswer({
                   </View>
                 );
               })}
+              {!showInput && question.allowCustomAnswer !== false ? (
+                <Button
+                  size="compact"
+                  tone="text"
+                  label={gt`Write a reply`}
+                  disabled={disabled}
+                  onPress={() => setReplying(question.id)}
+                />
+              ) : null}
             </View>
             <AnswerAttachments
               target={questionAttachmentDraftKey(
@@ -285,12 +316,13 @@ export function QuestionAnswer({
                 question.id,
               )}
             />
-            {question.allowCustomAnswer !== false ? (
+            {question.allowCustomAnswer !== false && showInput ? (
               <View className="flex-row flex-wrap items-center gap-1">
                 <TextInput
-                  accessibilityLabel={[header, gt`Custom answer`].filter(Boolean).join(" · ")}
+                  accessibilityLabel={[header, replyLabel].filter(Boolean).join(" · ")}
                   multiline={multiline}
-                  placeholder={gt`Custom answer`}
+                  autoFocus={replying === question.id}
+                  placeholder={replyLabel}
                   className="min-h-11 min-w-32 flex-1 rounded-md border border-border px-2 text-foreground"
                   value={custom}
                   onChangeText={(text) => action.edit(question, text)}
@@ -305,7 +337,7 @@ export function QuestionAnswer({
                 {action.direct ? (
                   <Button
                     size="compact"
-                    label={gt`Send answer`}
+                    label={work ? gt({ context: "verb, sends a reply" })`Send` : gt`Send answer`}
                     disabled={disabled || !action.canSendCustom}
                     onPress={() => void action.send()}
                   />

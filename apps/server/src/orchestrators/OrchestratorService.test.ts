@@ -1130,6 +1130,19 @@ it.effect(
         yield* insertThread(lead, { projectId });
         yield* insertThread(ann, { projectId, title: "Migration in progress" });
         put(ann, working("run:active", { stage: "testing" }));
+        const sql = yield* SqlClient.SqlClient;
+        for (const [ordinal, agent] of ["codex", "devin", "codex", "claudeAgent"].entries()) {
+          yield* sql`INSERT INTO orchestration_v2_projection_runs ${sql.insert({
+            run_id: `run:history:${ordinal}`,
+            thread_id: ann,
+            ordinal,
+            provider: agent,
+            provider_instance_id: agent,
+            status: "completed",
+            requested_at: "2026-01-01T00:00:00.000Z",
+            payload_json: "{}",
+          })}`;
+        }
         yield* insertThread(bob, { projectId: "another", title: "Migration elsewhere" });
         put(bob, working("run:other"));
         const input = { projectId, query: "" };
@@ -1153,6 +1166,13 @@ it.effect(
         expect((yield* service.projectTasks({ ...input, state: "working" })).items).toMatchObject([
           { threadId: ann, stage: "testing", userStarted: true },
         ]);
+        expect(yield* service.projectTasks({ ...input, group: "open" })).toMatchObject({
+          items: [{ threadId: ann, agents: ["claudeAgent", "codex", "devin"] }],
+          nextCursor: null,
+        });
+        const closed = yield* service.projectTasks({ ...input, group: "finished" });
+        expect(closed.items).toHaveLength(40);
+        expect(closed.items.some((item) => item.threadId === ann)).toBe(false);
         put(ann, finished("run:active", { status: "interrupted", latestRunStopRequested: true }));
         expect((yield* service.projectTasks({ ...input, state: "stopped" })).items).toMatchObject([
           { threadId: ann },

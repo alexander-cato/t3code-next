@@ -79,6 +79,19 @@ const BROWSER_APP: ReadonlyArray<SvgNode> = [
   ["path", { d: "m12.4 11.4 7.5 2.6-3.4 1.6-1.5 3.6z", fill: "#000000", stroke: "none" }],
 ];
 
+// How full a task's circle is in the Work view: a quarter per stage up to testing, then a full disc.
+const stageIcon = (inner?: string): ReadonlyArray<SvgNode> => [
+  ["circle", { cx: "12", cy: "12", r: "9.67" }],
+  ...(inner ? [["path", { d: inner, fill: "#000000", stroke: "none" }] as const] : []),
+];
+const TASK_STAGE_GLYPHS = {
+  start: stageIcon(),
+  "1": stageIcon("M12 12V5.5A6.5 6.5 0 0 1 18.5 12Z"),
+  "2": stageIcon("M12 5.5A6.5 6.5 0 0 1 12 18.5Z"),
+  "3": stageIcon("M12 12V5.5A6.5 6.5 0 1 1 5.5 12Z"),
+  full: stageIcon("M12 5.5A6.5 6.5 0 0 1 12 18.5A6.5 6.5 0 0 1 12 5.5Z"),
+};
+
 /** An object literal from apps/mobile's Pierre icon script, so its colors stay the one source. */
 function scriptObject(source: string, name: string): Record<string, string> {
   const literal = source.match(new RegExp(`const ${name} = (\\{[\\s\\S]*?\\n\\});`))?.[1];
@@ -112,8 +125,11 @@ const pierreScript = NodeFS.readFileSync(
 );
 const colors = scriptObject(pierreScript, "colors");
 const customIcons = scriptObject(pierreScript, "customIcons");
-const webIcons = NodeFS.readFileSync(NodePath.join(mobile, "../web/src/pierre-icons.ts"), "utf8");
-const customSprite = webIcons.match(/const T3_FILE_ICON_SPRITE = `([\s\S]*?)`;/)?.[1];
+const sharedIcons = NodeFS.readFileSync(
+  NodePath.join(mobile, "../../packages/shared/src/fileTreeIcons.ts"),
+  "utf8",
+);
+const customSprite = sharedIcons.match(/const T3_FILE_ICON_SPRITE = `([\s\S]*?)`;/)?.[1];
 if (customSprite === undefined) throw new Error("Could not read T3_FILE_ICON_SPRITE");
 const trees: { getBuiltInSpriteSheet: (set: string) => string } = await import(
   NodeURL.pathToFileURL(NodePath.join(mobile, "node_modules/@pierre/trees/dist/index.js")).href
@@ -121,7 +137,8 @@ const trees: { getBuiltInSpriteSheet: (set: string) => string } = await import(
 const builtInSprite = trees.getBuiltInSpriteSheet("complete");
 
 const directory = NodePath.join(import.meta.dirname, "../src/ui/icons");
-NodeFS.rmSync(directory, { recursive: true, force: true });
+// scripts/pierre-symbols.ts keeps its icons in this directory too.
+NodeFS.rmSync(NodePath.join(directory, "files"), { recursive: true, force: true });
 NodeFS.mkdirSync(NodePath.join(directory, "files"), { recursive: true });
 
 const glyphImports: string[] = [];
@@ -144,6 +161,8 @@ for (const [name, component] of Object.entries(TABLER_GLYPHS).toSorted(([a], [b]
   writeGlyph(name, `tabler-${file}`, tablerSvg(component, 2));
 }
 writeGlyph("browser.app", "browser-app", strokeSvg(BROWSER_APP, 1.9));
+for (const [mark, nodes] of Object.entries(TASK_STAGE_GLYPHS))
+  writeGlyph(`task.stage.${mark}`, `task-stage-${mark}`, strokeSvg(nodes, 2));
 
 // Android draws SF Symbols with Pierre icons instead: scripts/pierre-symbols.ts.
 

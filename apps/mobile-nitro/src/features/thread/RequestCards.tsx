@@ -180,6 +180,8 @@ export function PendingApprovalCard(props: {
   readonly threadRef: ScopedThreadRef;
   readonly approval: ThreadPendingApproval;
   readonly canOperate: boolean;
+  /** False while the thread's environment is disconnected. */
+  readonly live?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -333,7 +335,7 @@ export function PendingApprovalCard(props: {
                     ? "danger"
                     : "secondary"
               }
-              disabled={!canRespond || responding || !props.canOperate}
+              disabled={!canRespond || responding || !props.canOperate || props.live === false}
               onPress={() =>
                 void respondToApproval(props.threadRef, approval.requestId, option.decision)
               }

@@ -10,6 +10,7 @@ import {
   type OrchestratorTaskPlan,
   type OrchestratorWorkPage,
   type ProjectTasksInput,
+  projectTaskGroup,
   type ProjectTaskPage,
   type ProjectTask,
   ORCHESTRATOR_RECOVERY_LIMIT,
@@ -1879,7 +1880,12 @@ export const make = Effect.fnUntraced(function* ({
       const shells = yield* pageShells(threadIds);
       for (const row of rows) {
         const item = projectTask(row, shells.get(row.threadId), stages, now, canWriteSourceControl);
-        if (item === null || (input.state && input.state !== item.state)) continue;
+        if (
+          item === null ||
+          (input.state && input.state !== item.state) ||
+          (input.group && input.group !== projectTaskGroup(item.state))
+        )
+          continue;
         if (items.length === PAGE_SIZE) {
           const { updatedAt, threadId } = items[items.length - 1]!;
           return { items, nextCursor: { updatedAt, threadId } };

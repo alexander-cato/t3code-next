@@ -924,6 +924,10 @@
       "types": "./src/orchestratorPresentation.ts",
       "default": "./src/orchestratorPresentation.ts"
     },
+    "./project-work": {
+      "types": "./src/projectWork.ts",
+      "default": "./src/projectWork.ts"
+    },
     "./issue-list": {
       "types": "./src/issueList.ts",
       "default": "./src/issueList.ts"

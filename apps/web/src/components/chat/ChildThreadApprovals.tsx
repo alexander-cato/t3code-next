@@ -22,12 +22,15 @@ import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions
 import { ProviderApprovalDetails } from "./ProviderApprovalDetails";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 
+/** `heading` names the chat asking; leave it out where its title already shows above. */
 export function ApprovalCard({
   entry,
+  heading = true,
   live = true,
   onResponding,
 }: {
   entry: ChildThreadApproval;
+  heading?: boolean;
   live?: boolean;
   /** Runs before the buttons disable, which would drop their focus, and when they return. */
   onResponding?: () => void;
@@ -47,13 +50,15 @@ export function ApprovalCard({
   return (
     <section
       aria-label={gt`Approval from ${{ title: entry.title }}`}
-      className="rounded-lg border border-border bg-background p-3 text-xs"
+      className={heading ? "rounded-lg border border-border bg-background p-3 text-xs" : "text-sm"}
     >
-      <p className="mb-2 font-medium">
-        <T>
-          Approval needed from <Var>{entry.title}</Var>
-        </T>
-      </p>
+      {heading ? (
+        <p className="mb-2 font-medium">
+          <T>
+            Approval needed from <Var>{entry.title}</Var>
+          </T>
+        </p>
+      ) : null}
       {access ? (
         <AccessRequestDetails view={access} />
       ) : approval.pushHooks ? (
@@ -95,7 +100,10 @@ export function ApprovalCard({
               environmentId: entry.thread.environmentId,
               input: { threadId: entry.thread.threadId, requestId, decision },
             });
-            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+            // An accepted answer keeps this card disabled until the request leaves.
+            // Other views keep their own state; the server stores only the first answer.
+            if (result._tag === "Success") return result;
+            if (!isAtomCommandInterrupted(result)) {
               const failure = squashAtomCommandFailure(result);
               setError(
                 failure instanceof Error

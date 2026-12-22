@@ -365,6 +365,7 @@ export function projectTask(
     ownerThreadId: row.ownerThreadId ?? row.threadId,
     ...(row.ownerTitle ? { ownerTitle: row.ownerTitle } : {}),
     ...(row.task ? { task: publicTask(row.task) } : {}),
+    ...(row.agents.length ? { agents: row.agents } : {}),
   };
   if (row.queuedLaunch) {
     if (row.task?.missingDependency)
