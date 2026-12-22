@@ -3180,6 +3180,45 @@ it.effect(
     }).pipe(Effect.provide(layerPlatform)),
 );
 
+it.effect("a resuming handoff worker reports once, after it resumes, without holding others", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup;
+    const { layer, change, reports, replies, input } = fixture;
+    yield* Effect.gen(function* () {
+      const { assign } = yield* reportFixture(fixture);
+      yield* assign("upload", bob);
+      yield* assign("export", ann);
+      // A completed run still owes a turn when the restart cut off its background work.
+      input.restarting.add("worker-" + ann);
+      yield* change(
+        ann,
+        finished("worker-" + ann, { runtimeMode: "auto", latestRunCompletedAt: at(0) }),
+      );
+      yield* change(
+        bob,
+        finished("worker-" + bob, { runtimeMode: "auto", latestRunCompletedAt: at(1) }),
+      );
+      yield* sweepThrough("1 minute");
+      expect((yield* Queue.take(reports)).notification?.source).toMatchObject({
+        childThreadId: bob,
+      });
+      yield* sweepThrough("5 minutes");
+      expect(yield* Queue.size(reports)).toBe(0);
+
+      input.restarting.clear();
+      replies.set("resumed", "Export finished after the restart");
+      yield* change(ann, working("resumed", { runtimeMode: "auto" }));
+      yield* change(ann, finished("resumed", { runtimeMode: "auto" }));
+      yield* sweepThrough("1 minute");
+      const news = yield* Queue.take(reports);
+      expect(news.notification?.source).toMatchObject({ childThreadId: ann });
+      expect(news.text).toContain("Export finished after the restart");
+      yield* sweepThrough("15 minutes");
+      expect(yield* Queue.size(reports)).toBe(0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
 it.effect("an abandoned legacy handoff and a held linked worker leave local batches flowing", () =>
   Effect.gen(function* () {
     const fixture = yield* setup;
