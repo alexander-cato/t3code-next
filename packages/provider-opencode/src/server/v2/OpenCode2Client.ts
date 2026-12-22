@@ -159,6 +159,26 @@ const fillCompactionRecent = (message: unknown) =>
     ? { ...message, recent: isLegacyMetadata(message.metadata) ? message.metadata.recent : "" }
     : message;
 
+const fillCompactionBody = (text: string, list: boolean): string | undefined => {
+  // Valid JSON may spell the type with escapes, so only skip decoding when it can't.
+  if (!text.includes('"compaction"') && !text.includes("\\u")) return undefined;
+  if (list) {
+    const page = decodePage(text);
+    if (Option.isNone(page)) return undefined;
+    let changed = false;
+    const data = page.value.data.map((message) => {
+      const next = fillCompactionRecent(message);
+      if (next !== message) changed = true;
+      return next;
+    });
+    return changed ? encodePage({ ...page.value, data }) : undefined;
+  }
+  const envelope = decodeMessage(text);
+  if (Option.isNone(envelope)) return undefined;
+  const data = fillCompactionRecent(envelope.value.data);
+  return data !== envelope.value.data ? encodeMessage({ ...envelope.value, data }) : undefined;
+};
+
 /**
  * OpenCode 2.1 dropped a compaction's `recent`, which the bundled 2.0.28 schema requires.
  * Migrated pre-2.1 compactions keep it under `metadata.recent`; native 2.1 ones have none.
@@ -179,37 +199,14 @@ const fillCompactionRecents = HttpClient.transformResponse(
       return response;
     }
     const text = yield* response.text;
-    if (!text.includes("compaction")) return response;
-    let filled: Option.Option<string> = Option.none();
-    if (list) {
-      const parsed = decodePage(text);
-      if (Option.isSome(parsed)) {
-        let changed = false;
-        const data = parsed.value.data.map((item) => {
-          const updated = fillCompactionRecent(item);
-          if (updated !== item) changed = true;
-          return updated;
-        });
-        if (changed) {
-          filled = Option.some(encodePage({ ...parsed.value, data }));
-        }
-      }
-    } else {
-      const parsed = decodeMessage(text);
-      if (Option.isSome(parsed)) {
-        const updated = fillCompactionRecent(parsed.value.data);
-        if (updated !== parsed.value.data) {
-          filled = Option.some(encodeMessage({ ...parsed.value, data: updated }));
-        }
-      }
-    }
+    const filled = fillCompactionBody(text, list);
     // The response caches its body, so the untouched one still decodes downstream.
-    if (Option.isNone(filled)) return response;
+    if (filled === undefined) return response;
     // The filled body is longer than the one the server measured.
     const { "content-length": _, ...headers } = response.headers;
     return HttpClientResponse.fromWeb(
       request,
-      new Response(filled.value, { status: response.status, headers }),
+      new Response(filled, { status: response.status, headers }),
     );
   }),
 );

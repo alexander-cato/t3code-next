@@ -563,10 +563,13 @@ export default defineConfig({
         rules: { "t3code/no-sync-filesystem": "error" },
       },
       {
-        // The CLI-only commands and launchers run outside the long-lived server process.
+        // The CLI-only commands, launchers and `.raw` scripts (run as helper or SSH child processes)
+        // stay outside the long-lived server process; rawAsset reads them only when run from source.
         files: [
           "apps/server/src/cli/{consoleStdin,sshHelper,theme}.ts",
           "apps/server/src/serviceLauncher.ts",
+          "apps/server/src/**/*.raw.{js,mjs,cjs}",
+          "apps/server/src/rawAsset.ts",
         ],
         rules: { "t3code/no-sync-filesystem": "off" },
       },

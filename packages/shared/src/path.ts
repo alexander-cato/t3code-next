@@ -40,13 +40,18 @@ function isRootPath(value: string): boolean {
   return value === "/" || value === "\\" || /^[a-zA-Z]:[/\\]$/.test(value);
 }
 
+// A loop, as a `[\\/]+$` regex is quadratic on long separator runs.
+export function withoutTrailingSeparators(value: string, separators = "/\\"): string {
+  let end = value.length;
+  while (end > 0 && separators.includes(value.charAt(end - 1))) end -= 1;
+  return value.slice(0, end);
+}
+
 function trimTrailingPathSeparators(value: string): string {
   if (value.length === 0 || isRootPath(value) || /^[a-zA-Z]:$/.test(value)) {
     return value;
   }
-  const trimmed = value.startsWith("/")
-    ? value.replace(/\/+$/g, "")
-    : value.replace(/[\\/]+$/g, "");
+  const trimmed = withoutTrailingSeparators(value, value.startsWith("/") ? "/" : "/\\");
   if (trimmed.length === 0) {
     return value;
   }

@@ -1,12 +1,16 @@
 import {
   AuthOrchestrationOperateScope,
+  idleCompactionOf,
   type ScopedThreadRef,
   type ModelSelection,
   type ProviderUserInputAnswers,
   type UserInputAttachments,
 } from "@t3tools/contracts";
+import { linkCardStillAsks } from "@t3tools/shared/agentAwareness";
+import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import { minuteTick } from "../clock.ts";
+import { threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import {
   buildPendingUserInputAnswers,
@@ -18,6 +22,7 @@ import {
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
   seedUserInputDraftAnswers,
+  type ThreadPendingApproval,
   type ThreadPendingUserInput,
   type ThreadUserInputQuestion,
   userInputDraftKey,
@@ -28,7 +33,10 @@ import type { createEnvironmentThreadDetailAtoms } from "./threadDetail.ts";
 import type { createEnvironmentThreadShellAtoms } from "./threadShell.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 
-export function questionKey(ref: ScopedThreadRef, request: ThreadPendingUserInput) {
+export function questionKey(
+  ref: ScopedThreadRef,
+  request: Pick<ThreadPendingUserInput, "requestId">,
+) {
   return userInputDraftKey(ref.environmentId, ref.threadId, request.requestId);
 }
 
@@ -47,6 +55,53 @@ export interface InboxQuestion {
   readonly source: EnvironmentThreadShell;
   readonly ref: ScopedThreadRef;
   readonly request: ThreadPendingUserInput;
+}
+
+export interface InboxApproval {
+  readonly key: string;
+  readonly source: EnvironmentThreadShell;
+  readonly ref: ScopedThreadRef;
+  readonly approval: ThreadPendingApproval;
+}
+
+/** Thread keys by what the inbox can answer for them. */
+export interface HeldRequests {
+  readonly approvals: ReadonlySet<string>;
+  readonly questions: ReadonlySet<string>;
+  /** Threads that also wait on something only their chat can show, such as a private card. */
+  readonly chatOnly: ReadonlySet<string>;
+  /** Parents whose subagent's request is in the inbox under the thread that asked it. */
+  readonly relayed: ReadonlySet<string>;
+}
+
+type RequestShell = Pick<
+  EnvironmentThreadShell,
+  "environmentId" | "id" | "hasPendingApprovals" | "hasPendingUserInput"
+> &
+  Partial<Pick<EnvironmentThreadShell, "pendingDecisionCount" | "pendingSubagentRequest">>;
+
+/** The shell without the requests the inbox holds, leaving what still needs its chat opened. */
+export function withoutHeldRequests<Shell extends RequestShell>(
+  shell: Shell,
+  held: HeldRequests,
+): Shell {
+  const key = threadKey({ environmentId: shell.environmentId, threadId: shell.id });
+  const approvals = shell.hasPendingApprovals && held.approvals.has(key);
+  const questions = held.questions.has(key);
+  const relayed = shell.pendingSubagentRequest != null && held.relayed.has(key);
+  if (!approvals && !questions && !relayed) return shell;
+  return {
+    ...shell,
+    ...(relayed ? { pendingSubagentRequest: null } : {}),
+    // The shell surfaces an approval before anything else the thread waits on.
+    ...(approvals
+      ? {
+          hasPendingApprovals: false,
+          hasPendingUserInput: shell.hasPendingUserInput || held.chatOnly.has(key),
+        }
+      : {}),
+    ...(questions ? { hasPendingUserInput: false, pendingDecisionCount: 0 } : {}),
+  };
 }
 
 export function reconcileQuestionQueue(
@@ -106,10 +161,13 @@ const empty: AnswerState["drafts"] = {};
 
 export function createQuestionInbox(
   registry: AtomRegistry.AtomRegistry,
-  shells: Pick<ReturnType<typeof createEnvironmentThreadShellAtoms>, "quietThreadShellsAtom">,
+  shells: Pick<
+    ReturnType<typeof createEnvironmentThreadShellAtoms>,
+    "quietThreadShellsAtom" | "childThreadInputsAtom"
+  >,
   details: Pick<
     ReturnType<typeof createEnvironmentThreadDetailAtoms>,
-    "pendingRequestsAtom" | "statusAtom"
+    "pendingRequestsAtom" | "quietThreadAtom" | "statusAtom"
   >,
   commands: Pick<
     ReturnType<typeof createThreadEnvironmentAtoms>,
@@ -190,6 +248,95 @@ export function createQuestionInbox(
   }).pipe(Atom.setIdleTTL(0));
 
   const count = Atom.make((get) => get(queue).entries.length);
+  const approvals = Atom.make((get) =>
+    get(candidates)
+      .flatMap((source): InboxApproval[] => {
+        const ref = { environmentId: source.environmentId, threadId: source.id };
+        return (get(details.pendingRequestsAtom(ref))?.approvals ?? []).map((approval) => ({
+          key: questionKey(ref, approval),
+          source,
+          ref,
+          approval,
+        }));
+      })
+      .sort(
+        (a, b) =>
+          a.approval.createdAt.localeCompare(b.approval.createdAt) || a.key.localeCompare(b.key),
+      ),
+  );
+  const held = Atom.make((get): HeldRequests => {
+    const queued = new Set(get(queue).entries.map((entry) => entry.key));
+    const result = {
+      approvals: new Set<string>(),
+      questions: new Set<string>(),
+      chatOnly: new Set<string>(),
+      relayed: new Set<string>(),
+    };
+    for (const source of get(candidates)) {
+      const ref = { environmentId: source.environmentId, threadId: source.id };
+      const pending = get(details.pendingRequestsAtom(ref));
+      const inputs = pending?.userInputs ?? [];
+      const projection = get(details.quietThreadAtom(ref))?.projection;
+      const surfaced = source.source.pendingRuntimeRequest;
+      // A private card or a request still loading is only on the shell. One the thread already
+      // resolved is the shell catching up, not a request to open.
+      const shown = (requests: ReadonlyArray<{ readonly requestId: string }>) =>
+        requests.some(({ requestId }) => requestId === surfaced?.id) ||
+        projection?.runtimeRequests.some(
+          (request) => request.id === surfaced?.id && request.status !== "pending",
+        ) === true;
+      // The shell surfaces one request, so a newer question hides a private card still waiting.
+      const waitingCard = projection?.turnItems.some(
+        (item) =>
+          item.status === "waiting" &&
+          (item.type === "secret_request" ||
+            (item.type === "link_request" &&
+              !projection.messages.some(
+                (message) =>
+                  message.role === "user" &&
+                  message.createdBy === "user" &&
+                  message.scheduledTaskId === undefined &&
+                  idleCompactionOf(message) === undefined &&
+                  !linkCardStillAsks(item, message.updatedAt),
+              ) &&
+              !projection.runs.some(
+                (run) =>
+                  run.status === "completed" &&
+                  !linkCardStillAsks(item, run.requestedAt) &&
+                  // Compacting an idle thread is no answer; nor can a run without its prompt tell.
+                  projection.messages.some(
+                    (message) =>
+                      message.id === run.userMessageId && idleCompactionOf(message) === undefined,
+                  ),
+              ))),
+      );
+      const key = threadKey(ref);
+      if (
+        waitingCard ||
+        inputs.some((request) => !queued.has(questionKey(ref, request))) ||
+        // Work only the user can finish reads as a question but has no card to answer.
+        backgroundWorkNeedsUserAction(source.pendingBackgroundTasks)
+      )
+        result.chatOnly.add(key);
+      else if (surfaced?.kind === "user_input" ? shown(inputs) : inputs.length > 0)
+        result.questions.add(key);
+      if (surfaced && surfaced.kind !== "user_input" && shown(pending?.approvals ?? []))
+        result.approvals.add(key);
+    }
+    for (const shell of get(shells.quietThreadShellsAtom)) {
+      if (shell.pendingSubagentRequest == null) continue;
+      const ref = { environmentId: shell.environmentId, threadId: shell.id };
+      const children = get(shells.childThreadInputsAtom(ref)).map((child) =>
+        withoutHeldRequests(child, result),
+      );
+      if (
+        children.length > 0 &&
+        !children.some((child) => child.hasPendingApprovals || child.hasPendingUserInput)
+      )
+        result.relayed.add(threadKey(ref));
+    }
+    return result;
+  });
   const sources = Atom.make((get) => get(queue).entries.map((entry) => entry.source));
 
   // Do not retarget the second tap of a double tap when the next card moves under it.
@@ -357,5 +504,5 @@ export function createQuestionInbox(
       dismiss: (tap = true) => submit(undefined, tap),
     };
   }
-  return { sources, count, queue, answerAtom, actions, dispose, draftsAtom };
+  return { sources, count, queue, approvals, held, answerAtom, actions, dispose, draftsAtom };
 }

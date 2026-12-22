@@ -12,6 +12,8 @@ import {
   TrimmedNonEmptyString,
   OrchestratorMcpFailure,
   ThreadId,
+  RunId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
@@ -19,11 +21,12 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import { OrchestratorService } from "../../../orchestrators/OrchestratorService.ts";
 import { OrchestratorDecisions } from "../../../orchestrators/OrchestratorDecisions.ts";
+import { OrchestratorMcpService } from "../../OrchestratorMcpService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const OrchestratorTool = Tool.make("t3_orchestrator", {
   description:
-    "List leads and agents. Page work via status (history:true for resolved). Handoff authorized work by projectId, stable key and message. Leads track a threadId with plan or untrack it. Agents record their own evidence. Add a chat or remove a chat or queued launch by threadId. Limit sets agentLimit. Defaults to this lead.",
+    "List leads. Page status (history for resolved). Handoff by projectId, stable key and message. Use reports keys. Continue read_report with offset and revision as query. Ack with receiptToken as query. Track threadId with plan or untrack. Record evidence. Add/remove by threadId. Limit sets agentLimit.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       "list",
@@ -32,6 +35,11 @@ const OrchestratorTool = Tool.make("t3_orchestrator", {
       "limit",
       "status",
       "handoff",
+      "report",
+      "reports",
+      "read_report",
+      "ack_report",
+      "reissue_report",
       "track",
       "untrack",
       "record",
@@ -52,6 +60,45 @@ const OrchestratorTool = Tool.make("t3_orchestrator", {
     orchestrators: Schema.optional(OrchestratorList.fields.orchestrators),
     global: OrchestratorList.fields.global,
     work: Schema.optional(OrchestratorWorkPage),
+    handoffKey: Schema.optional(Schema.String),
+    nextCursor: Schema.optional(Schema.NullOr(Schema.String)),
+    reportsUnavailable: Schema.optional(Schema.Boolean),
+    reportsDeferred: Schema.optional(Schema.Boolean),
+    revision: Schema.optional(Schema.String),
+    receiptToken: Schema.optional(Schema.String),
+    evidence: Schema.optional(Schema.String),
+    reports: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          key: Schema.String,
+          threadId: ThreadId,
+          projectId: ProjectId,
+          requestItemId: TurnItemId,
+          requestRunId: RunId,
+          runId: Schema.optional(RunId),
+          resumeRunId: Schema.optional(RunId),
+          workerThreadId: Schema.optional(ThreadId),
+          workerRunId: Schema.optional(RunId),
+          workers: Schema.optional(
+            Schema.Array(
+              Schema.Struct({
+                threadId: ThreadId,
+                runId: Schema.optional(RunId),
+              }),
+            ),
+          ),
+          nextWorkerCursor: Schema.optional(Schema.String),
+          workersPending: Schema.optional(Schema.Boolean),
+          workersUnavailable: Schema.optional(Schema.Boolean),
+          incomplete: Schema.optional(Schema.Boolean),
+          recovery: Schema.optional(Schema.Literals(["reissue", "held", "new_handoff"])),
+          read: Schema.optional(Schema.Boolean),
+          status: Schema.Literals(["open", "pending", "accepted", "failed"]),
+          itemId: Schema.optional(TurnItemId),
+        }),
+      ),
+    ),
+    nextOffset: Schema.optional(Schema.NullOr(OrchestratorHistoryInput.fields.offset)),
     task: Schema.optional(Schema.NullOr(OrchestratorTask)),
     threadId: Schema.optional(ThreadId),
     agentLimit: Schema.optional(OrchestratorAgentLimit),
@@ -60,6 +107,7 @@ const OrchestratorTool = Tool.make("t3_orchestrator", {
   failureMode: "return",
   dependencies: [
     OrchestratorService,
+    OrchestratorMcpService,
     ThreadManagement.ThreadManagementService,
     McpInvocationContext.McpInvocationContext,
   ],

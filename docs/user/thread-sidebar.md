@@ -66,14 +66,13 @@ Enable **Settings → Labs → Thread groups** for each machine. The setting bel
 - **Ask an agent**: Agents can read each thread's group and add or remove threads, on this machine and on linked machines. Ask one to organize your threads, or schedule a task that keeps them organized. Agents can also choose an icon for a group.
 - **What each row shows**: On web and desktop, grouped rows follow your sidebar row settings and show the provider icon without the model name. On mobile, rows show only the details that differ between the group's threads.
 - **Collapse a group**: Click or tap its heading. Groups in **Snoozed** and **Settled** start collapsed. On web and desktop, a collapsed group shows its most urgent thread status in place of the count. Mobile shows a status dot. Working and waiting threads take priority over unread results. The thread you have open stays visible. Each device remembers which groups you opened or closed.
-- **Act on the group on mobile**: Long press the group's heading or tap its **⋯** to rename the group or ungroup its threads.
-- **Act on the group** (web/desktop): Right-click the group's heading or open its **⋯** menu. It ungroups the group's threads, or opens **Edit group** to change its name and icon. Pin, settle, reopen, snooze, and wake act on the threads under that heading. **Unpin group** in **Pinned** unpins every pinned thread in the group, also threads in other projects and snoozed threads. Snoozed threads stay snoozed. A group with threads in more than one section has a heading in each. Each thread still has its own menu and hover controls. **Settled** lists a large group one page at a time: a count such as **10+** means more of the group's settled threads are below **Show more**.
+- **Act on the group**: Right-click the group's heading or open its **⋯** menu (web/desktop), or long press the heading or tap its **⋯** (mobile). It ungroups the group's threads, or opens **Edit group** to change its name and icon. Pin, settle, reopen, snooze, and wake act on the threads under that heading. **Unpin group** in **Pinned** unpins every pinned thread in the group, also threads in other projects and snoozed threads. Snoozed threads stay snoozed. A group with threads in more than one section has a heading in each. Each thread still has its own menu and hover controls. **Settled** lists a large group one page at a time: a count such as **10+** means more of the group's settled threads are below **Show more**.
 - **Order**: A group stays in place while its threads run, ask for input, or finish, also with the **Working** section on. The first thread in the group lists first, and new threads join below the others. Snoozed and settled threads stay in their sections.
 - **Snoozed groups**: A thread you add to a group whose open threads on that machine are all snoozed is snoozed with them, until the latest wake time set when it joins. Settled and archived threads do not count, and a thread that waits on you stays awake.
 
 While the setting is off for a machine, its threads list as normal threads on every device, and its agents cannot see or change groups. The threads keep their groups, which show again when you turn the setting on. A group with threads on several machines shows only the threads from machines that have it on.
 
-Mobile cannot start a thread in a group, drag threads, add several selected threads to a group, or pin, settle, or snooze a whole group; use web or desktop for those. Threads on a machine with an older server cannot join a group until you update it. Rename and ungroup do not reach archived threads, or older settled threads this device has not loaded.
+Mobile cannot start a thread in a group, drag threads, or add several selected threads to a group; use web or desktop for those. Threads on a machine with an older server cannot join a group until you update it. Rename and ungroup do not reach archived threads, or older settled threads this device has not loaded.
 
 ## Settle, snooze, and archive
 
@@ -143,11 +142,11 @@ Open the parent chat’s thread details to find running and completed **Subagent
 
 ### What needs you
 
-Open **Decisions** in the sidebar or press `mod+shift+y` to answer questions without leaving your chat. Use `J` to skip a question for now and `K` to go back. Skipping leaves the request open. Press `Esc` to return to your chat.
+Open **Needs you** in the sidebar or press `mod+shift+y` from any chat. It lists everything waiting on you, approvals first, then questions. Answer them there without leaving your chat. Use `J` to skip an item for now and `K` to go back. Skipping leaves the request open. Press `Esc` to return to your chat.
 
-For a single choice, click an answer or press its displayed number to send it immediately. You can also type a custom answer when the question allows one. For groups or multiple selections, review your choices and select **Submit answers**. Approvals stay separate.
+For a single choice, click an answer or press its displayed number to send it immediately. You can also type a custom answer when the question allows one. For groups or multiple selections, review your choices and select **Submit answers**. Approvals have no number keys, so you cannot approve one by accident while answering questions.
 
-When threads wait on you, the sidebar shows **N threads need you** under the search field. They are ranked approvals first, then questions, guest requests, stuck subagents, ready plans, and failed runs, oldest wait first. A subagent that stops making progress after automatic recovery shows on its parent thread with the cause, **Open worker**, and **Stop worker** (on mobile, in the status pill above the composer). Open the list to pick one, or press `mod+alt+y` to jump to the next. Snoozed threads stay out of the list until they wake.
+Some things can only be handled in their chat: private secret and link requests, sign-ins, guest requests, stuck subagents, ready plans and failed runs. They come last in the list, and **Open chat** takes you there. A subagent that stops making progress after automatic recovery shows on its parent thread with the cause, **Open worker**, and **Stop worker** (on mobile, in the status pill above the composer). Snoozed threads stay out of the list until they wake.
 
 ## Pop a thread out into its own window (beta)
 

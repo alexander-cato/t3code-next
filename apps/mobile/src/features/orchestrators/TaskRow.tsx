@@ -52,7 +52,7 @@ import { Pressable, View } from "react-native";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
-import { relativeTime } from "../../lib/time";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -181,7 +181,7 @@ export function TaskRow({
           entry.archived ? gt`Archived` : null,
           projectTitle,
           orchestratorDeliveryLabel(entry, m),
-          relativeTime(entry.updatedAt, undefined, m),
+          formatCompactRelativeTime(entry.updatedAt, m),
         )}
         onPress={entry.archived ? unarchive && (() => unarchive(entry, open)) : open}
       />
@@ -313,7 +313,7 @@ export function Evidence({ task }: { readonly task: OrchestratorTask }) {
               orchestratorEvidenceLabel(evidence.stage, m),
               evidence.target,
               evidence.detail,
-              expanded ? relativeTime(evidence.at, undefined, m) : null,
+              expanded ? formatCompactRelativeTime(evidence.at, m) : null,
             )}
           </Text>
         </View>

@@ -21,6 +21,7 @@ import { WorkflowForge, unavailable as unavailableForge } from "../workflows/Wor
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -112,6 +113,7 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as DeviceHost from "../device/DeviceHost.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+import { gitManagerTestLayer } from "../../testkit/PullRequestFixtures.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
@@ -397,8 +399,19 @@ const layerProjectionReplayTest = ProjectionReplay.layer.pipe(
   ),
 );
 
+const layerTerminalManagerTest = Layer.effect(
+  TerminalManager.TerminalManager,
+  Effect.flatMap(ServerConfig.ServerConfig, (config) =>
+    TerminalManager.makeWithOptions({
+      logsDir: config.terminalLogsDir,
+      ptyAdapter: { spawn: () => Effect.die("unused pty") },
+    }),
+  ),
+).pipe(Layer.provide(ProcessRunner.layer));
 const layerTest = Layer.mergeAll(
-  RuntimeLayer.layer,
+  RuntimeLayer.layer.pipe(
+    Layer.provide(Layer.merge(layerTerminalManagerTest, gitManagerTestLayer())),
+  ),
   layerProjectionReplayTest,
   RuntimeLayer.layerEventSink,
   ProjectStore.layer,
@@ -431,15 +444,6 @@ const layerLegacyImportTest = Layer.merge(RuntimeLayer.layer, layerProjectionRep
   Layer.provide(layerPlatformTest),
 );
 
-const layerTerminalManagerTest = Layer.effect(
-  TerminalManager.TerminalManager,
-  Effect.flatMap(ServerConfig.ServerConfig, (config) =>
-    TerminalManager.makeWithOptions({
-      logsDir: config.terminalLogsDir,
-      ptyAdapter: { spawn: () => Effect.die("unused pty") },
-    }),
-  ),
-).pipe(Layer.provide(ProcessRunner.layer));
 const deviceCleanupLifecycles = ["archive", "thread delete", "project delete", "settle"] as const;
 
 const makeSimulatorDevices = Effect.gen(function* () {
@@ -2749,6 +2753,84 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  it.effect("a question card answer from the web preserves suggestions and queue holds", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-async-question-suggestion");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-async-question-suggestion-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make("runtime-async-question-suggestion-project"),
+        title: "Async question answered from the web",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      for (const text of ["ask", "later"]) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:${text}`),
+          messageId: MessageId.make(`${threadId}:${text}`),
+          threadId,
+          createdBy: "user",
+          creationSource: "web",
+          text,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+      }
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      const { requestId } = yield* seedPendingQuestion(threadId, runs[0]!.id, {
+        type: "message",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make(`${threadId}:stop`),
+        threadId,
+      });
+      const stopped = yield* orchestrator.getThreadProjection(threadId);
+      const held = stopped.runs.find((run) => run.status === "queued");
+      assert.isTrue(held?.queueHeld);
+
+      // An agent can start a turn without releasing the user's queue. The answer must wait its turn.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:agent`),
+        messageId: MessageId.make(`${threadId}:agent`),
+        threadId,
+        createdBy: "agent",
+        creationSource: "server",
+        text: "Agent follow-up",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("runtime-async-question-suggestion-answer"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        requestId,
+        answers: { color: "Blue", sizes: [], note: "" },
+      });
+      const answered = yield* orchestrator.getThreadProjection(threadId);
+      const answer = answered.messages.find(
+        (message) => message.id === `async-answer:${requestId}`,
+      );
+      assert.isDefined(answer);
+      assert.isTrue(canSuggestPrompt({ appThread: answered.thread, message: answer }));
+      const answerRun = answered.runs.find((run) => run.userMessageId === answer.id);
+      assert.equal(answerRun?.status, "queued");
+      assert.isNotTrue(answerRun?.queueHeld);
+      assert.isTrue(answered.runs.find((run) => run.id === held?.id)?.queueHeld);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("dismisses message-capable questions directly and while settling", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3930,6 +4012,25 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const fs = yield* FileSystem.FileSystem;
+      const repo = yield* fs.makeTempDirectoryScoped();
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      for (const args of [
+        ["init", "-b", "nightly"],
+        [
+          "-c",
+          "user.email=test@example.test",
+          "-c",
+          "user.name=Test",
+          "commit",
+          "--allow-empty",
+          "-m",
+          "initial",
+        ],
+        ["remote", "add", "origin", repo],
+      ]) {
+        yield* git.execute({ operation: "test.fixture", cwd: repo, args });
+      }
       const projectId = ProjectId.make("runtime-layer-settle-after-run-project");
       const threadId = ThreadId.make("runtime-layer-settle-after-run-thread");
 
@@ -3945,7 +4046,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         runtimeMode: "full-access",
         interactionMode: "default",
         branch: null,
-        worktreePath: "/tmp/runtime-layer-settle-after-run",
+        worktreePath: repo,
       });
       yield* orchestrator.dispatch({
         type: "message.dispatch",
@@ -3990,7 +4091,29 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(projection.thread.settledOverride, "settled");
-    }),
+      yield* fs.writeFileString(repo + "/local", "pending");
+      const blocked = yield* threadManagement
+        .settleThread({
+          threadId,
+          commandId: CommandId.make("blocked-self-settle"),
+          byOwnAgent: true,
+        })
+        .pipe(Effect.result);
+      assert.equal(blocked._tag, "Failure");
+      yield* threadManagement.settleThread({
+        threadId,
+        commandId: CommandId.make("lead-settle"),
+        byOwnAgent: false,
+      });
+    }).pipe(
+      Effect.provide(
+        layerGitVcsDriverTest.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerServerConfig),
+          ),
+        ),
+      ),
+    ),
   );
 
   it.effect.each([
@@ -5624,6 +5747,35 @@ it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("PR link events", (it
         (yield* orchestrator.getThreadShell(threadId))?.pullRequests,
         after?.pullRequests,
       );
+
+      // Unlinking any PR leaves a lean tombstone (no snapshot or stack) so discovery does not
+      // bring it back.
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.unlink",
+        commandId: CommandId.make("compact-pr-unlink-1"),
+        threadId,
+        ...key,
+        number: 1,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.unlink",
+        commandId: CommandId.make("compact-pr-unlink-2"),
+        threadId,
+        ...key,
+        number: 2,
+      });
+      const afterUnlink = yield* orchestrator.getThreadShell(threadId);
+      const unlinked1 = afterUnlink?.pullRequests?.find((link) => link.number === 1);
+      const unlinked2 = afterUnlink?.pullRequests?.find((link) => link.number === 2);
+      assert.equal(unlinked1?.source, "stack-dismissed");
+      assert.equal(unlinked1?.snapshot, null);
+      assert.equal(unlinked1?.stack, null);
+      assert.equal(unlinked2?.source, "stack-dismissed");
+      assert.equal(unlinked2?.snapshot, null);
+      assert.equal(unlinked2?.stack, null);
+      assert.isUndefined(unlinked2?.watch);
+      assert.isDefined(unlinked2?.endedWatch);
+      assert.isTrue((yield* maintenance.rebuild).valid);
     }),
   );
 

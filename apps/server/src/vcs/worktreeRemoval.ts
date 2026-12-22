@@ -13,6 +13,8 @@ import type * as GitVcsDriver from "./GitVcsDriver.ts";
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
 const STATUS_CHECK_MAX_BYTES = 64 * 1024;
 const STDERR_TAIL_CHARS = 2000;
+const CREATION_LOCK_REASON =
+  /^t3-create-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Git's own removal and the checks that mirror it share one bound.
 export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
 
@@ -106,6 +108,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly cwd: string;
   readonly worktreePath: string;
   readonly force: boolean;
+  readonly beforeRemoval?: Effect.Effect<boolean> | undefined;
   readonly allowUntracked?: boolean;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
@@ -155,6 +158,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     Effect.orElseSucceed(() => false),
   );
   if (!linked) {
+    if (input.beforeRemoval) return yield* refuse("worktree registration changed");
     return yield* input.run(
       [
         // Git's own check honors status.showUntrackedFiles=no and would delete untracked files.
@@ -203,12 +207,15 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   // A registered worktree of this repository: its `.git` file names an admin
   // directory under the common `worktrees/`, whose `gitdir` points back.
   const notAWorktree = refuse(`'${worktreePath}' is not a working tree`);
-  const adminDir = path.resolve(
-    worktreePath,
-    (yield* gitOutput(worktreePath, ["rev-parse", "--absolute-git-dir"]).pipe(
-      Effect.mapError(() => notAWorktree),
-    )).replace(/\n$/, ""),
-  );
+  const resolveAdmin = Effect.gen(function* () {
+    return path.resolve(
+      worktreePath,
+      (yield* gitOutput(worktreePath, ["rev-parse", "--absolute-git-dir"]).pipe(
+        Effect.mapError(() => notAWorktree),
+      )).replace(/\n$/, ""),
+    );
+  });
+  const adminDir = yield* resolveAdmin;
   // `safe.bareRepository=explicit` refuses to discover a bare repository from its own folder,
   // so the common directory comes from the worktree, and `cwd` only has to be or discover it.
   const commonDir = path.resolve(
@@ -222,7 +229,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     );
     if (!(yield* samePath(cwdCommonDir, commonDir))) return yield* notAWorktree;
   }
-  const pointsBack = yield* fileSystem.readFileString(path.join(adminDir, "gitdir")).pipe(
+  const pointsBack = fileSystem.readFileString(path.join(adminDir, "gitdir")).pipe(
     // Folders, not `.git` files: a hard-linked copy of the checkout shares its `.git` file.
     Effect.flatMap((gitdir) => {
       const backlink = path.resolve(adminDir, gitdir.trim());
@@ -232,13 +239,16 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     }),
     Effect.orElseSucceed(() => false),
   );
-  if (!pointsBack || !(yield* samePath(path.dirname(adminDir), path.join(commonDir, "worktrees"))))
+  if (
+    !(yield* pointsBack) ||
+    !(yield* samePath(path.dirname(adminDir), path.join(commonDir, "worktrees")))
+  )
     return yield* notAWorktree;
   // Git counts the file's existence as a lock. T3 passes at most one
   // `--force`, which never removes a locked worktree. Anything but a
   // confirmed absence refuses.
   const lockFile = path.join(adminDir, "locked");
-  const locked = yield* fileSystem.stat(lockFile).pipe(
+  const locked = fileSystem.stat(lockFile).pipe(
     Effect.as(true),
     Effect.catch((error) =>
       error.reason._tag === "NotFound"
@@ -246,11 +256,17 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
         : Effect.fail(refuse(`cannot inspect the lock of '${worktreePath}'`, error)),
     ),
   );
-  if (locked) {
+  if (yield* locked) {
     const reason = (yield* fileSystem.readFileString(lockFile).pipe(Effect.option)).pipe(
       Option.map((text) => text.trim()),
       Option.getOrElse(() => ""),
     );
+    // Storage cleanup reports only the first line. The reason alone cannot prove the lock is stale.
+    if (CREATION_LOCK_REASON.test(reason)) {
+      return yield* refuse(
+        `cannot remove a locked working tree (${reason}). If CCode worktree creation was interrupted, confirm this is still your lock and that Git and all hooks have stopped. Save any local work, run 'git worktree unlock -- .' from the worktree root, then retry cleanup.`,
+      );
+    }
     return yield* refuse(
       reason === ""
         ? "cannot remove a locked working tree;\nuse 'remove -f -f' to override or unlock first"
@@ -286,12 +302,32 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
       env: boundEnv,
     });
-    if (status.stdout !== "" || status.stdoutTruncated)
+    if (
+      status.stdout !== "" ||
+      status.stdoutTruncated ||
+      (input.beforeRemoval && (status.stderr || status.stderrTruncated))
+    )
       return yield* refuse(
         `'${worktreePath}' contains modified or untracked files, use --force to delete it`,
       );
   }
 
+  if (input.beforeRemoval) {
+    const inspectAdmin = fileSystem.stat(adminDir).pipe(Effect.mapError(() => notAWorktree));
+    const expected = yield* inspectAdmin;
+    if (!(yield* input.beforeRemoval))
+      return yield* refuse("checkout or cleanup policy changed since inspection");
+    if ((yield* resolveAdmin) !== adminDir || !(yield* pointsBack)) return yield* notAWorktree;
+    const current = yield* inspectAdmin;
+    if (
+      current.type !== "Directory" ||
+      current.dev !== expected.dev ||
+      Option.isNone(expected.ino) ||
+      Option.getOrUndefined(current.ino) !== expected.ino.value
+    )
+      return yield* notAWorktree;
+    if (yield* locked) return yield* refuse("cannot remove a locked working tree");
+  }
   const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
   const folderFailure = yield* removeFolder(worktreePath).pipe(
     Effect.mapError(failedToDelete),

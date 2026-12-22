@@ -1,5 +1,8 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  collectComposerModelMentions,
+  composerModelMentionsToPlainText,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import {
   queuedRunMoves,
@@ -39,7 +42,11 @@ import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useScheduledTaskTitle,
+} from "../../state/server.ts";
 import {
   beginQueuedRunEdit,
   currentQueuedRunEdit,
@@ -49,6 +56,8 @@ import {
   resumeQueue,
   sendQueuedRunNow,
   useQueuedRunEdit,
+  useQueuedRunEditSaving,
+  useVoiceBlocksQueuedEdit,
 } from "../../state/threadRun.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -58,6 +67,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useMentionedModels } from "./mentionLinks.ts";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -88,6 +98,48 @@ function QueuedAutomationSender(props: {
       </Text>
     </View>
   );
+}
+
+function openQueuedEdit(target: QueueTarget, runId: RunId) {
+  if (
+    !readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope) ||
+    currentQueuedRunEdit(target) ||
+    isQueuedRunEditSaving(target)
+  )
+    return false;
+  if (appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(target))?.userInputs.length)
+    return false;
+  const entry = appAtomRegistry
+    .get(environmentThreadDetails.queueWorkflowAtom(target))
+    ?.queuedRuns.find(({ run }) => run.id === runId);
+  if (!entry?.message || entry.context?.guest || entry.message.context?.guest) return false;
+  const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
+  const followsThreadSelection = entry.message?.followsThreadSelection === true;
+  const originalText = restoreTrailingTokenSpace(
+    withoutVoiceReferences(
+      entry.attachments.length ? stripAttachmentOnlyBootstrapPrompt(entry.text) : entry.text,
+      entry.context,
+      entry.attachments,
+    ),
+    (text) => [
+      ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
+      ...collectComposerModelMentions(text).filter((mention) =>
+        /\s/u.test(text[mention.end] ?? ""),
+      ),
+    ],
+  );
+  beginQueuedRunEdit(target, {
+    runId,
+    messageId: entry.messageId,
+    originalText,
+    existingAttachments: entry.attachments,
+    context: entry.context,
+    followsThreadSelection,
+    modelSelection: followsThreadSelection
+      ? (thread?.projection.thread.modelSelection ?? entry.run.modelSelection)
+      : entry.run.modelSelection,
+  });
+  return currentQueuedRunEdit(target)?.runId === runId;
 }
 
 /** apps/mobile's queue row text: references and citations as plain text, bootstrap prompts blank. */
@@ -130,10 +182,16 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(target));
   const workspaceMissing = useMissingWorkspace(shell) !== null;
   const editing = useQueuedRunEdit(target);
+  const voiceBlocked = useVoiceBlocksQueuedEdit(target);
+  const savingEdit = useQueuedRunEditSaving(target);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [resuming, setResuming] = useState(false);
   const [failure, setFailure] = useState<{ reason: string; move?: boolean } | null>(null);
   const queuedRuns = workflow?.queuedRuns ?? [];
+  const mentionedModels = useMentionedModels(
+    target.environmentId,
+    queuedRuns.map(({ text, message }) => message?.text ?? text).join("\n"),
+  );
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
   const editBlockedReason = queuedRunEditBlockedReason(
@@ -152,6 +210,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const operating = useRef(false);
   const canEditEntry = (entry: (typeof queuedRuns)[number]) =>
     canOperate &&
+    !voiceBlocked &&
+    !savingEdit &&
     entry.message !== undefined &&
     entry.context?.guest === undefined &&
     entry.message.context?.guest === undefined &&
@@ -169,33 +229,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     if (entry === undefined) return;
     if (action === "edit") {
       if (!canEditEntry(entry)) return;
-      const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
-      const followsThreadSelection = entry.message?.followsThreadSelection === true;
-      const originalText = restoreTrailingTokenSpace(
-        withoutVoiceReferences(
-          entry.attachments.length ? stripAttachmentOnlyBootstrapPrompt(entry.text) : entry.text,
-          entry.context,
-          entry.attachments,
-        ),
-        (text) => [
-          ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
-          ...collectComposerModelMentions(text).filter((mention) =>
-            /\s/u.test(text[mention.end] ?? ""),
-          ),
-        ],
-      );
-      beginQueuedRunEdit(target, {
-        runId,
-        messageId: entry.messageId,
-        originalText,
-        existingAttachments: entry.attachments,
-        context: entry.context,
-        followsThreadSelection,
-        modelSelection: followsThreadSelection
-          ? (thread?.projection.thread.modelSelection ?? entry.run.modelSelection)
-          : entry.run.modelSelection,
-      });
-      uikit().dismissSheet();
+      if (openQueuedEdit(target, runId)) uikit().dismissSheet();
       return;
     }
     const beforeRunId = (canOperate ? queuedRunMoves(currentRuns, index, m) : []).find(
@@ -297,11 +331,14 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
               ?.title.trim() || message?.linkedSender?.title.trim()
           : undefined;
         const attribution = context?.guest?.name ?? (label ? senderTitle || m(label) : undefined);
-        const displayText = queuedDisplayText(
-          withoutVoiceReferences(presentation?.text ?? text, context, attachments),
-          context?.guest === undefined &&
-            message?.context?.guest === undefined &&
-            attachments.length > 0,
+        const displayText = composerModelMentionsToPlainText(
+          queuedDisplayText(
+            withoutVoiceReferences(presentation?.text ?? text, context, attachments),
+            context?.guest === undefined &&
+              message?.context?.guest === undefined &&
+              attachments.length > 0,
+          ),
+          (source) => mentionedModels.find((model) => model.source === source)?.label,
         );
         const title =
           displayText ||
@@ -337,12 +374,13 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   <Text
                     fontSize={14}
                     color={isEditing ? theme.muted : theme.foreground}
-                    numberOfLines={1}
+                    numberOfLines={3}
                     iosRenderer="label"
                   >
                     {title}
                   </Text>
                 </View>
+                {canEdit ? <Icon name="pencil" size={15} color={theme.muted} /> : null}
                 {isEditing ? (
                   <Text fontSize={11} color={theme.primary}>
                     {m(
@@ -466,12 +504,56 @@ export function openQueueSheet(target: QueueTarget): void {
 }
 
 /** apps/mobile's queue pill above the composer: "N queued", opening the queue sheet. */
+function QueueEditButton({ target }: { readonly target: QueueTarget }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const runs = useAtomValue(environmentThreadDetails.queueWorkflowAtom(target))?.queuedRuns;
+  const entry = runs?.length === 1 ? runs[0] : undefined;
+  const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
+  const editing = useQueuedRunEdit(target);
+  const voiceBlocked = useVoiceBlocksQueuedEdit(target);
+  const saving = useQueuedRunEditSaving(target);
+  const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  if (
+    !canOperate ||
+    voiceBlocked ||
+    !entry?.message ||
+    entry.context?.guest ||
+    entry.message.context?.guest ||
+    editing ||
+    pending?.userInputs.length ||
+    saving
+  )
+    return null;
+  return (
+    <Pressable onPress={() => openQueuedEdit(target, entry.run.id)}>
+      <GlassSurface
+        cornerRadius={22}
+        interactive
+        layout={{
+          height: 44,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          paddingLeft: 12,
+          paddingRight: 12,
+        }}
+      >
+        <Icon name="pencil" size={14} color={theme.foreground} />
+        <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+          {m(msg({ context: "verb, menu action" })`Edit`)}
+        </Text>
+      </GlassSurface>
+    </Pressable>
+  );
+}
+
 export function QueuedPill(props: { readonly target: QueueTarget; readonly count: number }) {
   const theme = useTheme();
   const m = useMessages();
   if (props.count === 0) return null;
   return (
-    <View layout={{ alignItems: "center" }}>
+    <View layout={{ flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 6 }}>
       <Pressable onPress={() => openQueueSheet(props.target)}>
         <GlassSurface
           cornerRadius={22}
@@ -493,6 +575,7 @@ export function QueuedPill(props: { readonly target: QueueTarget; readonly count
           </Text>
         </GlassSurface>
       </Pressable>
+      {props.count === 1 ? <QueueEditButton target={props.target} /> : null}
     </View>
   );
 }

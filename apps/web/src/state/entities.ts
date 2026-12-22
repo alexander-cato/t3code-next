@@ -1,7 +1,11 @@
 import type * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
+import * as Option from "effect/Option";
 import { msg } from "gt-react";
-import { delegatedChildIsWorking } from "@t3tools/client-runtime/state/models";
+import {
+  delegatedChildIsWorking,
+  type PendingSubagentRequest,
+} from "@t3tools/client-runtime/state/models";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -50,7 +54,11 @@ import {
   hasAnyThreadSubagents,
   hasSettledDelegatedChild,
 } from "@t3tools/client-runtime/state/thread-subagents";
-import { quietThreadShellList, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import {
+  childThreadUserRequest,
+  quietThreadShellList,
+  threadFamilyRead,
+} from "@t3tools/client-runtime/state/threads";
 
 const EMPTY_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
 const EMPTY_VISIBLE_TURN_ITEMS: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = Object.freeze([]);
@@ -122,6 +130,45 @@ export function useProjects(): ReadonlyArray<EnvironmentProject> {
  */
 export function useServerConfigs() {
   return useAtomValue(environmentPresentations.serverConfigsAtom);
+}
+
+function sameEnvironmentIdSet(
+  previous: ReadonlySet<EnvironmentId>,
+  next: ReadonlySet<EnvironmentId>,
+): boolean {
+  if (previous.size !== next.size) return false;
+  const previousValues = previous.values();
+  for (const id of next) {
+    if (previousValues.next().value !== id) return false;
+  }
+  return true;
+}
+
+const serverConfigEnvironmentIdsAtom = Atom.make((get) => {
+  const next = new Set<EnvironmentId>(get(environmentPresentations.serverConfigsAtom).keys());
+  const previous = Option.getOrNull(get.self<ReadonlySet<EnvironmentId>>());
+  return previous !== null && sameEnvironmentIdSet(previous, next) ? previous : next;
+}).pipe(Atom.withLabel("web-server-config-environment-ids"));
+
+const projectOrganizationEnvironmentIdsAtom = Atom.make((get) => {
+  const next = new Set<EnvironmentId>();
+  for (const [environmentId, config] of get(environmentPresentations.serverConfigsAtom)) {
+    if (config.environment.capabilities.projectOrganization === true) {
+      next.add(environmentId);
+    }
+  }
+  const previous = Option.getOrNull(get.self<ReadonlySet<EnvironmentId>>());
+  return previous !== null && sameEnvironmentIdSet(previous, next) ? previous : next;
+}).pipe(Atom.withLabel("web-project-organization-environment-ids"));
+
+/** Enabled environments whose server config has loaded; skips unrelated config pushes. */
+export function useServerConfigEnvironmentIds(): ReadonlySet<EnvironmentId> {
+  return useAtomValue(serverConfigEnvironmentIdsAtom);
+}
+
+/** Enabled environments whose server supports pinning and archiving projects. */
+export function useProjectOrganizationEnvironmentIds(): ReadonlySet<EnvironmentId> {
+  return useAtomValue(projectOrganizationEnvironmentIdsAtom);
 }
 
 /** Whether any connected environment is hiding tagged threads right now. */
@@ -503,6 +550,22 @@ export function readEnvironmentSupportsAutoSettleOptOut(environmentId: Environme
   );
 }
 
+const environmentSupportsReviewFileGroupsAtomFamily = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(
+    (get) =>
+      get(serverEnvironment.configValueAtom(environmentId))?.environment.capabilities
+        .reviewFileGroups === true,
+  ).pipe(Atom.withLabel(`web-env-supports-review-file-groups:${environmentId}`)),
+);
+
+export function useEnvironmentSupportsReviewFileGroups(environmentId: EnvironmentId | null) {
+  return useAtomValue(
+    environmentId === null
+      ? FALSE_BOOLEAN_ATOM
+      : environmentSupportsReviewFileGroupsAtomFamily(environmentId),
+  );
+}
+
 /** Whether the environment's Labs → Thread groups setting is on. */
 export function readEnvironmentThreadGroupsEnabled(environmentId: EnvironmentId): boolean {
   return (
@@ -767,6 +830,53 @@ export const remoteSubagentTitlesAtom = Atom.family((key: string) => {
 
 export function useRemoteSubagentTitles(keys: ReadonlyArray<string>) {
   return useAtomValue(remoteSubagentTitlesAtom(JSON.stringify(keys)));
+}
+
+const subagentUserRequestsAtom = Atom.family((key: string) => {
+  const keys = JSON.parse(key) as string[];
+  return Atom.make((get) =>
+    keys.map((id) => {
+      const ref = parseThreadKey(id);
+      const shell = get(environmentThreadShells.quietThreadShellAtom(ref));
+      if (shell === null || shell.deletedAt !== null) return null;
+      const from = shell.source.delegatedFrom;
+      const delegated = from != null && from.environmentId !== ref.environmentId;
+      const parentId = shell.source.lineage.parentThreadId;
+      const parentRef = delegated
+        ? { environmentId: from.environmentId, threadId: from.threadId }
+        : parentId === null
+          ? null
+          : { environmentId: ref.environmentId, threadId: parentId };
+      const parent =
+        parentRef === null ? null : get(environmentThreadShells.quietThreadShellAtom(parentRef));
+      const own = childThreadUserRequest(shell.source, parent?.source, delegated);
+      return own === "approval" ? own : (shell.pendingSubagentRequest ?? own);
+    }),
+  ).pipe(Atom.withEquality(arrayElementsEqual<PendingSubagentRequest | null>));
+});
+
+const threadRunRequestedAtAtom = Atom.family((key: string) => {
+  const keys = JSON.parse(key) as string[];
+  return Atom.make((get) =>
+    keys.map(
+      (id) =>
+        get(environmentThreadShells.quietThreadShellAtom(parseThreadKey(id)))?.latestRun
+          ?.requestedAt ?? null,
+    ),
+  ).pipe(Atom.withEquality(arrayElementsEqual<string | null>));
+});
+
+/** When each thread, by `threadKey`, last had a run requested. Holds still while it streams. */
+export function useThreadRunRequestedAt(keys: ReadonlyArray<string>) {
+  return useAtomValue(threadRunRequestedAtAtom(JSON.stringify(keys)));
+}
+
+/**
+ * What each subagent, or one below it, asks of the user, by `threadKey` and in order. Questions
+ * a live parent agent can answer are left out, as are threads this client has not loaded.
+ */
+export function useSubagentUserRequests(keys: ReadonlyArray<string>) {
+  return useAtomValue(subagentUserRequestsAtom(JSON.stringify(keys)));
 }
 
 interface SubagentChild {

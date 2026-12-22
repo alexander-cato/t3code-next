@@ -776,8 +776,7 @@ export function useThreadComposerState(input: {
         const fileHolds = attachments
           .filter(isFileBackedComposerAttachment)
           .map(retainComposerAttachmentFileForPreview);
-        clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
-        const started = await settlePromise(async () => {
+        const starting = settlePromise(async () => {
           const prepared = await Effect.runPromise(
             prepareTurnAttachments({
               environmentId: thread.environmentId,
@@ -799,6 +798,7 @@ export function useThreadComposerState(input: {
                 uploadedComposerContext(draft.context, attachments, prepared.attachments),
               ),
               attachments: prepared.attachments,
+              draftAttachments: attachments,
               titleSeed: deriveThreadTitleSeed(
                 { text: sideChatCommand.prompt, attachments },
                 resolve,
@@ -810,6 +810,9 @@ export function useThreadComposerState(input: {
             },
           );
         });
+        // Only now: the side chat has joined the draft's uploads, so none of them starts over.
+        clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
+        const started = await starting;
         if (AsyncResult.isSuccess(started) && started.value) {
           inFlightDraft.release();
           scheduleUnusedComposerAttachmentCleanup(attachments);
@@ -944,11 +947,12 @@ export function useThreadComposerState(input: {
     const metadata = makeQueuedMessageMetadata();
     // A fresh session drops the context a compaction would summarize. Only a send the notice
     // announced compacts, since the notice's minute clock can trail the exact deadline.
+    const keptFullHistory = appAtomRegistry.get(fullHistoryThreadKeysAtom)[threadKey] === true;
     const compactBeforeSend =
       compactTokens !== null &&
       !freshContext &&
       followUpDispatchMode === null &&
-      appAtomRegistry.get(fullHistoryThreadKeysAtom)[threadKey] !== true &&
+      !keptFullHistory &&
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
     const messageId = MessageId.make(metadata.messageId);
     onWillEnqueue?.();
@@ -976,7 +980,8 @@ export function useThreadComposerState(input: {
     if (freshContext) setFreshSessionPending(threadKey, false);
     enqueuePromise.then(
       () => {
-        setKeepFullHistory(threadKey, false);
+        // A toggle made while this send was in flight belongs to the next message.
+        if (keptFullHistory) setKeepFullHistory(threadKey, false);
         scheduleUnusedComposerAttachmentCleanup(attachments);
       },
       (error: unknown) => {
@@ -1091,7 +1096,7 @@ export function useThreadComposerState(input: {
   } = useComposerAttachmentActions({
     draftKey: selectedThreadShell ? activeComposerDraftKey(selectedThreadShell) : null,
     serverConfig: selectedEnvironmentRuntime?.serverConfig,
-    existingAttachmentNames: queuedRunEdit?.existingAttachments.map(({ name }) => name),
+    queuedEditThreadKey: queuedRunEdit === null ? null : selectedThreadKey,
   });
 
   const onRemoveDraftImage = (imageId: string) => {

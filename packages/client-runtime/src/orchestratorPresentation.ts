@@ -1151,7 +1151,11 @@ export const PROJECT_SHELF_LABELS = {
 };
 
 export type ProjectRowStatus =
-  | { readonly kind: "needs-you" | "failed" | "working"; readonly count: number }
+  | {
+      readonly kind: "needs-you" | "failed" | "working";
+      readonly count: number;
+      readonly threads?: readonly Pick<EnvironmentThreadShell, "id" | "title" | "environmentId">[];
+    }
   | { readonly kind: "waiting"; readonly count: number; readonly wait: ProjectWait }
   | { readonly kind: "quiet"; readonly activeAt: string };
 
@@ -1221,7 +1225,12 @@ export function projectRowStatus(
   if (requests > 0) return { kind: "needs-you", count: requests };
   const failed = chats.failed.length + Number(ownState === "failed");
   if (failed > 0) return { kind: "failed", count: failed };
-  if (running.length) return { kind: "working", count: running.length };
+  if (running.length)
+    return {
+      kind: "working",
+      count: running.length,
+      threads: running.map(({ id, title, environmentId }) => ({ id, title, environmentId })),
+    };
 
   const wakeAt =
     viewer.nextWakeAt && !DateTime.isPastUnsafe(DateTime.makeUnsafe(viewer.nextWakeAt))

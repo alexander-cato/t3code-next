@@ -65,6 +65,8 @@ const EMPTY_DRAFT: ComposerDraft = { text: "", records: [] };
 
 export type ComposerDraftSelection = { readonly start: number; readonly end: number };
 export type ComposerDraftLoader = {
+  /** The draft in the editor: the thread's, or that of a queued message being edited. */
+  readonly draftKey: string;
   readonly replace: (text: string, start?: number, end?: number) => void;
   readonly selection: RefObject<ComposerDraftSelection | null>;
   readonly editor: RefObject<{
@@ -87,6 +89,11 @@ const QUEUED_EDIT_MARKER = "~queued-edit~";
 /** A queued message is edited in a draft of its own, so the thread's unsent draft survives it. */
 export function queuedEditDraftKey(threadKey: string, runId: string): string {
   return `${threadKey}${QUEUED_EDIT_MARKER}${runId}`;
+}
+
+/** Records only back mention chips inside `text`, so whitespace-only text has no live draft. */
+export function isEmptyComposerDraft(draft: ComposerDraft | undefined): boolean {
+  return draft === undefined || draft.text.trim() === "";
 }
 
 const isEmptyDraft = (draft: ComposerDraft | undefined) =>
@@ -125,6 +132,14 @@ const state = Atom.make<{
 );
 
 export const composerDraftsAtom = Atom.map(state, (value) => value.drafts);
+export const composerDraftsReadyAtom = Atom.map(state, (value) => value.ready);
+
+/** Messages that have not left yet. The file keeps them ahead of what was typed since. */
+const unsentMessages = new Set<{
+  readonly key: string;
+  readonly text: string;
+  readonly records: ReadonlyArray<ComposerContextRecord>;
+}>();
 
 let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
@@ -175,9 +190,7 @@ function load() {
             ? ""
             : reference.source,
         );
-        if (isEmptyComposerDraft(drafts[threadKey] ?? EMPTY_DRAFT)) {
-          drafts[threadKey] = { ...draft, text };
-        }
+        if (isEmptyComposerDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
       }
       appAtomRegistry.set(state, { drafts, failed, ready: true });
     });
@@ -201,18 +214,26 @@ function save() {
     .then(load)
     .then(() => {
       const current = appAtomRegistry.get(state);
+      // One draft over the limit would stop the save of all of them.
+      const capped = (records: ReadonlyArray<ComposerContextRecord>) =>
+        records.slice(0, COMPOSER_CONTEXT_MAX_RECORDS);
       // Like the editor, retain text and mentions across launches, never transient file paths.
       const failed = Object.fromEntries(
         Object.entries(current.failed).flatMap(([key, queue]) => {
           const saved = queue
             .filter((draft) => !isEmptyDraft(draft))
-            .map(({ text, records }) => ({ text, records }));
+            .map(({ text, records }) => ({ text, records: capped(records) }));
           return saved.length ? [[key, saved] as const] : [];
         }),
       );
+      const withUnsent = { ...current.drafts };
+      // Newest first, because each goes on top of the one before.
+      for (const { key, text, records } of [...unsentMessages].reverse()) {
+        withUnsent[key] = putAhead(withUnsent[key] ?? EMPTY_DRAFT, text, records);
+      }
       const drafts = Object.fromEntries(
-        Object.entries(current.drafts).flatMap(([key, draft]) => {
-          const records = recordsForCache(draft);
+        Object.entries(withUnsent).flatMap(([key, draft]) => {
+          const records = capped(recordsForCache(draft));
           if (
             draft.text.trim() === "" &&
             records.length === 0 &&
@@ -299,13 +320,6 @@ export function forgetNewChatTarget(key: string): void {
   const { newChat, newChatPicks } = readComposerDraft(key);
   if (newChat === undefined && newChatPicks === undefined) return;
   update(key, ({ text, records }) => ({ text, records }));
-}
-
-// Keep deleted chips for undo. An unattached record may still be waiting for insertion.
-function isEmptyComposerDraft(draft: ComposerDraft): boolean {
-  return (
-    draft.text.trim() === "" && draft.records.every((record) => draft.seenMentions?.has(record))
-  );
 }
 
 export function setComposerDraftText(key: string, text: string): void {
@@ -403,6 +417,20 @@ export function deferFailedDraft(
   return true;
 }
 
+/** Keeps a sent message in the file, though its composer is clear, until the returned call. */
+export function keepUnsentMessage(
+  key: string,
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+): () => void {
+  const message = { key, text, records };
+  unsentMessages.add(message);
+  scheduleSave();
+  return () => {
+    if (unsentMessages.delete(message)) scheduleSave();
+  };
+}
+
 /** Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. */
 export function moveComposerDraft(from: string, to: string): void {
   const draft = readComposerDraft(from);
@@ -425,6 +453,9 @@ export function watchEnvironmentRemoval(environmentId: EnvironmentId): () => boo
 clearWhenEnvironmentRemoved(async (environmentId) => {
   environmentRemovals.set(environmentId, (environmentRemovals.get(environmentId) ?? 0) + 1);
   await load();
+  for (const message of unsentMessages) {
+    if (message.key.startsWith(`${environmentId}:`)) unsentMessages.delete(message);
+  }
   const current = appAtomRegistry.get(state);
   const removed: DraftAttachment[] = [];
   const retained: DraftAttachment[] = [];
@@ -447,13 +478,12 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
   await flushComposerDrafts();
 });
 
-/** Puts a failed send's text and records back ahead of any text and records added since. */
-export function restoreComposerDraft(
-  key: string,
+function putAhead(
+  draft: ComposerDraft,
   text: string,
   records: ReadonlyArray<ComposerContextRecord>,
-): void {
-  update(key, (draft) => ({
+): ComposerDraft {
+  return {
     ...draft,
     text:
       text === "" || draft.text === text
@@ -467,7 +497,16 @@ export function restoreComposerDraft(
         (record) => !records.some((restored) => restored.contextId === record.contextId),
       ),
     ],
-  }));
+  };
+}
+
+/** Puts a failed send's text and records back ahead of any text and records added since. */
+export function restoreComposerDraft(
+  key: string,
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+): void {
+  update(key, (draft) => putAhead(draft, text, records));
 }
 
 const freshSessionFamily = Atom.family((_key: string) => Atom.make(false).pipe(Atom.keepAlive));

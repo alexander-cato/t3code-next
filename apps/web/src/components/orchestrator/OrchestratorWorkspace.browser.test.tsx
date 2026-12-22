@@ -867,6 +867,7 @@ describe("OrchestratorWorkspace", () => {
       driver: ProviderDriverKind.make("codex"),
       isWorking: false,
       onSendCommand: onGoalCommand,
+      locale: undefined,
     });
     const view = (showGoal: boolean) =>
       inApp(

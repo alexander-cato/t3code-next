@@ -35,7 +35,7 @@ import { useQuietThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { ThreadApproval } from "../chat/ChildThreadApprovals";
+import { ApprovalCard } from "../chat/ChildThreadApprovals";
 import { ProviderInstanceIcon, providerTextColor } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
 import { QuestionAnswer } from "./NextActions";
@@ -436,7 +436,7 @@ function Prompt({
       {prompt.kind === "question" ? (
         <QuestionAnswer threadRef={ref} request={prompt.question} work />
       ) : prompt.kind === "approval" ? (
-        <ThreadApproval
+        <ApprovalCard
           entry={{ thread: ref, title: request.source.title, approval: prompt.approval }}
           heading={false}
         />

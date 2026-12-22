@@ -23,6 +23,7 @@ import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
+import { lazyPanel } from "../../lib/lazyPanel";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import {
   isWorkSurface,
@@ -41,34 +42,32 @@ import { PullRequestDetailGhost, PullRequestListGhost } from "../pullRequest/Pul
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
 import {
-  loadIssueDetailPanel,
+  IssueDetailPanel,
   loadPullRequestDetailPanel,
-  loadThreadPullRequestsPanel,
+  ThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
 import { loadProjectPullRequestsPanel } from "./rightPanelTabPreload";
 import { OrchestratorPanel } from "../orchestrator/OrchestratorPanel";
 import { ThreadNotesPanel } from "./ThreadNotesPanel";
 
 const ProjectTasksPanel = lazy(() => import("../orchestrator/ProjectTasksPanel"));
-const PreviewPanel = lazy(() =>
-  import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
-);
-const DiffPanel = lazy(() => import("../DiffPanel"));
+const PreviewPanel = lazyPanel(async () => ({
+  default: (await import("../preview/PreviewPanel")).PreviewPanel,
+}));
+const DiffPanel = lazyPanel(() => import("../DiffPanel"));
 const DesignPanel = lazy(() =>
   import("../design/DesignPanel").then((module) => ({ default: module.DesignPanel })),
 );
-const DevicePanel = lazy(() =>
-  import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
-);
+const DevicePanel = lazyPanel(async () => ({
+  default: (await import("../device/DevicePanel")).DevicePanel,
+}));
 const VirtualMachineTabs = lazy(() =>
   import("../vm/VirtualMachineTabs").then((module) => ({
     default: module.VirtualMachineTabs,
   })),
 );
-const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const FilePreviewPanel = lazyPanel(() => import("../files/FilePreviewPanel"));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
-const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
-const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
 
 const ProjectPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadProjectPullRequestsPanel));
 

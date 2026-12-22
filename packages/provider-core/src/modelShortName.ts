@@ -60,10 +60,30 @@ function withoutFamily(name: string, nativeFamilies: ReadonlyArray<string>): str
 }
 
 function nonVersionWords(text: string): ReadonlyArray<string> {
-  return text
-    .replace(/\(.*?\)/g, " ")
+  return withoutParentheticals(text)
     .split(/[\s-]+/)
     .filter((word) => word.length > 0 && !VERSION.test(word));
+}
+
+// Same as `text.replace(/\(.*?\)/g, " ")`, which is quadratic on many unclosed `(`. Each line is
+// scanned once: a parenthetical ends at the first `)` and never spans a line break.
+function withoutParentheticals(text: string): string {
+  return text
+    .split(/([\n\r\u2028\u2029])/u)
+    .map(withoutLineParentheticals)
+    .join("");
+}
+
+function withoutLineParentheticals(line: string): string {
+  let result = "";
+  let from = 0;
+  for (;;) {
+    const open = line.indexOf("(", from);
+    const close = open < 0 ? -1 : line.indexOf(")", open + 1);
+    if (close < 0) return result + line.slice(from);
+    result += `${line.slice(from, open)} `;
+    from = close + 1;
+  }
 }
 
 function namesModel(text: string): boolean {

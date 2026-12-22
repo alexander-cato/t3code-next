@@ -80,6 +80,8 @@ vi.mock(import("../../state/orchestrators"), () => ({
 vi.mock(import("../../state/entities"), () => ({
   useReopenedRemoteTasks: () => new Set(),
   useRemoteSubagentTitles: () => state.remoteTitles,
+  useSubagentUserRequests: () => [],
+  useThreadRunRequestedAt: () => [],
   useQuietThreadShell: ((ref: { environmentId: EnvironmentId; threadId: ThreadId } | null) =>
     ref ? (state.remoteShells.get(`${ref.environmentId}/${ref.threadId}`) ?? null) : null) as never,
   useQuietThreadShellSelector: ((
@@ -104,10 +106,10 @@ vi.mock(import("../../state/environments"), () => ({
   // The click rule reads the client setting, whose module asks for these.
   useEnvironments: (() => []) as never,
   usePrimaryEnvironment: (() => null) as never,
-  useEnvironment: ((id: EnvironmentId | null) =>
-    id !== null && id === state.connectedEnvironment
-      ? { label: "Linked machine", connection: { phase: "connected" } }
-      : null) as never,
+  useEnvironmentLabel: ((id: EnvironmentId | null) =>
+    id !== null && id === state.connectedEnvironment ? "Linked machine" : null) as never,
+  useEnvironmentConnected: ((id: EnvironmentId | null) =>
+    id !== null && id === state.connectedEnvironment) as never,
   useEnvironmentProvidersIgnoringCheckedAt: () => state.providers,
 }));
 vi.mock(import("../../state/peerLinks"), () => ({
@@ -502,4 +504,70 @@ it("shows a queued follow-up to a linked-environment thread in that thread's one
   );
   await expect.element(screen.getByRole("heading", { name: "Subagents" })).toBeVisible();
   expect(screen.getByRole("button", { name: /Remote work/ }).all()).toHaveLength(1);
+});
+
+it("formats subagent tooltip previews as plain text and hides completion placeholders", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const completed = (id: string, title: string, result: string) => ({
+    id: NodeId.make(id),
+    threadId: projection.thread.id,
+    runId: null,
+    parentNodeId: NodeId.make("parent"),
+    origin: "app_owned",
+    createdBy: "agent",
+    driver: "codex",
+    providerInstanceId: projection.thread.providerInstanceId,
+    providerThreadId: null,
+    childThreadId: ThreadId.make(id),
+    nativeTaskRef: null,
+    prompt: title,
+    title,
+    model: null,
+    status: "completed",
+    result,
+    startedAt: null,
+    completedAt: projection.thread.updatedAt,
+    updatedAt: projection.thread.updatedAt,
+  });
+  state.threadTitles = { "md-child": "Markdown child", "placeholder-child": "Placeholder child" };
+  state.projection = {
+    ...projection,
+    subagents: [
+      completed("md-child", "Markdown child", "## Heading\n**Result:** fixed `src/*.ts`"),
+      completed("placeholder-child", "Placeholder child", "Child task ended with status completed"),
+    ],
+  };
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSubagents
+      showSideChats
+    />,
+  );
+  // Finished agents sit in the Subagents list itself, so their rows can be hovered directly.
+  const list = screen.getByRole("list", { name: "Subagents" });
+  await expect.element(list.getByRole("button", { name: /Markdown child/ })).toBeVisible();
+
+  const waitForTooltip = async (title: string) => {
+    let text = "";
+    await vi.waitFor(() => {
+      const popup = document.querySelector("[data-slot='tooltip-popup']");
+      expect(popup?.textContent).toContain(title);
+      text = popup?.textContent ?? "";
+    });
+    return text;
+  };
+
+  await list.getByRole("button", { name: /Markdown child/ }).hover();
+  const markdownTooltip = await waitForTooltip("Markdown child");
+  expect(markdownTooltip).toContain("Heading Result: fixed src/*.ts");
+  expect(markdownTooltip).not.toContain("## Heading");
+  expect(markdownTooltip).not.toContain("**Result:**");
+
+  await list.getByRole("button", { name: /Placeholder child/ }).hover();
+  const placeholderTooltip = await waitForTooltip("Placeholder child");
+  expect(placeholderTooltip).not.toContain("Child task ended with status completed");
 });

@@ -41,7 +41,10 @@ import {
 import { orchestratorRequestRowsAtom } from "../../state/threads";
 import { revealThreadPopout } from "../../threadPopoutStore";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { formatRelativeTime } from "../../timestampFormat";
+import {
+  formatCompactRelativeTime,
+  formatRelativeTimeLabel,
+} from "@t3tools/client-runtime/relative-time";
 import { jumpToRequestItem } from "../chat/requestTimelineJump";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
@@ -157,10 +160,10 @@ export function RelativeTime({
   const gt = useGT();
   const messages = useMessages();
   const nowMinute = useNowMinute();
-  const time = formatRelativeTime(at, Date.parse(`${nowMinute}:00.000Z`), messages);
-  if (time === null) return null;
-  if (updated) return gt`Updated ${{ time: time.label }}`;
-  return time.suffix === null ? gt({ context: "relative time" })`now` : time.value;
+  const nowMs = Date.parse(`${nowMinute}:00.000Z`);
+  if (!updated) return formatCompactRelativeTime(at, messages, nowMs) || null;
+  const time = formatRelativeTimeLabel(at, messages, nowMs);
+  return time === "" ? null : gt`Updated ${{ time }}`;
 }
 
 /** Compact pull-request pill that opens the PR inside the orchestrator's right panel. */
@@ -635,10 +638,10 @@ function OrchestratorChatCard({
         </OpenChatButton>
 
         <div className="grid shrink-0 items-center justify-items-end">
-          <span className="col-start-1 row-start-1 text-muted-foreground text-xs tabular-nums transition-opacity pointer-coarse:hidden group-hover/chat-card:invisible group-hover/chat-card:opacity-0 group-focus-within/chat-card:invisible group-focus-within/chat-card:opacity-0">
+          <span className="col-start-1 row-start-1 text-muted-foreground text-xs tabular-nums pointer-coarse:hidden group-hover/chat-card:invisible group-hover/chat-card:opacity-0 group-focus-within/chat-card:invisible group-focus-within/chat-card:opacity-0">
             <RelativeTime at={activityAt} />
           </span>
-          <div className="col-start-1 row-start-1 flex items-center gap-0.5 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover/chat-card:opacity-100 group-focus-within/chat-card:opacity-100">
+          <div className="col-start-1 row-start-1 flex items-center gap-0.5 opacity-0 pointer-coarse:opacity-100 group-hover/chat-card:opacity-100 group-focus-within/chat-card:opacity-100">
             {ownChat ? null : <PeekChatButton hostRef={hostRef} chat={chat} />}
             {showSettle ? (
               <SharedTooltipTrigger

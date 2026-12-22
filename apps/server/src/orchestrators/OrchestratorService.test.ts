@@ -1,8 +1,13 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Folder listings must not suspend on real I/O.
+import * as NodeFS from "node:fs";
+
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
   CommandId,
+  EventId,
   isOrchestratorThreadId,
   isGlobalOrchestratorThreadId,
   type ChatAttachment,
@@ -52,6 +57,7 @@ import {
 import { presentThreadShell } from "../../../../packages/client-runtime/src/state/models.ts";
 import { FreeDiskBytes } from "../assets/AttachmentUpload.ts";
 import { ServerConfig } from "../config.ts";
+import { taskStatus } from "./OrchestratorTasks.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import {
   OrchestratorCommandRejectedError,
@@ -59,13 +65,14 @@ import {
   WORKSPACE_PREPARATION_INPUT,
 } from "../orchestration-v2/Orchestrator.ts";
 import * as AttachmentClaims from "../orchestration-v2/AttachmentClaims.ts";
-import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts";
 import OrchestratorAgentsMigration from "../persistence/ForkMigrations/127_OrchestratorAgents.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { fitsReportPage } from "./OrchestratorReports.ts";
 import * as Orchestrators from "./OrchestratorService.ts";
 import * as OrchestratorStore from "./OrchestratorStore.ts";
 
@@ -117,12 +124,14 @@ const insertThread = Effect.fnUntraced(function* (
 
 const setup = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const timeline = new Map<TurnItemId, OrchestrationV2TurnItem>();
   const shells = new Map<ThreadId, OrchestrationV2ThreadShell>();
   const revisions = new Map<ThreadId, number>();
   const input = {
     queued: false,
     steering: false,
     beforeReport: () => {},
+    beforeCommit: (): Effect.Effect<void> => Effect.void,
     afterRead: (_: ThreadId): Effect.Effect<void> => Effect.void,
   };
   const replies = new Map<string, string>();
@@ -157,9 +166,68 @@ const setup = Effect.gen(function* () {
     );
   put(lead, finished("run:lead"));
 
+  const deleted = new Set<ThreadId>();
+  const withProjections = ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest));
+  const deleteWorker = Effect.fnUntraced(function* (id: ThreadId) {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const thread = {
+      ...liveThreadShell(id, { runtimeMode: "auto" }),
+      createdBy: "agent" as const,
+      creationSource: "mcp" as const,
+      createdAt: now,
+      updatedAt: now,
+      lastVisitedAt: null,
+    };
+    yield* projections.apply({
+      id: EventId.make(`create:${id}`),
+      type: "thread.created",
+      threadId: id,
+      occurredAt: now,
+      payload: thread,
+    });
+    yield* projections.apply({
+      id: EventId.make(`delete:${id}`),
+      type: "thread.deleted",
+      threadId: id,
+      occurredAt: now,
+      payload: { ...thread, deletedAt: now },
+    });
+    expect(yield* projections.getThreadShell(id)).toBeNull();
+    deleted.add(id);
+  }, Effect.provide(withProjections));
+
   const threads = {
     getThreadShell: (id: ThreadId) =>
-      Effect.sync(() => shells.get(id) ?? null).pipe(Effect.tap(() => input.afterRead(id))),
+      deleted.has(id)
+        ? ProjectionStore.ProjectionStoreV2.pipe(
+            Effect.flatMap((projection) => projection.getThreadShell(id)),
+            Effect.provide(withProjections),
+            Effect.provideService(SqlClient.SqlClient, sql),
+            Effect.orDie,
+          )
+        : Effect.sync(() => shells.get(id) ?? null).pipe(Effect.tap(() => input.afterRead(id))),
+    getTimelinePage: (id: ThreadId, { itemId }: ProjectionStore.ProjectionTimelinePageOptions) => {
+      const item = itemId ? timeline.get(itemId) : undefined;
+      const items =
+        item?.threadId === id
+          ? [
+              {
+                item,
+                sourceItemId: item.id,
+                sourceThreadId: id,
+                position: item.ordinal,
+                visibility: "local" as const,
+              },
+            ]
+          : [];
+      return Effect.succeed({
+        items,
+        totalItems: items.length,
+        hasEarlier: false,
+        hasMore: false,
+      });
+    },
     getShellSnapshot: (options?: ProjectionStore.ShellSnapshotOptions) =>
       Effect.sync(() => {
         const selected =
@@ -325,45 +393,42 @@ const setup = Effect.gen(function* () {
                     return items;
                   }),
           })),
-        dispatch: (command, expected) => {
-          if (command.type === "message.dispatch" && command.notification) {
-            input.beforeReport();
-            if (expected !== undefined && expected !== revisions.get(command.threadId))
-              return new OrchestratorCommandRejectedError({
-                commandId: command.commandId,
-                commandType: command.type,
-                cause: "thread changed",
-              });
-          }
-          return (
-            command.type !== "message.dispatch"
-              ? Effect.void
-              : refuse.ids.has(command.commandId) || refuse.next
-                ? Effect.sync(() => {
-                    refuse.next = false;
-                    refuse.ids.add(command.commandId);
-                  }).pipe(
-                    Effect.andThen(Queue.offer(refuse.seen, command.commandId)),
-                    Effect.andThen(
-                      new OrchestratorCommandRejectedError({
-                        commandId: command.commandId,
-                        commandType: command.type,
-                        cause: "busy",
-                      }),
-                    ),
-                  )
-                : Queue.offer(reports, command).pipe(
-                    Effect.tap(() =>
-                      Effect.sync(() =>
-                        delivered.set(command.messageId, {
-                          id: command.messageId,
-                          text: command.text,
-                        } as OrchestrationV2ConversationMessage),
-                      ),
-                    ),
-                  )
-          ).pipe(Effect.as({ sequence: 1, storedEvents: [] }));
-        },
+        dispatch: (command, expected, report) =>
+          Effect.gen(function* () {
+            if (command.type === "message.dispatch") {
+              if (command.notification) input.beforeReport();
+              if (report?.validate) yield* input.beforeCommit();
+              if (
+                (expected !== undefined && expected !== revisions.get(command.threadId)) ||
+                [...(report?.sources ?? [])].some(
+                  ([id, revision]) => revisions.get(id) !== revision,
+                ) ||
+                (report?.validate && !(yield* report.validate))
+              )
+                return yield* new OrchestratorCommandRejectedError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: "thread changed",
+                });
+              if (refuse.ids.has(command.commandId) || refuse.next) {
+                refuse.next = false;
+                refuse.ids.add(command.commandId);
+                yield* Queue.offer(refuse.seen, command.commandId);
+                return yield* new OrchestratorCommandRejectedError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: "busy",
+                });
+              }
+              if (report) yield* report.record;
+              yield* Queue.offer(reports, command);
+              delivered.set(command.messageId, {
+                id: command.messageId,
+                text: command.text,
+              } as OrchestrationV2ConversationMessage);
+            }
+            return { sequence: 1, storedEvents: [] };
+          }),
       },
       launches: { launch },
       intake: {
@@ -424,9 +489,12 @@ const setup = Effect.gen(function* () {
     Layer.provide(layerIntake),
     Layer.provideMerge(layerStore),
     Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(layerInstantListing),
   );
   return {
     layer,
+    timeline,
+    deleteWorker,
     put,
     change,
     replies,
@@ -450,7 +518,52 @@ const launched = (threadId: ThreadId) =>
 
 const layerPlatform = Layer.merge(Sqlite.layerMemory, NodeServices.layer);
 
+// The sweep publishes after every check, which lists each orchestrator's folder. Real disk I/O there
+// can outlast a clock step on a busy machine, and the sweep then arms its timer past the test's last
+// step. Listing without suspending lets `TestClock.adjust` settle each woken sweep.
+const layerInstantListing = Layer.effect(
+  FileSystem.FileSystem,
+  Effect.map(FileSystem.FileSystem, (fs) => ({
+    ...fs,
+    readDirectory: (directory: string) =>
+      Effect.sync(() => (NodeFS.existsSync(directory) ? NodeFS.readdirSync(directory) : [])),
+  })),
+);
+
+// The sweep loop re-arms its fifteen-second timer after every check. One jump can end
+// before the loop waits again, so step through windows and let each pending wait fire.
+const sweepThrough = (span: string) => {
+  const [count = "0", unit = "seconds"] = span.split(" ");
+  let left = Number(count) * (unit.startsWith("minute") ? 60 : 1);
+  const steps: number[] = [];
+  while (left > 0) {
+    const step = Math.min(10, left);
+    steps.push(step * 1000);
+    left -= step;
+  }
+  return Effect.forEach(steps, (step) => TestClock.adjust(step), { discard: true });
+};
+
 // Absent reports are proved by the next one: each `Queue.take` must be exactly the expected news.
+
+it("keeps an active turn working across a queued follow-up", () => {
+  const queued = {
+    ...liveThreadShell(ann),
+    ...idle,
+    status: "queued" as const,
+    latestRunId: RunId.make("next"),
+    activityRunStatus: null,
+  };
+  const active = {
+    ...queued,
+    activeRunId: RunId.make("current"),
+    activityRunStatus: "running" as const,
+  };
+  expect(taskStatus(active).state).toBe("working");
+  expect(taskStatus({ ...active, pendingDecisionCount: 1 }).state).toBe("needs-you");
+  expect(taskStatus({ ...queued, ...working("next") }).state).toBe("working");
+  expect(taskStatus(queued).state).toBe("queued");
+});
 
 it.effect("reports an agent's finished turn once, with its last message", () =>
   Effect.gen(function* () {
@@ -2357,6 +2470,1473 @@ it.effect("a failing launch releases capacity only after its in-flight retry exi
       expect(Exit.isFailure(yield* Fiber.await(retry))).toBe(true);
       expect(yield* store.ownerOf(ann)).toBeNull();
       expect(yield* Queue.take(started)).toMatchObject({ threadId: bob });
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+const reportFixture = Effect.fnUntraced(function* (
+  { put, timeline, reports }: Effect.Success<typeof setup>,
+  reopened?: ThreadId,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const service = yield* Orchestrators.OrchestratorService;
+  const mailbox = service.handoffReports;
+  const projectId = liveThreadShell(lead).projectId;
+  if (!reopened) {
+    yield* insertThread(lead, { projectId });
+    yield* sql`INSERT INTO projection_projects
+      (project_id,title,workspace_root,scripts_json,created_at,updated_at)
+      VALUES (${projectId},'Test','/work','[]','2026-01-01','2026-01-01')`;
+  }
+  const global = reopened ?? (yield* service.open(projectId, true));
+  const host = { ...liveThreadShell(global), ...working("global") };
+  if (!reopened) {
+    put(global, host);
+    put(lead, finished("previous", { runtimeMode: "auto" }));
+  }
+  let ordinal = reopened ? 1000 : 0;
+  const start = Effect.fnUntraced(function* (
+    run: string,
+    messageId?: MessageId,
+    restartContinuationOfRunId?: string,
+  ) {
+    const shell = { ...liveThreadShell(lead), ...working(run, { runtimeMode: "auto" }) };
+    put(lead, shell);
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id,thread_id,ordinal,provider,provider_instance_id,status,requested_at,payload_json)
+      VALUES (${run},${lead},${++ordinal},'codex','codex','running','2026-01-01',${JSON.stringify({ userMessageId: messageId, restartContinuationOfRunId })})`;
+    return shell;
+  });
+  const item = Effect.fnUntraced(function* (
+    run: string,
+    text: string,
+    key?: MessageId,
+    phase?: "final_answer" | "commentary",
+  ) {
+    const base = {
+      threadId: lead,
+      runId: RunId.make(run),
+      ordinal: ++ordinal,
+      id: TurnItemId.make("item:" + ordinal),
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      startedAt: at(0),
+      completedAt: at(0),
+      updatedAt: at(0),
+      title: null,
+      status: "completed",
+      text,
+    } as const;
+    const value: OrchestrationV2TurnItem = key
+      ? {
+          ...base,
+          type: "user_message",
+          messageId: key,
+          createdBy: "agent",
+          creationSource: "mcp",
+          inputIntent: "turn_start",
+          attachments: [],
+        }
+      : {
+          ...base,
+          type: "assistant_message",
+          messageId: MessageId.make("answer:" + ordinal),
+          streaming: false,
+          ...(phase ? { phase } : {}),
+        };
+    timeline.set(value.id, value);
+    yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+      (turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json)
+      VALUES (${value.id},${lead},${run},${value.ordinal},${value.type},'completed','2026-01-01',${JSON.stringify(value)})`;
+    return value.id;
+  });
+  const finish = (run: string) =>
+    sql`UPDATE orchestration_v2_projection_runs SET status='completed',completed_at='2026-01-02' WHERE run_id=${run}`;
+  const receive = Effect.fnUntraced(function* (
+    name: string,
+    {
+      commandId,
+      messageId: key,
+      notification,
+    }: Pick<Report, "commandId" | "messageId" | "notification">,
+    restart?: string,
+  ) {
+    const shell = yield* start(name, key, restart);
+    yield* sql`INSERT INTO orchestration_command_receipts
+      (command_id,aggregate_kind,aggregate_id,command_type,accepted_at,result_sequence,status)
+      VALUES (${commandId},'thread',${lead},'message.dispatch','2026-01-01',${ordinal},'accepted')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_messages
+      (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+      VALUES (${key},${lead},${name},'user',0,'2026-01-01','2026-01-01',
+        ${JSON.stringify({
+          createdBy: "agent",
+          creationSource: restart || notification ? "server" : "mcp",
+          ...(!restart && !notification ? { senderThreadId: global } : {}),
+          notification,
+        })})`;
+    return { shell, key };
+  });
+  const assign = Effect.fnUntraced(function* (name: string, ...workers: ThreadId[]) {
+    yield* service.handoff(global, projectId, name, name);
+    const { key, shell } = yield* receive(name, yield* Queue.take(reports));
+    const requestItemId = yield* item(name, name, key);
+    for (const worker of workers) {
+      const workerRun = "worker-" + worker;
+      yield* service.launchAgent(
+        { threadId: worker, orchestratorThreadId: lead, origin: shell },
+        Effect.sync(() => put(worker, working(workerRun, { runtimeMode: "auto" }))),
+      );
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,provider_instance_id,status,requested_at,payload_json)
+        VALUES (${workerRun},${worker},1,'codex','codex','completed','2026-01-01',
+          json_object('userMessageId',${worker}))`;
+    }
+    yield* finish(name);
+    put(lead, finished(name, { runtimeMode: "auto" }));
+    return { key, requestItemId };
+  });
+  return { sql, service, host, global, mailbox, start, item, finish, receive, assign };
+});
+
+it.effect("binds one terminal answer to each Global request across batched lead updates", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup;
+    const { layer, reports } = fixture;
+    yield* Effect.gen(function* () {
+      const { sql, host, mailbox, start, item, finish, assign } = yield* reportFixture(fixture);
+      const first = yield* assign("audit-a");
+      const second = yield* assign("audit-b");
+      const stale = yield* start("before-stop");
+      yield* finish("before-stop");
+      const batch = yield* start("batch");
+      yield* Effect.flip(mailbox.report(stale, first.key));
+      yield* Effect.flip(
+        mailbox.report(
+          { ...batch, providerInstanceId: ProviderInstanceId.make("other") },
+          first.key,
+        ),
+      );
+      expect((yield* mailbox.reports(batch)).reports).toMatchObject([
+        { ...second, status: "open" },
+        { ...first, status: "open" },
+      ]);
+      const pending = yield* mailbox.report(batch, first.key);
+      expect(yield* mailbox.report(batch, first.key)).toEqual(pending);
+      yield* Effect.flip(mailbox.report(batch, second.key));
+      yield* item("batch", "Checking");
+      yield* item("batch", " \t\n", undefined, "final_answer");
+      yield* finish("batch");
+      expect((yield* mailbox.reports(host, { key: first.key })).reports[0]?.status).toBe("failed");
+      const retry = yield* start("retry");
+      yield* mailbox.report(retry, first.key);
+      const a = yield* item("retry", "Only A passed");
+      yield* finish("retry");
+      const later = yield* start("later");
+      yield* mailbox.report(later, second.key);
+      const b = yield* item("later", "Only B failed", undefined, "final_answer");
+      const notice = yield* item("later", "Async worker notice");
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json=json_set(payload_json,'$.delivery','async') WHERE turn_item_id=${notice}`;
+      yield* finish("later");
+      const fresh = yield* start("unrelated");
+      expect(yield* mailbox.report(fresh, first.key)).toMatchObject({
+        status: "accepted",
+        itemId: a,
+      });
+      expect((yield* mailbox.reports(host)).reports).toMatchObject([
+        { ...second, itemId: b },
+        { ...first, itemId: a },
+      ]);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='rolled_back' WHERE run_id='audit-a'`;
+      yield* Effect.flip(mailbox.report(fresh, first.key));
+      expect((yield* mailbox.reports(host)).reports).toMatchObject([{ ...second, itemId: b }]);
+      expect(yield* Queue.size(reports)).toBe(0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect(
+  "drains simultaneous completions one per lead run after a hold without another wake",
+  () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { layer, put, change, reports, replies } = fixture;
+      yield* Effect.gen(function* () {
+        const { sql, host, global, mailbox, receive, item, finish, assign } =
+          yield* reportFixture(fixture);
+        const b = yield* assign("upload", bob);
+        const a = yield* assign("export", ann);
+        put(global, { ...host, snoozedUntil: at(2) });
+        replies.set("worker-" + ann, "Export had two successors");
+        replies.set("worker-" + bob, "Upload had seven failures");
+        yield* change(
+          ann,
+          finished("worker-" + ann, { runtimeMode: "auto", latestRunCompletedAt: at(0) }),
+        );
+        yield* change(
+          bob,
+          finished("worker-" + bob, { runtimeMode: "auto", latestRunCompletedAt: at(1) }),
+        );
+        yield* sweepThrough("1 minute");
+        expect(yield* Queue.size(reports)).toBe(0);
+        yield* sweepThrough("1 minute");
+        for (const [request, worker, run, text] of [
+          [a, ann, "first", "Export had two successors"],
+          [b, bob, "second", "Upload had seven failures"],
+        ] as const) {
+          const news = yield* Queue.take(reports);
+          expect(news.threadId).toBe(lead);
+          expect(news.notification?.source).toMatchObject({ childThreadId: worker });
+          expect(news.text).toContain(text);
+          const { shell } = yield* receive(run, news);
+          const open = (yield* mailbox.reports(shell)).reports.find(
+            (row) => row.workerThreadId === worker,
+          );
+          expect(open?.key).toBe(request.key);
+          yield* mailbox.report(shell, request.key);
+          yield* item(run, text);
+          yield* finish(run);
+          yield* sql`UPDATE orchestration_v2_projection_runs
+            SET completed_at=${run === "first" ? "2026-01-02T00:01:00.000Z" : "2026-01-02T00:02:00.000Z"}
+            WHERE run_id=${run}`;
+          yield* change(lead, finished(run, { runtimeMode: "auto" }));
+        }
+        yield* sweepThrough("5 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+        expect((yield* mailbox.reports(host)).reports).toMatchObject([
+          { key: b.key, runId: "second" },
+          { key: a.key, runId: "first" },
+        ]);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("an abandoned legacy handoff and a held linked worker leave local batches flowing", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup;
+    const { layer, put, change, reports } = fixture;
+    yield* Effect.gen(function* () {
+      const { host, assign } = yield* reportFixture(fixture);
+      yield* assign("pre-upgrade");
+      const worker = ThreadId.make("thread:assigned");
+      yield* assign("held", worker);
+      put(host.id, { ...host, snoozedUntil: at(30) });
+      put(lead, working("busy", { runtimeMode: "auto" }));
+      yield* change(worker, finished("worker-" + worker, { runtimeMode: "auto" }));
+      for (const id of [ann, bob]) {
+        put(id, working("local-" + id, { runtimeMode: "auto" }));
+        yield* launched(id);
+        yield* change(
+          id,
+          finished("local-" + id, {
+            status: id === ann ? "failed" : "completed",
+            runtimeMode: "auto",
+          }),
+        );
+      }
+      yield* change(lead, finished("busy", { runtimeMode: "auto" }));
+      const local = yield* Queue.take(reports);
+      expect(local.text).toContain(ann);
+      expect(local.text).toContain(bob);
+      expect(local.text).not.toContain(worker);
+      expect(local.notification?.outcome).toBe("failed");
+      yield* sweepThrough("1 minute");
+      expect(yield* Queue.size(reports)).toBe(0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("a fresh local completion cannot keep overtaking a linked worker failure", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup;
+    const { layer, put, change, reports, input } = fixture;
+    yield* Effect.gen(function* () {
+      const { assign, sql } = yield* reportFixture(fixture);
+      yield* assign("outstanding", ann);
+      input.queued = true;
+      put(bob, working("local", { runtimeMode: "auto" }));
+      yield* launched(bob);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='failed' WHERE run_id=${"worker-" + ann}`;
+      yield* change(ann, finished("worker-" + ann, { runtimeMode: "auto", status: "failed" }));
+      yield* change(bob, finished("first-local", { runtimeMode: "auto" }));
+      yield* sweepThrough("1 minute");
+      input.queued = false;
+      input.beforeReport = () => {
+        input.queued = true;
+      };
+      yield* change(lead, finished("ready", { runtimeMode: "auto" }));
+      expect((yield* Queue.take(reports)).notification?.source).toMatchObject({
+        childThreadId: bob,
+      });
+      yield* change(bob, finished("next-local", { runtimeMode: "auto", stage: "testing" }));
+      yield* sweepThrough("1 minute");
+      input.queued = false;
+      yield* change(lead, finished("after-local", { runtimeMode: "auto" }));
+      expect((yield* Queue.take(reports)).notification).toMatchObject({
+        source: { childThreadId: ann },
+        outcome: "failed",
+      });
+      input.queued = false;
+      yield* change(lead, finished("after-failure", { runtimeMode: "auto" }));
+      expect((yield* Queue.take(reports)).notification?.source).toMatchObject({
+        childThreadId: bob,
+      });
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("one durable return opportunity survives a hold after the only notification", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup;
+    const { layer, put, change, reports } = fixture;
+    yield* Effect.gen(function* () {
+      const { host, assign, mailbox, receive, start, finish, item } = yield* reportFixture(fixture);
+      const { key } = yield* assign("audit", ann);
+      yield* change(ann, finished("worker-" + ann, { runtimeMode: "auto" }));
+      const notice = yield* Queue.take(reports);
+      expect(notice.notification?.source).toMatchObject({ childThreadId: ann });
+      const { shell } = yield* receive("notice", notice);
+      put(host.id, { ...host, snoozedUntil: at(9) });
+      yield* Effect.flip(mailbox.report(shell, key));
+      yield* finish("notice");
+      yield* change(lead, finished("notice", { runtimeMode: "auto" }));
+      yield* sweepThrough("6 minutes");
+      expect(yield* Queue.size(reports)).toBe(0);
+      yield* sweepThrough("4 minutes");
+      const retry = yield* Queue.take(reports);
+      expect(retry.notification).toBeUndefined();
+      expect(retry.threadId).toBe(lead);
+      expect(retry.text).toContain(key);
+      const retryShell = yield* start("retry", retry.messageId);
+      yield* mailbox.report(retryShell, key);
+      const itemId = yield* item("retry", "Verified return");
+      yield* finish("retry");
+      yield* change(lead, finished("retry", { runtimeMode: "auto" }));
+      yield* sweepThrough("15 minutes");
+      expect((yield* mailbox.reports(host)).reports).toMatchObject([{ key, itemId }]);
+      expect(yield* Queue.size(reports)).toBe(0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect.each(["outbox", "gap", "submitted", "stopped", "declined"] as const)(
+  "rebuilds an unanswered notice before recovery binds (%s)",
+  (scenario) =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { layer, put, change, reports } = fixture;
+      const { host, sql, key, start, item, finish } = yield* Effect.gen(function* () {
+        const { assign, host, sql, receive, start, item, finish } = yield* reportFixture(fixture);
+        const { key } = yield* assign("restart", ann);
+        yield* change(ann, finished("worker-" + ann, { runtimeMode: "auto" }));
+        const notice = yield* Queue.take(reports);
+        expect(notice.notification?.source).toMatchObject({ childThreadId: ann });
+        yield* receive("notice", notice);
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status='cancelled' WHERE run_id='notice'`;
+        put(lead, finished("notice", { status: "cancelled", runtimeMode: "auto" }));
+        if (scenario !== "gap") {
+          yield* sql`INSERT INTO orchestration_v2_effect_outbox
+          (effect_id,command_id,thread_id,effect_type,payload_json,status,available_at,created_at,updated_at)
+          VALUES ('effect:restart-continuation:notice','cut',${lead},'provider-runtime.continue',
+            '{"type":"provider-runtime.continue","sourceRunId":"notice","processLossCount":0}',
+            'pending','2026-01-01','2026-01-01','2026-01-01')`;
+        }
+        return { host, sql, key, start, item, finish };
+      }).pipe(Effect.provide(layer));
+
+      yield* Effect.gen(function* () {
+        const { handoffReports: mailbox } = yield* Orchestrators.OrchestratorService;
+        yield* sweepThrough("6 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+        yield* sql`UPDATE orchestration_v2_effect_outbox SET status='succeeded'
+        WHERE effect_id='effect:restart-continuation:notice'`;
+        if (scenario === "declined") {
+          yield* sweepThrough("12 minutes");
+          expect(yield* Queue.size(reports)).toBe(0);
+          return;
+        }
+        const message = MessageId.make("message:restart-continuation:notice");
+        yield* sql`INSERT INTO orchestration_command_receipts
+        (command_id,aggregate_kind,aggregate_id,command_type,accepted_at,result_sequence,status)
+        VALUES ('command:restart-continuation:notice','thread',${lead},'message.dispatch','2026-01-01',31,'accepted')`;
+        yield* sql`INSERT INTO orchestration_v2_projection_messages
+        (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES (${message},${lead},NULL,'user',0,'2026-01-01','2026-01-01',
+          json_object('createdBy','agent','creationSource','server'))`;
+        yield* sweepThrough("1 minute");
+        expect(yield* Queue.size(reports)).toBe(0);
+        const child = yield* start("child", message, "notice");
+        yield* sql`UPDATE orchestration_v2_projection_messages SET run_id='child' WHERE message_id=${message}`;
+        for (const status of ["queued", "preparing", "starting"]) {
+          yield* sql`UPDATE orchestration_v2_projection_runs SET status=${status} WHERE run_id='child'`;
+          // With no outbox at startup only the first child update re-arms the dormant notice.
+          if (scenario === "gap" && status === "preparing") yield* change(lead, child);
+          yield* sweepThrough("1 minute");
+          expect(yield* Queue.size(reports)).toBe(0);
+        }
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status='running' WHERE run_id='child'`;
+        if (scenario === "submitted") {
+          yield* mailbox.report(child, key);
+          yield* item("child", "Answered by recovery");
+        }
+        yield* finish("child");
+        put(
+          lead,
+          finished("child", {
+            runtimeMode: "auto",
+            latestRunStopRequested: scenario === "stopped",
+          }),
+        );
+        put(host.id, { ...host, snoozedUntil: at(13) });
+        yield* sweepThrough("2 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+        put(lead, finished("child", { runtimeMode: "auto" }));
+        yield* sweepThrough("2 minutes");
+        if (scenario === "gap" || scenario === "outbox") {
+          const retry = yield* Queue.take(reports);
+          expect(retry.notification).toBeUndefined();
+          expect(retry.threadId).toBe(lead);
+          expect(retry.text).toContain(key);
+          const caller = yield* start("answer", retry.messageId);
+          yield* mailbox.report(caller, key);
+          yield* item("answer", "Returned after recovery");
+          yield* finish("answer");
+          put(lead, finished("answer", { runtimeMode: "auto" }));
+        }
+        yield* sweepThrough("10 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+        expect((yield* mailbox.reports(host)).reports.map((r) => r.runId)).toEqual(
+          scenario === "stopped" ? [] : [scenario === "submitted" ? "child" : "answer"],
+        );
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect.each(["forward", "reverse", "repurpose", "silent binding"] as const)(
+  "waits for both notices on one key and offers one combined return (%s)",
+  (order) =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { layer, put, change, reports } = fixture;
+      yield* Effect.gen(function* () {
+        const { sql, host, mailbox, receive, start, finish, assign, item } =
+          yield* reportFixture(fixture);
+        const [early, late] = order === "reverse" ? ([bob, ann] as const) : ([ann, bob] as const);
+        const { key } = yield* assign("combined", early, late);
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status='running' WHERE thread_id=${late}`;
+        yield* change(
+          early,
+          finished("worker-" + early, { runtimeMode: "auto", latestRunCompletedAt: at(0) }),
+        );
+        yield* sweepThrough("1 minute");
+        const first = yield* Queue.take(reports);
+        expect(first.notification?.source).toMatchObject({ childThreadId: early });
+        const firstTurn = yield* receive("first", first);
+        expect((yield* mailbox.reports(firstTurn.shell, { key })).reports[0]?.workersPending).toBe(
+          true,
+        );
+        // An early binding with no final answer must not turn the second worker's notice into local news.
+        if (order === "silent binding") yield* mailbox.report(firstTurn.shell, key);
+        yield* finish("first");
+        yield* change(lead, finished("first", { runtimeMode: "auto" }));
+        yield* sweepThrough("7 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE thread_id=${late}`;
+        yield* change(
+          late,
+          finished("worker-" + late, { runtimeMode: "auto", latestRunCompletedAt: at(8) }),
+        );
+        const second = yield* Queue.take(reports);
+        expect(second.notification?.source).toMatchObject({ childThreadId: late });
+        const lastTurn = yield* receive("last", second);
+        const refs = [ann, bob].map((id) => ({ threadId: id, runId: "worker-" + id }));
+        expect((yield* mailbox.reports(lastTurn.shell, { key })).reports[0]?.workers).toEqual(refs);
+        yield* finish("last");
+        yield* change(lead, finished("last", { runtimeMode: "auto" }));
+        if (order === "repurpose")
+          put(ann, working("unrelated", { runtimeMode: "auto", blockedOnThreadWait: true }));
+        yield* sweepThrough("4 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+        put(host.id, { ...host, snoozedUntil: at(16) });
+        yield* sweepThrough("3 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+        yield* sweepThrough("4 minutes");
+        const retry = yield* Queue.take(reports);
+        expect(retry.threadId).toBe(lead);
+        expect(retry.notification).toBeUndefined();
+        expect(retry.text).toContain(key);
+        const caller = yield* start("combined-result", retry.messageId);
+        const [result] = (yield* mailbox.reports(caller, { key })).reports;
+        if (order === "repurpose") {
+          expect(result).toMatchObject({ workerThreadId: bob, workerRunId: "worker-" + bob });
+          expect(result).not.toHaveProperty("workers");
+        } else expect(result?.workers).toEqual(refs);
+        yield* mailbox.report(caller, key);
+        yield* item(
+          "combined-result",
+          order === "repurpose"
+            ? "Verified the remaining part. One assignment is unavailable."
+            : "Verified both parts against the request",
+        );
+        yield* finish("combined-result");
+        yield* change(lead, finished("combined-result", { runtimeMode: "auto" }));
+        yield* sweepThrough("8 minutes");
+        expect((yield* mailbox.reports(host)).reports).toMatchObject([
+          { key, runId: "combined-result" },
+        ]);
+        expect(yield* Queue.size(reports)).toBe(0);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect.each(["delete before", "delete after", "withdraw", "unstarted"] as const)(
+  "does not wait on a missing assignment or expose its evidence (%s)",
+  (scenario) =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { layer, put, change, reports, deleteWorker } = fixture;
+      const { key, host, start, item, finish } = yield* Effect.gen(function* () {
+        const { sql, assign, service, host, receive, mailbox, start, item, finish } =
+          yield* reportFixture(fixture);
+        const { key } = yield* assign("missing", ann, bob);
+        if (scenario === "delete after") {
+          yield* change(ann, finished("worker-" + ann, { runtimeMode: "auto" }));
+          const notice = yield* Queue.take(reports);
+          expect(notice.notification?.source).toMatchObject({ childThreadId: ann });
+          const first = yield* receive("first", notice);
+          yield* mailbox.report(first.shell, key);
+          yield* finish("first");
+          yield* change(lead, finished("first", { runtimeMode: "auto" }));
+        }
+        if (scenario === "withdraw") {
+          yield* service.setAgent({ threadId: ann, orchestratorThreadId: null });
+        } else {
+          if (scenario === "unstarted")
+            yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE thread_id=${ann}`;
+          yield* deleteWorker(ann);
+          expect(yield* sql`SELECT 1 FROM orchestrator_agents WHERE thread_id=${ann}`).toHaveLength(
+            1,
+          );
+        }
+        yield* change(bob, finished("worker-" + bob, { runtimeMode: "auto" }));
+        const next = yield* Queue.take(reports);
+        expect(next.notification?.source).toMatchObject({ childThreadId: bob });
+        const turn = yield* receive("second", next);
+        const [state] = (yield* mailbox.reports(turn.shell, { key })).reports;
+        expect(state).toMatchObject({ workerThreadId: bob, workersUnavailable: true });
+        expect(state).not.toHaveProperty("workersPending");
+        expect(state).not.toHaveProperty("workers");
+        yield* finish("second");
+        yield* change(lead, finished("second", { runtimeMode: "auto" }));
+        put(host.id, { ...host, snoozedUntil: at(8) });
+        return { key, host, start, item, finish };
+      }).pipe(Effect.provide(layer));
+
+      yield* Effect.gen(function* () {
+        const { handoffReports: mailbox } = yield* Orchestrators.OrchestratorService;
+        yield* sweepThrough("7 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+        yield* sweepThrough("4 minutes");
+        const retry = yield* Queue.take(reports);
+        expect(retry.threadId).toBe(lead);
+        expect(retry.notification).toBeUndefined();
+        expect(retry.text).toContain(key);
+        const caller = yield* start("partial", retry.messageId);
+        expect(yield* mailbox.report(caller, key)).toMatchObject({ incomplete: true });
+        yield* item("partial", "Uploads verified. The export result is unavailable.");
+        yield* finish("partial");
+        yield* change(lead, finished("partial", { runtimeMode: "auto" }));
+        yield* sweepThrough("10 minutes");
+        const results = (yield* mailbox.reports(host)).reports;
+        expect(results).toMatchObject([{ key, status: "accepted", incomplete: true }]);
+        expect(results[0]).not.toHaveProperty("workerThreadId");
+        expect(yield* Queue.size(reports)).toBe(0);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect.each(["forward", "reverse", "wrong child", "wrong provider", "unrelated"] as const)(
+  "checks the original silent notice independently of current evidence across disk reopen (%s)",
+  (scenario) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-synthetic-return-" });
+      const database = () => Sqlite.layerFromPath(`${dir}/state.sqlite`);
+      const [early, late] = scenario === "reverse" ? ([bob, ann] as const) : ([ann, bob] as const);
+      const { host, key, timeline } = yield* Effect.gen(function* () {
+        const fixture = yield* setup;
+        const { layer, put, change, reports, timeline } = fixture;
+        return yield* Effect.gen(function* () {
+          const { sql, host, mailbox, receive, start, finish, assign } =
+            yield* reportFixture(fixture);
+          const { key } = yield* assign("combined", early, late);
+          yield* change(early, finished("worker-" + early, { runtimeMode: "auto" }));
+          const first = yield* Queue.take(reports);
+          expect(first.notification?.source).toMatchObject({ childThreadId: early });
+          const n1 = yield* receive("n1", first);
+          if (scenario === "unrelated") {
+            yield* finish("n1");
+            yield* mailbox.report(yield* start("other"), key);
+            yield* finish("other");
+          } else {
+            yield* mailbox.report(n1.shell, key);
+            yield* finish("n1");
+          }
+          put(lead, finished(scenario === "unrelated" ? "other" : "n1", { runtimeMode: "auto" }));
+          yield* sweepThrough("7 minutes");
+          expect(yield* Queue.size(reports)).toBe(0);
+          yield* change(late, finished("worker-" + late, { runtimeMode: "auto" }));
+          const second = yield* Queue.take(reports);
+          expect(second.notification?.source).toMatchObject({ childThreadId: late });
+          const n2 = yield* receive("n2", second);
+          put(host.id, { ...host, snoozedUntil: at(16) });
+          yield* Effect.flip(mailbox.report(n2.shell, key));
+          yield* finish("n2");
+          if (scenario === "wrong child")
+            yield* sql`UPDATE orchestration_v2_projection_messages
+            SET payload_json=json_set(payload_json,'$.notification.source.childThreadId',${late})
+            WHERE message_id=${first.messageId}`;
+          if (scenario === "wrong provider")
+            yield* sql`UPDATE orchestration_v2_projection_runs SET provider_instance_id='other' WHERE run_id='n1'`;
+          yield* sql`INSERT INTO orchestration_v2_projection_runs
+          (run_id,thread_id,ordinal,provider,provider_instance_id,status,requested_at,payload_json)
+          VALUES ('new-work',${early},2,'codex','codex','running','2026-01-01','{}')`;
+          expect(yield* Queue.size(reports)).toBe(0);
+          return { host, key, timeline };
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(database()));
+
+      for (const pass of [1, 2]) {
+        yield* Effect.gen(function* () {
+          const fixture = yield* setup;
+          const { put, layer, reports } = fixture;
+          for (const [id, value] of timeline) fixture.timeline.set(id, value);
+          put(host.id, { ...host, snoozedUntil: at(16) });
+          put(lead, finished("n2", { runtimeMode: "auto" }));
+          put(early, working("new-work", { runtimeMode: "auto", blockedOnThreadWait: true }));
+          put(late, finished("worker-" + late, { runtimeMode: "auto" }));
+          yield* Effect.gen(function* () {
+            const { mailbox, start, item, finish } = yield* reportFixture(fixture, host.id);
+            yield* sweepThrough("6 minutes");
+            if (pass === 1) {
+              expect(yield* Queue.size(reports)).toBe(0);
+              return;
+            }
+            const eligible = scenario === "forward" || scenario === "reverse";
+            if (!eligible) {
+              expect(yield* Queue.size(reports)).toBe(0);
+              return;
+            }
+            const retry = yield* Queue.take(reports);
+            expect(retry.threadId).toBe(lead);
+            expect(retry.notification).toBeUndefined();
+            expect(retry.text).toContain(key);
+            const caller = yield* start("remaining", retry.messageId);
+            const [current] = (yield* mailbox.reports(caller, { key })).reports;
+            expect(current).toMatchObject({
+              workerThreadId: late,
+              workerRunId: "worker-" + late,
+              workersUnavailable: true,
+            });
+            expect(current).not.toHaveProperty("workers");
+            expect(current).not.toHaveProperty("workersPending");
+            yield* mailbox.report(caller, key);
+            yield* item("remaining", "One verified result. The first assignment is unavailable.");
+            yield* finish("remaining");
+            put(lead, finished("remaining", { runtimeMode: "auto" }));
+            yield* sweepThrough("10 minutes");
+            expect((yield* mailbox.reports(host)).reports).toMatchObject([
+              { key, runId: "remaining", incomplete: true },
+            ]);
+            expect(yield* Queue.size(reports)).toBe(0);
+          }).pipe(Effect.provide(layer));
+        }).pipe(Effect.provide(database()));
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each(["queued", "starting"] as const)(
+  "keeps waiting for a sibling that can still start, and only until it is withdrawn (%s)",
+  (scenario) =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { layer, put, change, reports, deleteWorker } = fixture;
+      yield* Effect.gen(function* () {
+        const { sql, assign, service, host, receive, mailbox, start, finish } =
+          yield* reportFixture(fixture);
+        const { key } = yield* assign("pending", bob);
+        yield* sql`INSERT INTO orchestrator_report_workers(worker_id,lead_id,recipient_id,handoff_id)
+          VALUES (${ann},${lead},${host.id},${key})`;
+        if (scenario === "queued") {
+          yield* service.launchAgent(
+            { threadId: ann, orchestratorThreadId: lead },
+            Effect.die("Started before approval"),
+            launchOf(ann),
+            false,
+            { outcome: "verified", nextAction: "Export the data", waitFor: "approval" },
+          );
+        } else {
+          yield* insertThread(ann, { projectId: host.projectId });
+          put(ann, { status: "starting", latestRunId: null });
+          yield* launched(ann);
+          yield* sql`INSERT INTO orchestration_v2_projection_runs
+            (run_id,thread_id,ordinal,provider,provider_instance_id,status,requested_at,payload_json)
+            VALUES ('worker-starting',${ann},1,'codex','codex','starting','2026-01-01',
+              json_object('userMessageId',${ann}))`;
+        }
+        yield* change(bob, finished("worker-" + bob, { runtimeMode: "auto" }));
+        const notice = yield* Queue.take(reports);
+        expect(notice.notification?.source).toMatchObject({ childThreadId: bob });
+        const { shell } = yield* receive("notice", notice);
+        const [open] = (yield* mailbox.reports(shell, { key })).reports;
+        expect(open).toMatchObject({ workerThreadId: bob, workersPending: true });
+        expect(open).not.toHaveProperty("workersUnavailable");
+        yield* finish("notice");
+        put(lead, finished("notice", { runtimeMode: "auto" }));
+        yield* sweepThrough("15 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+
+        if (scenario === "queued")
+          yield* service.setAgent({ threadId: ann, orchestratorThreadId: null });
+        else {
+          yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE thread_id=${ann}`;
+          yield* deleteWorker(ann);
+        }
+        yield* sweepThrough("1 minute");
+        const retry = yield* Queue.take(reports);
+        expect(retry.notification).toBeUndefined();
+        expect(retry.text).toContain(key);
+        const caller = yield* start("partial", retry.messageId);
+        expect(yield* mailbox.report(caller, key)).toMatchObject({ incomplete: true });
+        yield* sweepThrough("15 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("a worker that waited in the queue still owes its result to the handoff", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup;
+    yield* Effect.gen(function* () {
+      const { sql, assign, service, host } = yield* reportFixture(fixture);
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      const { key } = yield* assign("pending", bob);
+      yield* sql`INSERT INTO orchestrator_report_workers(worker_id,lead_id,recipient_id,handoff_id)
+        VALUES (${ann},${lead},${host.id},${key})`;
+      expect((yield* Queue.take(fixture.started)).threadId).toBe(host.id);
+      const plan = { outcome: "verified", nextAction: "Export the data" } as const;
+      yield* service.launchAgent(
+        { threadId: ann, orchestratorThreadId: lead },
+        Effect.die("Started before approval"),
+        { ...launchOf(ann)!, runtimeMode: "auto" },
+        false,
+        { ...plan, waitFor: "approval" },
+      );
+      yield* service.updateTask(lead, ann, { plan });
+      yield* sweepThrough("1 minute");
+      expect((yield* Queue.take(fixture.started)).threadId).toBe(ann);
+      expect((yield* store.agents).find((agent) => agent.threadId === ann)).toMatchObject({
+        handoffKey: key,
+        awaitingNotice: 1,
+      });
+    }).pipe(Effect.provide(fixture.layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect.each(["continued", "declined", "stopped", "superseded"] as const)(
+  "holds worker news for a cut-off handoff turn only while it can still continue (%s)",
+  (scenario) =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { layer, put, change, reports } = fixture;
+      yield* Effect.gen(function* () {
+        const { sql, assign, host, receive, mailbox, item, finish } = yield* reportFixture(fixture);
+        const { key } = yield* assign("cut", ann);
+        const cutAt = DateTime.formatIso(at(0));
+        yield* sql`UPDATE orchestration_v2_projection_runs
+          SET status='cancelled',completed_at=${cutAt} WHERE run_id='cut'`;
+        if (scenario === "stopped")
+          yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+            (turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json)
+            VALUES ('stop',${lead},'cut',900,'run_interrupt_request','completed',${cutAt},'{}')`;
+        const cut = scenario === "superseded" ? "user-turn" : "cut";
+        put(lead, finished(cut, { status: "cancelled", runtimeMode: "auto" }));
+        yield* change(ann, finished("worker-" + ann, { runtimeMode: "auto" }));
+
+        if (scenario === "stopped" || scenario === "superseded") {
+          const local = yield* Queue.take(reports);
+          expect(local.notification?.source).toMatchObject({ childThreadId: ann });
+        } else {
+          yield* sweepThrough("4 minutes");
+          expect(yield* Queue.size(reports)).toBe(0);
+        }
+        if (scenario !== "continued") {
+          if (scenario === "declined") {
+            yield* sweepThrough("2 minutes");
+            expect((yield* Queue.take(reports)).notification?.source).toMatchObject({
+              childThreadId: ann,
+            });
+          }
+          yield* sweepThrough("15 minutes");
+          expect(yield* Queue.size(reports)).toBe(0);
+          return;
+        }
+
+        yield* sql`INSERT INTO orchestration_v2_effect_outbox
+          (effect_id,command_id,thread_id,effect_type,payload_json,status,available_at,created_at,updated_at)
+          VALUES ('effect:restart-continuation:cut','cut',${lead},'provider-runtime.continue',
+            '{"type":"provider-runtime.continue","sourceRunId":"cut","processLossCount":0}',
+            'pending',${cutAt},${cutAt},${cutAt})`;
+        yield* sweepThrough("10 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+        yield* receive(
+          "resumed",
+          {
+            commandId: CommandId.make("command:restart-continuation:cut"),
+            messageId: MessageId.make("message:restart-continuation:cut"),
+          },
+          "cut",
+        );
+        yield* sql`UPDATE orchestration_v2_effect_outbox SET status='succeeded'
+          WHERE effect_id='effect:restart-continuation:cut'`;
+        yield* finish("resumed");
+        yield* change(lead, finished("resumed", { runtimeMode: "auto" }));
+        const notice = yield* Queue.take(reports);
+        expect(notice.notification?.source).toMatchObject({ childThreadId: ann });
+        const { shell } = yield* receive("answer", notice);
+        yield* mailbox.report(shell, key);
+        yield* item("answer", "Verified after the restart");
+        yield* finish("answer");
+        put(lead, finished("answer", { runtimeMode: "auto" }));
+        yield* sweepThrough("15 minutes");
+        expect((yield* mailbox.reports(host)).reports).toMatchObject([{ key, runId: "answer" }]);
+        expect(yield* Queue.size(reports)).toBe(0);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("news told locally while Global was stopped does not hold back a sibling's return", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup;
+    const { layer, put, change, reports } = fixture;
+    yield* Effect.gen(function* () {
+      const { assign, host, receive, mailbox, start, finish } = yield* reportFixture(fixture);
+      const { key } = yield* assign("both", ann, bob);
+      put(host.id, { ...host, latestRunStopRequested: true });
+      const annDone = finished("worker-" + ann, { runtimeMode: "auto" });
+      yield* change(ann, annDone);
+      const local = yield* Queue.take(reports);
+      expect(local.notification?.source).toMatchObject({ childThreadId: ann });
+      yield* receive("local", local);
+      yield* finish("local");
+      put(lead, finished("local", { runtimeMode: "auto" }));
+
+      put(host.id, host);
+      // The lead accepts and settles a finished worker before its sibling is done.
+      put(ann, { ...annDone, settledOverride: "settled" });
+      yield* change(bob, finished("worker-" + bob, { runtimeMode: "auto" }));
+      const notice = yield* Queue.take(reports);
+      const { shell } = yield* receive("notice", notice);
+      const [open] = (yield* mailbox.reports(shell, { key })).reports;
+      expect(open?.workers?.map((entry) => entry.threadId)).toEqual([ann, bob]);
+      expect(open).not.toHaveProperty("workersPending");
+      expect(open).not.toHaveProperty("workersUnavailable");
+      yield* finish("notice");
+      put(lead, finished("notice", { runtimeMode: "auto" }));
+      yield* sweepThrough("6 minutes");
+      const retry = yield* Queue.take(reports);
+      expect(retry.notification).toBeUndefined();
+      const caller = yield* start("combined", retry.messageId);
+      expect(yield* mailbox.report(caller, key)).not.toHaveProperty("incomplete");
+      yield* sweepThrough("15 minutes");
+      expect(yield* Queue.size(reports)).toBe(0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect(
+  "a worker holds its sibling's return only until its last recovery check is answered",
+  () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { layer, put, change, reports } = fixture;
+      yield* Effect.gen(function* () {
+        const { sql, assign, receive, mailbox, start, service } = yield* reportFixture(fixture);
+        const store = yield* OrchestratorStore.OrchestratorStore;
+        const end = Effect.fnUntraced(function* (run: string, status: "completed" | "cancelled") {
+          const endedAt = DateTime.formatIso(yield* DateTime.now);
+          yield* sql`UPDATE orchestration_v2_projection_runs
+          SET status=${status},completed_at=${endedAt} WHERE run_id=${run}`;
+          put(lead, finished(run, { status, runtimeMode: "auto" }));
+        });
+        const { key } = yield* assign("both", ann, bob);
+        yield* end("both", "completed");
+        const plan = { outcome: "verified", nextAction: "Check the export" } as const;
+        yield* service.updateTask(lead, bob, { plan });
+        const task = yield* store.task(bob);
+        if (!task) return yield* Effect.die("Missing assignment");
+        yield* store.saveTask(bob, { ...task, attempts: 1 });
+        yield* change(bob, finished("worker-" + bob, { status: "failed", runtimeMode: "auto" }));
+        yield* change(ann, finished("worker-" + ann, { runtimeMode: "auto" }));
+        const notice = yield* Queue.take(reports);
+        expect(notice.notification?.source).toMatchObject({ childThreadId: ann });
+        yield* receive("notice", notice);
+        yield* end("notice", "completed");
+        yield* sweepThrough("6 minutes");
+        expect(yield* Queue.size(reports)).toBe(1);
+        const check = yield* Queue.take(reports);
+        expect(check.text).toContain("Recovery check 2 of 2");
+        // Sent but not started, running, then cut off with a restart still possible.
+        yield* sweepThrough("6 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+        const { shell } = yield* receive("check", check);
+        const [open] = (yield* mailbox.reports(shell, { key })).reports;
+        expect(open).toMatchObject({ workersPending: true });
+        expect(open).not.toHaveProperty("workersUnavailable");
+        yield* end("check", "cancelled");
+        yield* sweepThrough("4 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+
+        const spent = yield* store.task(bob);
+        if (!spent) return yield* Effect.die("Missing assignment");
+        yield* store.saveTask(bob, { ...spent, waitFor: "approval" });
+        yield* end("check", "completed");
+        yield* sweepThrough("1 minute");
+        expect(yield* Queue.size(reports)).toBe(0);
+        yield* store.saveTask(bob, spent);
+        const snoozedAt = yield* DateTime.now;
+        put(
+          bob,
+          finished("worker-" + bob, {
+            status: "failed",
+            runtimeMode: "auto",
+            snoozedAt,
+            snoozedUntil: DateTime.add(snoozedAt, { minutes: 5 }),
+          }),
+        );
+        yield* sweepThrough("4 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+        yield* sweepThrough("2 minutes");
+        expect(yield* Queue.size(reports)).toBe(1);
+        const retry = yield* Queue.take(reports);
+        expect(retry.notification).toBeUndefined();
+        const caller = yield* start("partial", retry.messageId);
+        const [partial] = (yield* mailbox.reports(caller, { key })).reports;
+        expect(partial).toMatchObject({ workersUnavailable: true });
+        expect(partial).not.toHaveProperty("workersPending");
+        expect(yield* mailbox.report(caller, key)).toMatchObject({ incomplete: true });
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("a finished worker resumed by a restart returns its later result", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup;
+    const { layer, change, reports } = fixture;
+    yield* Effect.gen(function* () {
+      const { sql, assign, receive, mailbox } = yield* reportFixture(fixture);
+      const { key } = yield* assign("resume", ann);
+      const source = "worker-" + ann;
+      const command = "command:restart-continuation:" + source;
+      const message = "message:restart-continuation:" + source;
+      yield* sql`INSERT INTO orchestration_v2_effect_outbox
+        (effect_id,command_id,thread_id,effect_type,payload_json,status,available_at,created_at,updated_at)
+        VALUES (${"effect:restart-continuation:" + source},'cut',${ann},'provider-runtime.continue',
+          ${JSON.stringify({ type: "provider-runtime.continue", sourceRunId: source, processLossCount: 0 })},
+          'pending','2026-01-01','2026-01-01','2026-01-01')`;
+      yield* change(ann, finished(source, { runtimeMode: "auto" }));
+      yield* sweepThrough("5 minutes");
+      expect(yield* Queue.size(reports)).toBe(0);
+
+      yield* sql`UPDATE orchestration_v2_effect_outbox SET status='succeeded'`;
+      yield* sql`INSERT INTO orchestration_command_receipts
+        (command_id,aggregate_kind,aggregate_id,command_type,accepted_at,result_sequence,status)
+        VALUES (${command},'thread',${ann},'message.dispatch','2026-01-01',90,'accepted')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages
+        (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES (${message},${ann},'worker-resumed','user',0,'2026-01-01','2026-01-01',
+          '{"createdBy":"agent","creationSource":"server"}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,provider_instance_id,status,requested_at,payload_json)
+        VALUES ('worker-resumed',${ann},2,'codex','codex','completed','2026-01-01',
+          ${JSON.stringify({ userMessageId: message, restartContinuationOfRunId: source })})`;
+      yield* change(ann, finished("worker-resumed", { runtimeMode: "auto" }));
+      const { shell } = yield* receive("notice", yield* Queue.take(reports));
+      const [open] = (yield* mailbox.reports(shell, { key })).reports;
+      expect(open).toMatchObject({ workerThreadId: ann, workerRunId: "worker-resumed" });
+      expect(open).not.toHaveProperty("workersUnavailable");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("Global can read and acknowledge a report the thread reader withholds", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup;
+    const { layer, put } = fixture;
+    yield* Effect.gen(function* () {
+      const { host, assign, start, item, finish, mailbox } = yield* reportFixture(fixture);
+      const { key } = yield* assign("dialog");
+      yield* mailbox.report(yield* start("return"), key);
+      const secret = "Verified the dialog with computer_screenshot";
+      const itemId = yield* item("return", secret, undefined, "final_answer");
+      yield* finish("return");
+      put(lead, finished("return", { runtimeMode: "auto" }));
+      const page = (text: string) =>
+        mailbox.servePage(host, key, 0, {
+          position: 1,
+          visibility: "local",
+          sourceThreadId: lead,
+          itemId,
+          runId: RunId.make("return"),
+          messageId: null,
+          createdBy: "agent",
+          creationSource: "provider",
+          type: "assistant_message",
+          status: "completed",
+          title: null,
+          text,
+          textTruncated: false,
+          nextTextOffset: null,
+          updatedAt: DateTime.formatIso(at(0)),
+        });
+      yield* Effect.flip(page(secret));
+      const last = yield* page("[withheld]");
+      expect(last.evidence).toBe("[withheld]");
+      if (!("receiptToken" in last) || !last.receiptToken)
+        return yield* Effect.die("Missing receipt");
+      expect((yield* mailbox.acknowledge(host, key, last.receiptToken)).reports[0]?.read).toBe(
+        true,
+      );
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("pages only the assigned lead's worker references and rejects a stale cursor", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup;
+    const { layer, put } = fixture;
+    yield* Effect.gen(function* () {
+      const { assign, host, mailbox, start } = yield* reportFixture(fixture);
+      const ids = Array.from({ length: 6 }, (_, index) => ThreadId.make("thread:worker-" + index));
+      const { key } = yield* assign("six", ...ids);
+      const caller = yield* start("inspect");
+      const page = yield* mailbox.reports(caller, { key });
+      expect(fitsReportPage(page)).toBe(true);
+      expect(page.reports[0]?.workers?.map((entry) => entry.threadId)).toEqual(ids.slice(0, 5));
+      const cursor = page.reports[0]?.nextWorkerCursor;
+      if (!cursor) return yield* Effect.die("Missing worker cursor");
+      const tail = yield* mailbox.reports(caller, { key, cursor });
+      expect(tail.reports[0]?.workers).toEqual([{ threadId: ids[5] }]);
+      expect(tail.reports[0]?.nextWorkerCursor).toBeUndefined();
+      expect((yield* mailbox.reports(host, { key })).reports[0]).not.toHaveProperty("workers");
+      put(ids[4]!, working("other", { runtimeMode: "auto" }));
+      yield* Effect.flip(mailbox.reports(caller, { key, cursor }));
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("only a verified Global reissue can repair a missed restart submission", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup;
+    const { layer, put, reports, input } = fixture;
+    yield* Effect.gen(function* () {
+      const { host, mailbox, service, sql, start, receive, item, finish, assign } =
+        yield* reportFixture(fixture);
+      const { key } = yield* assign("original");
+      const workerUpdate = yield* start("later-update");
+      yield* mailbox.report(workerUpdate, key);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='cancelled' WHERE run_id='later-update'`;
+      const { shell } = yield* receive(
+        "recovered",
+        {
+          commandId: CommandId.make("command:restart-continuation:later-update"),
+          messageId: MessageId.make("message:restart-continuation:later-update"),
+        },
+        "later-update",
+      );
+      expect((yield* mailbox.reports(shell, { key })).reports[0]?.resumeRunId).toBe("recovered");
+      yield* item("recovered", "Never adopt this answer");
+      yield* finish("recovered");
+      const unrelated = yield* start("unrelated");
+      yield* Effect.flip(mailbox.report(unrelated, key));
+      yield* Effect.flip(service.reissueReport(unrelated, key));
+      yield* finish("unrelated");
+      for (const hold of [
+        { latestRunStopRequested: true },
+        { snoozedUntil: at(10) },
+        {
+          limitRecovery: {
+            runId: RunId.make("unrelated"),
+            autoResume: true,
+            resetAt: DateTime.formatIso(at(10)),
+          },
+        },
+        { providerInstanceId: ProviderInstanceId.make("other") },
+        { settledOverride: "settled" as const },
+      ]) {
+        put(lead, finished("unrelated", hold));
+        yield* Effect.flip(service.reissueReport(host, key));
+      }
+      expect(yield* Queue.size(reports)).toBe(0);
+      put(lead, finished("unrelated", { runtimeMode: "auto" }));
+      yield* sql`UPDATE orchestration_command_receipts SET aggregate_id=${ann}
+        WHERE command_id='command:restart-continuation:later-update'`;
+      yield* Effect.flip(service.reissueReport(host, key));
+      yield* sql`UPDATE orchestration_command_receipts SET aggregate_id=${lead}
+        WHERE command_id='command:restart-continuation:later-update'`;
+      input.queued = true;
+      yield* Effect.flip(service.reissueReport(host, key));
+      input.queued = false;
+      input.steering = true;
+      yield* Effect.flip(service.reissueReport(host, key));
+      input.steering = false;
+      expect(yield* Queue.size(reports)).toBe(0);
+      expect((yield* mailbox.reports(host, { key })).reports[0]?.recovery).toBe("reissue");
+      const changeAtCommit = (mutate: Effect.Effect<void>) =>
+        Effect.gen(function* () {
+          input.beforeCommit = () => mutate;
+          yield* Effect.flip(service.reissueReport(host, key));
+          input.beforeCommit = () => Effect.void;
+          expect(yield* Queue.size(reports)).toBe(0);
+        });
+      for (const state of [
+        { latestRunStopRequested: true },
+        { activeRunId: RunId.make("switched") },
+        { providerInstanceId: ProviderInstanceId.make("other") },
+        {}, // Even an identical-looking shell with a newer source sequence must fail.
+      ]) {
+        yield* changeAtCommit(Effect.sync(() => put(host.id, { ...host, ...state })));
+        put(host.id, host);
+      }
+      yield* changeAtCommit(Effect.sync(() => put(lead, finished("changed"))));
+      put(lead, finished("unrelated", { runtimeMode: "auto" }));
+      for (const replacement of [
+        ThreadId.make("orchestrator:global:new"),
+        ThreadId.make("orchestrator:new"),
+      ]) {
+        yield* changeAtCommit(
+          Effect.gen(function* () {
+            yield* insertThread(replacement, { projectId: host.projectId });
+            yield* sql`UPDATE orchestration_v2_projection_threads SET created_at='2030-01-01'
+            WHERE thread_id=${replacement}`;
+          }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie),
+        );
+        yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE thread_id=${replacement}`;
+      }
+      yield* changeAtCommit(
+        sql`UPDATE projection_projects SET archived_at='2026-02-01'`.pipe(
+          Effect.asVoid,
+          Effect.orDie,
+        ),
+      );
+      yield* sql`UPDATE projection_projects SET archived_at=NULL`;
+      yield* changeAtCommit(
+        sql`UPDATE orchestration_v2_projection_runs SET status='rolled_back'
+        WHERE run_id='original'`.pipe(Effect.asVoid, Effect.orDie),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='original'`;
+      yield* service.reissueReport(host, key);
+      const command = yield* Queue.take(reports);
+      yield* sql`INSERT INTO orchestration_command_receipts
+        (command_id,aggregate_kind,aggregate_id,command_type,accepted_at,result_sequence,status,error)
+        VALUES (${command.commandId},'thread',${lead},'message.dispatch','2026-01-01',0,'rejected','refused')`;
+      expect((yield* mailbox.reports(host, { key })).reports[0]?.recovery).toBe("new_handoff");
+      yield* Effect.flip(service.reissueReport(host, key));
+      yield* sql`DELETE FROM orchestration_command_receipts WHERE command_id=${command.commandId}`;
+      expect(command.threadId).toBe(lead);
+      expect(command.commandId).toMatch(/^orchestrator-report-reissue:/);
+      const retry = yield* receive("retry", command);
+      yield* Effect.flip(service.reissueReport(host, key));
+      yield* sql`UPDATE orchestration_v2_projection_messages
+        SET payload_json=json_set(payload_json,'$.senderThreadId',${ann}) WHERE message_id=${command.messageId}`;
+      yield* Effect.flip(mailbox.report(retry.shell, key));
+      yield* sql`UPDATE orchestration_v2_projection_messages
+        SET payload_json=json_set(payload_json,'$.senderThreadId',${host.id}) WHERE message_id=${command.messageId}`;
+      yield* item("retry", "Before binding");
+      expect((yield* mailbox.reports(host)).reports).toHaveLength(0);
+      expect((yield* mailbox.report(retry.shell, key)).runId).toBe("retry");
+      const final = yield* item("retry", "Verified project result");
+      yield* finish("retry");
+      expect((yield* mailbox.reports(host)).reports).toMatchObject([{ key, itemId: final }]);
+      expect(yield* Queue.size(reports)).toBe(0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("keeps the last page discoverable until Global acknowledges its exact receipt", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup;
+    const { layer, put, reports } = fixture;
+    const text = "x".repeat(15_000) + '🌍界"\\\n'.repeat(1_000) + "decisive tail";
+    const { host, key, itemId, runId } = yield* Effect.gen(function* () {
+      const { host, assign, start, item, finish, mailbox } = yield* reportFixture(fixture);
+      const { key } = yield* assign("large");
+      const caller = yield* start("return");
+      yield* mailbox.report(caller, key);
+      const itemId = yield* item("return", text, undefined, "final_answer");
+      yield* finish("return");
+      put(lead, finished("return", { runtimeMode: "auto" }));
+      return { host, key, itemId, runId: RunId.make("return") };
+    }).pipe(Effect.provide(layer));
+
+    const download = Effect.fnUntraced(function* (first: boolean) {
+      const { handoffReports: mailbox } = yield* Orchestrators.OrchestratorService;
+      const inbox = yield* mailbox.reports(host);
+      expect(inbox.reports).toMatchObject([{ key, itemId, read: false }]);
+      let revision: string | undefined;
+      const page = (offset: number) => {
+        let end = Math.min(text.length, offset + 3_000);
+        if (text.charCodeAt(end - 1) >= 0xd800 && text.charCodeAt(end - 1) <= 0xdbff) end--;
+        return mailbox.servePage(
+          host,
+          key,
+          offset,
+          {
+            position: 1,
+            visibility: "local",
+            sourceThreadId: lead,
+            itemId,
+            runId,
+            messageId: null,
+            createdBy: "agent",
+            creationSource: "provider",
+            type: "assistant_message",
+            status: "completed",
+            title: null,
+            text: text.slice(offset, end),
+            textTruncated: end < text.length,
+            nextTextOffset: end < text.length ? end : null,
+            updatedAt: DateTime.formatIso(at(0)),
+          },
+          offset ? revision : undefined,
+        );
+      };
+      if (first) yield* Effect.flip(page(100));
+      let answer = "";
+      while (answer.length < text.length) {
+        const result = yield* page(answer.length);
+        if (!answer) {
+          revision = result.revision;
+          expect(revision).toMatch(/^[a-f0-9]{32}$/);
+          if (first) yield* Effect.flip(page(result.evidence.length + 1));
+          yield* Effect.flip(mailbox.acknowledge(host, key, "no-token"));
+          expect(yield* page(0)).toEqual(result);
+        }
+        expect(result.revision).toBe(revision);
+        expect(fitsReportPage(result)).toBe(true);
+        expect(result.evidence.length).toBeGreaterThan(0);
+        answer += result.evidence;
+        if (result.nextOffset === null) {
+          expect(answer).toBe(text);
+          if (!("receiptToken" in result) || !result.receiptToken)
+            return yield* Effect.die("Final page has no receipt");
+          expect(result.receiptToken).toMatch(/^[a-f0-9]{32}$/);
+          return result.receiptToken;
+        }
+        expect(result.nextOffset).toBe(answer.length);
+        expect(result).not.toHaveProperty("receiptToken");
+        expect((yield* mailbox.reports(host)).reports[0]?.read).toBe(false);
+      }
+      return yield* Effect.die("Missing final page");
+    });
+    // Lose the last tool response, restart the services, and rediscover without a saved key.
+    const lost = yield* download(true).pipe(Effect.provide(layer));
+    const received = yield* download(false).pipe(Effect.provide(layer));
+    expect(received).toBe(lost);
+    const acknowledge = Effect.gen(function* () {
+      const { handoffReports: mailbox } = yield* Orchestrators.OrchestratorService;
+      yield* Effect.flip(mailbox.acknowledge(host, key, "wrong"));
+      put(lead, finished("return", { latestRunStopRequested: true }));
+      yield* Effect.flip(mailbox.acknowledge(host, key, received));
+      put(lead, finished("return", { runtimeMode: "auto" }));
+      expect((yield* mailbox.acknowledge(host, key, received)).reports[0]?.read).toBe(true);
+      expect((yield* mailbox.reports(host)).reports).toHaveLength(0);
+      expect((yield* mailbox.reports(host, { history: true })).reports[0]?.itemId).toBe(itemId);
+    });
+    yield* acknowledge.pipe(Effect.provide(layer));
+    // Lose the acknowledgement response as well.
+    yield* acknowledge.pipe(Effect.provide(layer));
+    const { fresh, stale, rewrite } = yield* Effect.gen(function* () {
+      const { handoffReports: mailbox } = yield* Orchestrators.OrchestratorService;
+      const sql = yield* SqlClient.SqlClient;
+      const fresh = { ...host, ...working("next-global") };
+      put(host.id, fresh);
+      yield* Effect.flip(mailbox.acknowledge(host, key, received));
+      expect((yield* mailbox.acknowledge(fresh, key, received)).reports[0]?.read).toBe(true);
+      const original = fixture.timeline.get(itemId);
+      if (original?.type !== "assistant_message") return yield* Effect.die("Missing answer");
+      const rewrite = Effect.fnUntraced(function* (value: string) {
+        fixture.timeline.set(itemId, { ...original, text: value });
+        yield* sql`UPDATE orchestration_v2_projection_turn_items
+          SET payload_json=json_set(payload_json,'$.text',${value}) WHERE turn_item_id=${itemId}`;
+      });
+      const read = (value: string, offset: number, more: boolean, revision?: string) =>
+        mailbox.servePage(
+          fresh,
+          key,
+          offset,
+          {
+            position: 1,
+            visibility: "local",
+            sourceThreadId: lead,
+            itemId,
+            runId,
+            messageId: null,
+            createdBy: "agent",
+            creationSource: "provider",
+            type: "assistant_message",
+            status: "completed",
+            title: null,
+            text: value,
+            textTruncated: more,
+            nextTextOffset: more ? offset + value.length : null,
+            updatedAt: DateTime.formatIso(at(0)),
+          },
+          revision,
+        );
+      yield* rewrite("old text");
+      yield* Effect.flip(mailbox.acknowledge(fresh, key, received));
+      expect((yield* mailbox.reports(fresh)).reports).toMatchObject([{ itemId, read: false }]);
+      const a = yield* read("old ", 0, true);
+      yield* mailbox.readTarget(fresh, key, 4, a.revision);
+      yield* rewrite("new text");
+      yield* Effect.flip(read("text", 4, false, a.revision));
+      // Reader B restores the shared high-water mark. Drop its response before A resumes.
+      yield* read("new ", 0, true);
+      const stale = yield* Effect.flip(read("text", 4, false, a.revision));
+      expect(stale.message).toContain("offset zero");
+      yield* Effect.flip(mailbox.readTarget(fresh, key, 4, a.revision));
+      yield* Effect.flip(read("text", 4, false));
+      yield* Effect.flip(read("old text", 0, false));
+      expect((yield* mailbox.reports(fresh)).reports[0]?.read).toBe(false);
+      return { fresh, stale: a.revision, rewrite };
+    }).pipe(Effect.provide(layer));
+    yield* Effect.gen(function* () {
+      const { handoffReports: mailbox } = yield* Orchestrators.OrchestratorService;
+      const sql = yield* SqlClient.SqlClient;
+      const read = (offset: number, revision?: string) =>
+        mailbox.servePage(
+          fresh,
+          key,
+          offset,
+          {
+            position: 1,
+            visibility: "local",
+            sourceThreadId: lead,
+            itemId,
+            runId,
+            messageId: null,
+            createdBy: "agent",
+            creationSource: "provider",
+            type: "assistant_message",
+            status: "completed",
+            title: null,
+            text: offset ? "text" : "new ",
+            textTruncated: !offset,
+            nextTextOffset: offset ? null : 4,
+            updatedAt: DateTime.formatIso(at(0)),
+          },
+          revision,
+        );
+      yield* Effect.flip(read(4, stale));
+      const first = yield* read(0);
+      expect(first.revision).not.toBe(stale);
+      yield* Effect.flip(mailbox.acknowledge(fresh, key, first.revision));
+      const last = yield* read(4, first.revision);
+      expect(first.evidence + last.evidence).toBe("new text");
+      expect(yield* read(4, first.revision)).toEqual(last);
+      if (!("receiptToken" in last) || !last.receiptToken)
+        return yield* Effect.die("Missing receipt");
+      expect(last.receiptToken).not.toEqual(received);
+      yield* mailbox.acknowledge(fresh, key, last.receiptToken);
+      expect((yield* mailbox.acknowledge(fresh, key, last.receiptToken)).reports[0]?.read).toBe(
+        true,
+      );
+      const replace = Effect.fnUntraced(function* (text: string) {
+        const item = fixture.timeline.get(itemId);
+        if (item?.type !== "assistant_message") return yield* Effect.die("Missing answer");
+        fixture.timeline.set(itemId, { ...item, text });
+        yield* sql`INSERT OR REPLACE INTO orchestration_v2_projection_turn_items
+          (turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json)
+          SELECT turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,json_set(payload_json,'$.text',${text})
+          FROM orchestration_v2_projection_turn_items WHERE turn_item_id=${itemId}`;
+      });
+      yield* replace("new text");
+      expect((yield* mailbox.reports(fresh)).reports).toEqual([]);
+      yield* replace("alt text");
+      expect((yield* mailbox.reports(fresh)).reports[0]?.read).toBe(false);
+      yield* Effect.flip(read(4, first.revision));
+      yield* Effect.flip(mailbox.acknowledge(fresh, key, last.receiptToken));
+      yield* rewrite("new tail");
+      yield* Effect.flip(mailbox.acknowledge(fresh, key, last.receiptToken));
+      expect((yield* mailbox.reports(fresh)).reports[0]?.read).toBe(false);
+    }).pipe(Effect.provide(layer));
+    expect(yield* Queue.size(reports)).toBe(0);
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("pages a busy check-in and discovers a late acceptance on the next fresh scan", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup;
+    const { layer, put } = fixture;
+    yield* Effect.gen(function* () {
+      const { host, service, assign, start, item, finish, mailbox, sql } =
+        yield* reportFixture(fixture);
+      const deliver = Effect.fnUntraced(function* (index: number) {
+        const { key } = yield* assign(`request-${index}`);
+        const run = `return-${index}`;
+        yield* mailbox.report(yield* start(run), key);
+        yield* item(run, `Answer ${index}`);
+        yield* finish(run);
+        put(lead, finished(run, { runtimeMode: "auto" }));
+        return key;
+      });
+      const keys: string[] = [];
+      for (let i = 0; i < 12; i++) keys.unshift(yield* deliver(i));
+      const first = yield* mailbox.reports(host);
+      expect(first.nextCursor).toBeTruthy();
+      expect(fitsReportPage(first)).toBe(true);
+      const seen = first.reports.map(({ key }) => key);
+      const late = yield* deliver(12);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET completed_at='2026-02-01'
+        WHERE run_id='return-12'`;
+      let cursor = first.nextCursor;
+      while (cursor !== null) {
+        const page = yield* mailbox.reports(host, { cursor });
+        expect(fitsReportPage(page)).toBe(true);
+        if (page.nextCursor) expect(page.nextCursor < cursor).toBe(true);
+        seen.push(...page.reports.map(({ key }) => key));
+        cursor = page.nextCursor;
+      }
+      expect(seen).toEqual(keys);
+      expect((yield* mailbox.reports(host)).reports[0]?.key).toBe(late);
+
+      const ids = [ann, bob];
+      for (const id of ids) {
+        yield* insertThread(id, {
+          projectId: host.projectId,
+          title: "Oversize " + "界".repeat(id === ann ? 850 : 3_000),
+        });
+        put(id, working("busy-" + id, { stage: "building" }));
+      }
+      yield* sql`UPDATE orchestration_v2_projection_threads SET updated_at='2026-02-01'
+        WHERE thread_id IN (${ann}, ${bob})`;
+      const work = (offset: number) =>
+        service.status(
+          { orchestratorThreadId: host.id, query: "", offset },
+          false,
+          undefined,
+          (page) => fitsReportPage({ work: page, reportsUnavailable: true }),
+        );
+      const page = yield* work(0);
+      expect(page.items.map(({ threadId }) => threadId)).toEqual([ann]);
+      expect(page.nextOffset).toBe(1);
+      expect(fitsReportPage({ work: page, reportsDeferred: true })).toBe(true);
+      expect(fitsReportPage({ work: page, ...first })).toBe(false);
+      expect((yield* work(1)).items.map(({ threadId }) => threadId)).toEqual([bob]);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(layerPlatform)),
 );

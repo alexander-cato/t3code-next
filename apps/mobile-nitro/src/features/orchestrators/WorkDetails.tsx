@@ -42,7 +42,7 @@ import { GroupedRow } from "../../ui/Grouped.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, showAlert } from "../../ui/uikit.ts";
-import { relativeTime } from "../home/threadRowStatus.ts";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 
 export const description = (...parts: ReadonlyArray<string | null | undefined>) =>
@@ -344,7 +344,7 @@ export function Delivery({
                 orchestratorEvidenceLabel(proof.stage, m),
                 proof.target,
                 proof.detail,
-                expanded ? relativeTime(proof.at, now, m) : null,
+                expanded ? formatCompactRelativeTime(proof.at, m, now) : null,
               )}
             </Text>
           ))}

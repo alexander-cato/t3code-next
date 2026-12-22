@@ -23,14 +23,20 @@ import { ProviderApprovalDetails } from "./ProviderApprovalDetails";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 
 /** `heading` names the chat asking; leave it out where its title already shows above. */
-export function ThreadApproval({
+export function ApprovalCard({
   entry,
   heading = true,
+  live = true,
+  onResponding,
 }: {
   entry: ChildThreadApproval;
   heading?: boolean;
+  live?: boolean;
+  /** Runs before the buttons disable, which would drop their focus, and when they return. */
+  onResponding?: () => void;
 }) {
-  const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
+  const canOperate = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
+  const canRespond = canOperate && live;
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const gt = useGT();
   const messages = useMessages();
@@ -87,6 +93,7 @@ export function ThreadApproval({
           options={access?.options ?? approval.options}
           onRespondToApproval={async (requestId, decision) => {
             if (!canRespond || responding) return;
+            onResponding?.();
             setResponding(true);
             setError(null);
             const result = await respond({
@@ -104,6 +111,7 @@ export function ThreadApproval({
               );
             }
             setResponding(false);
+            onResponding?.();
             return result;
           }}
         />
@@ -123,7 +131,7 @@ export function ChildThreadApprovals({ threadRef }: { threadRef: ScopedThreadRef
   return (
     <div className="mb-2 flex max-h-80 flex-col gap-2 overflow-auto">
       {approvals.map((entry) => (
-        <ThreadApproval
+        <ApprovalCard
           key={JSON.stringify([
             entry.thread.environmentId,
             entry.thread.threadId,

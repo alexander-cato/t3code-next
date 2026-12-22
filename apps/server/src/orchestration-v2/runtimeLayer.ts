@@ -288,6 +288,9 @@ const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
 
 const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImporter.pipe(
   Layer.provide(
+    Layer.mergeAll(GitVcsDriver.layer, ProjectStore.layer, layerOrchestratorStoreProvided),
+  ),
+  Layer.provide(
     Layer.mergeAll(
       layerOrchestratorProvided,
       layerLegacyV1ThreadImporterProvided,
@@ -476,6 +479,7 @@ export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));
 export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(layerLeaves));
 
 export const layerProduction = Layer.mergeAll(
+  layerCommandReceiptStoreProvided,
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),
   layerCore,
   layerManagedProjectFoldersProvided,

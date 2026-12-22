@@ -136,8 +136,8 @@ it("uploads a picked attachment once, after its environment has reconnected", ()
 
   atoms.set(phase, "reconnecting");
   atoms.set(config, null);
-  atoms.set(config, serverConfig);
   atoms.set(phase, "connected");
+  atoms.set(config, serverConfig);
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
 });
 
@@ -285,7 +285,12 @@ it("keeps a late paste saved with the draft while the outbox takes it", async ()
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
-vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
+vi.mock("../features/voice/voiceSession.ts", () => ({
+  globalVoiceSession: {
+    cancel: vi.fn(),
+    getSnapshot: () => ({ ownerKey: null, pendingSend: null, state: { phase: "idle" } }),
+  },
+}));
 vi.mock("./threads.ts", () => ({
   threadEnvironment: {
     snapshotAtom: () => Atom.make(null),

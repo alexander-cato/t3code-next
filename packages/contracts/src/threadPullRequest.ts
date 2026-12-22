@@ -26,8 +26,8 @@ export const ThreadLinkedPullRequest = Schema.Struct({
 export type ThreadLinkedPullRequest = typeof ThreadLinkedPullRequest.Type;
 
 /**
- * stack-dismissed hides an unlinked native stack member or branch pull request, so neither sync
- * nor the branch fallback brings it back.
+ * stack-dismissed hides an unlinked pull request so neither stack sync, tracked-repository
+ * discovery, nor the branch fallback brings it back.
  */
 export const ThreadPullRequestLinkSource = Schema.Literals([
   "manual",
@@ -135,6 +135,7 @@ export const ThreadPullRequestWatch = Schema.Struct({
   checksPending: Schema.optional(Schema.Boolean),
   /** Pending checks counted on the watched head, when the host returned a complete read. */
   pendingCheckCount: Schema.optional(PositiveInt),
+  totalCheckCount: Schema.optional(PositiveInt),
   pendingCheckNames: Schema.optional(Schema.Array(Schema.String)),
   readIssue: Schema.optional(PullRequestWatchReadIssue),
   /** The forge viewer on the last watch read can approve a workflow currently on hold. */
