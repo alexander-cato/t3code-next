@@ -11031,10 +11031,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // so the cleanup below never deletes a branch this call did not create.
     let createdBranch = false;
     let claimed = false;
+    let journaled = false;
     const onWorktreeClaimed = progress?.onWorktreeClaimed;
     const worktreePath = yield* withWorktreeCreationLock(
       `${yield* resolveCommonDir}\0${targetBranch}`,
       Effect.gen(function* () {
+        // Later steps run git inside the worktree, so resolve a relative path the way
+        // worktree add does.
+        let worktreePath = path.resolve(input.cwd, rawWorktreePath);
+        if (input.path == null) {
+          // The name is stable per branch, so a folder left by an earlier worktree must not block it.
+          const basePath = worktreePath;
+          for (
+            let suffix = 2;
+            yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false));
+            suffix++
+          ) {
+            worktreePath = `${basePath}-${suffix}`;
+          }
+        }
+        yield* progress?.onWorktreePlanned?.(worktreePath) ?? Effect.void;
         if (newRefName) {
           // Kept apart from the checkout so the shared-config lock only covers the tracking write.
           yield* createBranchAt(
@@ -11050,20 +11066,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             Effect.andThen(progress?.onBranchCreated?.() ?? Effect.void),
             Effect.uninterruptible,
           );
-        }
-        // Later steps run git inside the worktree, so resolve a relative path the way
-        // worktree add does.
-        let worktreePath = path.resolve(input.cwd, rawWorktreePath);
-        if (input.path == null) {
-          // The name is stable per branch, so a folder left by an earlier worktree must not block it.
-          const basePath = worktreePath;
-          for (
-            let suffix = 2;
-            yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false));
-            suffix++
-          ) {
-            worktreePath = `${basePath}-${suffix}`;
-          }
         }
         const stockCheckout = executeGitWithStableDiagnostics(
           "GitVcsDriver.createWorktree",
@@ -11118,12 +11120,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 // A worktree without its files is no use. removeWorktree refuses a locked worktree,
                 // so one that carries the lock reason is unlocked first.
                 Effect.onError(() =>
-                  (lockReason
-                    ? releaseWorktreeRegistration(input.cwd, resolveCommonDir, lockReason, true)
-                    : removeWorktree({ cwd: input.cwd, path: worktreePath, force: true })
-                  ).pipe(Effect.ignore),
+                  journaled
+                    ? Effect.void
+                    : (lockReason
+                        ? releaseWorktreeRegistration(input.cwd, resolveCommonDir, lockReason, true)
+                        : removeWorktree({ cwd: input.cwd, path: worktreePath, force: true })
+                      ).pipe(Effect.ignore),
                 ),
               );
+        journaled = progress?.preserveOnCheckoutFailure === true;
+        yield* progress?.onCheckoutStarting ?? Effect.void;
         yield* (
           fastCheckout
             ? checkoutCache
@@ -11160,7 +11166,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return worktreePath;
       }).pipe(
         Effect.onError((cause) =>
-          newRefName && createdBranch && !claimed
+          newRefName && createdBranch && !claimed && !journaled
             ? // A failed hook keeps its worktree, as Git does; only a cancel abandons it.
               (Cause.hasInterrupts(cause)
                 ? lockReason
@@ -11704,6 +11710,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "fetch",
         "--quiet",
         "--no-tags",
+        // The caller needs one ref. `fetch.recurseSubmodules` would also fetch every submodule.
+        "--no-recurse-submodules",
         "--",
         input.remoteName,
         `+refs/heads/${input.remoteBranch}:refs/remotes/${input.remoteName}/${input.remoteBranch}`,
@@ -11810,8 +11818,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       cwd: input.cwd,
       worktreePath: target,
       force: input.force === true,
+      ...(input.beforeRemove ? { beforeRemove: input.beforeRemove } : {}),
+      ...(input.inspectedSince ? { inspectedSince: input.inspectedSince } : {}),
       allowUntracked: input.allowUntracked === true,
-      beforeRemoval: input.beforeRemoval,
       execute,
       run: (args, cwd) =>
         executeGitWithStableDiagnostics("GitVcsDriver.removeWorktree", cwd, args, {

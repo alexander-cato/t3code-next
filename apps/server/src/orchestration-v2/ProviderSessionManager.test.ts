@@ -448,6 +448,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
       ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
     >;
     readonly beforeOpen?: (input: {
+      readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
       readonly providerSessionId: ProviderSessionId;
       readonly initialProviderItemIdentityVersion?: 2;
     }) => Effect.Effect<void>;
@@ -686,6 +687,7 @@ function layerTest(input: {
     ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
   >;
   readonly beforeOpen?: (input: {
+    readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
     readonly providerSessionId: ProviderSessionId;
     readonly initialProviderItemIdentityVersion?: 2;
   }) => Effect.Effect<void>;
@@ -2645,6 +2647,122 @@ it.effect(
         ),
       );
     }),
+);
+
+it.effect("holds retiring provider instances across close timeout and same-ID replacement", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const cwd = `${root}/alias`;
+    const first = `${root}/first`;
+    const other = `${root}/other`;
+    yield* fs.makeDirectory(first);
+    yield* fs.makeDirectory(other);
+    yield* fs.symlink(first, cwd);
+    const expected = yield* fs.realPath(first);
+    const state = yield* Ref.make(emptyState);
+    const scopeCloseGate = yield* Deferred.make<void>();
+    const scopeCloseReached = yield* Deferred.make<void>();
+    const unloads = yield* Queue.unbounded<string>();
+    const layer = layerTest({
+      state,
+      idleTimeoutMs: 60_000,
+      hangSessionScopeClose: true,
+      scopeCloseGate,
+      scopeCloseReached,
+      unloads,
+    });
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const threadId = ThreadId.make("thread-redirected-workspace");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+        ],
+      });
+      yield* manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy: { ...runtimePolicy, cwd },
+      });
+      const release = yield* manager
+        .release({ providerSessionId, reason: "server_shutdown" })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(scopeCloseReached);
+      assert.include(yield* manager.liveWorkspacePaths, expected);
+      yield* TestClock.adjust("31 seconds");
+      yield* Fiber.join(release);
+      yield* manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy: { ...runtimePolicy, cwd: other },
+      });
+      assert.include(yield* manager.liveWorkspacePaths, expected);
+      assert.include(yield* manager.liveWorkspacePaths, yield* fs.realPath(other));
+      yield* Deferred.succeed(scopeCloseGate, undefined);
+      while ((yield* Queue.take(unloads)) !== "close") {
+        /* wait for the adapter finalizer */
+      }
+      yield* TestClock.adjust("1 millis");
+      assert.notInclude(yield* manager.liveWorkspacePaths, expected);
+      assert.include(yield* manager.liveWorkspacePaths, yield* fs.realPath(other));
+    }).pipe(Effect.ensuring(Deferred.succeed(scopeCloseGate, undefined)), Effect.provide(layer));
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("pins the physical provider cwd while its alias is redirected during open", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const cwd = `${root}/alias`;
+    const first = `${root}/first`;
+    const other = `${root}/other`;
+    yield* fs.makeDirectory(first);
+    yield* fs.makeDirectory(other);
+    yield* fs.symlink(first, cwd);
+    const expected = yield* fs.realPath(first);
+    const state = yield* Ref.make(emptyState);
+    const layer = layerTest({
+      state,
+      idleTimeoutMs: 60_000,
+      beforeOpen: (input) =>
+        Effect.gen(function* () {
+          yield* fs.rename(cwd, `${root}/saved`);
+          yield* fs.symlink(other, cwd);
+          assert.equal(input.runtimePolicy.cwd, expected);
+          yield* fs.rename(cwd, `${root}/redirect`);
+          yield* fs.rename(`${root}/saved`, cwd);
+        }).pipe(Effect.orDie),
+    });
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const threadId = ThreadId.make("thread-redirected-workspace");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+        ],
+      });
+      yield* manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy: { ...runtimePolicy, cwd },
+      });
+      assert.include(yield* manager.liveWorkspacePaths, expected);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect.each(["missing", "file"] as const)(

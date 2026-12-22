@@ -8505,14 +8505,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("worktree operations", () => {
-    it.effect.each(["main", "linked"] as const)(
-      "removes its worktree and branch when cancelled before the claim (%s)",
+    it.effect.each(["main", "linked", "journaled"] as const)(
+      "rolls back a cancelled checkout only without a durable launch ticket (%s)",
       (checkout) =>
         Effect.gen(function* () {
           const repo = yield* makeTmpDir();
           const { initialBranch } = yield* initRepoWithCommit(repo);
           const cwd =
-            checkout === "main"
+            checkout !== "linked"
               ? repo
               : NodePath.join(yield* makeTmpDir("git-linked-"), "checkout");
           if (checkout === "linked") {
@@ -8561,6 +8561,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           );
           yield* fs.chmod(hookPath, 0o755);
           const hookStarted = yield* Deferred.make<void>();
+          const boundaries: string[] = [];
           let claims = 0;
           const input = {
             cwd,
@@ -8575,6 +8576,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               progress: {
                 onCheckoutProgress: ({ total }) =>
                   total === 1000 ? Deferred.succeed(hookStarted, undefined) : Effect.void,
+                preserveOnCheckoutFailure: checkout === "journaled",
+                onWorktreePlanned: (target) =>
+                  Effect.sync(() => {
+                    boundaries.push(target);
+                  }),
+                onCheckoutStarting: Effect.sync(() => {
+                  boundaries.push("allocating");
+                }),
                 onWorktreeClaimed: () => Effect.sync(() => void claims++),
               },
             })
@@ -8582,9 +8591,18 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* Deferred.await(hookStarted);
           yield* Effect.promise(() => connected.promise);
           assert.include(yield* worktrees, worktreePath);
+          const personal = path.join(worktreePath, ".env");
+          if (checkout === "journaled") yield* fs.writeFileString(personal, "keep");
           yield* Fiber.interrupt(cancelled);
 
+          assert.deepEqual(boundaries, [worktreePath, "allocating"]);
           assert.equal(claims, 0);
+          if (checkout === "journaled") {
+            assert.include(yield* worktrees, worktreePath);
+            assert.notInclude(yield* worktrees, "locked");
+            assert.equal(yield* fs.readFileString(personal), "keep");
+            return;
+          }
           assert.notInclude(yield* worktrees, worktreePath);
           assert.equal(yield* git(cwd, ["branch", "--list", "t3/cancel"]), "");
           assert.isFalse(yield* fs.exists(worktreePath));

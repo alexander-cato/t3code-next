@@ -1016,7 +1016,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         const cutoff = DateTime.formatIso(
           DateTime.subtractDuration(yield* DateTime.now, SETTLED_EFFECT_RETENTION),
         );
-        // Live continuations retain their preceding intent's cumulative crash budget.
+        // A cancelled retry's receipt is the only record that its failed start settled, until a
+        // successor run exists; run rows are never pruned, so the receipt is redundant then.
         // Separate batch statements release the write lock between batches.
         const deleteBatch = sql<{ readonly effect_id: string }>`
           DELETE FROM orchestration_v2_effect_outbox
@@ -1032,6 +1033,22 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                   WHERE recovery_run.thread_id = orchestration_v2_effect_outbox.thread_id
                     AND recovery_run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
                     AND json_extract(recovery_run.payload_json, '$.restartContinuationOfRunId') =
+                      json_extract(orchestration_v2_effect_outbox.payload_json, '$.sourceRunId')
+                )
+              )
+              AND NOT (
+                status = 'cancelled'
+                AND effect_type = 'provider-runtime.continue'
+                AND EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runs AS cut_run
+                  WHERE cut_run.run_id =
+                      json_extract(orchestration_v2_effect_outbox.payload_json, '$.sourceRunId')
+                    AND cut_run.status = 'failed'
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runs AS successor_run
+                  WHERE successor_run.thread_id = orchestration_v2_effect_outbox.thread_id
+                    AND json_extract(successor_run.payload_json, '$.restartContinuationOfRunId') =
                       json_extract(orchestration_v2_effect_outbox.payload_json, '$.sourceRunId')
                 )
               )

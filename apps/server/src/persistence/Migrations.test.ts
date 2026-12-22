@@ -42,6 +42,70 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect.each(["fresh", "previous", "current", "interrupted", "mismatch"] as const)(
+    "verifies the launch claim ledger and a second open from %s",
+    (start) =>
+      Effect.gen(function* () {
+        const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+        const filename = `${directory}/ledger.sqlite`;
+        const open = () => NodeSqliteClient.layer({ filename });
+        // Read from the manifest, so renumbering this migration at landing needs no edit here.
+        const [slot] = forkManifest.find(([, name]) => name === "WorktreeLaunchClaims")!;
+        if (start !== "fresh")
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* runMigrations({ toMigrationInclusive: start === "current" ? slot : slot - 1 });
+            if (start === "mismatch") {
+              yield* sql`INSERT INTO t3_fork_migrations(migration_id, name) VALUES (${slot}, 'ConflictingHistory')`;
+            }
+            if (start === "interrupted") {
+              yield* sql`CREATE TEMP TRIGGER interrupt_claim BEFORE INSERT ON t3_fork_migrations
+            WHEN NEW.name = 'WorktreeLaunchClaims' BEGIN SELECT RAISE(ABORT, 'interrupted'); END`;
+              assert.isTrue(Exit.isFailure(yield* Effect.exit(runMigrations())));
+              assert.deepStrictEqual(
+                yield* sql`SELECT name FROM sqlite_schema WHERE name = 'worktree_launch_claims'`,
+                [],
+              );
+              assert.deepStrictEqual(
+                yield* sql`SELECT name FROM t3_fork_migrations WHERE name = 'WorktreeLaunchClaims'`,
+                [],
+              );
+            }
+          }).pipe(Effect.provide(open()));
+        if (start === "mismatch") {
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            assert.isTrue(Exit.isFailure(yield* Effect.exit(runMigrations())));
+            assert.deepStrictEqual(
+              yield* sql`SELECT name FROM t3_fork_migrations WHERE migration_id = ${slot}`,
+              [{ name: "ConflictingHistory" }],
+            );
+            assert.deepStrictEqual(
+              yield* sql`SELECT name FROM sqlite_schema WHERE name = 'worktree_launch_claims'`,
+              [],
+            );
+          }).pipe(Effect.provide(open()));
+          return;
+        }
+        yield* runMigrations().pipe(Effect.provide(open()));
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          assert.deepStrictEqual(yield* runMigrations(), []);
+          assert.deepStrictEqual(yield* history, migrationManifest);
+          assert.deepStrictEqual(
+            yield* sql`SELECT migration_id, name FROM t3_fork_migrations ORDER BY migration_id`,
+            forkManifest.map(([migration_id, name]) => ({ migration_id, name })),
+          );
+          const objects = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE
+          name LIKE 'worktree_launch_claims%'`;
+          assert.sameMembers(
+            objects.map(({ name }) => name),
+            ["worktree_launch_claims", "worktree_launch_claims_checkout"],
+          );
+        }).pipe(Effect.provide(open()));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect.each([122, 123].flatMap((first) => [1, 2, 3, 4].map((count) => ({ first, count }))))(
     "preserves $count published fork migrations starting at $first",
     ({ first, count }) =>

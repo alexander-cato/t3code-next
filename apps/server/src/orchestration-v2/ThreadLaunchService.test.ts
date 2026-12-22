@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- a named pipe marks when the Git hook starts.
+import * as NodeChildProcess from "node:child_process";
 import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
@@ -20,6 +22,9 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
+import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -30,6 +35,7 @@ import type * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
+import { launchPending } from "../workspace/launchClaims.ts";
 import {
   approveLayoutCommands,
   layerTaskFoldersWithGit,
@@ -58,6 +64,10 @@ const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
 };
 
 interface LaunchFixtureOptions {
+  readonly databaseLayer?: NonNullable<
+    Parameters<typeof McpToolkitSupport.makeMcpTestBaseLayer>[0]
+  >["databaseLayer"];
+  readonly bindingFault?: { readonly checkout: string; readonly committed: boolean };
   readonly workspaceRoot: string;
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
@@ -86,6 +96,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
   const setupCalls: Array<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput> = [];
   const base = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: "t3-launch-test-",
+    ...(options.databaseLayer ? { databaseLayer: options.databaseLayer } : {}),
     name: "thread-launch",
     baseDir: options.workspaceRoot,
     adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
@@ -142,7 +153,41 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
       ),
     ),
   ).pipe(Layer.provideMerge(base));
-  const layerLaunch = Layer.fresh(ThreadLaunch.layer).pipe(Layer.provideMerge(overrides));
+  const fault = options.bindingFault;
+  const inject = fault
+    ? Layer.mergeAll(
+        Layer.effect(
+          GitWorkflow.GitWorkflowService,
+          Effect.map(GitWorkflow.GitWorkflowService, (git) =>
+            GitWorkflow.GitWorkflowService.of({
+              ...git,
+              createWorktree: (input, progress) =>
+                git.createWorktree({ ...input, path: fault.checkout }, progress),
+            }),
+          ),
+        ),
+        Layer.effect(
+          ThreadManagement.ThreadManagementService,
+          Effect.map(ThreadManagement.ThreadManagementService, (threads) =>
+            ThreadManagement.ThreadManagementService.of({
+              ...threads,
+              dispatch: (command, expected) => {
+                if (
+                  command.type !== "thread.metadata.update" ||
+                  command.worktreePath !== fault.checkout
+                )
+                  return threads.dispatch(command, expected);
+                const stop = Effect.die("interrupted at metadata commit");
+                return fault.committed
+                  ? threads.dispatch(command, expected).pipe(Effect.andThen(stop))
+                  : stop;
+              },
+            }),
+          ),
+        ),
+      ).pipe(Layer.provideMerge(overrides))
+    : overrides;
+  const layerLaunch = Layer.fresh(ThreadLaunch.layer).pipe(Layer.provideMerge(inject));
   return {
     setupCalls,
     layer: Layer.merge(layerLaunch, EffectOutbox.layer.pipe(Layer.provide(overrides))),
@@ -632,42 +677,125 @@ it.live("a plain worktree checkout skips project setup scripts for links below f
   }),
 );
 
-it.live(
-  "cancels tracked worktree setup before provider work is released and cleans up the worktree",
-  () =>
-    withGitRepo("launch-cancel-setup-", ({ repo, git }) =>
-      Effect.gen(function* () {
-        const setupEntered = yield* Deferred.make<void>();
-        const fixture = makeLaunchFixture({
-          workspaceRoot: repo,
-          runSetup: () =>
-            Deferred.succeed(setupEntered, undefined).pipe(Effect.andThen(Effect.never)),
+it.live("cancels tracked setup before provider work and preserves the claimed checkout", () =>
+  withGitRepo("launch-cancel-setup-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      const setupEntered = yield* Deferred.make<void>();
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: () =>
+          Deferred.succeed(setupEntered, undefined).pipe(Effect.andThen(Effect.never)),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const input = launchInput({
+          command: "command:launch:cancel-setup",
+          thread: "thread:cancel-setup",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main" },
         });
+        const launched = yield* launches.launch(input);
+        yield* Deferred.await(setupEntered);
+        assert.equal((yield* tracker.get(launched.threadId))?.phase, "running");
+        assert.isTrue(yield* tracker.cancel(launched.threadId));
+        assert.equal((yield* tracker.get(launched.threadId))?.phase, "cancelled");
+        const projection = yield* threads.getThreadProjection(launched.threadId);
+        assert.equal(projection.runs[0]?.status, "failed");
+        assert.isNotNull(projection.thread.worktreePath);
+        const fs = yield* FileSystem.FileSystem;
+        const checkout = projection.thread.worktreePath!;
+        assert.isTrue(yield* fs.exists(checkout));
+        // The thread may go on in its own checkout; nobody else may use it yet.
+        const blocks = (id: string) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            return yield* launchPending(sql, fs, yield* Path.Path, id, checkout);
+          });
+        assert.isFalse(yield* blocks(launched.threadId));
+        assert.isTrue(yield* blocks("thread:other"));
+        assert.isEmpty(yield* outbox.listByCommandId(CommandId.make(`${input.commandId}:release`)));
+        assert.include(yield* git.listLocalBranchNames(repo), projection.thread.branch!);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live.each(["cancelled", "failed", "crashed"] as const)(
+  "retries a launch %s during checkout on a new path and keeps the old one",
+  (stopped) =>
+    withGitRepo("launch-mid-checkout-", ({ repo, git }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const command = (args: ReadonlyArray<string>) =>
+          git.execute({ operation: "launch-test", cwd: repo, args });
+        const hook = path.join(repo, ".git", "hooks", "post-checkout");
+        const entered = path.join(repo, ".git", "entered");
+        yield* fs.makeDirectory(path.dirname(hook), { recursive: true });
+        // Opening the pipe to read waits until the hook writes to it.
+        NodeChildProcess.execFileSync("mkfifo", [entered]);
+        yield* command(["config", "core.hooksPath", path.dirname(hook)]);
+        yield* fs.writeFileString(
+          hook,
+          `#!/bin/sh\nprintf keep > unsaved.txt\n: > "${entered}"\n${stopped === "cancelled" ? "sleep 20" : "exit 1"}\n`,
+          { mode: 0o755 },
+        );
+        const fixture = makeLaunchFixture({ workspaceRoot: repo });
         yield* Effect.gen(function* () {
           const launches = yield* ThreadLaunch.ThreadLaunchService;
           const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
-          const threads = yield* ThreadManagement.ThreadManagementService;
-          const outbox = yield* EffectOutbox.EffectOutboxV2;
-          const input = launchInput({
-            command: "command:launch:cancel-setup",
-            thread: "thread:cancel-setup",
-            message: "Start",
-            workspace: { type: "worktree", baseRef: "main" },
-          });
-          const launched = yield* launches.launch(input);
-          yield* Deferred.await(setupEntered);
-          assert.equal((yield* tracker.get(launched.threadId))?.phase, "running");
-          assert.isTrue(yield* tracker.cancel(launched.threadId));
-          assert.equal((yield* tracker.get(launched.threadId))?.phase, "cancelled");
-          const projection = yield* threads.getThreadProjection(launched.threadId);
-          assert.equal(projection.runs[0]?.status, "failed");
-          assert.isNull(projection.thread.worktreePath);
-          assert.isEmpty(
-            yield* outbox.listByCommandId(CommandId.make(`${input.commandId}:release`)),
+          const sql = yield* SqlClient.SqlClient;
+          const workspace = { type: "worktree", baseRef: "main", branch: "feature" } as const;
+          const { threadId } = yield* launches.launch(
+            launchInput({ command: "command:stopped", message: "Start", workspace }),
           );
-          assert.notInclude(yield* git.listLocalBranchNames(repo), "generated-branch");
+          yield* fs.readFileString(entered);
+          if (stopped === "cancelled") assert.isTrue(yield* tracker.cancel(threadId));
+          const failed = yield* preparationSettled(threadId);
+          yield* tracker.awaitWorkspaceRelease(threadId);
+          yield* fs.remove(hook);
+          // A killed server leaves its process ID and never marks the claim failed.
+          if (stopped === "crashed")
+            yield* sql`UPDATE worktree_launch_claims SET failed = 0, owner_pid = 2147483646`;
+          const [old] = yield* sql<{ checkout: string }>`SELECT checkout
+            FROM worktree_launch_claims WHERE ready = 0 AND bound = 0`;
+          const blocks = (id: string, checkout: string | null) =>
+            launchPending(sql, fs, path, id, checkout);
+          assert.isFalse(yield* blocks(threadId, null));
+          assert.isTrue(yield* blocks("thread:other", old!.checkout));
+
+          yield* launches.retryPreparation({
+            commandId: CommandId.make("command:stopped:retry"),
+            threadId,
+            runId: failed.runs[0]!.id,
+          });
+          yield* tracker.awaitWorkspaceRelease(threadId);
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const retried = yield* threads.getThreadProjection(threadId);
+          assert.equal(retried.runs[0]?.status, "starting");
+          assert.equal(retried.thread.branch, "feature-2");
+          assert.notEqual(retried.thread.worktreePath, old!.checkout);
+          assert.equal(yield* fs.readFileString(path.join(old!.checkout, "unsaved.txt")), "keep");
+          assert.includeMembers(yield* git.listLocalBranchNames(repo), ["feature", "feature-2"]);
+          assert.isFalse(yield* blocks(threadId, retried.thread.worktreePath));
+          assert.isTrue(yield* blocks("thread:other", old!.checkout));
+
+          // Once the user removes the old checkout, its name and folder are free again.
+          yield* command(["worktree", "remove", "--force", old!.checkout]);
+          yield* command(["branch", "-D", "feature"]);
+          const reused = yield* launches.launch(
+            launchInput({ command: "command:reuse", message: "Start", workspace }),
+          );
+          const settled = yield* preparationSettled(reused.threadId);
+          assert.equal(settled.runs[0]?.status, "starting");
+          assert.equal(settled.thread.worktreePath, old!.checkout);
+          yield* tracker.awaitWorkspaceRelease(reused.threadId);
+          assert.isEmpty(yield* sql`SELECT ticket FROM worktree_launch_claims`);
         }).pipe(Effect.provide(fixture.layer));
-      }),
+      }).pipe(Effect.timeout("60 seconds")),
     ),
 );
 
@@ -847,6 +975,146 @@ it.live.each([true, false])(
         ),
       ),
     ),
+);
+
+it.live("resending a stopped launch makes no checkout once its thread works elsewhere", () =>
+  withGitRepo("launch-moved-", ({ tmp, repo, git }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const command = (args: ReadonlyArray<string>) =>
+        git.execute({ operation: "launch-test", cwd: repo, args });
+      const hooks = path.join(repo, ".git", "hooks");
+      yield* fs.makeDirectory(hooks, { recursive: true });
+      yield* command(["config", "core.hooksPath", hooks]);
+      yield* fs.writeFileString(path.join(hooks, "post-checkout"), "#!/bin/sh\nexit 1\n", {
+        mode: 0o755,
+      });
+      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const input = launchInput({
+          command: "command:moved",
+          thread: "thread:moved",
+          workspace: { type: "worktree", baseRef: "main", branch: "feature" },
+        });
+        const { threadId } = yield* launches.launch(input);
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        yield* fs.remove(path.join(hooks, "post-checkout"));
+        const elsewhere = path.join(tmp, "elsewhere");
+        yield* fs.makeDirectory(elsewhere);
+        yield* threads.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("command:moved:elsewhere"),
+          threadId,
+          worktreePath: elsewhere,
+          branch: "other",
+        });
+        yield* launches.launch(input);
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        assert.sameMembers(yield* git.listLocalBranchNames(repo), ["main", "feature"]);
+        assert.equal((yield* threads.getThreadShell(threadId))?.worktreePath, elsewhere);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live.each([
+  { committed: false, action: "move" },
+  { committed: false, action: "delete" },
+  { committed: true, action: "move" },
+  { committed: true, action: "delete" },
+])("repairs ready unbound attempts after reopen ($committed, $action)", ({ committed, action }) =>
+  withGitRepo("unbound-claim-", ({ tmp: root, repo }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const checkout = path.join(root, "checkout");
+      const databaseLayer = SqlitePersistence.layerFromPath(path.join(root, "statev2.sqlite")).pipe(
+        Layer.provide(NodeServices.layer),
+      );
+      const harness = makeLaunchFixture({
+        databaseLayer,
+        workspaceRoot: repo,
+        bindingFault: { committed, checkout },
+      });
+      const review = yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const sql = yield* SqlClient.SqlClient;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const { threadId } = yield* launches.launch(
+          launchInput({
+            command: "command:unbound",
+            thread: "thread:unbound",
+            workspace: { type: "worktree", baseRef: "main", branch: "feature" },
+          }),
+        );
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        assert.equal(
+          (yield* threads.getThreadShell(threadId))?.worktreePath,
+          committed ? checkout : null,
+        );
+        const [row] = yield* sql<{ launch_key: string; ticket: string }>`SELECT launch_key, ticket
+        FROM worktree_launch_claims WHERE thread_id = ${threadId} AND ready = 1 AND bound = 0
+          AND blocking = 1 AND failed = 1 AND identity IS NOT NULL`;
+        assert.isDefined(row);
+        if (action === "delete") {
+          yield* threads.dispatch({
+            type: "thread.delete",
+            commandId: CommandId.make("command:delete"),
+            threadId,
+          });
+        } else {
+          const other = path.join(root, "other");
+          yield* fs.makeDirectory(other);
+          yield* threads.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("command:move"),
+            threadId,
+            worktreePath: other,
+            branch: "other",
+          });
+        }
+        return {
+          threadId,
+          checkout,
+          launchKey: row!.launch_key,
+          ticket: row!.ticket,
+          decision: "acknowledge-unbound-repair" as const,
+        };
+      }).pipe(Effect.provide(harness.layer));
+      const fresh = () => makeLaunchFixture({ databaseLayer, workspaceRoot: repo }).layer;
+      yield* fs.writeFileString(path.join(checkout, ".env"), "preserve");
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        assert.isFalse(
+          yield* launches.reconcileLaunch({ ...review, decision: "acknowledge-blocking-repair" }),
+        );
+        assert.isFalse(yield* launches.reconcileLaunch({ ...review, ticket: "stale" }));
+        yield* sql`UPDATE worktree_launch_claims SET ready=0`;
+        assert.isFalse(yield* launches.reconcileLaunch(review));
+        yield* sql`UPDATE worktree_launch_claims SET ready=1, shell_pid=${process.pid}`;
+        assert.isFalse(yield* launches.reconcileLaunch(review));
+        yield* sql`UPDATE worktree_launch_claims SET shell_pid=NULL`;
+        yield* fs.rename(checkout, checkout + ".old");
+        yield* fs.makeDirectory(checkout);
+        assert.isFalse(yield* launches.reconcileLaunch(review));
+        yield* fs.rename(checkout, checkout + ".new");
+        yield* fs.rename(checkout + ".old", checkout);
+        assert.isTrue(yield* launches.reconcileLaunch(review));
+        assert.isFalse(yield* launches.reconcileLaunch(review));
+      }).pipe(Effect.provide(fresh()));
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        assert.isEmpty(yield* sql`SELECT ticket FROM worktree_launch_claims`);
+        assert.equal(yield* fs.readFileString(path.join(checkout, ".env")), "preserve");
+      }).pipe(Effect.provide(fresh()));
+    }).pipe(Effect.timeout("60 seconds")),
+  ),
 );
 
 it.live("a custom generated branch name that is taken gets a free suffix", () =>

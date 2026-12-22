@@ -169,6 +169,12 @@ export const SpawnExecutableResolution = Context.Reference<SpawnExecutableResolv
   },
 );
 
+// The native lookup may outlive an interrupted caller. Observe its promise without
+// wrapping the resolver itself, whose identity partitions the command cache.
+export const SpawnExecutableLookupObserver = Context.Reference<
+  ((lookup: Promise<string | undefined>) => void) | undefined
+>("@t3tools/shared/shell/SpawnExecutableLookupObserver", { defaultValue: () => undefined });
+
 export interface WindowsEnvironmentProbeOptions {
   readonly loadProfile?: boolean;
 }
@@ -1403,7 +1409,8 @@ const MACOS_GIT_SHIM = "/usr/bin/git";
  */
 const resolveMacosGit = Effect.fnUntraced(function* (
   env: NodeJS.ProcessEnv,
-  resolveExecutable: SpawnExecutableResolver,
+  resolverId: number,
+  probe: (command: string) => Effect.Effect<string | undefined>,
 ) {
   const locateXcodeGit = yield* XcodeGitLocation;
   const cache = yield* CommandResolutionCache;
@@ -1413,7 +1420,7 @@ const resolveMacosGit = Effect.fnUntraced(function* (
   const cwd = pathSearchCwd(pathValue, "darwin");
   const cacheKey = [
     "xcode-git",
-    String(spawnResolverCacheId(resolveExecutable)),
+    String(resolverId),
     String(spawnResolverCacheId(locateXcodeGit)),
     pathValue,
     env.DEVELOPER_DIR ?? "",
@@ -1423,19 +1430,14 @@ const resolveMacosGit = Effect.fnUntraced(function* (
   // An Xcode update or removal deletes the binary; look again instead of failing the spawn.
   if (cached !== undefined && cached.expiresAtNanos > nowNanos) {
     const cachedPath = cached.resolvedPath;
-    if (
-      cachedPath === null ||
-      (yield* Effect.promise(async () => resolveExecutable(cachedPath, "darwin", env))) !==
-        undefined
-    ) {
+    if (cachedPath === null || (yield* probe(cachedPath)) !== undefined) {
       return cachedPath ?? "git";
     }
   }
-  const pathGit = yield* Effect.promise(async () => resolveExecutable("git", "darwin", env));
+  const pathGit = yield* probe("git");
   const located = pathGit === MACOS_GIT_SHIM ? locateXcodeGit(env) : undefined;
   const realGit =
-    located !== undefined &&
-    (yield* Effect.promise(async () => resolveExecutable(located, "darwin", env))) !== undefined
+    located !== undefined && (yield* probe(located)) !== undefined
       ? located
       : // A match anchored to the cwd came through an empty PATH entry, which a child would search
         // again from its own cwd; launch the file that was checked instead of bare `git`.
@@ -1515,9 +1517,16 @@ export const resolveSpawnCommand = Effect.fnUntraced(function* (
         ? { ...hostEnvironment, ...options.env }
         : options.env;
   const resolveExecutable = yield* SpawnExecutableResolution;
+  const observe = yield* SpawnExecutableLookupObserver;
+  const probe = (candidate: string) =>
+    Effect.promise(async () => {
+      const result = resolveExecutable(candidate, platform, env);
+      if (typeof result === "object") observe?.(result);
+      return result;
+    });
   if (isMacosGit) {
     return {
-      command: yield* resolveMacosGit(env, resolveExecutable),
+      command: yield* resolveMacosGit(env, spawnResolverCacheId(resolveExecutable), probe),
       args: [...args],
       shell: false,
     };
@@ -1541,7 +1550,7 @@ export const resolveSpawnCommand = Effect.fnUntraced(function* (
   if (cached !== undefined && cached.expiresAtNanos > nowNanos) {
     resolvedExecutable = cached.resolvedPath;
   } else {
-    const found = yield* Effect.promise(async () => resolveExecutable(command, platform, env));
+    const found = yield* probe(command);
     resolvedExecutable = found === undefined ? null : preferGitForWindowsBinary(found, env);
     if (!explicitPath && resolvedExecutable !== null) {
       cacheCommandResolution(cache, cacheKey, resolvedExecutable, nowNanos);

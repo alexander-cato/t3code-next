@@ -271,12 +271,45 @@ const makeHarness = Effect.fn(function* (options: {
       ),
     ),
   );
+  const project = {
+    id: ProjectId.make("project-1"),
+    workspaceRoot: projectRoot,
+    title: "Setup",
+    repositoryIdentity: null,
+    faviconPath: null,
+    defaultModelSelection: null,
+    defaultThreadEnvMode: null,
+    trackedFolders: [],
+    pinnedAt: null,
+    archivedAt: null,
+    deletedAt: null,
+    createdAt: "2026-06-20T00:00:00.000Z",
+    updatedAt: "2026-06-20T00:00:00.000Z",
+    scripts: [
+      {
+        id: "setup",
+        name: "Setup",
+        command: options.command ?? "vp i",
+        icon: "configure" as const,
+        runOnWorktreeCreate: true,
+      },
+    ],
+  };
+  let available = true;
   const context = yield* Layer.build(
     ProjectSetupScriptRunner.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           terminals,
-          layerProjectService,
+          Layer.effect(
+            ProjectService.ProjectService,
+            Effect.map(ProjectService.ProjectService, (service) =>
+              ProjectService.ProjectService.of({
+                ...service,
+                getById: () => (available ? Effect.succeedSome(project) : Effect.succeedNone),
+              }),
+            ),
+          ).pipe(Layer.provide(layerProjectService)),
           layerProjectionStore,
           layerSettings,
           layerNode,
@@ -285,25 +318,17 @@ const makeHarness = Effect.fn(function* (options: {
     ),
   );
   const runner = Context.get(context, ProjectSetupScriptRunner.ProjectSetupScriptRunner);
-  const start = runner.runForThread({
+  const input: ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput = {
     threadId,
     worktreePath,
+    project,
     ...(options.canWriteCommand ? { canWriteCommand: options.canWriteCommand } : {}),
     observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
-    project: {
-      id: ProjectId.make("project-1"),
-      workspaceRoot: projectRoot,
-      scripts: [
-        {
-          id: "setup",
-          name: "Setup",
-          command: options.command ?? "vp i",
-          icon: "configure",
-          runOnWorktreeCreate: true,
-        },
-      ],
-    },
-  });
+  };
+  const start = runner.runForThread(input);
+  const launch = (
+    overrides: Partial<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput> = {},
+  ) => runner.runForThread({ ...input, worktreeLaunch: "attach", ...overrides });
   const emitOutput = (data: string) =>
     Effect.suspend(() => {
       const proc = processes.at(-1);
@@ -344,6 +369,12 @@ const makeHarness = Effect.fn(function* (options: {
   const emitClosed = () => realManager.close({ threadId, terminalId }).pipe(Effect.asVoid);
   return {
     start,
+    launch,
+    fs,
+    worktreePath,
+    withdrawProject: () => {
+      available = false;
+    },
     listeners,
     writes,
     outputLines,
@@ -372,6 +403,63 @@ const setup = Effect.fn(function* (
 });
 
 describe("ProjectSetupScriptRunner", () => {
+  it.effect.each(["written", "denied", "cancelled", "deleted", "retargeted"] as const)(
+    "rechecks a waiting attachment after the first writer is %s",
+    (scenario) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({});
+        const waiting = yield* Deferred.make<void>();
+        const first = yield* h.launch({
+          worktreeLaunch: "create",
+          canWriteCommand: Effect.succeed(scenario !== "denied"),
+        });
+        if (first.status !== "started" || !first.commandWritten || !first.completion)
+          return yield* Effect.die("missing first writer");
+        const waiter = yield* h
+          .launch({
+            threadId: "thread-2",
+            onSetupWait: Deferred.succeed(waiting, undefined).pipe(Effect.asVoid),
+            ownsPreparation: Effect.succeed(true),
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(waiting);
+        if (scenario === "cancelled") yield* Fiber.interrupt(waiter);
+        if (scenario === "deleted") h.withdrawProject();
+        if (scenario === "retargeted") {
+          yield* h.fs.rename(h.worktreePath, h.worktreePath + ".old");
+          yield* h.fs.makeDirectory(h.worktreePath);
+        }
+        yield* h.emitOutput("% \x1b[?2004h");
+        const accepted = scenario !== "denied" && scenario !== "retargeted";
+        expect(yield* first.commandWritten).toBe(accepted);
+        if (scenario !== "cancelled") {
+          const attachment = yield* Fiber.join(waiter);
+          expect(attachment.status).toBe(
+            scenario === "written"
+              ? "setup-running"
+              : scenario === "denied"
+                ? "started"
+                : "invalidated",
+          );
+          if (scenario === "denied" && attachment.status === "started") {
+            yield* h.emitOutput("% \x1b[?2004h");
+            expect(yield* attachment.commandWritten!).toBe(true);
+          }
+        }
+        if (scenario === "retargeted") {
+          expect(yield* Queue.size(h.writes)).toBe(0);
+          return;
+        }
+        const command = yield* Queue.take(h.writes);
+        expect(yield* Queue.size(h.writes)).toBe(0);
+        const token = command.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+        expect(token).toBeDefined();
+        yield* h.emitOutput(`${token}0\r\n% `);
+        if (accepted) expect(yield* first.completion).toMatchObject({ exitCode: 0 });
+        expect((yield* h.launch()).status).toBe("started");
+      }),
+  );
+
   it.effect("writes immediately when the spawned fallback is PowerShell", () =>
     Effect.gen(function* () {
       const { writes } = yield* setup({
@@ -549,7 +637,9 @@ const runObservedSetup = Effect.fnUntraced(function* (
 ) {
   const { writes, outputLines, emitOutput, emitClosed, completion } = yield* setup({
     command,
-    ...(shell === "pwsh" ? { shell: "pwsh" } : {}),
+    // The harness executes the submission in the shell it names; the resolver must agree,
+    // since zsh completion syntax is not valid bash.
+    shell: shell === "pwsh" ? "pwsh" : "/bin/bash",
   });
   yield* emitOutput("\x1b[?2004h");
   const submitted = yield* Queue.take(writes);
