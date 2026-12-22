@@ -55,6 +55,9 @@ type NeedsYouShell = Pick<
   | "runtime"
   | "snoozedUntil"
   | "snoozedAt"
+  | "settledOverride"
+  | "settledAt"
+  | "unreadAfterSettlement"
   | "lastVisitedAt"
   | "updatedAt"
 >;

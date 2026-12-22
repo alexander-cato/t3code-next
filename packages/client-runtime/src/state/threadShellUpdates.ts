@@ -25,6 +25,7 @@ export const settle: ThreadShellUpdate = (thread, now, accepted) =>
         ...thread,
         pendingRuntimeRequest: null,
         settledOverride: "settled",
+        unreadAfterSettlement: undefined,
         settledAt: thread.settledOverride === "settled" ? (thread.settledAt ?? now) : now,
         unsettledAt: thread.activeOrderKey == null ? thread.unsettledAt : null,
         activeOrderKey: null,
@@ -40,6 +41,7 @@ export const unsettle =
   (thread, now) => ({
     ...thread,
     settledOverride: input.reason === "user" ? "active" : null,
+    unreadAfterSettlement: undefined,
     settledAt: null,
     unsettledAt:
       thread.settledOverride === "active"
@@ -86,7 +88,12 @@ export const pin =
     pinnedAt: thread.pinnedAt ?? now,
     pinOrderKey: thread.pinnedAt == null ? (input.orderKey ?? null) : thread.pinOrderKey,
     ...(thread.settledOverride === "settled"
-      ? { settledOverride: "active" as const, settledAt: null, unsettledAt: now }
+      ? {
+          settledOverride: "active" as const,
+          settledAt: null,
+          unreadAfterSettlement: undefined,
+          unsettledAt: now,
+        }
       : {}),
     snoozedUntil: null,
     snoozedAt: null,
@@ -124,6 +131,9 @@ export const markUnread: ThreadShellUpdate = (thread, now) =>
     : {
         ...thread,
         lastVisitedAt: DateTime.subtract(thread.latestRunCompletedAt, { milliseconds: 1 }),
+        ...(thread.settledOverride === "settled" || thread.settledAt != null
+          ? { unreadAfterSettlement: true as const }
+          : {}),
         ...(thread.snoozedUntil != null && DateTime.isLessThanOrEqualTo(thread.snoozedUntil, now)
           ? { snoozedUntil: null, snoozedAt: null }
           : {}),
