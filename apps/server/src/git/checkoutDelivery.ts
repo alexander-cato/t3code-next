@@ -215,29 +215,48 @@ export const checkoutDelivered = Effect.fn("Git.checkoutDelivered")(
         const ref = "refs/heads/" + destination.branchName;
         const targets = urls.stdout.slice(0, -1).split("\n");
         if (targets.length > 8 || targets.some((url) => !url)) return false;
+        if (targets.length > 1) {
+          // get-url separates URLs with LF. Git's NUL records use exactly one LF between key and value.
+          const config = yield* run([
+            "config",
+            "--null",
+            "--get-regexp",
+            "^(remote\\..*\\.(url|pushurl)|url\\..*\\.(insteadof|pushinsteadof))$",
+          ]);
+          if (
+            config.stdoutTruncated ||
+            config.stderr ||
+            !config.stdout.endsWith("\0") ||
+            config.stdout
+              .slice(0, -1)
+              .split("\0")
+              .some((entry) => entry.split("\n").length !== 2)
+          )
+            return false;
+        }
         const alias = "t3-verify-published-tip";
         const remotes = yield* run(["remote"]);
         if (remotes.stdoutTruncated || remotes.stdout.split("\n").includes(alias)) return false;
         pushed = true;
         for (const url of targets) {
           // Keep remote credentials out of command arguments and diagnostics.
-          const published = yield* git.execute({
-            operation: "Git.verifyPushTarget",
-            cwd,
-            args: [
-              "--config-env=remote." + alias + ".url=T3_VERIFY_PUSH_URL",
-              "ls-remote",
-              "--refs",
-              "--",
-              alias,
-              ref,
-            ],
-            env: {
-              GIT_TERMINAL_PROMPT: "0",
-              T3_VERIFY_PUSH_URL: url,
-            },
-            timeoutMs: 20_000,
-          });
+          const probe = (args: string[]) =>
+            git.execute({
+              operation: "Git.verifyPushTarget",
+              cwd,
+              args: [
+                "--config-env=remote." + alias + ".url=T3_VERIFY_PUSH_URL",
+                "ls-remote",
+                ...args,
+              ],
+              env: { GIT_TERMINAL_PROMPT: "0", T3_VERIFY_PUSH_URL: url },
+              timeoutMs: 20_000,
+            });
+          // get-url already expanded insteadOf. Refuse a second rewrite before contacting a mirror.
+          const resolved = yield* probe(["--get-url", "--", alias]);
+          if (resolved.stdoutTruncated || resolved.stderr || resolved.stdout !== url + "\n")
+            return false;
+          const published = yield* probe(["--refs", "--", alias, ref]);
           if (published.stdoutTruncated || published.stderr) return false;
           if (published.stdout !== head + "\t" + ref + "\n") {
             pushed = false;
