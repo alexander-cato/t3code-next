@@ -22,8 +22,18 @@ import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions
 import { ProviderApprovalDetails } from "./ProviderApprovalDetails";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 
-function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
-  const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
+export function ApprovalCard({
+  entry,
+  live = true,
+  onResponding,
+}: {
+  entry: ChildThreadApproval;
+  live?: boolean;
+  /** Runs before the buttons disable, which would drop their focus, and when they return. */
+  onResponding?: () => void;
+}) {
+  const canOperate = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
+  const canRespond = canOperate && live;
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const gt = useGT();
   const messages = useMessages();
@@ -78,6 +88,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           options={access?.options ?? approval.options}
           onRespondToApproval={async (requestId, decision) => {
             if (!canRespond || responding) return;
+            onResponding?.();
             setResponding(true);
             setError(null);
             const result = await respond({
@@ -93,6 +104,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
               );
             }
             setResponding(false);
+            onResponding?.();
             return result;
           }}
         />
@@ -112,7 +124,7 @@ export function ChildThreadApprovals({ threadRef }: { threadRef: ScopedThreadRef
   return (
     <div className="mb-2 flex max-h-80 flex-col gap-2 overflow-auto">
       {approvals.map((entry) => (
-        <ChildApproval
+        <ApprovalCard
           key={JSON.stringify([
             entry.thread.environmentId,
             entry.thread.threadId,

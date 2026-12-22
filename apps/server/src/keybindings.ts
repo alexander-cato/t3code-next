@@ -108,8 +108,15 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly id: string;
   readonly match: KeybindingRule;
   readonly add?: KeybindingRule;
-  readonly replaceWith?: KeybindingRule;
+  /** `null` drops the saved rule. */
+  readonly replaceWith?: KeybindingRule | null;
 }> = [
+  // ⌘⇧Y opens the one inbox. A shortcut the user chose for this command still opens it too.
+  {
+    id: "thread.nextNeedsYou:remove-mod+alt+y",
+    match: { key: "mod+alt+y", command: "thread.nextNeedsYou", when: "!terminalFocus" },
+    replaceWith: null,
+  },
   {
     id: "workspace.nextTab:ctrl+tab",
     match: { key: "ctrl+tab", command: "thread.recent.next", when: "isDesktop" },
@@ -614,15 +621,16 @@ const make = Effect.gen(function* () {
         });
       }
       const replacements = matchedDefaults.filter(
-        ({ add, replaceWith }) => replaceWith && (!add || defaultsToAppend.includes(add)),
+        ({ add, replaceWith }) =>
+          replaceWith !== undefined && (!add || defaultsToAppend.includes(add)),
       );
       if (defaultsToAppend.length > 0 || replacements.length > 0) {
         // With no issues every entry decoded, so the written-back raw entries line up by index.
-        const updatedConfig = customConfig.map(
-          (entry, index) =>
-            replacements.find((late) => isSameKeybindingRule(entry, late.match))?.replaceWith ??
-            runtimeConfig.entries[index],
-        );
+        const updatedConfig = customConfig.flatMap((entry, index) => {
+          const late = replacements.find(({ match }) => isSameKeybindingRule(entry, match));
+          if (late === undefined) return [runtimeConfig.entries[index]];
+          return late.replaceWith ? [late.replaceWith] : [];
+        });
         yield* writeConfigAtomically([...defaultsToAppend, ...updatedConfig]);
       }
       const settledLateDefaults = pendingLateDefaults.filter(

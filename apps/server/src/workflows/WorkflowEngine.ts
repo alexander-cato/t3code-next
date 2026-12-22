@@ -149,6 +149,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const forge = WorkflowForge.of({
     issues: {
       list: plain(trackers.issues.list),
+      listPage: plain(trackers.issues.listPage),
       read: plain(trackers.issues.read),
       comment: plain(trackers.issues.comment),
       setState: plain(trackers.issues.setState),
@@ -596,17 +597,15 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         const sinceMillis = millisOf(since) ?? at;
         const found =
           trigger.kind === "issues"
-            ? forge.issues
-                .list({
-                  project: trigger.project,
-                  // Closed ones too: an item can open and close between two looks.
-                  state: "all",
-                  sort: "created",
-                  limit: LOOK_AT_MOST,
-                  labels: trigger.labels,
-                  query: trigger.query,
-                })
-                .pipe(Effect.map((entries) => ({ entries, incomplete: false })))
+            ? forge.issues.listPage({
+                project: trigger.project,
+                // Closed ones too: an item can open and close between two looks.
+                state: "all",
+                sort: "created",
+                limit: LOOK_AT_MOST,
+                labels: trigger.labels,
+                query: trigger.query,
+              })
             : pullRequestsUpdatedSince(trigger, sinceMillis);
         yield* found.pipe(
           Effect.flatMap(
@@ -665,7 +664,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                     }),
                   );
                 }
-                // A failed repository read may hide an earlier opening until the next poll.
+                // A failed repository or tracker scope read may hide an earlier opening until the next poll.
                 if (!incomplete)
                   yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
               }

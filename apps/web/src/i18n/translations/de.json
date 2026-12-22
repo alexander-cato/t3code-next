@@ -2670,6 +2670,9 @@
   "b069ded57ef01684": "Die Onboarding-Texte prüfen",
   "01f591cca48d38b4": "Den Editor auf die neue API umstellen",
   "10205cfa484b5416": "Herausfinden, warum die Seitenleiste springt, wenn das Fenster in der geteilten Ansicht skaliert wird",
+  "d6064ab3de2ceb9b": "Diesen Sendeversuch vergessen?",
+  "95f6e6eb39eb739a": "Die Zustellung wurde nicht bestätigt. Die ursprüngliche Nachricht kann noch ankommen.",
+  "5862b59a59f2ffb3": "Dein Entwurf bleibt hier. Wenn du diesen Versuch vergisst, startet ein erneutes Senden einen separaten Nebenchat.",
   "df4fdf30955a7955": "Wird komprimiert, bevor der Cache abläuft…",
   "01072a167f10eb08": "Wird komprimiert…",
   "cd7b04b6cf312a8e": "Vor Ablauf des Caches automatisch komprimiert",
@@ -3622,27 +3625,6 @@
   "a27e1df3756e7612": "Push-Hooks dieses Repositorys ausführen?",
   "cd0fd292769f4198": "Hook-Datei",
   "86fd5e56fce46f08": "Konfigurierter Hook",
-  "a17a90a9256d1f21": "Einmalige Erlaubnis",
-  "339df04c0dd33e6a": "Das erlaubt einen Aufruf mit genau diesen Werten. Der Zugriff des Chats bleibt unverändert.",
-  "6fa16111fda3eead": "Dieser Verbindung fehlen die Berechtigungen für diese Änderung, sie kann daher nur ablehnen.",
-  "33a1efb43e00abf1": "Dem Agenten einmal erlauben, ein Projekt hinzuzufügen?",
-  "f56d056df667d273": "Dem Agenten einmal erlauben, die Einstellungen eines Projekts zu ändern?",
-  "e0093d28f0edb6f5": "Dem Agenten einmal erlauben, ein Projekt zu löschen?",
-  "7eff05989538428f": "Dem Agenten einmal erlauben, ein Repository zu klonen?",
-  "87ab54cfbd21a95d": "Dem Agenten einmal erlauben, die Einstellungen dieser Umgebung zu ändern?",
-  "abaf34b2a1ead270": "Dem Agenten einmal erlauben, das App-Design zu ändern?",
-  "1d4a5c8a839c5818": "Dem Agenten einmal erlauben, eine geplante Aufgabe jetzt auszuführen?",
-  "d6c52ff73b5616fd": "Dem Agenten einmal erlauben, eine Nachricht an einen Chat mit weiter gehendem Zugriff zu senden?",
-  "e395c32ac5a762b7": "Dem Agenten einmal erlauben, die Arbeit in einem Chat mit weiter gehendem Zugriff zu stoppen?",
-  "bf4cffa6e70ec4ac": "Dem Agenten einmal erlauben, einen Chat mit weiter gehendem Zugriff zu ändern?",
-  "46b161034cca1729": "Dem Agenten einmal erlauben, Pull Requests mit einem Chat mit weiter gehendem Zugriff zu verknüpfen?",
-  "a8210d1517d2d4f6": "Dem Agenten einmal erlauben, Pull-Request-Verknüpfungen aus einem Chat mit weiter gehendem Zugriff zu entfernen?",
-  "bbefe337624e3abb": "Dem Agenten einmal erlauben, die Beobachtung eines Pull Requests in einem Chat mit weiter gehendem Zugriff zu beenden?",
-  "9e8223109bf9f2b0": "Dem Agenten einmal erlauben, ein Issue mit einem Chat mit weiter gehendem Zugriff zu verknüpfen?",
-  "6fc00cff0b4354af": "Dem Agenten einmal erlauben, eine Issue-Verknüpfung aus einem Chat mit weiter gehendem Zugriff zu entfernen?",
-  "8b71106c07edcdea": "Chat",
-  "0afaacb0c08733da": "Zugriffsmodus",
-  "f377a52eb8e1b360": "Nachricht",
   "983f531acc51c3c2": "Warum werde ich das gefragt?",
   "2f74dfe54d8347e3": "Vollzugriff überspringt Genehmigungen, aber eine Nachfrageregel in den Einstellungen des Agenten trifft auf diese Aktion zu, daher fragt er trotzdem. Entferne diese Regel oder schränke sie ein, um diese Nachfragen zu beenden.",
   "1c7d050a23500052": [
@@ -3791,29 +3773,6 @@
     ]
   ],
   "7ac271fd763812bc": "Eingereihte Nachricht",
-  "014f7c1d5e2cbe47": "Anhang",
-  "c95e7665e410a702": "Projekt",
-  "1e7429f7b4ba8b15": "Ordner",
-  "f7737852a860a543": "Titel",
-  "1bb39cec324fc2c1": "Skriptbefehl",
-  "67ccbaf51924678d": "Aktueller Befehl",
-  "b647f53a6b1b9128": "Symbol",
-  "19292547deb97c08": "Beim Erstellen eines Worktrees automatisch ausführen",
-  "5394b736c959d6e5": "Im Worktree des Threads ausführen, wenn der Thread erledigt wird",
-  "c6db75dcbabdac56": "Diese Aktion stoppen, wenn der Thread erledigt wird",
-  "ca9b71962a574e12": "Vorschau-URL",
-  "be050596e874ffe0": "Vorschau automatisch öffnen, wenn diese Aktion läuft",
-  "5d9700d96abbdf84": "Entferntes Skript",
-  "ad8989ac0d35423a": "Unveränderte Skripte",
-  "b1c3ee1efc6143bb": "Neue Skriptreihenfolge",
-  "ee29350f4a94b158": "Zusätzliche Ordner",
-  "e9500a8df9584e76": "Aktueller Ordner",
-  "e78f6662a386b2a1": "Aktuelle zusätzliche Ordner",
-  "c1a03b6545bfc78f": "CCode-Tool",
-  "7fb67bd2033ffe8f": "Geplante Aufgabe",
-  "e5f55561537afc9c": "Prompt",
-  "836dd3ca2841684c": "Prüfskript",
-  "e91223a9622abd0b": "Modell",
   "45fefda8ed839d5d": "Der Thread konnte nicht synchronisiert werden.",
   "da591440b6b0d949": "Frühere Aktivitäten konnten nicht geladen werden.",
   "716d2957c562c136": "Der Arbeitsverlauf hat sich geändert. Lade ihn erneut.",
@@ -9210,6 +9169,11 @@
   "984c25ffcae69300": "Backend hinzufügen",
   "08570ee0982df89d": "Wird gekoppelt...",
   "3bbae7c96b6cbfc3": "App öffnen",
+  "b2df1f5aabfaddb7": "Zur Nachricht hinzufügen",
+  "27418c5d14b935cf": "Verwende Buchstaben, Ziffern und Unterstriche, beginnend mit einem Buchstaben oder Unterstrich.",
+  "706af922fb7e59d9": "Diese Nachricht hat bereits einen Schlüssel mit diesem Namen.",
+  "cabc718fa1a5c436": "Wert",
+  "34aabf4a37fed1e5": "Secret hinzufügen",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " Min. ", ["seconds"], " s"],
   "bd43ef78050fc7b2": [["hours"], " Std. ", ["minutes"], " Min."],
@@ -9432,11 +9396,13 @@
   ],
   "a13e3bbafd7c8946": "Dateien anhängen",
   "0ebf9046d78c81e0": "Dateien oder einen Ordner anhängen",
+  "6b9a9acebe42c1e4": "Anhängen",
+  "e5c66582b2bd9e12": "Dateien oder ein Secret anhängen",
   "3e04fb123bbf31b4": "Der Entwurfsanhang konnte nicht lokal gespeichert werden und geht beim Navigieren möglicherweise verloren.",
   "81709882b9996586": "Dateien anhängen",
-  "4b560e8031503fc3": "Dateien oder einen Ordner anhängen",
   "5f1018e6ac1d0b37": "Dateien…",
   "5170ee5a3814cc69": "Ordner…",
+  "faa1b39d65f7cb62": "Secret…",
   "7f8baa751c911108": "Hinweisdetails",
   "40a8b4e2270637a2": ["Vollständigen Titel anzeigen: ", ["title"]],
   "2deeb2e7526036bb": "Titeldetails anzeigen",
@@ -9501,7 +9467,6 @@
   "1ed68d1bf9db2d7a": "Keine Aufwandsstufen",
   "c4a614427d045f96": "Abbrechen",
   "b4707ca271ed6492": "Ablehnen",
-  "47e42d183b693f86": "Einmal erlauben",
   "bf587ec07350b1ba": "In dieser Sitzung immer erlauben",
   "a33947f17a81a235": "Genehmigen",
   "a8175464e9a87042": "Weitere Genehmigungsoptionen",
@@ -11208,9 +11173,6 @@
   "575aecafdb7dbe30": "Auto",
   "9fcf43f2644e7fe9": "Unterstützte Anbieter genehmigen Routineaktionen; andere fragen weiterhin nach.",
   "782f53e41d8cb118": "Vollzugriff",
-  "1576ca9943828f5c": "Ja",
-  "8d237c21512045de": "Nein",
-  "8f5ac59ba1494839": "Aktueller Wert",
   "6420d1b544e25bc0": "Befehle und Änderungen ohne Nachfrage erlauben.",
   "f3e628efe079a3fc": [["organization"], " beschränkt Threads auf ", ["mode"], "."],
   "d7cb45af5c78b157": "Lokaler Checkout oder Worktree",
@@ -11329,6 +11291,7 @@
   "0eb20c05c6f7254f": "Das Limit für Anhänge ist erreicht.",
   "ee0fa654072fd5eb": "Der Entwurf hat diesen Anhang abgelehnt (Duplikat oder Limit für Anhänge erreicht).",
   "9b9e4718603d7ee4": "Antwortmodell für diesen Thread wechseln",
+  "d081e3732b61a373": "Schlüssel oder Passwort hinzufügen, außerhalb des Chats gespeichert",
   "7622fc5f36567f48": "Eine Nebenfrage in einem neuen Nebenchat stellen",
   "fc03ea4f0b8998b7": "Wie /side",
   "18617c48ad63b6fb": "Ab der letzten Antwort forken",
@@ -11823,7 +11786,6 @@
   "074ed33cf9045725": "Android-Geräte",
   "e24d919461c4febd": "iOS-Simulatoren",
   "64d6b4cc5c1ce06f": "Android-Emulatoren",
-  "5b91d58c0854795a": ["Temporär · ", ["id"]],
   "7a4354c674940f5d": "Physisch",
   "a61dc7b731090016": "Läuft",
   "dea79f0b74adaf77": "Gestoppt",
@@ -13311,17 +13273,7 @@
   "ec4bf0bce12d6b9c": "Wird verknüpft...",
   "3e42814d5a07cf27": "Verknüpfen",
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
-  "d623762e04508b76": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " möchte mergen in ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
+  "d623762e04508b76": [{ "i": 1, "v": "v" }, " möchte mergen in ", { "i": 2, "v": "v" }],
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "0132728080519974": [
     [
@@ -14899,14 +14851,7 @@
   "90084d8fffa782d8": "Von dir verknüpft",
   "d7ed527e069220cf": "Aus diesem Thread erstellt",
   "8f6d43742110dd63": "Vom Agenten verknüpft",
-  "a3d03da7c8b9912e": [
-    "verknüpft",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "a3d03da7c8b9912e": ["verknüpft", " ", { "i": 1, "v": "v" }],
   "3b86a20ad2f01d95": "Im Stack gefunden",
   "edd5611a96a67013": "Verworfen",
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
@@ -14935,24 +14880,10 @@
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
   "d2645d42c8609ac7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " verknüpft"],
-        "other": [["count"], " verknüpft"]
-      }
-    ]
+    ["count", "plural", { "one": [["count"], " verknüpft"], "other": [["count"], " verknüpft"] }]
   ],
   "5b244ccb8a5d771e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " offen"],
-        "other": [["count"], " offen"]
-      }
-    ]
+    ["count", "plural", { "one": [["count"], " offen"], "other": [["count"], " offen"] }]
   ],
   "15a560968264b0ed": "Öffnen",
   "a4e0e1e0bad3dcd8": "Keine verknüpften Pull Requests",
@@ -15648,16 +15579,7 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Sekunde",
-        "other": "Sekunden"
-      }
-    ]
-  ],
+  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -18559,6 +18481,7 @@
   "8093a166374c3111": "Panel-Animationen",
   "4289aa2fe13992f5": "Sprache",
   "3ac964c639e5b2de": "Uhrzeitformat",
+  "652e3e4292197762": "Nur wenn ein Thread dich braucht",
   "6a994710fa6038b8": "In-App-Benachrichtigungen",
   "34e6a30e96e3a25c": "Projektgruppierung",
   "c1ad7ceaf68ebad5": "Projektreihenfolge",
@@ -18735,6 +18658,7 @@
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Neueste",
+  "80a5a5cada75eaa6": "Genehmigungen, Fragen und Fehler. Fertige Durchläufe bleiben still.",
   "cbf6a6bbc17e75e1": "Einen Hinweis anzeigen, wenn ein anderer Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet, während die App aktiv ist.",
   "83ca942c7163904f": "Gleiche Repositorys aus verschiedenen Umgebungen zusammenfassen.",
   "609da998ca13521e": "Reihenfolge der Projekte in der Projektauswahl der Seitenleiste und in der Befehlspalette.",
@@ -20664,6 +20588,7 @@
   "6481013eafb34fdb": "pull request inaktivität automatisch erledigen merge schließen seitenleiste",
   "f1c5283ef348ebb4": "thread zeitlimit aktivität seitenleiste",
   "06fc34ffaa476b64": "benachrichtigung ton hinweis abschluss eingabe genehmigung desktop",
+  "0aa70bdc67e51816": "benachrichtigung ton still abschluss fertig genehmigung eingabe fehler",
   "e53926e46882fb86": "benachrichtigung toast popup abschluss eingabe genehmigung fehler",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский schwedisch swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "zeitstempel uhr gebietsschema system browser betriebssystem 12 stunden 24 stunden",
@@ -22934,21 +22859,8 @@
   "a0a40e4f3b7652dd": [["label"], ": Einträge"],
   "6bfbb7478e35f0f6": "Wörterbuch",
   "08af79b31299d04c": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "span",
-      "i": 2,
-      "c": [
-        " über ",
-        {
-          "i": 3,
-          "v": "v"
-        }
-      ]
-    }
+    { "i": 1, "v": "v" },
+    { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "c626556267b04869": "Das Diktat wurde nicht gesendet. Sichere oder entferne die Schlüssel im ursprünglichen Entwurf und sende ihn erneut.",
@@ -22972,21 +22884,11 @@
     " in den Versionskontrolle-Einstellungen."
   ],
   "a21254b9f28477f8": [["label"], " Konto für ", ["repository"]],
-  "ee6b90e6f14ca6b5": [
-    "Standard (",
-    {
-      "t": "RedactedLogin",
-      "i": 1
-    },
-    ")"
-  ],
+  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
   "affaa9baf4210546": "Standard",
   "9074ac3bf0bf490a": [
     "Diese Anmeldung ist nicht mehr angemeldet, daher verwendet ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " das Standardkonto."
   ],
   "4e1b110c75783939": "Überschreibung entfernen",
@@ -23004,6 +22906,59 @@
   "d474542c17ada902": "Überschreibung hinzufügen",
   "8077d6efcae6cf94": "Issues werden geladen",
   "cd87cdd348f8dc82": "Issues konnten nicht geladen werden",
+  "8d152cc8a5489b5d": "Wert",
+  "a17a90a9256d1f21": "Einmalige Erlaubnis",
+  "339df04c0dd33e6a": "Das erlaubt einen Aufruf mit genau diesen Werten. Der Zugriff des Chats bleibt unverändert.",
+  "6fa16111fda3eead": "Dieser Verbindung fehlen die Berechtigungen für diese Änderung, sie kann daher nur ablehnen.",
+  "33a1efb43e00abf1": "Dem Agenten einmal erlauben, ein Projekt hinzuzufügen?",
+  "f56d056df667d273": "Dem Agenten einmal erlauben, die Einstellungen eines Projekts zu ändern?",
+  "e0093d28f0edb6f5": "Dem Agenten einmal erlauben, ein Projekt zu löschen?",
+  "7eff05989538428f": "Dem Agenten einmal erlauben, ein Repository zu klonen?",
+  "87ab54cfbd21a95d": "Dem Agenten einmal erlauben, die Einstellungen dieser Umgebung zu ändern?",
+  "abaf34b2a1ead270": "Dem Agenten einmal erlauben, das App-Design zu ändern?",
+  "1d4a5c8a839c5818": "Dem Agenten einmal erlauben, eine geplante Aufgabe jetzt auszuführen?",
+  "d6c52ff73b5616fd": "Dem Agenten einmal erlauben, eine Nachricht an einen Chat mit weiter gehendem Zugriff zu senden?",
+  "e395c32ac5a762b7": "Dem Agenten einmal erlauben, die Arbeit in einem Chat mit weiter gehendem Zugriff zu stoppen?",
+  "bf4cffa6e70ec4ac": "Dem Agenten einmal erlauben, einen Chat mit weiter gehendem Zugriff zu ändern?",
+  "46b161034cca1729": "Dem Agenten einmal erlauben, Pull Requests mit einem Chat mit weiter gehendem Zugriff zu verknüpfen?",
+  "a8210d1517d2d4f6": "Dem Agenten einmal erlauben, Pull-Request-Verknüpfungen aus einem Chat mit weiter gehendem Zugriff zu entfernen?",
+  "bbefe337624e3abb": "Dem Agenten einmal erlauben, die Beobachtung eines Pull Requests in einem Chat mit weiter gehendem Zugriff zu beenden?",
+  "9e8223109bf9f2b0": "Dem Agenten einmal erlauben, ein Issue mit einem Chat mit weiter gehendem Zugriff zu verknüpfen?",
+  "6fc00cff0b4354af": "Dem Agenten einmal erlauben, eine Issue-Verknüpfung aus einem Chat mit weiter gehendem Zugriff zu entfernen?",
+  "8b71106c07edcdea": "Chat",
+  "0afaacb0c08733da": "Zugriffsmodus",
+  "f377a52eb8e1b360": "Nachricht",
+  "014f7c1d5e2cbe47": "Anhang",
+  "c95e7665e410a702": "Projekt",
+  "1e7429f7b4ba8b15": "Ordner",
+  "f7737852a860a543": "Titel",
+  "1bb39cec324fc2c1": "Skriptbefehl",
+  "67ccbaf51924678d": "Aktueller Befehl",
+  "b647f53a6b1b9128": "Symbol",
+  "19292547deb97c08": "Beim Erstellen eines Worktrees automatisch ausführen",
+  "5394b736c959d6e5": "Im Worktree des Threads ausführen, wenn der Thread erledigt wird",
+  "c6db75dcbabdac56": "Diese Aktion stoppen, wenn der Thread erledigt wird",
+  "ca9b71962a574e12": "Vorschau-URL",
+  "be050596e874ffe0": "Vorschau automatisch öffnen, wenn diese Aktion läuft",
+  "5d9700d96abbdf84": "Entferntes Skript",
+  "ad8989ac0d35423a": "Unveränderte Skripte",
+  "b1c3ee1efc6143bb": "Neue Skriptreihenfolge",
+  "ee29350f4a94b158": "Zusätzliche Ordner",
+  "e9500a8df9584e76": "Aktueller Ordner",
+  "e78f6662a386b2a1": "Aktuelle zusätzliche Ordner",
+  "c1a03b6545bfc78f": "CCode-Tool",
+  "7fb67bd2033ffe8f": "Geplante Aufgabe",
+  "e5f55561537afc9c": "Prompt",
+  "836dd3ca2841684c": "Prüfskript",
+  "e91223a9622abd0b": "Modell",
+  "47e42d183b693f86": "Einmal erlauben",
+  "bc05b8fa4eaa2e7a": "Bearbeite den Text als Folgenachricht. Der Anbieter hat die ursprüngliche Nachricht bereits erhalten.",
+  "c043b8ed7a28592a": "Korrektur entwerfen",
+  "804ff86210c69a63": "Diese Nachricht wird ersetzt und alle späteren Nachrichten werden aus dem Chat entfernt. Deine Dateien bleiben unverändert.",
+  "1576ca9943828f5c": "Ja",
+  "8d237c21512045de": "Nein",
+  "8f5ac59ba1494839": "Aktueller Wert",
+  "5b91d58c0854795a": ["Temporär · ", ["id"]],
   "daeb9e344c62786a": "Der CCode-Server dieser Umgebung wählt die Versionen der Geräte-Tools für sich und seine SSH-Hosts selbst. Aktualisiere diesen Server, um neuere Tool-Versionen zu erhalten; ein Update nur deines Browsers oder der mobilen App aktualisiert keinen Remote-Server.",
   "82f0239eea08ef07": [
     [
@@ -23414,7 +23369,6 @@
   "37655a7d6c3db84c": "Versionskonflikt. Bringe Client und Server auf dieselbe CCode-Version.",
   "c78f680d9465bbd2": "Nichts, was neben diesem Thread geöffnet werden kann",
   "87d7acf2eb20999a": "Öffne zuerst einen anderen Thread oder zieh einen aus der Seitenleiste an den Rand des Chats.",
-  "1ff1dbbca28b1ac7": "Gerade braucht dich nichts anderes",
   "bee872de5b16ed9e": [
     "CCode kann den Relay-Client unter ",
     ["platform"],
@@ -23427,7 +23381,6 @@
   "e82b612db91c1066": "Das Anbieterkonto konnte nicht gewechselt werden.",
   "c1a6af5f7c59912c": "Ein Agent untersucht ein Problem mit CCode und hilft beim Erstellen eines Issues",
   "c9e4b26ba09f7b68": "Einen anderen Thread daneben öffnen",
-  "66b4a06b5d7d319d": "Zum nächsten Thread springen, der dich braucht",
   "b7caf326e72be1c6": "Thread-Notizen öffnen",
   "0693d8d83d5e54c2": "Thread als ZIP exportieren",
   "bb7c93b7fcc76e3e": "Posteingang öffnen",
@@ -24111,7 +24064,6 @@
   "ad5625251cf56473": "Thread: Als ungelesen markieren",
   "87a42c16685874f5": "Thread: Daneben in geteilter Ansicht öffnen",
   "3a05d0a1dec18187": "Thread: Nebenchat ein-/ausblenden",
-  "52db12de7bf2f4e0": "Thread: Zum nächsten springen, der dich braucht",
   "a5f92717eb78d3cb": "Tabs: Nächster Tab",
   "4cbc68822cd4c780": "Tabs: Vorheriger Tab",
   "83827b19c8919bef": "CCode erkennt diese Bedingung noch nicht. Sie kann trotzdem gespeichert werden, greift aber möglicherweise nicht, sofern die Laufzeit sie nicht bereitstellt.",
@@ -24490,7 +24442,6 @@
     ["free"],
     " frei, wo CCode seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst."
   ],
-  "bda8b13c39d90c0c": "Zum nächsten springen",
   "08c76d4c09eae370": "Braucht dich",
   "992964b05d7e0781": "CCode auf diesem Rechner aktualisieren",
   "bbfdd26ab5bc84dd": [
@@ -25117,6 +25068,7 @@
   "4b2597080f549879": ["Ausstehende Prüfungen · ", ["count"]],
   "ae94084802fea4a0": "Beobachtung bis zum Merge oder Schließen",
   "7c412a0a5dcdd772": "Warten auf Abschluss der Prüfungen",
+  "cf88912fe8c75c6e": [["done"], "/", ["total"], " Prüfungen abgeschlossen"],
   "6c37db7a7d4a669a": "Änderungen werden beobachtet",
   "d7fd5405856262ab": "Posteingang",
   "102b9b80aea4d98b": "Chats",
@@ -25644,7 +25596,5 @@
     "Gilt für jeden Server ",
     ["server"],
     ", den diese Agenten laden, in jedem Projekt."
-  ],
-  "da0e7cbfee22caf0": "Keine offenen Fragen.",
-  "76761b7ac7ebd970": "Entscheidungen"
+  ]
 }

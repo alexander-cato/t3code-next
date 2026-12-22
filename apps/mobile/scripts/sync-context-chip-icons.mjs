@@ -52,6 +52,7 @@ const lucideIcons = [
   "hourglass",
   "image",
   "loader-circle",
+  "lock",
   "message-circle",
   "message-circle-question-mark",
   "messages-square",

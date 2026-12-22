@@ -46,7 +46,6 @@ import { registerCommands } from "~/shortcuts/dispatcher";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { Button } from "../ui/button";
 import { usePortalContainer } from "../ui/portal-container";
-import { Textarea } from "../ui/textarea";
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 
@@ -579,7 +578,13 @@ function VisibleAssistantSelectionToolbar({
   };
   if (!modes.length && !readable) return null;
   const readButton = readable ? (
-    <Button ref={readRef} type="button" size="sm" variant="ghost" onClick={read}>
+    <Button
+      ref={readRef}
+      type="button"
+      size={editing ? "xs" : "sm"}
+      variant="ghost-muted"
+      onClick={read}
+    >
       <Volume2Icon aria-hidden="true" />
       {gt`Read from here`}
     </Button>
@@ -589,7 +594,7 @@ function VisibleAssistantSelectionToolbar({
       ref={toolbarRef}
       role="toolbar"
       aria-label={gt`Selection actions`}
-      className="fixed z-50 flex w-max flex-wrap gap-0.5 overflow-auto overscroll-contain rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg has-[textarea]:w-96"
+      className="fixed z-50 flex w-max flex-wrap gap-0.5 overflow-auto overscroll-contain dropdown-glass rounded-xl p-1 text-popover-foreground shadow-lg has-[textarea]:w-88 has-[textarea]:p-1.5"
       onPointerDown={(event) => {
         if (event.target !== inputRef.current) event.preventDefault();
       }}
@@ -626,8 +631,8 @@ function VisibleAssistantSelectionToolbar({
           key={destination.id}
           ref={destination.id === "1" ? citeButtonRef : undefined}
           type="button"
-          size="sm"
-          variant="ghost"
+          size={editing ? "xs" : "sm"}
+          variant="ghost-muted"
           disabled={tooLong}
           data-assistant-cite-action={
             destination.id === "1" ? (tooLong ? "disabled" : "enabled") : undefined
@@ -650,27 +655,33 @@ function VisibleAssistantSelectionToolbar({
       ))}
       {editing ? null : readButton}
       {editing && activeMode ? (
-        <div className="flex min-w-0 basis-full flex-col gap-1 p-0.5 [&_textarea]:resize-none [&_textarea]:overscroll-contain">
-          <Textarea
+        <div className="flex min-w-0 basis-full flex-col gap-1 pt-1">
+          <textarea
             ref={inputRef}
             aria-label={gt`Comment on selected text`}
             aria-description={gt`Tab to change where the quote goes. F6 for more actions. Enter to add it to a draft. Shift+Enter for a new line. Escape to cancel.`}
             placeholder={gt`Add an optional comment...`}
             maxLength={ASSISTANT_CITATION_MAX_COMMENT_LENGTH}
             rows={1}
-            size="sm"
+            className="field-sizing-content block w-full resize-none overscroll-contain bg-transparent px-2 py-1.5 text-base outline-none placeholder:text-muted-foreground sm:text-sm"
             dir="auto"
             value={comment}
             onChange={(event) => setComment(event.currentTarget.value)}
           />
-          <div ref={draftActionsRef} className="flex flex-wrap items-center justify-between gap-1">
-            <div className="flex flex-wrap items-center gap-1">
+          <div ref={draftActionsRef} className="flex flex-wrap items-center justify-end gap-1">
+            <div className="me-auto flex flex-wrap items-center gap-1">
               {readButton}
-              <Button type="button" size="xs" variant="ghost" onClick={copyQuote}>
+              <Button type="button" size="xs" variant="ghost-muted" onClick={copyQuote}>
                 {isCopied ? gt`Copied` : gt`Copy quote`}
               </Button>
             </div>
-            <Button ref={confirmRef} type="button" size="xs" onClick={() => confirm(activeMode)}>
+            <Button
+              ref={confirmRef}
+              variant="secondary"
+              type="button"
+              size="xs"
+              onClick={() => confirm(activeMode)}
+            >
               {gt`Add to draft`}
             </Button>
           </div>

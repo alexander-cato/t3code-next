@@ -195,9 +195,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
     }),
   );
 
-  it.effect("waits for desktop shell consent and honors a late telemetry opt-out", () =>
+  it.effect.each([true, false])("refreshes the cached desktop telemetry setting %s", (cached) =>
     Effect.gen(function* () {
-      const env: NodeJS.ProcessEnv = { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" };
+      const env: NodeJS.ProcessEnv = {
+        T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
+        T3CODE_TELEMETRY_ENABLED: String(cached),
+      };
       const batches = yield* sendFor(
         0,
         respondWithStatus(204),
@@ -209,11 +212,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           delete env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
           yield* analytics.record("test.opted-out");
           yield* analytics.flush;
-          env.T3CODE_TELEMETRY_ENABLED = "true";
+          delete env.T3CODE_TELEMETRY_ENABLED;
           yield* analytics.record("test.allowed");
           yield* analytics.flush;
         }),
-        { hostEnvironment: env },
+        { hostEnvironment: env, telemetryConfig: { T3CODE_TELEMETRY_ENABLED: cached } },
       );
       assert.deepEqual(
         batches.flat().map((event) => event.event),

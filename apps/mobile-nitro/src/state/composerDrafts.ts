@@ -89,6 +89,11 @@ export function queuedEditDraftKey(threadKey: string, runId: string): string {
   return `${threadKey}${QUEUED_EDIT_MARKER}${runId}`;
 }
 
+/** Records only back mention chips inside `text`, so whitespace-only text has no live draft. */
+export function isEmptyComposerDraft(draft: ComposerDraft | undefined): boolean {
+  return draft === undefined || draft.text.trim() === "";
+}
+
 const isEmptyDraft = (draft: ComposerDraft | undefined) =>
   draft === undefined || (draft.text.trim() === "" && draft.records.length === 0);
 
@@ -125,6 +130,7 @@ const state = Atom.make<{
 );
 
 export const composerDraftsAtom = Atom.map(state, (value) => value.drafts);
+export const composerDraftsReadyAtom = Atom.map(state, (value) => value.ready);
 
 let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
@@ -175,9 +181,7 @@ function load() {
             ? ""
             : reference.source,
         );
-        if (isEmptyComposerDraft(drafts[threadKey] ?? EMPTY_DRAFT)) {
-          drafts[threadKey] = { ...draft, text };
-        }
+        if (isEmptyComposerDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
       }
       appAtomRegistry.set(state, { drafts, failed, ready: true });
     });
@@ -299,13 +303,6 @@ export function forgetNewChatTarget(key: string): void {
   const { newChat, newChatPicks } = readComposerDraft(key);
   if (newChat === undefined && newChatPicks === undefined) return;
   update(key, ({ text, records }) => ({ text, records }));
-}
-
-// Keep deleted chips for undo. An unattached record may still be waiting for insertion.
-function isEmptyComposerDraft(draft: ComposerDraft): boolean {
-  return (
-    draft.text.trim() === "" && draft.records.every((record) => draft.seenMentions?.has(record))
-  );
 }
 
 export function setComposerDraftText(key: string, text: string): void {

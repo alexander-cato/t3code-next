@@ -175,11 +175,11 @@ export async function startFanoutThread(input: {
 }
 
 /**
- * Reverts the thread to before `message` and puts that message's text, mentions
- * and attachments back in the composer draft. Returns the restored prompt, or the
- * error to show; on error the draft is untouched.
+ * Rewinds before restoring the prompt into the draft or sending a confirmed text edit.
+ * A successful resend leaves the draft alone and returns no prompt.
  */
 export async function rewindToMessage(input: {
+  readonly resend?: (text: string) => Promise<void>;
   readonly message: ChatMessage;
   readonly environmentId: EnvironmentId;
   readonly routeThreadRef: ScopedThreadRef;
@@ -205,12 +205,12 @@ export async function rewindToMessage(input: {
   }) => Promise<AtomCommandResult<unknown, unknown>>;
 }): Promise<
   | { readonly error: string; readonly prompt?: never }
-  | { readonly error: null; readonly prompt: string }
+  | { readonly error: null; readonly prompt: string | null }
 > {
   const m = await getMessages();
   const { message, environmentId, draftTarget } = input;
   try {
-    if (input.composerHasPendingAttachments) {
+    if (!input.resend && input.composerHasPendingAttachments) {
       throw new Error(m(msg("Wait for attachments to finish preparing before rewinding.")));
     }
     const connection = readPreparedConnection(environmentId);
@@ -252,6 +252,19 @@ export async function rewindToMessage(input: {
         if (result._tag === "Failure") throw squashAtomCommandFailure(result);
       },
     );
+    if (input.resend) {
+      // The original row is gone. If sending fails, recover the edit in the draft below.
+      try {
+        await input.resend(message.text);
+        return { error: null, prompt: null };
+      } catch (error) {
+        toastManager.add({
+          type: "error",
+          title: error instanceof Error ? error.message : m(msg("An error occurred.")),
+          description: m(msg("Your unsaved edit was kept in the composer.")),
+        });
+      }
+    }
     if (unrestored.length > 0) {
       toastManager.add({
         type: "warning",

@@ -2655,6 +2655,9 @@
   "b069ded57ef01684": "Revisar los textos de bienvenida",
   "01f591cca48d38b4": "Actualizar el editor a la nueva API",
   "10205cfa484b5416": "Averiguar por qué la barra lateral salta al cambiar el tamaño de la ventana en vista dividida",
+  "d6064ab3de2ceb9b": "¿Olvidar este intento de envío?",
+  "95f6e6eb39eb739a": "No se ha confirmado la entrega. El mensaje original aún podría llegar.",
+  "5862b59a59f2ffb3": "Tu borrador se conservará aquí. Si olvidas este intento, al volver a enviar se iniciará un chat lateral aparte.",
   "df4fdf30955a7955": "Compactando antes de que caduque la caché…",
   "01072a167f10eb08": "Compactando…",
   "cd7b04b6cf312a8e": "Compactado automáticamente antes de que caducara la caché",
@@ -3588,27 +3591,6 @@
   "a27e1df3756e7612": "¿Ejecutar los hooks de push de este repositorio?",
   "cd0fd292769f4198": "Archivo de hook",
   "86fd5e56fce46f08": "Hook configurado",
-  "a17a90a9256d1f21": "Permiso de una sola vez",
-  "339df04c0dd33e6a": "Esto permite una llamada con exactamente estos valores. El acceso del chat no cambia.",
-  "6fa16111fda3eead": "Esta conexión no tiene los permisos que necesita este cambio, así que solo puede rechazarlo.",
-  "33a1efb43e00abf1": "¿Permitir que el agente añada un proyecto, una vez?",
-  "f56d056df667d273": "¿Permitir que el agente cambie los ajustes de un proyecto, una vez?",
-  "e0093d28f0edb6f5": "¿Permitir que el agente elimine un proyecto, una vez?",
-  "7eff05989538428f": "¿Permitir que el agente clone un repositorio, una vez?",
-  "87ab54cfbd21a95d": "¿Permitir que el agente cambie las preferencias de este entorno, una vez?",
-  "abaf34b2a1ead270": "¿Permitir que el agente cambie el tema de la aplicación, una vez?",
-  "1d4a5c8a839c5818": "¿Permitir que el agente ejecute ahora una tarea programada, una vez?",
-  "d6c52ff73b5616fd": "¿Permitir que el agente envíe un mensaje a un chat con un acceso más amplio, una vez?",
-  "e395c32ac5a762b7": "¿Permitir que el agente detenga el trabajo en un chat con un acceso más amplio, una vez?",
-  "bf4cffa6e70ec4ac": "¿Permitir que el agente modifique un chat con un acceso más amplio, una vez?",
-  "46b161034cca1729": "¿Permitir que el agente vincule pull requests a un chat con un acceso más amplio, una vez?",
-  "a8210d1517d2d4f6": "¿Permitir que el agente quite vínculos de pull requests de un chat con un acceso más amplio, una vez?",
-  "bbefe337624e3abb": "¿Permitir que el agente haga que un chat con un acceso más amplio deje de seguir una pull request, una vez?",
-  "9e8223109bf9f2b0": "¿Permitir que el agente vincule una incidencia a un chat con un acceso más amplio, una vez?",
-  "6fc00cff0b4354af": "¿Permitir que el agente quite el vínculo de una incidencia de un chat con un acceso más amplio, una vez?",
-  "8b71106c07edcdea": "Chat",
-  "0afaacb0c08733da": "Modo de acceso",
-  "f377a52eb8e1b360": "Mensaje",
   "983f531acc51c3c2": "¿Por qué se me pregunta esto?",
   "2f74dfe54d8347e3": "El acceso completo omite las aprobaciones, pero una regla de preguntar en los ajustes del propio agente coincide con esta acción, así que sigue preguntando. Quita o restringe esa regla para dejar de ver estas solicitudes.",
   "1c7d050a23500052": [
@@ -3757,29 +3739,6 @@
     ]
   ],
   "7ac271fd763812bc": "Mensaje en cola",
-  "014f7c1d5e2cbe47": "Adjunto",
-  "c95e7665e410a702": "Proyecto",
-  "1e7429f7b4ba8b15": "Carpeta",
-  "f7737852a860a543": "Título",
-  "1bb39cec324fc2c1": "Comando del script",
-  "67ccbaf51924678d": "Comando actual",
-  "b647f53a6b1b9128": "Icono",
-  "19292547deb97c08": "Ejecutar automáticamente al crear el worktree",
-  "5394b736c959d6e5": "Ejecutar en el worktree del hilo cuando el hilo se resuelva",
-  "c6db75dcbabdac56": "Detener esta acción cuando el hilo se resuelva",
-  "ca9b71962a574e12": "URL de vista previa",
-  "be050596e874ffe0": "Abrir la vista previa automáticamente cuando se ejecute esta acción",
-  "5d9700d96abbdf84": "Script eliminado",
-  "ad8989ac0d35423a": "Scripts sin cambios",
-  "b1c3ee1efc6143bb": "Nuevo orden de los scripts",
-  "ee29350f4a94b158": "Carpetas adicionales",
-  "e9500a8df9584e76": "Carpeta actual",
-  "e78f6662a386b2a1": "Carpetas adicionales actuales",
-  "c1a03b6545bfc78f": "Herramienta de CCode",
-  "7fb67bd2033ffe8f": "Tarea programada",
-  "e5f55561537afc9c": "Prompt",
-  "836dd3ca2841684c": "Script de comprobación",
-  "e91223a9622abd0b": "Modelo",
   "45fefda8ed839d5d": "No se pudo sincronizar el hilo.",
   "da591440b6b0d949": "No se pudo cargar la actividad anterior.",
   "716d2957c562c136": "El historial de trabajo cambió. Vuelve a cargarlo.",
@@ -8170,11 +8129,7 @@
           [
             "term",
             "select",
-            {
-              "cr": "solicitud de cambios",
-              "mr": "merge request",
-              "other": "pull request"
-            }
+            { "cr": "solicitud de cambios", "mr": "merge request", "other": "pull request" }
           ]
         ],
         "other": [
@@ -8183,11 +8138,7 @@
           [
             "term",
             "select",
-            {
-              "cr": "solicitudes de cambios",
-              "mr": "merge requests",
-              "other": "pull requests"
-            }
+            { "cr": "solicitudes de cambios", "mr": "merge requests", "other": "pull requests" }
           ]
         ]
       }
@@ -9131,6 +9082,11 @@
   "984c25ffcae69300": "Añadir backend",
   "08570ee0982df89d": "Emparejando...",
   "3bbae7c96b6cbfc3": "Abrir app",
+  "b2df1f5aabfaddb7": "Añadir al mensaje",
+  "27418c5d14b935cf": "Usa letras, dígitos y guiones bajos, empezando por una letra o un guion bajo.",
+  "706af922fb7e59d9": "Este mensaje ya tiene una clave con ese nombre.",
+  "cabc718fa1a5c436": "Valor",
+  "34aabf4a37fed1e5": "Añadir un secreto",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
@@ -9353,11 +9309,13 @@
   ],
   "a13e3bbafd7c8946": "Adjuntar archivos",
   "0ebf9046d78c81e0": "Adjuntar archivos o una carpeta",
+  "6b9a9acebe42c1e4": "Adjuntar",
+  "e5c66582b2bd9e12": "Adjuntar archivos o un secreto",
   "3e04fb123bbf31b4": "No se pudo guardar localmente el adjunto del borrador y puede perderse al navegar.",
   "81709882b9996586": "Adjuntar archivos",
-  "4b560e8031503fc3": "Adjuntar archivos o una carpeta",
   "5f1018e6ac1d0b37": "Archivos…",
   "5170ee5a3814cc69": "Carpeta…",
+  "faa1b39d65f7cb62": "Secreto…",
   "7f8baa751c911108": "Detalles del aviso",
   "40a8b4e2270637a2": ["Mostrar el título completo: ", ["title"]],
   "2deeb2e7526036bb": "Mostrar detalles del título",
@@ -9422,7 +9380,6 @@
   "1ed68d1bf9db2d7a": "Sin niveles de esfuerzo",
   "c4a614427d045f96": "Cancelar",
   "b4707ca271ed6492": "Rechazar",
-  "47e42d183b693f86": "Permitir una vez",
   "bf587ec07350b1ba": "Permitir siempre en esta sesión",
   "a33947f17a81a235": "Aprobar",
   "a8175464e9a87042": "Más opciones de aprobación",
@@ -11084,9 +11041,6 @@
   "575aecafdb7dbe30": "Automático",
   "9fcf43f2644e7fe9": "Los proveedores compatibles aprueban las acciones rutinarias; los demás siguen preguntando.",
   "782f53e41d8cb118": "Acceso completo",
-  "1576ca9943828f5c": "Sí",
-  "8d237c21512045de": "No",
-  "8f5ac59ba1494839": "Valor actual",
   "6420d1b544e25bc0": "Permite comandos y ediciones sin preguntar.",
   "f3e628efe079a3fc": [["organization"], " limita los hilos a ", ["mode"], "."],
   "d7cb45af5c78b157": "Checkout local o worktree",
@@ -11211,6 +11165,7 @@
   "0eb20c05c6f7254f": "Se alcanzó el límite de adjuntos.",
   "ee0fa654072fd5eb": "El borrador rechazó este adjunto (duplicado o límite de adjuntos alcanzado).",
   "9b9e4718603d7ee4": "Cambiar el modelo de respuesta de este hilo",
+  "d081e3732b61a373": "Añadir una clave o contraseña, fuera del chat",
   "7622fc5f36567f48": "Hacer una pregunta aparte en un chat lateral nuevo",
   "fc03ea4f0b8998b7": "Igual que /side",
   "18617c48ad63b6fb": "Bifurcar desde la última respuesta",
@@ -11702,7 +11657,6 @@
   "074ed33cf9045725": "Dispositivos Android",
   "e24d919461c4febd": "Simuladores de iOS",
   "64d6b4cc5c1ce06f": "Emuladores de Android",
-  "5b91d58c0854795a": ["Temporal · ", ["id"]],
   "7a4354c674940f5d": "Físico",
   "a61dc7b731090016": "En ejecución",
   "dea79f0b74adaf77": "Detenido",
@@ -13181,17 +13135,7 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " quiere fusionar en ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
+  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quiere fusionar en ", { "i": 2, "v": "v" }],
   "0c29d9cc83d6b7a4": "No se pudo guardar el acceso de los mantenedores",
   "0132728080519974": [
     "No se pudo copiar el enlace de la ",
@@ -14847,14 +14791,7 @@
   "90084d8fffa782d8": "Vinculada por ti",
   "d7ed527e069220cf": "Creada desde este hilo",
   "8f6d43742110dd63": "Vinculada por el agente",
-  "a3d03da7c8b9912e": [
-    "vinculada",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "a3d03da7c8b9912e": ["vinculada", " ", { "i": 1, "v": "v" }],
   "3b86a20ad2f01d95": "Encontrada en la pila",
   "edd5611a96a67013": "Descartada",
   "3d6039f3e56f6448": "Esperando el estado del host",
@@ -14887,24 +14824,10 @@
   "5f029a6440de2840": "Elementos vinculados no disponibles",
   "f4c3f09d10b451b3": "El entorno del hilo no está disponible.",
   "d2645d42c8609ac7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " vinculada"],
-        "other": [["count"], " vinculadas"]
-      }
-    ]
+    ["count", "plural", { "one": [["count"], " vinculada"], "other": [["count"], " vinculadas"] }]
   ],
   "5b244ccb8a5d771e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " abierta"],
-        "other": [["count"], " abiertas"]
-      }
-    ]
+    ["count", "plural", { "one": [["count"], " abierta"], "other": [["count"], " abiertas"] }]
   ],
   "15a560968264b0ed": "Abrir",
   "a4e0e1e0bad3dcd8": "No hay pull requests vinculadas",
@@ -15593,16 +15516,7 @@
   "e05df18a60c4310e": "Política compartida",
   "1a242d5421628927": "Controla si el trabajo en segundo plano puede ejecutarse cuando vence un intervalo suscrito.",
   "77fdf9a4e5c0285d": "Actualiza en segundo plano el estado de las ramas remotas.",
-  "f611fca39aa67e8f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "segundo",
-        "other": "segundos"
-      }
-    ]
-  ],
+  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
   "ec045fc4902f8611": "Intervalo de estado de los proveedores",
   "bae66b38e31db722": "Actualiza la disponibilidad, las versiones y el estado de autenticación de los proveedores. Las actualizaciones del catálogo de modelos siguen a las comprobaciones de actualización de proveedores.",
   "4105164e21ea3baf": "Monitor de energía del host",
@@ -18513,6 +18427,7 @@
   "8093a166374c3111": "Animaciones de paneles",
   "4289aa2fe13992f5": "Idioma",
   "3ac964c639e5b2de": "Formato de hora",
+  "652e3e4292197762": "Solo cuando un hilo te necesita",
   "6a994710fa6038b8": "Notificaciones en la app",
   "34e6a30e96e3a25c": "Agrupación de proyectos",
   "c1ad7ceaf68ebad5": "Orden de proyectos",
@@ -18689,6 +18604,7 @@
   "7c0512387c3a42ea": "Estable",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Última",
+  "80a5a5cada75eaa6": "Aprobaciones, preguntas y fallos. Los turnos terminados no avisan.",
   "cbf6a6bbc17e75e1": "Muestra un aviso cuando otro hilo termina, falla o necesita una respuesta o aprobación mientras la app está en primer plano.",
   "83ca942c7163904f": "Combina los repositorios coincidentes de distintos entornos.",
   "609da998ca13521e": "Orden de los proyectos en el selector de la barra lateral y en la paleta de comandos.",
@@ -20595,6 +20511,7 @@
   "6481013eafb34fdb": "pull request inactividad resolución automática fusionar cerrar barra lateral",
   "f1c5283ef348ebb4": "hilo tiempo de espera actividad barra lateral",
   "06fc34ffaa476b64": "notificación sonido alerta finalización respuesta aprobación escritorio",
+  "0aa70bdc67e51816": "notificación sonido silencio finalización terminado aprobación respuesta fallo",
   "e53926e46882fb86": "notificación aviso emergente finalización respuesta aprobación error",
   "5ac8ffe5a0115823": "locale traducción english inglés deutsch alemán español spanish français francés português portugués brasil brasileño chino 中文 japonés 日本語 coreano 한국어 ruso русский sueco swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "marca de tiempo reloj configuración regional sistema navegador so 12 horas 24 horas",
@@ -22879,21 +22796,8 @@
   "a0a40e4f3b7652dd": ["Entradas del ", ["label"]],
   "6bfbb7478e35f0f6": "diccionario",
   "08af79b31299d04c": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "span",
-      "i": 2,
-      "c": [
-        " a través de ",
-        {
-          "i": 3,
-          "v": "v"
-        }
-      ]
-    }
+    { "i": 1, "v": "v" },
+    { "t": "span", "i": 2, "c": [" a través de ", { "i": 3, "v": "v" }] }
   ],
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "c626556267b04869": "No se envió el dictado. Guarda de forma segura o elimina las claves del borrador original y vuelve a enviarlo.",
@@ -22917,21 +22821,11 @@
     " en la configuración de Control de versiones."
   ],
   "a21254b9f28477f8": ["Cuenta de ", ["label"], " para ", ["repository"]],
-  "ee6b90e6f14ca6b5": [
-    "Predeterminada (",
-    {
-      "t": "RedactedLogin",
-      "i": 1
-    },
-    ")"
-  ],
+  "ee6b90e6f14ca6b5": ["Predeterminada (", { "t": "RedactedLogin", "i": 1 }, ")"],
   "affaa9baf4210546": "Predeterminada",
   "9074ac3bf0bf490a": [
     "Este inicio de sesión ya no está activo, así que ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " usa la cuenta predeterminada."
   ],
   "4e1b110c75783939": "Quitar anulación",
@@ -22949,6 +22843,59 @@
   "d474542c17ada902": "Añadir anulación",
   "8077d6efcae6cf94": "Cargando issues",
   "cd87cdd348f8dc82": "No se pudieron cargar las issues",
+  "8d152cc8a5489b5d": "Valor",
+  "a17a90a9256d1f21": "Permiso de una sola vez",
+  "339df04c0dd33e6a": "Esto permite una llamada con exactamente estos valores. El acceso del chat no cambia.",
+  "6fa16111fda3eead": "Esta conexión no tiene los permisos que necesita este cambio, así que solo puede rechazarlo.",
+  "33a1efb43e00abf1": "¿Permitir que el agente añada un proyecto, una vez?",
+  "f56d056df667d273": "¿Permitir que el agente cambie los ajustes de un proyecto, una vez?",
+  "e0093d28f0edb6f5": "¿Permitir que el agente elimine un proyecto, una vez?",
+  "7eff05989538428f": "¿Permitir que el agente clone un repositorio, una vez?",
+  "87ab54cfbd21a95d": "¿Permitir que el agente cambie las preferencias de este entorno, una vez?",
+  "abaf34b2a1ead270": "¿Permitir que el agente cambie el tema de la aplicación, una vez?",
+  "1d4a5c8a839c5818": "¿Permitir que el agente ejecute ahora una tarea programada, una vez?",
+  "d6c52ff73b5616fd": "¿Permitir que el agente envíe un mensaje a un chat con un acceso más amplio, una vez?",
+  "e395c32ac5a762b7": "¿Permitir que el agente detenga el trabajo en un chat con un acceso más amplio, una vez?",
+  "bf4cffa6e70ec4ac": "¿Permitir que el agente modifique un chat con un acceso más amplio, una vez?",
+  "46b161034cca1729": "¿Permitir que el agente vincule pull requests a un chat con un acceso más amplio, una vez?",
+  "a8210d1517d2d4f6": "¿Permitir que el agente quite vínculos de pull requests de un chat con un acceso más amplio, una vez?",
+  "bbefe337624e3abb": "¿Permitir que el agente haga que un chat con un acceso más amplio deje de seguir una pull request, una vez?",
+  "9e8223109bf9f2b0": "¿Permitir que el agente vincule una incidencia a un chat con un acceso más amplio, una vez?",
+  "6fc00cff0b4354af": "¿Permitir que el agente quite el vínculo de una incidencia de un chat con un acceso más amplio, una vez?",
+  "8b71106c07edcdea": "Chat",
+  "0afaacb0c08733da": "Modo de acceso",
+  "f377a52eb8e1b360": "Mensaje",
+  "014f7c1d5e2cbe47": "Adjunto",
+  "c95e7665e410a702": "Proyecto",
+  "1e7429f7b4ba8b15": "Carpeta",
+  "f7737852a860a543": "Título",
+  "1bb39cec324fc2c1": "Comando del script",
+  "67ccbaf51924678d": "Comando actual",
+  "b647f53a6b1b9128": "Icono",
+  "19292547deb97c08": "Ejecutar automáticamente al crear el worktree",
+  "5394b736c959d6e5": "Ejecutar en el worktree del hilo cuando el hilo se resuelva",
+  "c6db75dcbabdac56": "Detener esta acción cuando el hilo se resuelva",
+  "ca9b71962a574e12": "URL de vista previa",
+  "be050596e874ffe0": "Abrir la vista previa automáticamente cuando se ejecute esta acción",
+  "5d9700d96abbdf84": "Script eliminado",
+  "ad8989ac0d35423a": "Scripts sin cambios",
+  "b1c3ee1efc6143bb": "Nuevo orden de los scripts",
+  "ee29350f4a94b158": "Carpetas adicionales",
+  "e9500a8df9584e76": "Carpeta actual",
+  "e78f6662a386b2a1": "Carpetas adicionales actuales",
+  "c1a03b6545bfc78f": "Herramienta de CCode",
+  "7fb67bd2033ffe8f": "Tarea programada",
+  "e5f55561537afc9c": "Prompt",
+  "836dd3ca2841684c": "Script de comprobación",
+  "e91223a9622abd0b": "Modelo",
+  "47e42d183b693f86": "Permitir una vez",
+  "bc05b8fa4eaa2e7a": "Edita el texto como mensaje de seguimiento. El proveedor ya recibió el mensaje original.",
+  "c043b8ed7a28592a": "Redactar corrección",
+  "804ff86210c69a63": "Se reemplazará el mensaje y se eliminarán los mensajes posteriores de la conversación. Tus archivos no cambiarán.",
+  "1576ca9943828f5c": "Sí",
+  "8d237c21512045de": "No",
+  "8f5ac59ba1494839": "Valor actual",
+  "5b91d58c0854795a": ["Temporal · ", ["id"]],
   "daeb9e344c62786a": "El servidor CCode de este entorno elige las versiones de las herramientas del dispositivo para sí mismo y sus hosts SSH. Actualiza ese servidor para recibir versiones más recientes; actualizar solo el navegador o la app móvil no actualiza un servidor remoto.",
   "82f0239eea08ef07": [
     [
@@ -23363,7 +23310,6 @@
   "37655a7d6c3db84c": "Las versiones no coinciden. Prueba a sincronizar el cliente y el servidor a la misma versión de CCode.",
   "c78f680d9465bbd2": "No hay nada que abrir junto a este hilo",
   "87d7acf2eb20999a": "Abre otro hilo primero o arrastra uno desde la barra lateral hasta el borde del chat.",
-  "1ff1dbbca28b1ac7": "Ahora mismo no hay nada más que te necesite",
   "bee872de5b16ed9e": [
     "CCode no puede instalar automáticamente el cliente del relay en ",
     ["platform"],
@@ -23376,7 +23322,6 @@
   "e82b612db91c1066": "No se pudo cambiar la cuenta del proveedor.",
   "c1a6af5f7c59912c": "Un agente investiga un problema de CCode y te ayuda a abrir una issue",
   "c9e4b26ba09f7b68": "Abrir otro hilo junto a este",
-  "66b4a06b5d7d319d": "Ir al siguiente hilo que te necesita",
   "b7caf326e72be1c6": "Abrir notas del hilo",
   "0693d8d83d5e54c2": "Exportar hilo como ZIP",
   "bb7c93b7fcc76e3e": "Abrir bandeja de entrada",
@@ -24059,7 +24004,6 @@
   "ad5625251cf56473": "Hilo: marcar como no leído",
   "87a42c16685874f5": "Hilo: abrir al lado en vista dividida",
   "3a05d0a1dec18187": "Hilo: mostrar u ocultar chat lateral",
-  "52db12de7bf2f4e0": "Hilo: ir al siguiente que te necesita",
   "a5f92717eb78d3cb": "Pestañas: siguiente pestaña",
   "4cbc68822cd4c780": "Pestañas: pestaña anterior",
   "83827b19c8919bef": "CCode aún no reconoce esta condición. Se puede guardar, pero puede que no coincida a menos que el runtime la proporcione.",
@@ -24436,7 +24380,6 @@
     ["free"],
     " donde CCode guarda sus datos y worktrees. Los agentes fallan cuando se llena. Elimina los worktrees que ya no necesites."
   ],
-  "bda8b13c39d90c0c": "Ir al siguiente",
   "08c76d4c09eae370": "Te necesitan",
   "992964b05d7e0781": "actualiza CCode en ese equipo",
   "bbfdd26ab5bc84dd": [
@@ -25061,6 +25004,7 @@
   "4b2597080f549879": ["Comprobaciones pendientes · ", ["count"]],
   "ae94084802fea4a0": "En seguimiento hasta la fusión o el cierre",
   "7c412a0a5dcdd772": "Esperando a que terminen las comprobaciones",
+  "cf88912fe8c75c6e": [["done"], "/", ["total"], " comprobaciones completadas"],
   "6c37db7a7d4a669a": "En espera de cambios",
   "d7fd5405856262ab": "Bandeja de entrada",
   "102b9b80aea4d98b": "Chats",
@@ -25587,7 +25531,5 @@
     "Incluye todos los servidores ",
     ["server"],
     " que carguen estos agentes, en cualquier proyecto."
-  ],
-  "da0e7cbfee22caf0": "No hay preguntas pendientes.",
-  "76761b7ac7ebd970": "Decisiones"
+  ]
 }

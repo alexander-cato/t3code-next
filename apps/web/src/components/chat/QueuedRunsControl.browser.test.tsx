@@ -38,8 +38,8 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 
 vi.mock(import("../../state/environments"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useEnvironment: ((environmentId: string | null) =>
-    environmentId === "environment:linked" ? { environmentId } : null) as never,
+  useEnvironmentLabel: ((environmentId: string | null) =>
+    environmentId === "environment:linked" ? "Linked" : null) as never,
 }));
 
 vi.mock(import("../../state/query"), async (importOriginal) => ({
@@ -238,7 +238,11 @@ it("rechecks operate scope for shortcuts and clicks from a previously editable r
   await using screen = await renderQueue({ ref, onEditQueuedRun: edit });
   const button = page.getByRole("button", { name: "Edit queued message" });
   await expect.element(button).toBeEnabled();
+  await page.getByText(text).click();
+  expect(edit).toHaveBeenCalledOnce();
+  edit.mockClear();
   state.canOperate = false;
+  await page.getByText(text).click();
   expect(ref.current?.steerNext(false)).toBe(true);
   expect(ref.current?.editLatest(false)).toBe(false);
   await button.click();
