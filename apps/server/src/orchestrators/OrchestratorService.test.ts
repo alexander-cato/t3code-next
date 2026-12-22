@@ -57,6 +57,7 @@ import {
 import { presentThreadShell } from "../../../../packages/client-runtime/src/state/models.ts";
 import { FreeDiskBytes } from "../assets/AttachmentUpload.ts";
 import { ServerConfig } from "../config.ts";
+import { taskStatus } from "./OrchestratorTasks.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import {
   OrchestratorCommandRejectedError,
@@ -544,6 +545,25 @@ const sweepThrough = (span: string) => {
 };
 
 // Absent reports are proved by the next one: each `Queue.take` must be exactly the expected news.
+
+it("keeps an active turn working across a queued follow-up", () => {
+  const queued = {
+    ...liveThreadShell(ann),
+    ...idle,
+    status: "queued" as const,
+    latestRunId: RunId.make("next"),
+    activityRunStatus: null,
+  };
+  const active = {
+    ...queued,
+    activeRunId: RunId.make("current"),
+    activityRunStatus: "running" as const,
+  };
+  expect(taskStatus(active).state).toBe("working");
+  expect(taskStatus({ ...active, pendingDecisionCount: 1 }).state).toBe("needs-you");
+  expect(taskStatus({ ...queued, ...working("next") }).state).toBe("working");
+  expect(taskStatus(queued).state).toBe("queued");
+});
 
 it.effect("reports an agent's finished turn once, with its last message", () =>
   Effect.gen(function* () {
