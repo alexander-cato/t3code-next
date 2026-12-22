@@ -227,6 +227,47 @@ describe("Spec: Run Execution", () => {
     },
   );
 
+  it.effect.each([true, false] as const)(
+    "records a scheduled job that ended with its process, without starting a turn (continue=%s)",
+    (continues) => {
+      const t1 = Thread.ref(`lost-cron-${String(continues)}`);
+      const job = {
+        taskId: "claude-session-cron:35f28405",
+        kind: "command",
+        description: "Scheduled job (13 0 * * *)",
+      } as const;
+      const server = {
+        taskId: "b8server",
+        kind: "command",
+        description: "vp dev",
+        needsUserAction: true,
+      } as const;
+      return Story.make({
+        name: `lost-cron-${String(continues)}`,
+        continueThreadsAfterServerUpdate: continues,
+        providers: {
+          claudeAgent: { driver: "claudeAgent", backgroundTasksEndWithProcess: true },
+        },
+      })(
+        Story.runningTurn(t1, "Run this at 00:13."),
+        Story.emit(Provider.backgroundTasks(t1, [job, server])),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.emit(Provider.queryLost(t1, [job, server], [job.taskId])),
+        Story.runs(t1, ["completed"]),
+        Story.projection(t1, (p) => {
+          assert.deepEqual(
+            p.runs[0]?.restartCancelledBackgroundWork?.map((work) => work.id),
+            [job.taskId],
+          );
+          assert.deepEqual(
+            p.providerThreads[0]?.pendingBackgroundTasks?.map((task) => task.taskId),
+            [server.taskId],
+          );
+        }),
+      );
+    },
+  );
+
   it.effect("settles a run's native children when a workspace handoff ends its root turn", () => {
     const parent = Thread.ref("handoff-parent");
     const child = Thread.ref("handoff-child");

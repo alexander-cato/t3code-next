@@ -8655,12 +8655,17 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             "background_work.lost",
             (e) => e.query !== undefined,
           );
+          assert.deepEqual(lost.query!.endedTaskIds, ["claude-session-cron:35f28405"]);
           yield* h.runtime.settleQueryLoss!(lost.query!.sequence, {
             remaining: lost.tasks,
             accepted: [],
             retiredNodes: [],
             retiredItems: [],
           });
+          // The loss writer clears the stored roster; the session only stops holding the job.
+          yield* TestClock.adjust("1 millis");
+          assert.isFalse(yield* h.hasPendingBackgroundWork);
+          return;
         } else {
           yield* h.runtime.interruptTurn({
             providerThread: h.lastProviderThread(),

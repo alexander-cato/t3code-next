@@ -338,25 +338,29 @@ const assertStartupFailure = (thread: ThreadId, title: string) =>
   });
 
 describe("Regressions: Provider turn startup", () => {
-  it.effect(
-    "[#59997] a failed native resume restores prompts before the latest completed run",
-    () => {
-      const parent = Thread.ref("resume-source");
-      const thread = Thread.ref("resume-older-prompts");
+  it.effect.each([
+    { sender: "user", options: {} },
+    { sender: "agent", options: { createdBy: "agent", creationSource: "server" } },
+    { sender: "mcp", options: { createdBy: "agent", creationSource: "mcp" } },
+  ] as const)(
+    "[#59997] a failed native resume restores prompts before the latest completed run ($sender)",
+    ({ sender, options }) => {
+      const parent = Thread.ref(`resume-source-${sender}`);
+      const thread = Thread.ref(`resume-older-prompts-${sender}`);
       return Story.make({
-        name: "resume-older-prompts",
+        name: `resume-older-prompts-${sender}`,
         providers: { codex: { scriptResumeThread: true } },
       })(
         Story.runningTurn(parent, "Original constraints"),
         Story.emit(Provider.turnCompleted(parent)),
         Story.when(Thread.fork(parent, thread)),
-        Story.when(Thread.send(thread, "Keep the first decision")),
+        Story.when(Thread.send(thread, "Keep the first decision", options)),
         Story.call(Provider.forkThread, { threadId: thread }),
         Story.succeed(Provider.forkThread),
-        Story.turnStarts(thread, "Keep the first decision"),
+        Story.turnStarts(thread, /Keep the first decision/),
         Story.emit(Provider.turnCompleted(thread)),
-        Story.when(Thread.send(thread, "Keep the second decision")),
-        Story.turnStarts(thread, "Keep the second decision"),
+        Story.when(Thread.send(thread, "Keep the second decision", options)),
+        Story.turnStarts(thread, /Keep the second decision/),
         Story.emit(Provider.turnCompleted(thread)),
         Story.emit(Provider.streamEnded(thread)),
         Story.when(Thread.send(thread, "Continue here")),
@@ -381,6 +385,45 @@ describe("Regressions: Provider turn startup", () => {
       );
     },
   );
+
+  it.effect("a fresh session is told a prompt was left out when its delivery is unknown", () => {
+    const thread = Thread.ref("resume-unknown-prompt");
+    return Story.make({
+      name: "resume-unknown-prompt",
+      providers: { codex: { scriptResumeThread: true } },
+    })(
+      Story.runningTurn(thread, "Original constraints"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(
+        Thread.send(thread, "Deploy the release", {
+          createdBy: "agent",
+          creationSource: "server",
+        }),
+      ),
+      Story.call(Provider.startTurn, { threadId: thread, text: "Deploy the release" }),
+      Story.fail(Provider.startTurn, Provider.startError("connection closed before the reply")),
+      Story.runs(thread, ["completed", "failed"]),
+      Story.projection(thread, ({ attempts }) => {
+        assert.equal(attempts.at(-1)?.promptDelivery, "unconfirmed");
+      }),
+      Story.emit(Provider.streamEnded(thread)),
+      Story.when(Thread.send(thread, "Continue here")),
+      Story.call(Provider.resumeThread, { threadId: thread }),
+      Story.fail(
+        Provider.resumeThread,
+        ({ driver, providerThreadId }) =>
+          new ProviderAdapter.ProviderAdapterResumeThreadError({
+            driver,
+            providerThreadId,
+            providerSessionId: ProviderSessionId.make("missing"),
+          }),
+      ),
+      Story.turnStarts(
+        thread,
+        /^(?![\s\S]*Deploy the release)[\s\S]*Original constraints[\s\S]*left this message out[\s\S]*Continue here/,
+      ),
+    );
+  });
 
   it.effect(
     "[#16367] fails immediately without retrying when opening a session requires sign-in",

@@ -160,6 +160,10 @@ class WorktreeSetupScriptFailedError extends Schema.TaggedError<WorktreeSetupScr
   }
 }
 
+/** Stands in for a prompt that may have run in a session nobody can read any more. */
+const WITHHELD_PROMPT =
+  "[CCode left this message out because it could not confirm whether the previous session received it. Ask for it again if you need it.]";
+
 /** Runs that ended without completing: their provider turn may still project as running. */
 const NON_COMPLETING_TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
   "failed",
@@ -2791,8 +2795,21 @@ export const layer: Layer.Layer<
         function* () {
           const history = yield* projectionStore.getTurnStartHistory(input.threadId);
           // The summary spans every run, including completed ones the bounded read omits.
-          const { runs, attempts } = yield* fullTurnRecords;
-          const handoffProtectedInputs = protectedInputRunIds(attempts);
+          const { runs, attempts, providerTurns } = yield* fullTurnRecords;
+          // A delivered turn or a completed run settles what `sending` left open. Only a prompt
+          // nobody can place stays out, so a fresh session does not act on it a second time.
+          const deliveredIds = new Set(
+            providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
+          );
+          const placedRunIds = new Set([
+            ...runs.filter((source) => source.status === "completed").map((source) => source.id),
+            ...attempts
+              .filter((candidate) => deliveredIds.has(candidate.id))
+              .map((candidate) => candidate.runId),
+          ]);
+          const withheldRunIds = new Set(
+            [...protectedInputRunIds(attempts)].filter((id) => !placedRunIds.has(id)),
+          );
           const boundary = contextBoundaryOrdinal({ runs, turnItems: history });
           const from = Math.max(1, boundary);
           // One kept-run predicate feeds both the stored range and the item filter below, so
@@ -2817,12 +2834,17 @@ export const layer: Layer.Layer<
                 )
               : []),
             ...historyWithPromptReference(
-              history.filter((item) =>
-                item.runId === null
-                  ? boundary === 0
-                  : !(item.type === "user_message" && handoffProtectedInputs.has(item.runId)) &&
-                    includedRunIds.has(item.runId),
-              ),
+              history
+                .filter((item) =>
+                  item.runId === null ? boundary === 0 : includedRunIds.has(item.runId),
+                )
+                .map((item) =>
+                  item.type === "user_message" &&
+                  item.runId !== null &&
+                  withheldRunIds.has(item.runId)
+                    ? { ...item, text: WITHHELD_PROMPT, attachments: [] }
+                    : item,
+                ),
             ),
           ];
           // Rolling back every earlier run (editing the only message) leaves nothing to carry

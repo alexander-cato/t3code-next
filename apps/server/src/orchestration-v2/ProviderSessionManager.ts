@@ -2012,7 +2012,9 @@ export const layerWithOptions = (
             effects: [],
             wakeReleasedWork: !extend,
             ...(monitor === undefined
-              ? {}
+              ? extend
+                ? { extendProviderLoss: [...workByRun.keys()][0]! }
+                : {}
               : extend
                 ? { extendProviderLoss: monitor.run.id }
                 : { releaseCleanup: monitor.run.id }),
@@ -4470,254 +4472,300 @@ export const layerWithOptions = (
                       nativeEvent.driver === "claudeAgent" &&
                       (query || tasks.some((task) => task.parentTaskId))
                     ) {
-                      const now = yield* DateTime.now;
-                      cutoff ??= now;
-                      const observed =
-                        yield* projectionStore.getRuntimeRecoveryProjection(threadId);
-                      const run = latestMonitorRun(observed);
-                      const remaining = physical.pendingBackgroundTasks ?? [];
-                      const rejected: ProviderAdapter.QueryLossReceipt = {
-                        remaining,
-                        accepted: [],
-                        retiredNodes: [],
-                        retiredItems: [],
-                      };
-                      if (
-                        physical.driver !== nativeEvent.driver ||
-                        physical.status === "closed" ||
-                        physical.status === "archived" ||
-                        physical.appThreadId !== threadId ||
-                        physical.ownerNodeId !== null ||
-                        (query && physical.nativeThreadRef?.nativeId !== query.nativeThreadId)
-                      )
-                        return;
-                      if (
-                        !run ||
-                        run.status === "cancelled" ||
-                        run.providerThreadId !== providerThreadId ||
-                        run.providerInstanceId !== physical.providerInstanceId ||
-                        observed.thread.activeProviderThreadId !== physical.id ||
-                        observed.thread.providerInstanceId !== physical.providerInstanceId ||
-                        shutdownSignal.received ||
-                        (query &&
-                          (run.id !== query.runId || run.activeAttemptId !== query.attemptId)) ||
-                        (yield* restartStopRequested(
-                          projectionStore.getThreadRecords,
-                          observed.thread,
-                          run,
-                        ))
-                      )
-                        return rejected;
-                      if (
-                        query &&
-                        (restartContinuationBlocked(observed, run, now, true) ||
-                          (Option.isSome(serverSettings) &&
-                            !resolveProjectSettings(
-                              yield* serverSettings.value.getSettings,
-                              observed.thread.projectId,
-                            ).settings.continueThreadsAfterServerUpdate))
-                      )
-                        return rejected;
-                      const id = `effect:restart-continuation:${run.id}`;
-                      const prior = Option.getOrUndefined(yield* outbox.get(id));
-                      if (query && tasks.length && !remaining.length) {
-                        // Only a previously committed handoff can confirm an empty repeat.
-                        return prior?.threadId === threadId &&
-                          prior.request.type === "provider-runtime.continue" &&
-                          prior.request.sourceRunId === run.id &&
-                          prior.request.monitorSource &&
-                          promotedMonitorMatches(prior.request.monitorSource, run, physical)
-                          ? rejected
-                          : undefined;
-                      }
+                      const decide = Effect.gen(function* () {
+                        const now = yield* DateTime.now;
+                        cutoff ??= now;
+                        const observed =
+                          yield* projectionStore.getRuntimeRecoveryProjection(threadId);
+                        const run = latestMonitorRun(observed);
+                        const remaining = physical.pendingBackgroundTasks ?? [];
+                        const rejected: ProviderAdapter.QueryLossReceipt = {
+                          remaining,
+                          accepted: [],
+                          retiredNodes: [],
+                          retiredItems: [],
+                        };
+                        if (
+                          physical.driver !== nativeEvent.driver ||
+                          physical.status === "closed" ||
+                          physical.status === "archived" ||
+                          physical.appThreadId !== threadId ||
+                          physical.ownerNodeId !== null ||
+                          (query && physical.nativeThreadRef?.nativeId !== query.nativeThreadId)
+                        )
+                          return;
+                        if (
+                          !run ||
+                          run.status === "cancelled" ||
+                          run.providerThreadId !== providerThreadId ||
+                          run.providerInstanceId !== physical.providerInstanceId ||
+                          observed.thread.activeProviderThreadId !== physical.id ||
+                          observed.thread.providerInstanceId !== physical.providerInstanceId ||
+                          shutdownSignal.received ||
+                          (query &&
+                            (run.id !== query.runId || run.activeAttemptId !== query.attemptId)) ||
+                          (yield* restartStopRequested(
+                            projectionStore.getThreadRecords,
+                            observed.thread,
+                            run,
+                          ))
+                        )
+                          return rejected;
+                        if (
+                          query &&
+                          (restartContinuationBlocked(observed, run, now, true) ||
+                            (Option.isSome(serverSettings) &&
+                              !resolveProjectSettings(
+                                yield* serverSettings.value.getSettings,
+                                observed.thread.projectId,
+                              ).settings.continueThreadsAfterServerUpdate))
+                        )
+                          return rejected;
+                        const id = `effect:restart-continuation:${run.id}`;
+                        const prior = Option.getOrUndefined(yield* outbox.get(id));
+                        if (query && tasks.length && !remaining.length) {
+                          // Only a previously committed handoff can confirm an empty repeat.
+                          return prior?.threadId === threadId &&
+                            prior.request.type === "provider-runtime.continue" &&
+                            prior.request.sourceRunId === run.id &&
+                            prior.request.monitorSource &&
+                            promotedMonitorMatches(prior.request.monitorSource, run, physical)
+                            ? rejected
+                            : undefined;
+                        }
 
-                      // Persist buffered outcomes before reducing the roster. A parent outcome
-                      // covers all its launches. A shell outcome protects its connected group.
-                      const buffered = new Set(query?.bufferedTaskIds);
-                      const marked = remaining.map((task) =>
-                        (buffered.has(task.taskId) ||
-                          (task.parentTaskId && buffered.has(task.parentTaskId))) &&
-                        tasks.some(
-                          (lost) =>
-                            rosterKey(
-                              !lost.runId && task.runId ? { ...lost, runId: task.runId } : lost,
-                            ) === rosterKey(task),
-                        )
-                          ? { ...task, outcomePending: true as const }
-                          : task,
-                      );
-                      if (!Equal.equals(marked, remaining)) {
-                        const write = yield* eventSink.writeIfProviderThreadUnchanged({
-                          expected: physical,
-                          events: [
-                            {
-                              id: yield* idAllocator.allocate.event({
+                        // Persist buffered outcomes before reducing the roster. A parent outcome
+                        // covers all its launches. A shell outcome protects its connected group.
+                        const buffered = new Set(query?.bufferedTaskIds);
+                        const marked = remaining.map((task) =>
+                          (buffered.has(task.taskId) ||
+                            (task.parentTaskId && buffered.has(task.parentTaskId))) &&
+                          tasks.some(
+                            (lost) =>
+                              rosterKey(
+                                !lost.runId && task.runId ? { ...lost, runId: task.runId } : lost,
+                              ) === rosterKey(task),
+                          )
+                            ? { ...task, outcomePending: true as const }
+                            : task,
+                        );
+                        if (!Equal.equals(marked, remaining)) {
+                          const write = yield* eventSink.writeIfProviderThreadUnchanged({
+                            expected: physical,
+                            events: [
+                              {
+                                id: yield* idAllocator.allocate.event({
+                                  threadId,
+                                  providerSessionId,
+                                }),
+                                type: "provider-thread.updated",
                                 threadId,
-                                providerSessionId,
-                              }),
-                              type: "provider-thread.updated",
-                              threadId,
-                              driver: physical.driver,
-                              providerInstanceId: physical.providerInstanceId,
-                              occurredAt: now,
-                              payload: {
-                                ...physical,
-                                pendingBackgroundTasks: marked,
-                                updatedAt: now,
+                                driver: physical.driver,
+                                providerInstanceId: physical.providerInstanceId,
+                                occurredAt: now,
+                                payload: {
+                                  ...physical,
+                                  pendingBackgroundTasks: marked,
+                                  updatedAt: now,
+                                },
                               },
-                            },
-                          ],
-                        });
-                        if (!write.committed) return rejected;
-                      }
-                      const held = { ...rejected, remaining: marked };
-                      if (
-                        prior &&
-                        !(
-                          prior.status === "pending" &&
-                          prior.attemptCount === 0 &&
-                          prior.threadId === threadId &&
-                          prior.request.type === "provider-runtime.continue" &&
-                          prior.request.sourceRunId === run.id &&
-                          prior.request.cause === "provider_exit" &&
-                          !prior.request.cleanup &&
-                          prior.request.monitorSource &&
-                          promotedMonitorMatches(prior.request.monitorSource, run, physical)
+                            ],
+                          });
+                          if (!write.committed) return rejected;
+                        }
+                        const held = { ...rejected, remaining: marked };
+                        if (
+                          prior &&
+                          !(
+                            prior.status === "pending" &&
+                            prior.attemptCount === 0 &&
+                            prior.threadId === threadId &&
+                            prior.request.type === "provider-runtime.continue" &&
+                            prior.request.sourceRunId === run.id &&
+                            prior.request.cause === "provider_exit" &&
+                            !prior.request.cleanup &&
+                            prior.request.monitorSource &&
+                            promotedMonitorMatches(prior.request.monitorSource, run, physical)
+                          )
                         )
-                      )
-                        return held;
-                      const stored = Equal.equals(marked, remaining)
-                        ? observed
-                        : yield* projectionStore.getRuntimeRecoveryProjection(threadId);
-                      const { projection } = yield* protectRetainedMonitorWork(
-                        stored,
-                        outbox,
-                        projectionStore.getThreadRecords,
-                        prior ? run.id : undefined,
-                      );
-                      const snapshot = monitorCleanup(projection, cutoff, true);
-                      if (
-                        !snapshot ||
-                        (original &&
-                          (original.run.id !== run.id ||
-                            original.cleanup.waiting !== snapshot.cleanup.waiting ||
-                            !matchesMonitorOwner(original.cleanup, snapshot.cleanup)))
-                      )
-                        return held;
-                      original ??= snapshot;
-                      // A changed launch holds its connected group, not an independent sibling.
-                      const changed = original.cleanup.digest !== snapshot.cleanup.digest;
-                      const scoped = scopeMonitorLoss(
-                        projection,
-                        run,
-                        providerThreadId,
-                        changed ? original.cleanup : undefined,
-                        changed ? undefined : "ambiguous",
-                        cutoff,
-                        tasks,
-                      ).projection;
-                      const root = scoped.providerThreads.find(
-                        (thread) => thread.id === providerThreadId,
-                      );
-                      const named = root?.pendingBackgroundTasks ?? [];
-                      if (!root || !named.length) return held;
-                      const parents = scoped.turnItems.filter(
-                        (item) =>
-                          verifiedClaudeParent(scoped, item, root.id) &&
-                          named.some((task) => task.parentTaskId === item.nativeItemRef?.nativeId),
-                      );
-                      const remnants = {
-                        ...scoped,
-                        providerThreads: [root],
-                        turnItems: parents,
-                        subagents: scoped.subagents.filter((task) =>
-                          parents.some(
-                            (item) => item.type === "subagent" && item.subagentId === task.id,
+                          return held;
+                        const stored = Equal.equals(marked, remaining)
+                          ? observed
+                          : yield* projectionStore.getRuntimeRecoveryProjection(threadId);
+                        const { projection } = yield* protectRetainedMonitorWork(
+                          stored,
+                          outbox,
+                          projectionStore.getThreadRecords,
+                          prior ? run.id : undefined,
+                        );
+                        const snapshot = monitorCleanup(projection, cutoff, true);
+                        if (
+                          !snapshot ||
+                          (original &&
+                            (original.run.id !== run.id ||
+                              original.cleanup.waiting !== snapshot.cleanup.waiting ||
+                              !matchesMonitorOwner(original.cleanup, snapshot.cleanup)))
+                        )
+                          return held;
+                        original ??= snapshot;
+                        // A changed launch holds its connected group, not an independent sibling.
+                        const changed = original.cleanup.digest !== snapshot.cleanup.digest;
+                        const scoped = scopeMonitorLoss(
+                          projection,
+                          run,
+                          providerThreadId,
+                          changed ? original.cleanup : undefined,
+                          changed ? undefined : "ambiguous",
+                          cutoff,
+                          tasks,
+                        ).projection;
+                        const root = scoped.providerThreads.find(
+                          (thread) => thread.id === providerThreadId,
+                        );
+                        const named = root?.pendingBackgroundTasks ?? [];
+                        if (!root || !named.length) return held;
+                        const parents = scoped.turnItems.filter(
+                          (item) =>
+                            verifiedClaudeParent(scoped, item, root.id) &&
+                            named.some(
+                              (task) => task.parentTaskId === item.nativeItemRef?.nativeId,
+                            ),
+                        );
+                        const remnants = {
+                          ...scoped,
+                          providerThreads: [root],
+                          turnItems: parents,
+                          subagents: scoped.subagents.filter((task) =>
+                            parents.some(
+                              (item) => item.type === "subagent" && item.subagentId === task.id,
+                            ),
                           ),
-                        ),
-                      };
-                      const aliases = parentShellAliases(remnants);
-                      if (named.some((task) => task.parentTaskId && !aliases.tasks.has(task)))
-                        return held;
-                      const monitor = monitorCleanup(remnants, now);
-                      if (monitor && !prior) {
-                        yield* eventSink.writeWithEffects({
-                          events: [],
-                          effects: [
-                            {
-                              threadId,
-                              id,
-                              commandId: CommandId.make(`command:reserve-monitor:${run.id}`),
-                              request: {
-                                type: "provider-runtime.continue",
-                                sourceRunId: run.id,
-                                cause: "provider_exit",
-                                cleanup: monitor.cleanup,
+                        };
+                        const aliases = parentShellAliases(remnants);
+                        if (named.some((task) => task.parentTaskId && !aliases.tasks.has(task)))
+                          return held;
+                        const monitor = monitorCleanup(remnants, now);
+                        if (monitor && !prior) {
+                          yield* eventSink.writeWithEffects({
+                            events: [],
+                            effects: [
+                              {
+                                threadId,
+                                id,
+                                commandId: CommandId.make(`command:reserve-monitor:${run.id}`),
+                                request: {
+                                  type: "provider-runtime.continue",
+                                  sourceRunId: run.id,
+                                  cause: "provider_exit",
+                                  cleanup: monitor.cleanup,
+                                },
                               },
-                            },
+                            ],
+                          });
+                        }
+                        const released = [
+                          {
+                            ...source,
+                            driver: root.driver,
+                            physical: root,
+                            sourceRuns: scoped.runs,
+                            sourceTasks: remnants.subagents,
+                            remnants,
+                            lostItems: parents,
+                            lostTasks: named,
+                            taskIds: new Set(named.map(rosterKey)),
+                          },
+                        ];
+                        const release = released[0]!;
+                        const marker = yield* writeReleasedRosterEvents(release);
+                        if (!marker) return held;
+                        yield* writeReleasedToolCallEvents(release, now);
+                        yield* writeReleasedSubagentEvents(release, now);
+                        yield* writeReleasedWorkNote(
+                          threadId,
+                          providerSessionId,
+                          released,
+                          monitor,
+                          !!prior,
+                        );
+                        const after = yield* projectionStore.getThreadRecords(threadId, [
+                          "providerThreads",
+                          "runs",
+                        ]);
+                        const current = after.providerThreads.find((row) => row.id === root.id);
+                        const next = after.runs.find((row) => row.id === run.id);
+                        if (prior || monitor) {
+                          const saved = Option.getOrUndefined(yield* outbox.get(id));
+                          if (
+                            !next ||
+                            saved?.request.type !== "provider-runtime.continue" ||
+                            !saved.request.monitorSource ||
+                            !promotedMonitorMatches(saved.request.monitorSource, next, current)
+                          )
+                            return yield* Effect.fail(
+                              "Provider loss did not promote the complete note.",
+                            );
+                        }
+                        const launches = [...aliases.children];
+                        const receipt = {
+                          remaining: current?.pendingBackgroundTasks ?? [],
+                          retiredItems: [
+                            ...parents.map((item) => item.id),
+                            ...launches.map(({ item }) => item.id),
                           ],
-                        });
-                      }
-                      const released = [
-                        {
-                          ...source,
-                          driver: root.driver,
-                          physical: root,
-                          sourceRuns: scoped.runs,
-                          sourceTasks: remnants.subagents,
-                          remnants,
-                          lostItems: parents,
-                          lostTasks: named,
-                          taskIds: new Set(named.map(rosterKey)),
-                        },
-                      ];
-                      const release = released[0]!;
-                      const marker = yield* writeReleasedRosterEvents(release);
-                      if (!marker) return held;
-                      yield* writeReleasedToolCallEvents(release, now);
-                      yield* writeReleasedSubagentEvents(release, now);
+                          retiredNodes: [
+                            ...remnants.subagents.map((task) => task.id),
+                            ...launches.flatMap(({ root, node }) => [root.id, node.id]),
+                          ],
+                          accepted: parents.flatMap((item) =>
+                            item.nativeItemRef?.nativeId ? [item.nativeItemRef.nativeId] : [],
+                          ),
+                        };
+                        proposed = { event: marker, receipt };
+                        return receipt;
+                      });
+                      const decision = yield* decide;
+                      const ended = decision?.remaining.filter((task) =>
+                        query?.endedTaskIds.includes(task.taskId),
+                      );
+                      if (!query || !decision || !ended?.length || shutdownSignal.received)
+                        return decision;
+                      const prior = Option.getOrUndefined(
+                        yield* outbox.get(`effect:restart-continuation:${query.runId}`),
+                      );
+                      // A started continuation must match its saved note exactly, so changing the
+                      // note now would cost the run its turn.
+                      if (
+                        prior?.request.type === "provider-runtime.continue" &&
+                        prior.request.monitorSource &&
+                        (prior.status === "running" ||
+                          (prior.status === "pending" && prior.attemptCount > 0))
+                      )
+                        return decision;
+                      // Nothing continues this run, so its ended jobs still need their record.
+                      yield* writeReleasedRosterEvents({
+                        ...source,
+                        taskIds: new Set(ended.map((task) => task.taskId)),
+                      });
                       yield* writeReleasedWorkNote(
                         threadId,
                         providerSessionId,
-                        released,
-                        monitor,
-                        !!prior,
+                        [
+                          {
+                            providerThreadId,
+                            physical,
+                            sourceRuns: runs,
+                            lostTasks: ended,
+                            lostItems: [],
+                          },
+                        ],
+                        undefined,
+                        true,
                       );
-                      const after = yield* projectionStore.getThreadRecords(threadId, [
-                        "providerThreads",
-                        "runs",
-                      ]);
-                      const current = after.providerThreads.find((row) => row.id === root.id);
-                      const next = after.runs.find((row) => row.id === run.id);
-                      if (prior || monitor) {
-                        const saved = Option.getOrUndefined(yield* outbox.get(id));
-                        if (
-                          !next ||
-                          saved?.request.type !== "provider-runtime.continue" ||
-                          !saved.request.monitorSource ||
-                          !promotedMonitorMatches(saved.request.monitorSource, next, current)
-                        )
-                          return yield* Effect.fail(
-                            "Provider loss did not promote the complete note.",
-                          );
-                      }
-                      const launches = [...aliases.children];
-                      const receipt = {
-                        remaining: current?.pendingBackgroundTasks ?? [],
-                        retiredItems: [
-                          ...parents.map((item) => item.id),
-                          ...launches.map(({ item }) => item.id),
-                        ],
-                        retiredNodes: [
-                          ...remnants.subagents.map((task) => task.id),
-                          ...launches.flatMap(({ root, node }) => [root.id, node.id]),
-                        ],
-                        accepted: parents.flatMap((item) =>
-                          item.nativeItemRef?.nativeId ? [item.nativeItemRef.nativeId] : [],
-                        ),
+                      return {
+                        ...decision,
+                        remaining: decision.remaining.filter((task) => !ended.includes(task)),
                       };
-                      proposed = { event: marker, receipt };
-                      return receipt;
                     }
                     yield* writeReleasedRosterEvents({
                       ...source,

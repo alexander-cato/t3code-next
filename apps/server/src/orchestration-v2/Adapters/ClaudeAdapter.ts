@@ -8984,6 +8984,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 runId: options.source.input.runId,
                 attemptId: options.source.input.attemptId,
                 bufferedTaskIds: [...bufferedTaskNotificationIds],
+                endedTaskIds: snapshot
+                  .filter((task) => task.taskId.startsWith(CLAUDE_SESSION_CRON_TASK_PREFIX))
+                  .map((task) => task.taskId),
               },
             });
             return yield* Effect.uninterruptibleMask((restore) =>
@@ -8996,7 +8999,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ),
                 );
                 // A rollback or obsolete attachment has no authority to clear even one task.
-                // A cron job ended with its process, so a refused handoff cannot keep it listed.
+                // A cron job ended with its process. The loss writer records it on its run.
                 const remaining = (
                   decision?.remaining ??
                   snapshot.map((task) =>
@@ -9075,13 +9078,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     ...remembered,
                     pendingBackgroundTasks: remaining,
                   });
-                  // The loss writer left the refused roster stored, with the ended cron jobs in it.
-                  if (remaining.length < decision.remaining.length)
-                    yield* emitProviderThreadRoster({
-                      nativeThreadId,
-                      providerThread: remembered,
-                      status: "idle",
-                    });
                 }
                 return reportedParents;
               }),

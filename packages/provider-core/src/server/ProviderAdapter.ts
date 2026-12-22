@@ -233,6 +233,8 @@ export const ProviderAdapterEvent = Schema.Union([
         attemptId: RunAttemptId,
         nativeThreadId: Schema.String,
         bufferedTaskIds: Schema.Array(Schema.String),
+        /** Tasks that lived only in the lost process, so a refused handoff cannot hold them. */
+        endedTaskIds: Schema.Array(Schema.String),
       }),
     ),
     driver: ProviderDriverKind,
