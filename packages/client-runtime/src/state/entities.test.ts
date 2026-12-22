@@ -19,6 +19,7 @@ import {
 } from "./models.ts";
 import { v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { deriveLatestThreadRun, deriveThreadRuntime } from "./threadExecution.ts";
+import { hasUnseenRunFailure } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { derivePendingThreadRequests } from "./threadRequests.ts";
 
@@ -36,6 +37,23 @@ describe("V2 client presentation", () => {
     }
     // Each second up to 59s, then each minute up to 2h 0m.
     expect(changes).toBe(59 + 120);
+  });
+
+  it("keeps a settled failure acknowledged when a shell reloads after a rename", () => {
+    const settledAt = DateTime.makeUnsafe("2026-11-29T11:30:00.000Z");
+    const updatedAt = DateTime.makeUnsafe("2026-11-29T12:00:00.000Z");
+    const shell = {
+      ...v2ThreadShell,
+      latestRunId: RunId.make("failed"),
+      status: "failed" as const,
+      settledOverride: "settled" as const,
+      settledAt,
+      updatedAt,
+    };
+    for (const dates of [{ latestRunCompletedAt: settledAt }, {}, { settledOverride: null }]) {
+      const reloaded = presentThreadShell(environmentId, { ...shell, ...dates });
+      expect(hasUnseenRunFailure({ ...reloaded, lastVisitedAt: null })).toBe(false);
+    }
   });
 
   it("moves a running thread with any question out of Working", () => {

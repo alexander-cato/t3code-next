@@ -348,9 +348,13 @@ export function presentThreadShell(
           startedAt: nullableIso(thread.latestRunStartedAt ?? null),
           completedAt:
             thread.latestRunCompletedAt === undefined
-              ? thread.status === "idle" || terminalRunStatus(thread.status)
-                ? updatedAt
-                : null
+              ? // A metadata change on an older server must not redate a settled failure.
+                thread.status === "failed" &&
+                (thread.settledOverride === "settled" || thread.settledAt != null)
+                ? null
+                : thread.status === "idle" || terminalRunStatus(thread.status)
+                  ? updatedAt
+                  : null
               : nullableIso(thread.latestRunCompletedAt),
           assistantMessageId: null,
         } satisfies ThreadRunSummary);

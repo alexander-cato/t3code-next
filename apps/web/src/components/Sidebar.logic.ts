@@ -912,6 +912,8 @@ type ThreadStatusInput = Pick<
   | "remoteWorking"
 > & {
   lastVisitedAt?: string | null | undefined;
+  readonly settledOverride?: "settled" | "active" | null;
+  readonly settledAt?: string | null;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   source?:
     | Pick<
