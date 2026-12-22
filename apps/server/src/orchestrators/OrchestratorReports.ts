@@ -20,7 +20,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { exceededDispatchModeLimit } from "../orchestration-v2/DispatchModeLimit.ts";
-import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import { digest } from "./OrchestratorContext.ts";
 import { taskStatus } from "./OrchestratorTasks.ts";
@@ -471,6 +471,7 @@ export const make = Effect.fnUntraced(function* (
         if (
           task &&
           taskStatus(shell, task).reason === "recovery" &&
+          !ProjectionStore.isSnoozed(shell, now) &&
           (yield* lastCheckAnswered(lead, task.updatedAt, now))
         )
           continue;

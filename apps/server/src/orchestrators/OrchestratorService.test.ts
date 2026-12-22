@@ -3387,7 +3387,19 @@ it.effect(
         yield* sweepThrough("1 minute");
         expect(yield* Queue.size(reports)).toBe(0);
         yield* store.saveTask(bob, spent);
-        yield* sweepThrough("1 minute");
+        const snoozedAt = yield* DateTime.now;
+        put(
+          bob,
+          finished("worker-" + bob, {
+            status: "failed",
+            runtimeMode: "auto",
+            snoozedAt,
+            snoozedUntil: DateTime.add(snoozedAt, { minutes: 5 }),
+          }),
+        );
+        yield* sweepThrough("4 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+        yield* sweepThrough("2 minutes");
         expect(yield* Queue.size(reports)).toBe(1);
         const retry = yield* Queue.take(reports);
         expect(retry.notification).toBeUndefined();
