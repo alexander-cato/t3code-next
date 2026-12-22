@@ -672,6 +672,9 @@ export interface OrchestratorV2Shape {
     ReadonlyArray<ActiveShellIndexEntry>,
     OrchestratorV2Error
   >;
+  readonly listOlderUserMessageTimes: (
+    settledBefore: DateTime.Utc,
+  ) => Effect.Effect<ReadonlyMap<ProjectId, string>, OrchestratorV2Error>;
   readonly listActiveThreads: (
     projectId?: ProjectId,
     liveCandidatesOnly?: boolean,
@@ -21543,6 +21546,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     listActiveShellIndex: Effect.fn("OrchestratorV2.listActiveShellIndex")(function () {
       return projectionStore.listActiveShellIndex().pipe(Effect.mapError(shellProjectionError));
     }),
+    listOlderUserMessageTimes: Effect.fn("OrchestratorV2.listOlderUserMessageTimes")(
+      function (settledBefore) {
+        return projectionStore
+          .listOlderUserMessageTimes(settledBefore)
+          .pipe(Effect.mapError(shellProjectionError));
+      },
+    ),
     listActiveThreads: Effect.fn("OrchestratorV2.listActiveThreads")(
       function (projectId, liveCandidatesOnly, threadId, archived) {
         return projectionStore

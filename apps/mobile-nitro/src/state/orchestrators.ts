@@ -26,7 +26,11 @@ import {
   sessionHasScope,
   useEnvironmentScope,
 } from "./server.ts";
-import { environmentThreadDetails, environmentThreadShells } from "./threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  olderSettledThreads,
+} from "./threads.ts";
 
 export const orchestratorEnvironmentIdsAtom = Atom.make((get) =>
   [...get(environmentPresentations.serverConfigsAtom)].flatMap(([id, config]) =>
@@ -41,6 +45,7 @@ export const orchestrators = createOrchestratorEnvironmentAtoms(connectionAtomRu
   environmentIdsAtom: orchestratorEnvironmentIdsAtom,
   threadShellsAtom: environmentThreadShells.quietThreadShellsAtom,
   delegatedUnderParentAtom: environmentThreadShells.delegatedUnderParentAtom,
+  olderSettledAtom: olderSettledThreads.olderSettledAtom,
 });
 
 export const orchestratorRequestRowsAtom = createOrchestratorRequestRowsAtom({

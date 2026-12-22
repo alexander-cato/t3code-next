@@ -5,6 +5,7 @@ import {
   type OrchestratorTask,
   type OrchestratorHistoryItem,
   ORCHESTRATOR_RECOVERY_LIMIT,
+  RECENT_PROJECT_USE_MS,
   isGlobalOrchestratorThreadId,
   type ServerSettings,
   isListedThreadLineage,
@@ -53,6 +54,7 @@ import { mSource, msg, part, plural, type M } from "gt-i18n";
 import { threadKey } from "./state/entities.ts";
 import { threadNeedsUser } from "./state/inboxBuckets.ts";
 import type {
+  EnvironmentProject,
   EnvironmentThreadShell,
   EnvironmentThreadStructure,
   ThreadStructureVisibleTurnItem,
@@ -970,6 +972,11 @@ export interface ProjectStanding {
   >;
   /** Its newest activity, settled chats included; null for a project without chats. */
   readonly lastActiveAt: string | null;
+  /**
+   * Whether the user wrote in the project within `RECENT_PROJECT_USE_MS`. Agent messages and
+   * scheduled runs do not count.
+   */
+  readonly recentlyUsed: boolean;
 }
 
 export const projectStandingKey = (ref: {
@@ -1030,16 +1037,38 @@ export function orchestratorCatchUpLabel(
 export function projectStandings(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   ownerByThreadKey: OrchestratorArrangement["ownerByThreadKey"],
+  /** When the user last wrote in settled chats the client does not hold, by `projectStandingKey`. */
+  olderUserMessageTimes?: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, ProjectStanding> {
-  const now = DateTime.formatIso(DateTime.nowUnsafe());
+  const nowUtc = DateTime.nowUnsafe();
+  const now = DateTime.formatIso(nowUtc);
+  const usedSince = DateTime.toEpochMillis(nowUtc) - RECENT_PROJECT_USE_MS;
   const standings = new Map<
     string,
     {
       leadRequest?: EnvironmentThreadShell;
       chats: Record<Exclude<OrchestratorAgentState, "settled">, EnvironmentThreadShell[]>;
       lastActiveAt: string | null;
+      recentlyUsed: boolean;
     }
   >();
+  const standingOf = (key: string) => {
+    let standing = standings.get(key);
+    if (standing === undefined) {
+      standing = {
+        chats: { "needs-you": [], working: [], failed: [], idle: [] },
+        lastActiveAt: null,
+        recentlyUsed: false,
+      };
+      standings.set(key, standing);
+    }
+    return standing;
+  };
+  for (const [key, at] of olderUserMessageTimes ?? []) {
+    const standing = standingOf(key);
+    standing.lastActiveAt = at;
+    standing.recentlyUsed = Date.parse(at) >= usedSince;
+  }
   for (const thread of threads) {
     if (
       thread.archivedAt !== null ||
@@ -1049,6 +1078,18 @@ export function projectStandings(
     ) {
       continue;
     }
+    const { environmentId } = thread;
+    const owner = ownerByThreadKey.get(threadKey({ environmentId, threadId: thread.id }));
+    const key = projectStandingKey({
+      environmentId,
+      projectId: owner?.projectId ?? thread.projectId,
+    });
+    // Older servers do not say who wrote a message.
+    const usedAt =
+      thread.latestUserAuthoredMessageAt === undefined
+        ? thread.latestUserMessageAt
+        : thread.latestUserAuthoredMessageAt;
+    if (usedAt != null && Date.parse(usedAt) >= usedSince) standingOf(key).recentlyUsed = true;
     if (isOrchestratorThreadId(thread.id)) {
       if (effectiveSnoozed(thread, { now }) || thread.settledOverride === "settled") continue;
       const status = orchestratorChatStatus(thread);
@@ -1063,20 +1104,7 @@ export function projectStandings(
       )
         continue;
     }
-    const { environmentId } = thread;
-    const owner = ownerByThreadKey.get(threadKey({ environmentId, threadId: thread.id }));
-    const key = projectStandingKey({
-      environmentId,
-      projectId: owner?.projectId ?? thread.projectId,
-    });
-    let standing = standings.get(key);
-    if (standing === undefined) {
-      standing = {
-        chats: { "needs-you": [], working: [], failed: [], idle: [] },
-        lastActiveAt: null,
-      };
-      standings.set(key, standing);
-    }
+    const standing = standingOf(key);
     if (isOrchestratorThreadId(thread.id)) {
       standing.leadRequest = thread;
       continue;
@@ -1146,7 +1174,8 @@ const PROJECT_SHELVES = ["needs-you", "working", "projects"] as const;
 export type ProjectShelf = (typeof PROJECT_SHELVES)[number];
 export const PROJECT_SHELF_LABELS = {
   "needs-you": msg("Inbox"),
-  working: msg("In progress"),
+  // The group also holds idle projects, so it does not say work is running.
+  working: msg({ context: "sidebar section" })`Active`,
   projects: msg("Projects"),
 };
 
@@ -1159,9 +1188,26 @@ export type ProjectRowStatus =
   | { readonly kind: "waiting"; readonly count: number; readonly wait: ProjectWait }
   | { readonly kind: "quiet"; readonly activeAt: string };
 
-export function projectShelf(kind: ProjectRowStatus["kind"] | null | undefined): ProjectShelf {
-  if (kind === "needs-you") return "needs-you";
-  return kind === "working" || kind === "waiting" || kind === "failed" ? "working" : "projects";
+/**
+ * Open work holds a project in the main group, and so does a pin or the user's recent use, so a
+ * project does not drop out when its last turn ends. A scheduled wake is not open work.
+ */
+export function projectShelf(
+  status: {
+    readonly kind: ProjectRowStatus["kind"];
+    readonly wait?: ProjectWait | null;
+  } | null,
+  standing: Pick<ProjectStanding, "recentlyUsed"> | undefined,
+  project: Pick<EnvironmentProject, "pinnedAt" | "archivedAt">,
+): ProjectShelf {
+  if (status?.kind === "needs-you") return "needs-you";
+  const hasOpenWork =
+    status?.kind === "working" ||
+    status?.kind === "failed" ||
+    (status?.kind === "waiting" && typeof status.wait !== "object");
+  if (hasOpenWork) return "working";
+  const relevant = project.pinnedAt != null || standing?.recentlyUsed === true;
+  return project.archivedAt == null && relevant ? "working" : "projects";
 }
 
 export function projectShelves<Row>(

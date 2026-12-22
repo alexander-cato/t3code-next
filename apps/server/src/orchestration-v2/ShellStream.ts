@@ -458,9 +458,12 @@ function selectSubscriberThreads(
  * store's index decides which shells to read, so threads the trims drop are never built.
  */
 export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriberShellSnapshot")(
-  function* <E1, E2, E3, E4, E5>(input: {
+  function* <E1, E2, E3, E4, E5, E6>(input: {
     readonly sql: SqlClient.SqlClient;
     readonly listShellIndex: Effect.Effect<ReadonlyArray<ActiveShellIndexEntry>, E1>;
+    readonly listOlderUserMessageTimes: (
+      settledBefore: DateTime.Utc,
+    ) => Effect.Effect<ReadonlyMap<ProjectId, string>, E6>;
     readonly readThreads: (
       threadIds: ReadonlyArray<ThreadId> | undefined,
     ) => Effect.Effect<Effect.Effect<OrchestrationV2ThreadShellSnapshot, E3>, E2>;
@@ -475,8 +478,23 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
           const selection = trims
             ? selectSubscriberThreads(yield* input.listShellIndex, input.options)
             : undefined;
+          const facts = selection?.facts;
+          const userMessageTimes =
+            input.options.omitOlderSettled &&
+            facts?.olderSettledBeforeMs !== undefined &&
+            facts.olderSettledCounts.length > 0
+              ? yield* input.listOlderUserMessageTimes(
+                  DateTime.makeUnsafe(facts.olderSettledBeforeMs),
+                )
+              : undefined;
           return {
-            facts: selection?.facts,
+            facts: facts && {
+              ...facts,
+              olderSettledCounts: facts.olderSettledCounts.map((entry) => {
+                const at = userMessageTimes?.get(entry.projectId);
+                return at === undefined ? entry : { ...entry, latestUserAuthoredMessageAt: at };
+              }),
+            },
             decodeThreads: yield* input.readThreads(selection?.ids),
             projects: yield* input.listProjects,
             snapshotSequence: yield* input.latestSequence,

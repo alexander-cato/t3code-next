@@ -33,6 +33,7 @@ import { environmentSession, sessionHasScope, useEnvironmentScope } from "./sess
 import {
   environmentThreadDetails,
   environmentThreadShells,
+  olderSettledThreads,
   orchestratorRequestRowsAtom,
 } from "./threads";
 
@@ -52,6 +53,7 @@ export const orchestratorEnvironment = createOrchestratorEnvironmentAtoms(connec
   environmentIdsAtom: orchestratorEnvironmentIdsAtom,
   threadShellsAtom: environmentThreadShells.quietThreadShellsAtom,
   delegatedUnderParentAtom: environmentThreadShells.delegatedUnderParentAtom,
+  olderSettledAtom: olderSettledThreads.olderSettledAtom,
 });
 
 /** Every open request in a project, with the tasks each is about. */

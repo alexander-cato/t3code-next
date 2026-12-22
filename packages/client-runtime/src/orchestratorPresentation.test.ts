@@ -46,6 +46,7 @@ import {
   type ProjectStanding,
   type ProjectWait,
   projectRowStatus,
+  projectShelf,
   projectTaskDetails,
   projectWorkPage,
   retainProjectWorkReceipts,
@@ -311,6 +312,7 @@ it("keeps review and running CI out of the Hub's user attention list", () => {
   const standing = {
     chats: { "needs-you": [], working: [], idle: [ci, review, approval], failed: [] },
     lastActiveAt: null,
+    recentlyUsed: false,
   };
   const { working, "needs-you": attention } = orchestratorHubChats(standing, host, false);
   expect(working).toEqual([ci, review, approval]);
@@ -771,6 +773,78 @@ it("counts a project's own chats, and agents for the project whose orchestrator 
   expect(standing?.lastActiveAt).toBe("2026-12-09T00:00:00.000Z");
 });
 
+it("keeps a project in the main group while it has open work or the user used it lately", () => {
+  const now = "2026-12-22T12:00:00.000Z";
+  const lately = "2026-12-16T12:00:00.000Z";
+  const longAgo = "2026-12-15T11:59:00.000Z";
+  const key = projectStandingKey({ environmentId, projectId });
+  const chat = (over: Partial<EnvironmentThreadShell>) => ({
+    ...presentThreadShell(environmentId, { ...v2ThreadShell, projectId, status: "completed" }),
+    latestUserMessageAt: now,
+    latestUserAuthoredMessageAt: null,
+    ...over,
+  });
+  const lead = ThreadId.make("orchestrator:a");
+  const shelf = (
+    threads: ReadonlyArray<EnvironmentThreadShell>,
+    {
+      older,
+      nextWakeAt,
+      ...project
+    }: {
+      older?: string;
+      nextWakeAt?: string;
+      pinnedAt?: string;
+      archivedAt?: string;
+    } = {},
+  ) => {
+    const standing = projectStandings(
+      threads,
+      new Map(),
+      older === undefined ? undefined : new Map([[key, older]]),
+    ).get(key);
+    const own = threads.find(({ id }) => id === lead);
+    const status = projectRowStatus(standing, own ? { shell: own } : null, {
+      canWriteSourceControl: false,
+      nextWakeAt,
+    });
+    return projectShelf(status, standing, project);
+  };
+  vi.setSystemTime(now);
+  try {
+    const used = chat({ latestUserAuthoredMessageAt: lately });
+    expect(shelf([used])).toBe("working");
+    // The turn's end changes neither the shelf nor, as rows keep their order, the place in it.
+    expect(shelf([{ ...used, runtime: { ...used.runtime!, status: "running" } }])).toBe("working");
+    expect(shelf([{ ...used, settledOverride: "settled" }])).toBe("working");
+    expect(shelf([{ ...used, id: lead }])).toBe("working");
+    expect(shelf([chat({ latestUserAuthoredMessageAt: longAgo })])).toBe("projects");
+    expect(shelf([chat({ latestUserAuthoredMessageAt: longAgo, hasPendingApprovals: true })])).toBe(
+      "needs-you",
+    );
+
+    // Agents and schedules alone do not hold a project, whether they wrote or will wake its lead.
+    expect(shelf([chat({})])).toBe("projects");
+    expect(shelf([chat({ id: lead })], { nextWakeAt: "2026-12-23T12:00:00.000Z" })).toBe(
+      "projects",
+    );
+
+    // Settled chats the server left out, and servers that do not say who wrote.
+    expect(shelf([], { older: lately })).toBe("working");
+    expect(shelf([], { older: longAgo })).toBe("projects");
+    expect(projectStandings([], new Map(), new Map([[key, lately]])).get(key)?.lastActiveAt).toBe(
+      lately,
+    );
+    const { latestUserAuthoredMessageAt: _, ...unattributed } = chat({});
+    expect(shelf([unattributed])).toBe("working");
+
+    expect(shelf([], { pinnedAt: longAgo })).toBe("working");
+    expect(shelf([used], { archivedAt: now, pinnedAt: longAgo })).toBe("projects");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("reports a chat's own pull request, not one it only watches", () => {
   const link = (number: number, source: ThreadPullRequestLink["source"], headBranch: string) =>
     ({
@@ -876,6 +950,7 @@ it("tells running work from waits and the user's turn on a project row", () => {
   const standing = (chats: Partial<ProjectStanding["chats"]>): ProjectStanding => ({
     chats: { "needs-you": [], working: [], failed: [], idle: [], ...chats },
     lastActiveAt: "2026-12-01T00:00:00.000Z",
+    recentlyUsed: false,
   });
 
   expect(orchestratorAgentState(agent("awaiting-merge", false), awaitingMerge)).toBe("working");

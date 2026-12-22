@@ -1845,6 +1845,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       const forSubscriber = yield* loadSubscriberShellSnapshot({
         sql,
         listShellIndex: threadManagement.listActiveShellIndex(),
+        listOlderUserMessageTimes: threadManagement.listOlderUserMessageTimes,
         readThreads: (threadIds) =>
           threadManagement.readShellSnapshot({
             location: "active",

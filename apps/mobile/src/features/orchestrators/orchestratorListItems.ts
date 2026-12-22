@@ -41,6 +41,8 @@ export interface OrchestratorListInput {
   readonly expandedKeys: ReadonlyArray<string>;
   /** Where the viewer may approve workflow runs, which then need them. */
   readonly sourceControlWriters: ReadonlySet<EnvironmentId>;
+  /** When the user last wrote in settled chats this device does not hold, by `projectStandingKey`. */
+  readonly olderUserMessageTimes?: ReadonlyMap<string, string>;
 }
 
 /** The shells of an orchestrator's agents that are still in play. */
@@ -84,7 +86,11 @@ export function buildOrchestratorListItems(input: {
   );
   if (projects.length === 0 && globalProjects.length === 0) return [];
 
-  const standings = projectStandings(threads, arrangement.ownerByThreadKey);
+  const standings = projectStandings(
+    threads,
+    arrangement.ownerByThreadKey,
+    input.orchestrators.olderUserMessageTimes,
+  );
   const shells = new Map(
     threads.map((thread) => [scopedThreadKey(thread.environmentId, thread.id), thread]),
   );
@@ -121,7 +127,11 @@ export function buildOrchestratorListItems(input: {
       canWriteSourceControl: sourceControlWriters.has(project.environmentId),
       nextWakeAt: orchestrator?.nextWakeAt,
     });
-    const shelf = projectShelf(status.state);
+    const shelf = projectShelf(
+      status.state && { kind: status.state, wait: status.wait },
+      standing,
+      project,
+    );
     if (shelf === "projects") quietCount++;
     const agents = openAgentThreads(orchestrator, shells);
     const isSelected = (thread: EnvironmentThreadShell) =>

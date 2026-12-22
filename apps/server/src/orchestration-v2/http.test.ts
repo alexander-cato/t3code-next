@@ -496,11 +496,40 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
             id,
             lineage: { ...thread.lineage, rootThreadId: id },
             settledOverride: "settled" as const,
-            settledAt: DateTime.makeUnsafe(Date.UTC(2026, 8, 1 + index)),
+            // The handler reads the real clock, and only recently settled threads report a message.
+            settledAt: DateTime.makeUnsafe(Date.UTC(2126, 8, 1 + index)),
           },
         };
       }),
     });
+    const writeMessage = (threadId: ThreadId, createdBy: "user" | "agent", at: string) =>
+      eventSink.write({
+        events: [
+          {
+            id: EventId.make(`message-${threadId}-${createdBy}`),
+            type: "message.updated" as const,
+            threadId,
+            occurredAt: now,
+            payload: {
+              createdBy,
+              creationSource: "web" as const,
+              id: MessageId.make(`message-${threadId}-${createdBy}`),
+              threadId,
+              runId: null,
+              nodeId: null,
+              role: "user" as const,
+              text: "Ship it",
+              attachments: [],
+              streaming: false,
+              createdAt: DateTime.makeUnsafe(at),
+              updatedAt: DateTime.makeUnsafe(at),
+            },
+          },
+        ],
+      });
+    const writtenAt = "2126-08-30T00:00:00.000Z";
+    yield* writeMessage(ThreadId.make("settled-0"), "user", writtenAt);
+    yield* writeMessage(ThreadId.make("settled-0"), "agent", "2126-08-31T00:00:00.000Z");
     const shell = (query: string) =>
       Effect.promise(async () => {
         const response = await handler(
@@ -523,7 +552,9 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
     expect(cut.threads.map((row) => row.id).toSorted()).toEqual(
       [thread.id, ...Array.from({ length: 25 }, (_, index) => `settled-${index + 1}`)].toSorted(),
     );
-    expect(cut.olderSettled?.counts).toEqual([{ projectId: thread.projectId, count: 1 }]);
+    expect(cut.olderSettled?.counts).toEqual([
+      { projectId: thread.projectId, count: 1, latestUserAuthoredMessageAt: writtenAt },
+    ]);
 
     // A client that holds rows the socket can replay from keeps them; any other cursor reloads.
     expect(full.projectIdentities).toBeTypeOf("string");
@@ -553,6 +584,25 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
     expect(Array.isArray(compactJson.ids)).toBe(true);
     expect(compactText.length).toBeLessThanOrEqual(plainText.length * 0.4);
     expect(yield* decodeShellHttp(compactJson)).toEqual(yield* decodeShellHttp(plainJson));
+
+    // Older threads are not read past the user's last message to the project's orchestrator.
+    const lead = ThreadId.make("orchestrator:lead");
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("create-lead"),
+          type: "thread.created",
+          threadId: lead,
+          occurredAt: now,
+          payload: { ...thread, id: lead, lineage: { ...thread.lineage, rootThreadId: lead } },
+        },
+      ],
+    });
+    const older = Effect.map(shell("?omitOlderSettled=1"), (sent) => sent.olderSettled?.counts);
+    expect(yield* older).toMatchObject([{ latestUserAuthoredMessageAt: writtenAt }]);
+    const leadWrittenAt = "2126-08-30T12:00:00.000Z";
+    yield* writeMessage(lead, "user", leadWrittenAt);
+    expect(yield* older).toMatchObject([{ latestUserAuthoredMessageAt: leadWrittenAt }]);
   }),
 );
 

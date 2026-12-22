@@ -33,6 +33,8 @@ export interface OlderSettled {
   readonly before: string;
   readonly beforeMs: number;
   readonly counts: ReadonlyMap<ProjectId, number>;
+  /** When the user last wrote in each project's older settled threads, as of the snapshot. */
+  readonly userMessageTimes: ReadonlyMap<ProjectId, string>;
 }
 
 /** The scope's projects in one environment, or null for all of them. */
@@ -317,6 +319,11 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
           before: cut.before,
           beforeMs: DateTime.toEpochMillis(DateTime.makeUnsafe(cut.before)),
           counts: countsOf(cut),
+          userMessageTimes: new Map(
+            cut.counts.flatMap(({ projectId, latestUserAuthoredMessageAt: at }) =>
+              at === undefined ? [] : [[projectId, at] as const],
+            ),
+          ),
         };
       }
       // Most shell updates move only the cursor; the key needs new rows or removals.
