@@ -1045,6 +1045,7 @@ export const layer: Layer.Layer<
       if (run === undefined) {
         return yield* new ProviderTurnStartError({ runId, cause: `Run ${runId} was not found.` });
       }
+      if (projection.thread.deletedAt != null) return;
       if (
         run.status === "running" &&
         input.startClaim &&

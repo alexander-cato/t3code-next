@@ -4571,6 +4571,37 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("does not start a turn once its thread is deleted", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("deleted-before-start");
+      const thread = yield* queueTestThread(threadId);
+      yield* thread.send("first", "user", true);
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:deleted`),
+            type: "thread.deleted",
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...(yield* orchestrator.getThreadProjection(threadId)).thread,
+              deletedAt: now,
+            },
+          },
+        ],
+      });
+      assert.isTrue(yield* worker.runOnce({ lane: "turns" }));
+      // Without the guard this start opens a provider session, which this layer refuses.
+      const [start] = yield* outbox.listByCommandId(CommandId.make(`${threadId}:message:first`));
+      assert.include(start, { status: "succeeded", lastError: null });
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("[#60350] a planned restart sends the first message once, up to three attempts", () =>
     Effect.gen(function* () {
       const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
