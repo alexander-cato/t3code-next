@@ -494,6 +494,7 @@ describe("omitOlderSettledShells", () => {
               hasRemoteTasks: thread.id.startsWith("remote-"),
             })),
           ),
+          listOlderUserMessageTimes: () => Effect.succeed(new Map()),
           readThreads: (threadIds) =>
             Effect.succeed(
               Effect.succeed({

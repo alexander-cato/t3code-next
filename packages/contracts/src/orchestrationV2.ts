@@ -3125,9 +3125,18 @@ export function isOlderSettledThreadShell(
   );
 }
 
+/** How long a project counts as in use after the user last wrote in it. */
+export const RECENT_PROJECT_USE_MS = 7 * 24 * 60 * 60 * 1000;
+
 export const OrchestrationV2OlderSettledCount = Schema.Struct({
   projectId: ProjectId,
   count: NonNegativeInt,
+  /**
+   * The user's newest message in these threads, or to the project's orchestrator if that is newer.
+   * Only snapshots carry it, and only when it is within `RECENT_PROJECT_USE_MS`. Older servers
+   * leave it out.
+   */
+  latestUserAuthoredMessageAt: Schema.optionalKey(IsoDateTime),
 });
 export type OrchestrationV2OlderSettledCount = typeof OrchestrationV2OlderSettledCount.Type;
 
