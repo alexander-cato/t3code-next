@@ -13,11 +13,13 @@ import {
 import { T, useGT, useMessages } from "gt-react";
 import { SquareTerminalIcon } from "lucide-react";
 import { useId, useState } from "react";
+import { readRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
 import { revealThreadTerminal } from "~/lib/revealThreadTerminal";
 import { randomUUID } from "~/lib/utils";
 import { useEnvironmentScope } from "~/state/session";
 import { terminalEnvironment } from "~/state/terminal";
 import { useKnownTerminalSessions } from "~/state/terminalSessions";
+import { threadPopoutWindow } from "~/threadPopoutStore";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import {
@@ -61,11 +63,17 @@ export function CliAgentLauncher({
   const [executable, setExecutable] = useState("");
   const [args, setArgs] = useState("");
 
+  // A popped-out thread draws its drawer and panel in its own window.
+  const reveal = (terminalId: string) =>
+    revealThreadTerminal(threadRef, terminalId, {
+      sheetLayout: readRightPanelSheetLayout(threadPopoutWindow(threadRef) ?? window),
+    });
+
   const start = async (agent: TerminalLaunchAgentInput["agent"]) => {
     if (pending) return;
     if (agent.type === "resume" && cliIsOpen) {
       setOpen(false);
-      revealThreadTerminal(threadRef, TERMINAL_CHAT_HANDOFF_ID);
+      reveal(TERMINAL_CHAT_HANDOFF_ID);
       return;
     }
     setError(null);
@@ -76,7 +84,7 @@ export function CliAgentLauncher({
     }).finally(() => setPending(false));
     if (result._tag === "Success") {
       setOpen(false);
-      revealThreadTerminal(threadRef, result.value.terminalId);
+      reveal(result.value.terminalId);
     } else if (!isAtomCommandInterrupted(result)) {
       setError(
         thrownErrorMessage(squashAtomCommandFailure(result), m) ??

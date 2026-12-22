@@ -22,6 +22,9 @@ Claude and Codex, goes by name, and leaves the agent's config as it is. **Add to
 every agent. CCode preserves environment variable references and asks you to re-enter values written
 in the agent's config.
 
+The mobile app's Settings → Tools lists the same servers: sign in or out, turn a server back on, or
+remove it there. Adding or editing a server is on web and desktop.
+
 ### Move a server to the gateway
 
 Open a row and choose **Use gateway…** in the menu of the copy you want to move. The preview shows
@@ -97,6 +100,32 @@ With **Settings → Labs → MCP gateway** on, CCode signs in to such servers it
 that gets your servers reaches them through CCode, which keeps the sign-in out of the agent's
 config. Turning the gateway off pauses servers configured to require it. For other servers, Claude and
 Codex use `oauth` and other agents connect directly.
+
+The gateway can also start command servers on demand in Claude sessions. The first session
+starts the server and saves the tool list Claude receives. Later sessions in the same project,
+including other worktrees, see those tools immediately and start the server on first use.
+Changing the server or its environment can require a new list. Servers that return a list
+in multiple pages start with every session because the next page can depend on that process.
+
+After 15 minutes, or longer if the server requests it, the next session that uses the server
+refreshes the list in the background. If the tool list is empty, more than four hours old,
+or the server reported a change and never sent a new list, the next session starts the server
+to get a new list. Each session has its own process, so the server can ask for consent again
+when it starts. If a connected server exits, the next call starts a new process. If startup
+fails, open the command palette and select **Restart agent session**, or start a new thread.
+
+This applies to servers in Settings → MCP servers and your user `~/.claude.json`. If an administrator
+manages MCP servers, your settings allow or deny specific servers, or your project sets `env`
+in Claude settings, Claude handles startup. The same applies when launch flags change which
+servers or settings Claude loads. Claude starts user commands with variable references so
+expanded values stay off disk. For other user commands, CCode keeps Claude's startup rules
+in a private settings file until Claude exits.
+
+Project and plugin servers stay with Claude. A subagent that uses the exact same command and
+arguments as a user server can lose access to that command.
+For these servers, or for one that must start right away to watch files or open a port, turn on
+**Start with every Claude session** in Settings → MCP servers. This applies to every server with the
+same name across all projects in the environment.
 
 Set `"enabled": false` on a server to switch it off without removing it. The names `t3-code` and
 `t3-code-direct` are taken by CCode's own servers.

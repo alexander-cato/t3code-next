@@ -10,6 +10,11 @@ import {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  gatewayOffImpact,
+  matchesMcpServerSearch,
+  offersSignIn,
+} from "@t3tools/client-runtime/tools-settings";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { T3_TOOLS_TITLE, alwaysAllowedCount } from "@t3tools/client-runtime/state/shared-settings";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -36,7 +41,6 @@ import { useMcpServerDialog } from "./McpServerDialog";
 import { EditControl, McpServerRow, type McpServerControls } from "./McpServerRow";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { gatewayOffImpact, matchesMcpServerSearch, offersSignIn } from "./toolsSettings.logic";
 import { useMcpServerEntries } from "./useMcpServerEntries";
 
 /** A list this short is quicker to read than to search. */

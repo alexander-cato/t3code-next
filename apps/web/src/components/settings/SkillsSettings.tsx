@@ -11,12 +11,12 @@ import type {
   SkillSourcePreview,
   SkillTarget,
 } from "@t3tools/contracts";
-import { T, useGT, plural, part } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import { CloudUploadIcon, DownloadIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
 import { useEnvironmentQuery } from "../../state/query";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import {
   skillLibraryList,
   skillLibraryMutate,
@@ -77,6 +77,7 @@ function SkillLibraryPanel({ environmentId }: { readonly environmentId: Environm
   const canManage = useAtomValue(skillLibraryMutate.permissionAtom(environmentId));
   const mutate = useAtomCommand(skillLibraryMutate);
   const gt = useGT();
+  const messages = useMessages();
   const searchableSetting = useSearchableSetting();
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
@@ -159,7 +160,7 @@ function SkillLibraryPanel({ environmentId }: { readonly environmentId: Environm
               disabled={disabled}
               title={
                 snapshot.updatesCheckedAt
-                  ? gt`Last checked ${{ time: formatRelativeTimeLabel(snapshot.updatesCheckedAt) }}`
+                  ? gt`Last checked ${{ time: formatRelativeTimeLabel(snapshot.updatesCheckedAt, messages) }}`
                   : undefined
               }
               onClick={() => void run({ _tag: "checkUpdates" })}
@@ -230,6 +231,7 @@ function BackupSection({
   readonly run: Run;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   return (
     <SettingsSection
       title={gt`Backup`}
@@ -252,7 +254,7 @@ function BackupSection({
           backup.error
             ? backup.error
             : backup.lastBackupAt
-              ? gt`Backed up ${{ time: formatRelativeTimeLabel(backup.lastBackupAt) }}`
+              ? gt`Backed up ${{ time: formatRelativeTimeLabel(backup.lastBackupAt, messages) }}`
               : undefined
         }
         control={

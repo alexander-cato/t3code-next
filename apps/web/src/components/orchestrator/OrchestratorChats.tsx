@@ -40,7 +40,10 @@ import {
 import { orchestratorRequestRowsAtom } from "../../state/threads";
 import { revealThreadPopout } from "../../threadPopoutStore";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { formatRelativeTime } from "../../timestampFormat";
+import {
+  formatCompactRelativeTime,
+  formatRelativeTimeLabel,
+} from "@t3tools/client-runtime/relative-time";
 import { jumpToRequestItem } from "../chat/requestTimelineJump";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
@@ -156,10 +159,10 @@ export function RelativeTime({
   const gt = useGT();
   const messages = useMessages();
   const nowMinute = useNowMinute();
-  const time = formatRelativeTime(at, Date.parse(`${nowMinute}:00.000Z`), messages);
-  if (time === null) return null;
-  if (updated) return gt`Updated ${{ time: time.label }}`;
-  return time.suffix === null ? gt({ context: "relative time" })`now` : time.value;
+  const nowMs = Date.parse(`${nowMinute}:00.000Z`);
+  if (!updated) return formatCompactRelativeTime(at, messages, nowMs) || null;
+  const time = formatRelativeTimeLabel(at, messages, nowMs);
+  return time === "" ? null : gt`Updated ${{ time }}`;
 }
 
 /** Compact pull-request pill that opens the PR inside the orchestrator's right panel. */

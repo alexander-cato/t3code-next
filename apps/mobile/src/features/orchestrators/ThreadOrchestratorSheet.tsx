@@ -57,7 +57,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SearchField } from "../../components/ui/SearchField";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import { relativeTime } from "../../lib/time";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { useNavigateToPullRequest, useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useProject, useProjects } from "../../state/entities";
 import {
@@ -368,7 +368,7 @@ function WorkRows({
                   projectTaskStateLabel(launchState(entry), m),
                   titles.get(owner.projectId),
                   owner.title,
-                  relativeTime(entry.queuedAt, undefined, m),
+                  formatCompactRelativeTime(entry.queuedAt, m),
                 )}
                 onPress={() => returnToThread({ environmentId, threadId: owner.threadId })}
               />
@@ -462,7 +462,7 @@ function WorkRows({
                       orchestratorWorkLabel(item, m),
                       orchestratorDeliveryLabel(item, m) ?? taskStage,
                       "pr" in status && status.pr ? `#${status.pr.number}` : null,
-                      relativeTime(item.updatedAt, undefined, m),
+                      formatCompactRelativeTime(item.updatedAt, m),
                     )}
                     onPress={() => {
                       void Haptics.selectionAsync();
@@ -604,7 +604,7 @@ function Queue({
                 label={entry.title}
                 description={chatDescription(
                   gt({ context: "a launch waiting for a free agent" })`Queued`,
-                  relativeTime(entry.queuedAt, undefined, m),
+                  formatCompactRelativeTime(entry.queuedAt, m),
                 )}
                 onPress={undefined}
                 action={
@@ -791,7 +791,7 @@ function ContextFiles({ orchestrator }: { readonly orchestrator: EnvironmentOrch
           key={file.path}
           icon="doc.text"
           label={file.path}
-          description={relativeTime(file.updatedAt, undefined, m)}
+          description={formatCompactRelativeTime(file.updatedAt, m)}
           onPress={() =>
             navigation.navigate("OrchestratorFile", { environmentId, threadId, path: file.path })
           }

@@ -54,7 +54,7 @@ import { Pressable, View } from "react-native";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
-import { relativeTime } from "../../lib/time";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -135,7 +135,7 @@ export function TaskRow({
         chatDescription(
           projectWorkStateLabel(item, m),
           owner ?? (item.userStarted ? gt`You` : null),
-          relativeTime(item.updatedAt, undefined, m),
+          formatCompactRelativeTime(item.updatedAt, m),
         ),
         projectTaskDetails(item, m).join(" · "),
         item.task && item.state !== "stopped" && item.state !== "complete" && !archived
@@ -148,7 +148,7 @@ export function TaskRow({
         archived ? gt`Archived` : null,
         projectTitle,
         orchestratorDeliveryLabel(entry, m),
-        relativeTime(entry.updatedAt, undefined, m),
+        formatCompactRelativeTime(entry.updatedAt, m),
       );
   const restore = async () => {
     const result = await unarchive({ environmentId, input: { threadId: entry.threadId } });
@@ -333,7 +333,7 @@ export function Evidence({ task }: { readonly task: OrchestratorTask }) {
               orchestratorEvidenceLabel(evidence.stage, m),
               evidence.target,
               evidence.detail,
-              expanded ? relativeTime(evidence.at, undefined, m) : null,
+              expanded ? formatCompactRelativeTime(evidence.at, m) : null,
             )}
           </Text>
         </View>

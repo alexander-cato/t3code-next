@@ -61,6 +61,7 @@ const {
   deferFailedDraft,
   failedDraftsAtom,
   flushComposerDrafts,
+  keepUnsentMessage,
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
@@ -187,6 +188,25 @@ it("writes an edit at once when the app leaves the foreground", async () => {
   expect(writeCacheFile.mock.lastCall?.[1]).toContain("Pasted just now");
 });
 
+it("keeps sent messages in the file, ahead of the next text, until they have left", async () => {
+  const savedText = async () => {
+    await flushComposerDrafts();
+    return JSON.parse(writeCacheFile.mock.lastCall![1]).drafts["env:sending"].text;
+  };
+  setComposerDraftText("env:sending", "Fix the login");
+  const firstSent = keepUnsentMessage("env:sending", "Fix the login", []);
+  clearComposerDraft("env:sending");
+  expect(await savedText()).toBe("Fix the login");
+
+  const secondSent = keepUnsentMessage("env:sending", "Fix the logout", []);
+  setComposerDraftText("env:sending", "Update the docs");
+  expect(await savedText()).toBe("Fix the login\n\nFix the logout\n\nUpdate the docs");
+
+  firstSent();
+  secondSent();
+  expect(await savedText()).toBe("Update the docs");
+});
+
 it("removes only the environment's own new chat and failed draft files", async () => {
   const { appAtomRegistry } = await import("./registry.ts");
   const target = {
@@ -234,8 +254,10 @@ it("removes only the environment's own new chat and failed draft files", async (
   );
   const kept = { text: "Keep me", records: [], attachments: [shared] };
   deferFailedDraft("other:thread", null, kept, false);
+  keepUnsentMessage("removed:waiting", "Fix the login", []);
   await flushComposerDrafts();
   expect(writeCacheFile.mock.lastCall?.[1]).toContain("removed:unsent");
+  expect(writeCacheFile.mock.lastCall?.[1]).toContain("removed:waiting");
 
   const sendStartedBefore = watchEnvironmentRemoval(target.environmentId);
   const otherSend = watchEnvironmentRemoval(EnvironmentId.make("other"));
@@ -258,7 +280,7 @@ it("removes only the environment's own new chat and failed draft files", async (
   expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("Remove me");
   expect(writeCacheFile.mock.lastCall?.[1]).toContain("Keep me");
   expect(readComposerDraft("removed:unsent")).toEqual({ text: "", records: [] });
-  expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("removed:unsent");
+  expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("removed:");
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));

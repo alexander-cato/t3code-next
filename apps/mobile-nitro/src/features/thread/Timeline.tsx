@@ -125,6 +125,7 @@ import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import {
   inlineReferencedAttachmentIds,
   userMessageMarkdown,
+  withoutAssistantCitations,
   withSecretNames,
 } from "./userMessageText.ts";
 import { HomeWidgetCard } from "./HomeWidgetCard.tsx";
@@ -541,6 +542,8 @@ function UserMessageBubbleContent(props: {
     readonly record: ReviewCommentContextRecord;
     readonly start: number;
   }>;
+  /** Inherited history (a side chat's parent) resolves its links in the thread it was sent in. */
+  readonly reply: OrchestrationV2ProjectedTurnItem | undefined;
 }) {
   const { workspaceRoot } = useActions();
   const theme = useTheme();
@@ -620,6 +623,7 @@ function UserMessageBubbleContent(props: {
           workspaceRoot={workspaceRoot}
           text={props.markdown}
           variant={props.markdownVariant ?? "userBubble"}
+          reply={props.reply}
         />
       ) : props.text.length > 0 ? (
         <Text fontSize={16} lineHeight={22} color={foreground} numberOfLines={0}>
@@ -660,7 +664,9 @@ const AutomationMessage = memo(function AutomationMessage(props: {
     body.text,
     (reference) => reference.label || reference.kind,
   );
-  const shown = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
+  // Copy takes the quoted text along; the bubble shows it as a chip instead.
+  const copied = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
+  const shown = citations.length > 0 ? withoutAssistantCitations(withoutRefs) : withoutRefs;
   const text = shown.trim();
   const markdown = text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
   const attachments = message.attachments ?? [];
@@ -720,6 +726,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
                 text={text}
                 shown={shown}
                 quotes={body.quotes}
+                reply={message.projectedItem}
               />
             </View>
           ) : null}
@@ -745,7 +752,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
             <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
               {formatMessageTime(message.createdAt)}
             </Text>
-            {text.length > 0 ? <CopyButton text={shown} /> : null}
+            {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
           </View>
         ) : null}
       </View>
@@ -809,7 +816,9 @@ const UserMessage = memo(function UserMessage(props: {
     body.text,
     (reference) => reference.label || reference.kind,
   );
-  const shown = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
+  // Copy takes the quoted text along; the bubble shows it as a chip instead.
+  const copied = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
+  const shown = citations.length > 0 ? withoutAssistantCitations(withoutRefs) : withoutRefs;
   const text = shown.trim();
   // Null for text that markdown would draw the same, which keeps its plain text node.
   const markdown = showBody && text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
@@ -945,6 +954,7 @@ const UserMessage = memo(function UserMessage(props: {
               foreground={foreground}
               markdownVariant={label ? "activity" : "userBubble"}
               quotes={body.quotes}
+              reply={message.projectedItem}
             />
           </View>
         ) : null}
@@ -959,7 +969,7 @@ const UserMessage = memo(function UserMessage(props: {
             <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
               {formatMessageTime(message.createdAt)}
             </Text>
-            {text.length > 0 ? <CopyButton text={shown} /> : null}
+            {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
           </View>
         ) : null}
       </View>
