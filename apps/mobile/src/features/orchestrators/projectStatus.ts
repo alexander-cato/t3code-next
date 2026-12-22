@@ -38,6 +38,7 @@ export const PROJECT_CHAT_STATE_COPY: Record<
 };
 
 export interface ProjectStatus {
+  readonly threads?: readonly Pick<EnvironmentThreadShell, "id" | "title" | "environmentId">[];
   readonly state: ProjectChatState | "waiting" | null;
   readonly activeAt?: string;
   readonly count: number;
@@ -59,6 +60,7 @@ export function projectStatus(
     return { state: null, count: 0, wait: null, ...(status ? { activeAt: status.activeAt } : {}) };
   return {
     state: status.kind,
+    ...(status.kind === "working" && status.threads ? { threads: status.threads } : {}),
     count: status.count,
     wait: status.kind === "waiting" ? status.wait : null,
   };

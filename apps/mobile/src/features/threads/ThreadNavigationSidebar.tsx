@@ -694,6 +694,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       case "list-threads-header":
         return (
           <OrchestratorSectionRow
+            onOpenThread={props.onOpenThread}
             item={item}
             pane="sidebar"
             selectedThreadKey={activeNewTask ? null : selectedThreadKey}
