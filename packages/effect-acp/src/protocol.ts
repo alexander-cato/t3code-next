@@ -23,7 +23,7 @@ import * as AcpSchema from "./schema.ts";
 import * as AcpSchemaV1 from "./_generated/schema-v1.gen.ts";
 import { CLIENT_METHODS } from "./_generated/meta.gen.ts";
 import * as AcpError from "./errors.ts";
-import { isolateNotificationHandler } from "./_internal/shared.ts";
+import { groupV2SessionUpdateVariants, isolateNotificationHandler } from "./_internal/shared.ts";
 const isAcpError = Schema.is(AcpError.AcpError);
 
 export interface AcpProtocolLogEvent {
@@ -180,93 +180,121 @@ const backgroundSnapshot = Schema.optionalKey(
     ),
   ),
 );
-const IdleStateUpdateSchema = Schema.Struct({
-  ...AcpSchema.UpdateSessionNotification.fields,
-  update: Schema.Struct({
-    sessionUpdate: Schema.Literal("state_update"),
-    state: Schema.Literal("idle"),
-    stopReason: Schema.optionalKey(Schema.NullOr(AcpSchema.StopReason)),
-    usage: Schema.optionalKey(Schema.NullOr(AcpSchema.Usage)),
-    error: Schema.optionalKey(Schema.NullOr(AcpSchema.Error)),
-    background: backgroundSnapshot,
-    _meta: AcpSchema.UpdateSessionNotification.fields._meta,
-  }),
-});
-const ActiveStateUpdateSchema = Schema.Struct({
-  ...AcpSchema.UpdateSessionNotification.fields,
-  update: Schema.Struct({
-    sessionUpdate: Schema.Literal("state_update"),
-    state: Schema.Literals(["running", "requires_action"]),
-    background: backgroundSnapshot,
-    _meta: AcpSchema.UpdateSessionNotification.fields._meta,
-  }),
-});
-const FxToolCallUpdateSchema = Schema.Struct({
-  ...AcpSchemaV1.SessionNotification.fields,
-  update: Schema.Struct({
-    ...AcpSchemaV1.ToolCallUpdate.fields,
-    sessionUpdate: Schema.Literals(["tool_call", "tool_call_update"]),
-    command_result: Schema.Json,
-  }),
-});
-const decodeV2IdleStateUpdate = Schema.decodeUnknownEffect(IdleStateUpdateSchema);
-const decodeV2ActiveStateUpdate = Schema.decodeUnknownEffect(ActiveStateUpdateSchema);
-const decodeFxToolCallUpdate = Schema.decodeUnknownEffect(FxToolCallUpdateSchema);
-const decodeV2SessionUpdate = Schema.decodeUnknownEffect(AcpSchema.UpdateSessionNotification);
-const decodeV1SessionUpdate = Schema.decodeUnknownEffect(AcpSchemaV1.SessionNotification);
-const decodeSessionUpdateFallback = Schema.decodeUnknownEffect(
-  Schema.Union([
+// Agent-specific shapes the generated schemas reject, tried before them for these update kinds.
+const sessionUpdateExtensions = [
+  {
     // Claude ACP v2 reports prompt failures on idle; alpha.3 omits that field.
-    IdleStateUpdateSchema,
-    ActiveStateUpdateSchema,
+    kinds: ["state_update"],
+    schema: Schema.Struct({
+      ...AcpSchema.UpdateSessionNotification.fields,
+      update: Schema.Struct({
+        sessionUpdate: Schema.Literal("state_update"),
+        state: Schema.Literal("idle"),
+        stopReason: Schema.optionalKey(Schema.NullOr(AcpSchema.StopReason)),
+        usage: Schema.optionalKey(Schema.NullOr(AcpSchema.Usage)),
+        error: Schema.optionalKey(Schema.NullOr(AcpSchema.Error)),
+        background: backgroundSnapshot,
+        _meta: AcpSchema.UpdateSessionNotification.fields._meta,
+      }),
+    }),
+  },
+  {
+    kinds: ["state_update"],
+    schema: Schema.Struct({
+      ...AcpSchema.UpdateSessionNotification.fields,
+      update: Schema.Struct({
+        sessionUpdate: Schema.Literal("state_update"),
+        state: Schema.Literals(["running", "requires_action"]),
+        background: backgroundSnapshot,
+        _meta: AcpSchema.UpdateSessionNotification.fields._meta,
+      }),
+    }),
+  },
+  {
     // fx reports command cancellation outside ACP's standard tool fields.
-    FxToolCallUpdateSchema,
-    AcpSchema.UpdateSessionNotification,
-    AcpSchemaV1.SessionNotification,
-  ]),
-);
+    kinds: ["tool_call", "tool_call_update"],
+    schema: Schema.Struct({
+      ...AcpSchemaV1.SessionNotification.fields,
+      update: Schema.Struct({
+        ...AcpSchemaV1.ToolCallUpdate.fields,
+        sessionUpdate: Schema.Literals(["tool_call", "tool_call_update"]),
+        command_result: Schema.Json,
+      }),
+    }),
+  },
+];
+const sessionUpdateUnion = Schema.Union([
+  ...sessionUpdateExtensions.map((extension) => extension.schema),
+  AcpSchema.UpdateSessionNotification,
+  AcpSchemaV1.SessionNotification,
+]);
+type DecodeSessionUpdate = (
+  payload: unknown,
+) => Effect.Effect<typeof sessionUpdateUnion.Type, Schema.SchemaError>;
+const decodeSessionUpdateFully: DecodeSessionUpdate =
+  Schema.decodeUnknownEffect(sessionUpdateUnion);
 
-function decodeSessionUpdateFor(payload: unknown, generation: 1 | 2 | undefined) {
-  if (typeof payload === "object" && payload !== null && "update" in payload) {
-    const update = (payload as { readonly update?: unknown }).update;
-    if (typeof update === "object" && update !== null && "sessionUpdate" in update) {
-      const record = update as {
-        readonly sessionUpdate?: unknown;
-        readonly state?: unknown;
-      };
-      if (record.sessionUpdate === "state_update" && record.state === "idle") {
-        return decodeV2IdleStateUpdate(payload).pipe(
-          Effect.catch(() => decodeSessionUpdateFallback(payload)),
-        );
-      }
-      if (
-        record.sessionUpdate === "state_update" &&
-        (record.state === "running" || record.state === "requires_action")
-      ) {
-        return decodeV2ActiveStateUpdate(payload).pipe(
-          Effect.catch(() => decodeSessionUpdateFallback(payload)),
-        );
-      }
-      if (
-        (record.sessionUpdate === "tool_call" || record.sessionUpdate === "tool_call_update") &&
-        "command_result" in record
-      ) {
-        return decodeFxToolCallUpdate(payload).pipe(
-          Effect.catch(() => decodeSessionUpdateFallback(payload)),
-        );
-      }
-      if (generation === 1) {
-        return decodeV1SessionUpdate(payload).pipe(
-          Effect.catch(() => decodeSessionUpdateFallback(payload)),
-        );
-      }
-      return decodeV2SessionUpdate(payload).pipe(
-        Effect.catch(() => decodeSessionUpdateFallback(payload)),
-      );
-    }
-  }
-  return decodeSessionUpdateFallback(payload);
-}
+// Effect's union narrows only on top-level literals, so every streamed chunk used to fail each
+// member before it. Each kind gets the union of only the members that can accept it, in the same
+// order. A v2 variant accepts only its own literal and the generated catch-all rejects every known one.
+const v2SessionUpdateVariants = groupV2SessionUpdateVariants();
+const makeSessionUpdateKindDecoder = (kind: string | undefined): DecodeSessionUpdate => {
+  const v2Variants =
+    (kind === undefined ? undefined : v2SessionUpdateVariants.byKind.get(kind)) ??
+    v2SessionUpdateVariants.catchAll;
+  const decode = Schema.decodeUnknownExit(
+    Schema.Union([
+      ...sessionUpdateExtensions
+        .filter((extension) => kind !== undefined && extension.kinds.includes(kind))
+        .map((extension) => extension.schema),
+      Schema.Struct({
+        ...AcpSchema.UpdateSessionNotification.fields,
+        update: Schema.Union(
+          v2Variants.map((variant) => Schema.make<Schema.Codec<unknown>>(variant)),
+        ),
+      }),
+      AcpSchemaV1.SessionNotification,
+    ]),
+  ) as (payload: unknown) => Exit.Exit<typeof sessionUpdateUnion.Type, Schema.SchemaError>;
+  // A narrowed union reports fewer alternatives; failures keep the full union's error.
+  return (payload) => {
+    const decoded = decode(payload);
+    return Exit.isSuccess(decoded) ? decoded : decodeSessionUpdateFully(payload);
+  };
+};
+const sessionUpdateKindDecoders = new Map(
+  [
+    ...v2SessionUpdateVariants.byKind.keys(),
+    ...sessionUpdateExtensions.flatMap((extension) => extension.kinds),
+  ].map((kind) => [kind, makeSessionUpdateKindDecoder(kind)]),
+);
+const decodeCustomSessionUpdate = makeSessionUpdateKindDecoder(undefined);
+const decodeV1SessionUpdate = Schema.decodeUnknownEffect(AcpSchemaV1.SessionNotification);
+const decodeSessionUpdate = (
+  payload: unknown,
+  generation: 1 | 2 | undefined,
+): ReturnType<DecodeSessionUpdate> => {
+  const update =
+    typeof payload === "object" && payload !== null && "update" in payload
+      ? payload.update
+      : undefined;
+  const kind =
+    typeof update === "object" && update !== null && "sessionUpdate" in update
+      ? update.sessionUpdate
+      : undefined;
+  if (typeof kind !== "string") return decodeSessionUpdateFully(payload);
+  const decodeKind = sessionUpdateKindDecoders.get(kind) ?? decodeCustomSessionUpdate;
+  const extended =
+    kind === "state_update" ||
+    ((kind === "tool_call" || kind === "tool_call_update") &&
+      typeof update === "object" &&
+      update !== null &&
+      "command_result" in update);
+  // A v1 connection reads its updates as v1 first; v2 accepts some of the same payloads.
+  return generation === 1 && !extended
+    ? decodeV1SessionUpdate(payload).pipe(Effect.catch(() => decodeKind(payload)))
+    : decodeKind(payload);
+};
 const decodeElicitationComplete = Schema.decodeUnknownEffect(
   AcpSchema.CompleteElicitationNotification,
 );
@@ -639,29 +667,45 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       Effect.timeoutOption("250 millis"),
       Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
       Effect.map(Option.getOrElse(() => error)),
+      Effect.catchDefect(() => Effect.succeed(error)),
     );
   });
 
-  const handleTermination = (classify: Effect.Effect<AcpError.AcpError>) =>
-    Ref.modify(terminationHandled, (handled) => {
-      if (handled) {
-        return [Effect.void, true] as const;
-      }
-      return [
-        Effect.gen(function* () {
-          yield* Queue.offer(disconnects, 0);
-          yield* Queue.end(rawNotifications);
-          const error = yield* classify;
-          yield* Deferred.fail(terminationFailure, error);
-          yield* failAllExtPending(error);
-          yield* emitClientProtocolError(error);
-          if (options.onTermination) {
-            yield* options.onTermination(error);
-          }
-        }),
-        true,
-      ] as const;
-    }).pipe(Effect.flatten);
+  const handleTermination = (
+    fallback: AcpError.AcpError,
+    classify: Effect.Effect<AcpError.AcpError> = preferProcessExit(fallback),
+  ) =>
+    Effect.uninterruptibleMask((restore) =>
+      Ref.modify(terminationHandled, (handled) => {
+        if (handled) {
+          return [Effect.void, true] as const;
+        }
+        return [
+          Effect.gen(function* () {
+            yield* Queue.offer(disconnects, 0);
+            yield* Queue.end(rawNotifications);
+            const classified = yield* Effect.exit(restore(classify));
+            const error = Exit.isSuccess(classified) ? classified.value : fallback;
+            yield* Deferred.fail(terminationFailure, error);
+            yield* failAllExtPending(error);
+            yield* emitClientProtocolError(error);
+            const interrupted =
+              Exit.isFailure(classified) && Cause.hasInterruptsOnly(classified.cause);
+            if (options.onTermination) {
+              if (interrupted) {
+                yield* Effect.forkDetach(options.onTermination(error));
+              } else {
+                yield* restore(options.onTermination(error));
+              }
+            }
+            if (interrupted) {
+              return yield* Effect.failCause(classified.cause);
+            }
+          }),
+          true,
+        ] as const;
+      }).pipe(Effect.flatten),
+    );
 
   const respondWithSuccess = (requestId: AcpError.AcpRequestId, value: unknown) =>
     offerOutgoing({
@@ -768,7 +812,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
   const handleRequestEncoded = (message: RpcMessage.RequestEncoded, lineLength: number) => {
     if (message.id === "") {
       if (message.tag === CLIENT_METHODS.session_update) {
-        return decodeSessionUpdateFor(message.payload, options.getProtocolGeneration?.()).pipe(
+        return decodeSessionUpdate(message.payload, options.getProtocolGeneration?.()).pipe(
           Effect.matchEffect({
             onFailure: dropUndecodableNotification(CLIENT_METHODS.session_update, message.payload),
             onSuccess: (params) =>
@@ -971,13 +1015,13 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
             });
         // A failed read may be the exit's echo; an ACP error or a defect is the cause itself.
         return handleTermination(
+          normalized,
           Option.isSome(failure) && !isAcpError(failure.value)
             ? preferProcessExit(normalized)
             : Effect.succeed(normalized),
         );
       },
-      onSuccess: () =>
-        handleTermination(preferProcessExit(new AcpError.AcpInputStreamEndedError({}))),
+      onSuccess: () => handleTermination(new AcpError.AcpInputStreamEndedError({})),
     }),
     Effect.forkScoped,
   );
@@ -1049,11 +1093,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
             cause,
           });
           return failOutgoingWrites(error).pipe(
-            Effect.andThen(
-              Cause.hasInterruptsOnly(cause)
-                ? Effect.void
-                : handleTermination(preferProcessExit(error)),
-            ),
+            Effect.andThen(Cause.hasInterruptsOnly(cause) ? Effect.void : handleTermination(error)),
           );
         },
         onSuccess: () =>
@@ -1066,9 +1106,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
                       detail: "ACP output writer ended before the protocol closed",
                       cause: "Output writer ended",
                     });
-                    return failOutgoingWrites(error).pipe(
-                      Effect.andThen(handleTermination(preferProcessExit(error))),
-                    );
+                    return failOutgoingWrites(error).pipe(Effect.andThen(handleTermination(error)));
                   })();
               return handled.pipe(
                 Effect.andThen(
@@ -1195,18 +1233,19 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       (current) => [current, current + 1] as const,
     );
     const deferred = yield* Deferred.make<unknown, AcpError.AcpError>();
-    yield* Ref.update(extPending, (pending) =>
-      new Map(pending).set(acpRequestIdentity(requestId), { deferred, method }),
-    );
-    yield* offerOutgoing({
-      _tag: "Request",
-      id: requestId,
-      tag: method,
-      payload,
-      headers: [],
-    }).pipe(Effect.tapError(() => removeExtPending(requestId)));
-    return yield* Deferred.await(deferred).pipe(
-      Effect.onInterrupt(() => removeExtPending(requestId)),
+    return yield* Effect.acquireUseRelease(
+      Ref.update(extPending, (pending) =>
+        new Map(pending).set(acpRequestIdentity(requestId), { deferred, method }),
+      ),
+      () =>
+        offerOutgoing({
+          _tag: "Request",
+          id: requestId,
+          tag: method,
+          payload,
+          headers: [],
+        }).pipe(Effect.andThen(Deferred.await(deferred))),
+      () => removeExtPending(requestId),
     );
   });
 

@@ -3,6 +3,7 @@ import {
   chatTaskStage,
   createOrchestratorRequestRowsAtom,
 } from "@t3tools/client-runtime/orchestrator-presentation";
+import { createProjectPromptsAtom } from "@t3tools/client-runtime/project-work";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { createOrchestratorEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestrators";
@@ -48,6 +49,13 @@ export const orchestratorRequestRowsAtom = createOrchestratorRequestRowsAtom({
   quietThreadShellAtom: environmentThreadShells.quietThreadShellAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
   quietVisibleTurnItemsAtom: environmentThreadDetails.quietVisibleTurnItemsAtom,
+});
+
+/** Every open request in a project, with the tasks each is about. */
+export const projectPromptsAtom = createProjectPromptsAtom({
+  projectStandingsAtom: orchestrators.projectStandingsAtom,
+  quietThreadShellAtom: environmentThreadShells.quietThreadShellAtom,
+  requestRowsAtom: orchestratorRequestRowsAtom,
 });
 
 export function useOrchestratorOwnedThreadTitle(ref: ScopedThreadRef) {

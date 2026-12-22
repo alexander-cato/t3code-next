@@ -83,6 +83,7 @@ function makeTestWorkflowService(
   return GitWorkflowService.GitWorkflowService.of({
     repositoryRoot: () => Effect.succeed("/repo"),
     hasCommit: () => unimplemented("hasCommit"),
+    resolveCommit: () => unimplemented("resolveCommit"),
     hasRefNamed: () => unimplemented("hasRefNamed"),
     status: () => unimplemented("status"),
     localStatus: () => unimplemented("localStatus"),
@@ -135,6 +136,7 @@ function makeTestGitManager(
     status: () => unimplemented("status"),
     localStatus: () => unimplemented("localStatus"),
     remoteStatus: () => unimplemented("remoteStatus"),
+    readNonDefaultBranch: () => unimplemented("readNonDefaultBranch"),
     branchPullRequest: () => unimplemented("branchPullRequest"),
     commitPullRequest: () => unimplemented("commitPullRequest"),
     checkedOutPullRequest: () => unimplemented("checkedOutPullRequest"),

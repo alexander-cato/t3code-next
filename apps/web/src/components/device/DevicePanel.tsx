@@ -167,7 +167,9 @@ export function DevicePanel(props: {
       )
     : [];
   const grouped = groupDevices(state);
-  const stoppable = state.devices.filter((device) => device.booted && !device.physical);
+  const stoppable = state.devices.filter(
+    (device) => device.booted && !device.physical && !device.stale,
+  );
 
   const startOperation = (pending: DeviceSummary | null) => {
     const started = { scope, pending, error: null };
@@ -181,7 +183,7 @@ export function DevicePanel(props: {
 
   const selectDevice = async (value: string) => {
     const device = state.devices.find((candidate) => deviceKey(candidate) === value);
-    if (!device) return;
+    if (!device || device.stale) return;
     const settleOperation = startOperation(device);
     // The new session's snapshot arrives before `open` resolves; the picker reveals it below.
     const untrack = trackUserDeviceOpen(environmentId, threadId, {
@@ -299,7 +301,8 @@ export function DevicePanel(props: {
   const diagnostics = state.hosts.flatMap((host) => {
     const status = state.hostStatuses[host.id];
     const detail = status?.detail ?? (host.kind === "local" ? state.hostStatusDetail : undefined);
-    return detail && (status?.status ?? state.hostStatus) === "ready"
+    return (detail || status?.iosDiscoveryIncomplete) &&
+      (status?.status ?? state.hostStatus) === "ready"
       ? [
           {
             hostId: host.id,
@@ -490,9 +493,28 @@ export function DevicePanel(props: {
                                 <Smartphone className="size-4" />
                               </span>
                               <div className="flex min-w-0 flex-1 flex-col">
-                                <span className="truncate text-sm font-medium text-foreground">
-                                  {device.name}
-                                </span>
+                                <Tooltip>
+                                  <TooltipTrigger
+                                    render={
+                                      <span
+                                        tabIndex={0}
+                                        className="truncate text-sm font-medium text-foreground"
+                                      />
+                                    }
+                                  >
+                                    {device.name}
+                                  </TooltipTrigger>
+                                  <TooltipPopup>{device.name}</TooltipPopup>
+                                </Tooltip>
+                                {device.hostId === "local" &&
+                                device.platform === "ios" &&
+                                !device.physical &&
+                                device.temporary &&
+                                !device.stale ? (
+                                  <span className="text-xs font-medium text-foreground">
+                                    {gt`Temporary · ${{ id: device.id.slice(0, 8) }}`}
+                                  </span>
+                                ) : null}
                                 <span className="flex min-w-0 gap-1 text-xs text-muted-foreground">
                                   <span className="truncate">
                                     {state.hosts.find((host) => host.id === device.hostId)?.label}
@@ -505,6 +527,8 @@ export function DevicePanel(props: {
                               {device.platform === "ios" &&
                                 !device.booted &&
                                 !device.physical &&
+                                (!device.temporary || device.orphaned) &&
+                                !device.stale &&
                                 simulatorHosts
                                   .filter((h) => h.id === device.hostId)
                                   .map((host) => (
@@ -515,7 +539,7 @@ export function DevicePanel(props: {
                                       device={device}
                                     />
                                   ))}
-                              {device.booted && !device.physical ? (
+                              {device.booted && !device.physical && !device.stale ? (
                                 <Tooltip>
                                   <TooltipTrigger
                                     render={
@@ -541,7 +565,12 @@ export function DevicePanel(props: {
                               <Button
                                 variant="outline"
                                 size="sm"
-                                disabled={pendingDeviceKey !== null || isStopping(device)}
+                                disabled={
+                                  device.stale ||
+                                  device.orphaned ||
+                                  pendingDeviceKey !== null ||
+                                  isStopping(device)
+                                }
                                 aria-label={
                                   device.booted
                                     ? gt`Open ${{ name: device.name }}`
@@ -650,7 +679,7 @@ function DeviceNotice(props: { readonly onDismiss: () => void; readonly children
 
 function DeviceDiscoveryWarning(props: {
   readonly label: string;
-  readonly detail: string;
+  readonly detail: string | undefined;
   readonly incompletePlatforms: readonly DevicePlatform[];
   readonly onRetry: () => Promise<unknown>;
 }) {
@@ -695,19 +724,21 @@ function DeviceDiscoveryWarning(props: {
             {retrying ? gt`Retrying…` : gt`Retry`}
           </Button>
         ) : null}
-        <Popover open={open} onOpenChange={setOpen}>
-          <PopoverTrigger
-            aria-label={gt`Details for ${{ host: props.label }}`}
-            render={<Button size="micro" variant="ghost" />}
-          >
-            <T>Details</T>
-          </PopoverTrigger>
-          <PopoverPopup side="bottom" align="end" width="lg" padding="compact">
-            <p className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
-              {props.detail}
-            </p>
-          </PopoverPopup>
-        </Popover>
+        {props.detail ? (
+          <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger
+              aria-label={gt`Details for ${{ host: props.label }}`}
+              render={<Button size="micro" variant="ghost" />}
+            >
+              <T>Details</T>
+            </PopoverTrigger>
+            <PopoverPopup side="bottom" align="end" width="lg" padding="compact">
+              <p className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
+                {props.detail}
+              </p>
+            </PopoverPopup>
+          </Popover>
+        ) : null}
         <Button
           size="icon-micro"
           variant="ghost"

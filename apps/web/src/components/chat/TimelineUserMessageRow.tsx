@@ -1,6 +1,11 @@
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
+import {
+  isClearComposerCommand,
+  isForkComposerCommand,
+  parseSideChatCommand,
+} from "@t3tools/shared/composerTrigger";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
@@ -9,6 +14,7 @@ import { findRevealRef } from "./markdownFindContext";
 import {
   type EnvironmentId,
   isOrchestratorThreadId,
+  type EnvironmentMachineKind,
   isThreadMoveMessage,
   type MessageId,
   type ScheduledTaskId,
@@ -23,7 +29,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useQuietThreadShellSelector } from "../../state/entities";
-import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
+import { useEnvironmentLabel, useEnvironmentMachine } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -55,7 +61,18 @@ import {
   PencilIcon,
   LinkIcon,
 } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogPopup,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+} from "../ui/alert-dialog";
+import { Textarea } from "../ui/textarea";
 import { Button, InlineButton } from "../ui/button";
+import { getComposerPromptLengthValidationMessage } from "./composerSubmission";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
@@ -83,10 +100,7 @@ import {
 } from "~/lib/composerContextRecords";
 import {
   collectComposerContextReferences,
-  formatComposerContextHref,
   formatComposerContextReference,
-  markdownLinkExclusionRanges,
-  toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
@@ -112,7 +126,7 @@ import {
   MessageAuthorHeading,
   OwnerMessageAuthorContext,
 } from "./TimelineRowParts";
-import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
+import { linkPastedSecretReferences } from "@t3tools/client-runtime/secret-request";
 import { SavedSecretChip } from "./SavedSecretChip";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import {
@@ -441,31 +455,32 @@ function ThreadMovedRow(props: {
   readonly toEnvironmentId: EnvironmentId;
 }) {
   const gt = useGT();
-  const machines = useEnvironmentMachines();
-  const from = useEnvironment(props.fromEnvironmentId);
-  const to = useEnvironment(props.toEnvironmentId);
-  const endpoint = (environment: NonNullable<typeof from>) => (
+  const fromLabel = useEnvironmentLabel(props.fromEnvironmentId);
+  const toLabel = useEnvironmentLabel(props.toEnvironmentId);
+  const fromMachine = useEnvironmentMachine(props.fromEnvironmentId);
+  const toMachine = useEnvironmentMachine(props.toEnvironmentId);
+  const endpoint = (kind: EnvironmentMachineKind, label: string) => (
     <span className="inline-flex min-w-0 items-center gap-1.5">
-      <EnvironmentMachineIcon
-        kind={machines.get(environment.environmentId) ?? "server"}
-        className="size-3 shrink-0"
-      />
-      <span className="truncate font-medium">{environment.label}</span>
+      <EnvironmentMachineIcon kind={kind} className="size-3 shrink-0" />
+      <span className="truncate font-medium">{label}</span>
     </span>
   );
-  const arrives = to !== null && to.environmentId !== from?.environmentId ? to : null;
+  const showDestination =
+    toLabel !== null && (fromLabel === null || props.toEnvironmentId !== props.fromEnvironmentId);
   return (
     <TimelineSystemDivider
       icon={MonitorUpIcon}
       // A read-only view has no environment of its own to name as the destination.
-      label={from !== null && arrives === null ? gt`Thread moved from` : gt`Thread moved`}
+      label={fromLabel !== null && !showDestination ? gt`Thread moved from` : gt`Thread moved`}
       detail={
         <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
-          {from === null ? gt`from another machine` : endpoint(from)}
-          {arrives !== null ? (
+          {fromLabel === null || props.fromEnvironmentId === null
+            ? gt`from another machine`
+            : endpoint(fromMachine, fromLabel)}
+          {showDestination ? (
             <>
               <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
-              {endpoint(arrives)}
+              {endpoint(toMachine, toLabel)}
             </>
           ) : null}
         </span>
@@ -511,11 +526,14 @@ export function FoldedMessageHeader(props: {
           "shrink-0 font-medium text-foreground",
           props.fitLabel !== true && "max-w-1/2 truncate",
         )}
+        dir={props.fitLabel === true ? undefined : textDirection(props.label)}
       >
         {props.label}
       </span>
       {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
-      <span className="min-w-0 truncate">{(taskTitle ?? props.summary).normalize("NFC")}</span>
+      <span className="min-w-0 truncate" dir={textDirection(taskTitle ?? props.summary)}>
+        {(taskTitle ?? props.summary).normalize("NFC")}
+      </span>
       <ChevronDownIcon
         className={cn(
           "size-3.5 shrink-0 text-muted-foreground transition-transform",
@@ -618,12 +636,13 @@ function UserTimelineRow({
         ? m(activityLabel)
         : "";
   // Only an environment this client is connected to can open the sender's thread there.
-  const linkedSenderEnvironment = useEnvironment(row.message.linkedSender?.environmentId ?? null);
+  const linkedSenderEnvironmentId = row.message.linkedSender?.environmentId ?? null;
+  const hasLinkedSenderEnvironment = useEnvironmentLabel(linkedSenderEnvironmentId) !== null;
   const trigger = useSideThreadTrigger();
   const canOpenSender =
     localActions &&
     senderRef !== null &&
-    (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
+    (linkedSenderEnvironmentId === null || hasLinkedSenderEnvironment);
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
   const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
   const annotationImages = new Map(
@@ -736,6 +755,23 @@ function UserTimelineRow({
     resolvedContext.text,
     (reference) => reference.label,
   );
+  const pendingSteer =
+    (row.message.inputIntent === "steer" ||
+      row.message.inputIntent === "promoted_queued_to_steer") &&
+    row.projectedItem?.item.status === "pending";
+  const [editing, setEditing] = useState<"correction" | "resend" | null>(null);
+  const canCorrect =
+    pendingSteer &&
+    userMessage.attribution === null &&
+    ctx.onDraftCorrection !== undefined &&
+    plainText.trim().length > 0;
+  const canResend =
+    revertTurnCount !== undefined &&
+    ctx.onEditAndResend !== undefined &&
+    userMessage.attribution === null &&
+    !row.message.attachments?.length &&
+    !row.message.context?.records.length &&
+    plainText.trim().length > 0;
   const promptLink = promptLinkFor(plainText);
   const foldSummary = folded
     ? composerFileLinksToPlainText(
@@ -791,11 +827,12 @@ function UserTimelineRow({
   };
   const onBodyCopyCapture = (event: React.ClipboardEvent<HTMLDivElement>) => {
     if (resolvedContext.records.length === 0 || !event.clipboardData) return;
-    const selection = window.getSelection();
+    const ownerDocument = event.currentTarget.ownerDocument;
+    const selection = ownerDocument.getSelection();
     if (!selection || selection.isCollapsed) return;
     const copiedMarkdown: string[] = [];
     for (let index = 0; index < selection.rangeCount; index += 1) {
-      const container = document.createElement("div");
+      const container = ownerDocument.createElement("div");
       container.appendChild(selection.getRangeAt(index).cloneContents());
       // Diagram source is copied text, not authority to export context records.
       for (const element of container.querySelectorAll(
@@ -1033,6 +1070,11 @@ function UserTimelineRow({
         )}
       </SharedTooltipTrigger>
       <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
+        {canResend && !editing ? (
+          <Button size="xs" variant="ghost" onClick={() => setEditing("resend")}>
+            {gt`Edit and resend`}
+          </Button>
+        ) : null}
         {typeof revertTurnCount === "number" && (
           <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
@@ -1096,12 +1138,22 @@ function UserTimelineRow({
       {!folded &&
       (row.message.inputIntent === "steer" ||
         row.message.inputIntent === "promoted_queued_to_steer") &&
-      (!row.continuesSteer || (conversation && row.projectedItem?.item.status === "pending")) ? (
-        <UserMessageIntentMarker
-          intent={row.message.inputIntent}
-          unread={row.projectedItem?.item.status === "pending"}
-          conversation={conversation}
-        />
+      ((!conversation && !row.continuesSteer) || pendingSteer) ? (
+        <div className="flex flex-wrap items-center justify-end gap-1 text-xs">
+          <UserMessageIntentMarker
+            intent={row.message.inputIntent}
+            unread={pendingSteer}
+            conversation={conversation}
+          />
+          {canCorrect && !editing ? (
+            <SharedTooltipTrigger
+              label={gt`Edit the text as a follow-up. The original message is already with the provider.`}
+              render={<InlineButton onClick={() => setEditing("correction")} />}
+            >
+              <T>Draft correction</T>
+            </SharedTooltipTrigger>
+          ) : null}
+        </div>
       ) : null}
       {mediaAboveText ? (
         <div className="flex max-w-[80%] justify-end">
@@ -1126,6 +1178,7 @@ function UserTimelineRow({
       <div
         className={cn(
           "relative min-w-0",
+          editing && "w-4/5",
           folded ? "w-full" : "max-w-[80%] rounded-2xl text-message-foreground",
           (mediaAboveText || filesAboveText || row.groupedWithPrevious) && "rounded-tr-md",
           row.groupedWithNext && "rounded-br-md",
@@ -1309,8 +1362,42 @@ function UserTimelineRow({
                   ))}
                 </div>
               ) : null}
-              {fileCardsOnly || audioOnly ? null : (
-                <div onCopyCapture={onBodyCopyCapture}>
+              {editing ? (
+                <InlineMessageEditor
+                  key={row.message.id}
+                  text={
+                    editing === "resend"
+                      ? row.message.text
+                      : composerFileLinksToPlainText(plainText)
+                  }
+                  mode={editing}
+                  onDraft={ctx.onDraftCorrection}
+                  onResend={
+                    canResend && revertTurnCount !== undefined
+                      ? (text) => ctx.onEditAndResend!(revertTurnCount, row.message.id, text)
+                      : undefined
+                  }
+                  onClose={() => setEditing(null)}
+                />
+              ) : fileCardsOnly || audioOnly ? null : (
+                <div
+                  onCopyCapture={onBodyCopyCapture}
+                  className={canCorrect || canResend ? "cursor-pointer" : undefined}
+                  onClick={
+                    canCorrect || canResend
+                      ? (event) => {
+                          if (
+                            event.currentTarget.ownerDocument.getSelection()?.type === "Range" ||
+                            (event.target as Element).closest(
+                              "a, button, [role=button], input, video, audio",
+                            )
+                          )
+                            return;
+                          setEditing(canCorrect ? "correction" : "resend");
+                        }
+                      : undefined
+                  }
+                >
                   <CollapsibleUserMessageBody
                     text={body.text}
                     quotes={body.quotes}
@@ -1344,6 +1431,132 @@ function UserTimelineRow({
       ) : (
         footerActions
       )}
+    </div>
+  );
+}
+
+function focusInlineEditor(editor: HTMLTextAreaElement | null) {
+  if (!editor) return;
+  editor.focus();
+  editor.setSelectionRange(editor.value.length, editor.value.length);
+}
+
+function InlineMessageEditor({
+  mode,
+  onResend,
+  text,
+  onDraft,
+  onClose,
+}: {
+  text: string;
+  mode: "resend" | "correction";
+  onResend: ((text: string) => Promise<void>) | undefined;
+  onDraft: ((text: string) => boolean) | undefined;
+  onClose: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const [error, setError] = useState<string | null>(null);
+  const [draft, setDraft] = useState(text);
+  const [confirm, setConfirm] = useState(false);
+  const [sending, setSending] = useState(false);
+  const resend = mode === "resend";
+  const prompt = draft.trim();
+  const disabled = sending || !prompt || (resend ? !onResend : !onDraft);
+  const apply = () => {
+    if (disabled) return;
+    if (resend) {
+      if (
+        isClearComposerCommand(draft) ||
+        isForkComposerCommand(draft) ||
+        parseSideChatCommand(draft)
+      ) {
+        setError(gt`Command unavailable in this request.`);
+        return;
+      }
+      const validationError = getComposerPromptLengthValidationMessage(prompt, m);
+      if (validationError) {
+        setError(validationError);
+        return;
+      }
+      setConfirm(true);
+    } else if (onDraft?.(draft)) onClose();
+  };
+  return (
+    <div className="flex flex-col gap-1">
+      <Textarea
+        unstyled
+        ref={focusInlineEditor}
+        rows={2}
+        readOnly={sending}
+        aria-label={resend ? gt`Edit and resend` : gt`Edit in the composer`}
+        value={draft}
+        aria-invalid={error !== null}
+        onChange={(event) => {
+          setError(null);
+          setDraft(event.target.value);
+        }}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.defaultPrevented) return;
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!sending) onClose();
+          } else if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            apply();
+          }
+        }}
+      />
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap items-center justify-end gap-1">
+        {!resend ? (
+          <span className="me-auto text-xs text-muted-foreground">
+            <T>Draft correction</T>
+          </span>
+        ) : null}
+        <Button size="xs" variant="ghost" disabled={sending} onClick={onClose}>
+          <T>Cancel</T>
+        </Button>
+        <Button size="xs" disabled={disabled} onClick={apply}>
+          {resend ? gt`Edit and resend` : <T>Add to chat</T>}
+        </Button>
+      </div>
+      {confirm ? (
+        <AlertDialog open onOpenChange={setConfirm}>
+          <AlertDialogPopup>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                <T>Edit from here?</T>
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                <T>
+                  This replaces the message and removes later messages from the conversation. Your
+                  files stay unchanged.
+                </T>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogClose render={<Button variant="outline" />}>
+                <T>Cancel</T>
+              </AlertDialogClose>
+              <Button
+                disabled={disabled}
+                onClick={async () => {
+                  if (!onResend || disabled) return;
+                  setConfirm(false);
+                  setSending(true);
+                  await onResend(prompt).finally(() => setSending(false));
+                }}
+              >{gt`Edit and resend`}</Button>
+            </AlertDialogFooter>
+          </AlertDialogPopup>
+        </AlertDialog>
+      ) : null}
     </div>
   );
 }
@@ -1521,15 +1734,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
     return null;
   }
   // Only the display copy uses context links. The actual prompt keeps its full file references.
-  const secrets = pastedSecretReferenceFiles(props.text);
-  const excluded = secrets.length ? markdownLinkExclusionRanges(props.text) : [];
-  let text = props.text;
-  for (let index = secrets.length - 1; index >= 0; index--) {
-    const { name, start, end } = secrets[index]!;
-    if (excluded.some((range) => range.start <= start && start < range.end)) continue;
-    const href = formatComposerContextHref("secret", toComposerContextId(String(index)));
-    text = text.slice(0, start) + `[${name}](${href})` + text.slice(end);
-  }
+  const { text, secrets } = linkPastedSecretReferences(props.text);
   const renderReference = (reference: ChatMarkdownContextReference) => {
     if (reference.kind === "secret") {
       const secret = secrets[Number(reference.contextId)];

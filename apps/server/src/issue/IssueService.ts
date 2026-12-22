@@ -181,6 +181,9 @@ function toIssueError(operation: string): (error: IssueTrackerError) => IssueErr
         });
 }
 
+/** A key naming its team or project, like ENG-7; git hosts number their issues. */
+const PREFIXED_KEY = /^[a-z][a-z0-9_]*-\d+$/i;
+
 const isNotFound = (error: IssueError) =>
   error._tag === "IssueOperationError" && error.reason === "not-found";
 
@@ -189,7 +192,9 @@ const readOnly = (operation: string) =>
     operation,
     reason: "read-only",
     detail:
-      "This issue belongs to a repository outside the selected project and cannot be changed from here.",
+      operation === "create"
+        ? "This project does not track that repository, so no issue was filed. Reopen the form to use the project's current one."
+        : "This issue belongs to a repository outside the selected project and cannot be changed from here.",
   });
 
 const unsupported = (operation: string, what: string) =>
@@ -280,10 +285,13 @@ const make = Effect.gen(function* () {
   const resolveProjectTracker = (
     project: OrchestrationProjectShell,
     binding: IssueTrackerProjectBinding | undefined,
+    refresh: boolean,
   ) =>
-    (project.repositoryIdentity != null
+    (project.repositoryIdentity != null && !refresh
       ? Effect.succeed(project.repositoryIdentity)
-      : repositoryIdentities.resolve(project.workspaceRoot).pipe(Effect.orElseSucceed(() => null))
+      : repositoryIdentities
+          .resolve(project.workspaceRoot, { refresh })
+          .pipe(Effect.orElseSucceed(() => null))
     ).pipe(
       Effect.zipWith(resolveStandaloneBindings(binding), (repositoryIdentity, standalone) => [
         ...standalone,
@@ -297,6 +305,8 @@ const make = Effect.gen(function* () {
     readonly host?: string | undefined;
     /** The link's `host:port`, for a host whose binding keeps its port. */
     readonly authority?: string | undefined;
+    /** Re-reads the checkouts' remotes, before a write that trusts them. */
+    readonly refresh?: boolean;
   }) =>
     (filter.projectId === undefined
       ? projects.listShells()
@@ -331,7 +341,7 @@ const make = Effect.gen(function* () {
           return yield* Effect.forEach(
             shells,
             (project) =>
-              resolveProjectTracker(project, bound.get(project.id)).pipe(
+              resolveProjectTracker(project, bound.get(project.id), filter.refresh === true).pipe(
                 Effect.map((candidates) =>
                   candidates.map((candidate) => ({ project, ...candidate })),
                 ),
@@ -421,8 +431,9 @@ const make = Effect.gen(function* () {
    */
   const requireProject = (
     ref: IssueScopeRef,
+    options?: { readonly refresh?: boolean },
   ): Effect.Effect<SupportedProject & { readonly writable: boolean }, IssueError> =>
-    listProjects({ projectId: ref.projectId }).pipe(
+    listProjects({ projectId: ref.projectId, ...options }).pipe(
       Effect.flatMap(
         Effect.fnUntraced(function* ({ supported }) {
           const host = ref.host?.trim().toLowerCase();
@@ -447,8 +458,12 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const requireWritable = (ref: IssueScopeRef, operation: string) =>
-    requireProject(ref).pipe(
+  const requireWritable = (
+    ref: IssueScopeRef,
+    operation: string,
+    options?: { readonly refresh?: boolean },
+  ) =>
+    requireProject(ref, options).pipe(
       Effect.filterOrFail(
         (project) => project.writable,
         () => readOnly(operation),
@@ -751,7 +766,7 @@ const make = Effect.gen(function* () {
     );
 
   const create: IssueService["Service"]["create"] = (input) =>
-    requireWritable(input, "create").pipe(
+    requireWritable(input, "create", { refresh: true }).pipe(
       Effect.flatMap((project) =>
         project.api.create === undefined || !project.api.capabilities.create
           ? Effect.fail(unsupported("create", "filing issues"))
@@ -878,17 +893,28 @@ const make = Effect.gen(function* () {
   const projectScope: IssueService["Service"]["projectScope"] = Effect.fn(
     "IssueService.projectScope",
   )(function* (projectId, select) {
-    const { supported } = yield* listProjects({ projectId });
+    const { supported } = yield* listProjects({ projectId, refresh: true });
     if (supported.length === 0) {
       return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
     }
     const named = select?.scope?.trim().toLowerCase();
-    const prefix = select?.key?.toLowerCase();
+    const key = select?.key?.trim();
+    const prefix = key?.toLowerCase();
+    const prefixed = key !== undefined && PREFIXED_KEY.test(key);
     const own =
       named === undefined
         ? (supported.find((candidate) => prefix?.startsWith(`${candidate.scope.toLowerCase()}-`)) ??
-          supported[0])
+          (prefixed
+            ? supported.find((candidate) => registry.standaloneKinds.includes(candidate.tracker))
+            : supported[0]))
         : supported.find((candidate) => candidate.scope.toLowerCase() === named);
+    if (own === undefined && named === undefined) {
+      return yield* new IssueOperationError({
+        operation: "scope",
+        reason: "not-found",
+        detail: `This project does not track ${key}. Name the project bound to its team, or pass the issue's URL.`,
+      });
+    }
     if (own === undefined) {
       return yield* new IssueOperationError({
         operation: "scope",

@@ -191,6 +191,7 @@ import {
   clearComposerDraftContentState,
   subscribeComposerDraftModelReconciliation,
   clearComposerDraftsEnvironment,
+  holdInFlightDraft,
   composerDraftsAtom,
   composerCloudDraftsAtom,
   createNewTaskDraft,
@@ -810,6 +811,24 @@ describe("mobile composer drafts", () => {
     expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(files[0]!.fileUri);
   });
 
+  it("inserts an attachment inside an opening bold delimiter without breaking it", () => {
+    const key = "environment-1:bold-thread";
+    const file = {
+      id: "bold",
+      type: "file" as const,
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 4,
+      fileUri: "file:///notes.txt",
+    };
+    setComposerDraftText(key, "**bold**");
+    const insertion = captureComposerDraftInsertion(key, { start: 2, end: 2 });
+    appendComposerDraftAttachments(key, [file], { appendReference: true, insertion });
+    expect(getComposerDraftSnapshot(key).text).toBe(
+      "**[notes.txt](t3-context://v1/file/bold) bold**",
+    );
+  });
+
   it("inserts context at the saved caret and retains its payload through persistence and restore", () => {
     const draftKey = "context-environment:context-thread";
     const record = {
@@ -1118,10 +1137,19 @@ describe("mobile composer drafts", () => {
       };
       appAtomRegistry.set(composerDraftsAtom, {
         [key]: { text: "Unsent notes", attachments: [file] },
+        [`${environmentId}:before-clear`]: { text: "Newer notes", attachments: [] },
         "direct-environment:thread-1": DRAFT,
         "pending-task:queued-1": { text: "Edited queued task", attachments: [file] },
       });
       appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, { queued: [queued] });
+      const sent = { text: "/side why?", attachments: [file] };
+      const sends = new Map(
+        ["before-clear", "after-clear", "signing-in", "signed-in"].map((thread) => [
+          thread,
+          holdInFlightDraft(`${environmentId}:${thread}`, environmentId),
+        ]),
+      );
+      const failed = (thread: string) => sends.get(thread)!;
       await archiveCloudComposerDrafts("account-a", new Set([environmentId]), [
         environmentId,
         EnvironmentId.make("direct-environment"),
@@ -1131,7 +1159,10 @@ describe("mobile composer drafts", () => {
       });
 
       appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {});
+      // A send can fail between the archive and the clear, after both, or during or after the next sign-in.
+      await failed("before-clear").restore(sent);
       await clearComposerDraftsEnvironment(environmentId);
+      await failed("after-clear").restore(sent);
       await releaseUnusedComposerAttachmentFiles([file]);
       expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
       expect(composerAttachmentCleanupMocks.releaseUploads).not.toHaveBeenCalled();
@@ -1142,8 +1173,13 @@ describe("mobile composer drafts", () => {
       await waitForComposerDraftsLoaded();
       await restoreCloudComposerDrafts("account-b");
       expect(getComposerDraftSnapshot(key).attachments).toEqual([]);
+      for (const thread of sends.keys()) {
+        expect(getComposerDraftSnapshot(`${environmentId}:${thread}`).text).toBe("");
+      }
       expect(appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)).toEqual({});
-      const enqueue = vi.spyOn(threadOutboxManager, "enqueue").mockResolvedValue();
+      const enqueue = vi
+        .spyOn(threadOutboxManager, "enqueue")
+        .mockImplementation(() => failed("signing-in").restore(sent));
       onTestFinished(() => enqueue.mockRestore());
       await restoreCloudComposerDrafts("account-a");
       expect(getComposerDraftSnapshot(key)).toEqual(
@@ -1169,6 +1205,13 @@ describe("mobile composer drafts", () => {
               },
             },
       );
+      await failed("signed-in").restore(sent);
+      for (const thread of sends.keys()) {
+        const draft = getComposerDraftSnapshot(`${environmentId}:${thread}`);
+        expect(draft.text.split(sent.text)).toHaveLength(2);
+        expect(draft.text.startsWith("Newer notes")).toBe(thread === "before-clear");
+        expect(draft.attachments).toEqual([file]);
+      }
       expect(getComposerDraftSnapshot("pending-task:queued-1").text).toBe(
         type === "image"
           ? "Edited queued task"
@@ -1183,6 +1226,23 @@ describe("mobile composer drafts", () => {
       expect(persisted.cloudDrafts.accountId).toBe("account-a");
     },
   );
+
+  it("drops a send that fails after its environment was removed, even once paired again", async () => {
+    composerDraftFileMocks.setDocument({ schemaVersion: 1, drafts: {} });
+    await waitForComposerDraftsLoaded();
+    const environmentId = EnvironmentId.make("removed");
+    const other = EnvironmentId.make("other");
+    const removed = holdInFlightDraft("removed:thread-1", environmentId);
+    const kept = holdInFlightDraft("other:thread-1", other);
+    await clearComposerDraftsEnvironment(environmentId);
+    setComposerDraftText("removed:thread-1", "Typed after pairing again");
+    await removed.restore({ text: "/side why?", attachments: [] });
+    await kept.restore({ text: "/side keep me", attachments: [] });
+    await flushComposerDrafts();
+    expect(composerDraftFileMocks.getDocument()).not.toContain("/side why?");
+    expect(getComposerDraftSnapshot("removed:thread-1").text).toBe("Typed after pairing again");
+    expect(getComposerDraftSnapshot("other:thread-1").text).toBe("/side keep me");
+  });
 
   it("removes an unreferenced local file and its pending upload", async () => {
     const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);

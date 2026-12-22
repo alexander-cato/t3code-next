@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
 import {
+  accessRequestView,
   approvalDetailNeedsExpansion,
   approvalDetailPreview,
   approvalTextParts,
@@ -14,7 +15,8 @@ import {
   type ApprovalDetailRow,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
+import { questionKey } from "@t3tools/client-runtime/state/question-inbox";
+import { questionInbox } from "../../state/questionInbox.ts";
 import {
   AuthSettingsWriteScope,
   type ProviderApprovalOption,
@@ -33,23 +35,15 @@ import {
 } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { useEnvironmentScope } from "../../state/server.ts";
-import {
-  dismissUserInput,
-  respondingRequestsAtom,
-  respondToApproval,
-  selectUserInputOption,
-  setUserInputCustomAnswer,
-  submitUserInput,
-  userInputDrafts,
-  userInputDraftsAtom,
-} from "../../state/threadRequests.ts";
+import { useEnvironmentScope, useEnvironmentScopes } from "../../state/server.ts";
+import { respondingRequestsAtom, respondToApproval } from "../../state/threadRequests.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { useScreenSize } from "./embedWidth.ts";
@@ -186,6 +180,8 @@ export function PendingApprovalCard(props: {
   readonly threadRef: ScopedThreadRef;
   readonly approval: ThreadPendingApproval;
   readonly canOperate: boolean;
+  /** False while the thread's environment is disconnected. */
+  readonly live?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -198,27 +194,61 @@ export function PendingApprovalCard(props: {
   const responding = useAtomValue(respondingRequestsAtom)[approval.requestId] === true;
   const [explanationOpen, setExplanationOpen] = useState(false);
   const [expandedDetail, setExpandedDetail] = useState<string | null>(null);
-  const options: ReadonlyArray<ProviderApprovalOption> = approval.options ?? [
-    { decision: "accept", label: m(msg("Allow once")) },
-    { decision: "acceptForSession", label: m(msg("Allow session")) },
-    {
-      decision: "decline",
-      label: m(msg({ context: "verb, rejects the approval request" })`Decline`),
-    },
-  ];
+  const canAllow = useEnvironmentScopes(
+    props.threadRef.environmentId,
+    approval.accessRequest?.scopes,
+  );
+  const access = accessRequestView(approval, canAllow, m);
+  const options: ReadonlyArray<ProviderApprovalOption> = access?.options ??
+    approval.options ?? [
+      { decision: "accept", label: m(msg("Allow once")) },
+      { decision: "acceptForSession", label: m(msg("Allow session")) },
+      {
+        decision: "decline",
+        label: m(msg({ context: "verb, rejects the approval request" })`Decline`),
+      },
+    ];
   const warning = options.find((option) => option.warning)?.warning;
   const canRespond = approval.responseCapability === "live";
   const { pushHooks } = approval;
-  const providerDetails = pushHooks ? undefined : providerApprovalRows(approval, m);
+  const providerDetails = pushHooks || access ? undefined : providerApprovalRows(approval, m);
   const detail =
-    !pushHooks && !providerDetails && approval.detail ? approvalTextParts(approval.detail) : null;
+    !pushHooks && !access && !providerDetails && approval.detail
+      ? approvalTextParts(approval.detail)
+      : null;
   return (
     <Card>
       <Eyebrow>{m(msg("Approval needed"))}</Eyebrow>
       <Text fontSize={18} fontWeight="bold" color={theme.foreground}>
-        {pushHooks ? m(PUSH_HOOKS_APPROVAL_QUESTION) : (approval.appName ?? approval.requestKind)}
+        {access
+          ? access.question
+          : pushHooks
+            ? m(PUSH_HOOKS_APPROVAL_QUESTION)
+            : (approval.appName ?? approval.requestKind)}
       </Text>
-      {pushHooks ? (
+      {access ? (
+        <View layout={{ gap: 8 }}>
+          {access.rows.map((row, index) => {
+            const text = detailText(approvalTextParts(row.code).parts);
+            return (
+              // oxlint-disable-next-line react/no-array-index-key -- rows never reorder and two may read alike
+              <View key={index} layout={{ gap: 2 }}>
+                <Text fontSize={12} color={theme.muted}>
+                  {row.name ? `${row.label}  ${row.name}` : row.label}
+                </Text>
+                {approvalDetailNeedsExpansion(row.code) ? (
+                  <ApprovalTextScroll text={text} />
+                ) : (
+                  <Text fontSize={14} lineHeight={20} color={theme.secondary}>
+                    {text}
+                  </Text>
+                )}
+              </View>
+            );
+          })}
+          <RequestNote>{access.note}</RequestNote>
+        </View>
+      ) : pushHooks ? (
         <View layout={{ gap: 6 }}>
           {pushHooksApprovalRows(pushHooks, m).map((row) => (
             <View key={`${row.label}:${row.code}`} layout={{ gap: 2 }}>
@@ -305,7 +335,7 @@ export function PendingApprovalCard(props: {
                     ? "danger"
                     : "secondary"
               }
-              disabled={!canRespond || responding || !props.canOperate}
+              disabled={!canRespond || responding || !props.canOperate || props.live === false}
               onPress={() =>
                 void respondToApproval(props.threadRef, approval.requestId, option.decision)
               }
@@ -422,9 +452,11 @@ export function PendingUserInputCard(props: {
   const m = useMessages();
   const { request } = props;
   const [collapsed, setCollapsed] = useState(false);
-  const drafts = userInputDrafts(useAtomValue(userInputDraftsAtom), props.threadRef, request);
-  const responding = useAtomValue(respondingRequestsAtom)[request.requestId] === true;
-  const answers = buildPendingUserInputAnswers(request.questions, drafts);
+  const state = useAtomValue(questionInbox.answerAtom(questionKey(props.threadRef, request)));
+  const action = questionInbox.actions(props.threadRef, request, state);
+  const { drafts, answers, direct } = action;
+  const skips = direct && answers !== null && Object.keys(answers).length === 0;
+  const responding = state.status === "sending";
   const canRespond = request.responseCapability !== "not_resumable";
   const disabled = !props.canOperate || !canRespond || responding;
   const stop = props.onStop ? (
@@ -566,9 +598,7 @@ export function PendingUserInputCard(props: {
                               items={[]}
                               onSelect={NOOP_SELECT}
                               accessibilityTitle={hint ? [selection, hint].join(". ") : selection}
-                              onPress={() =>
-                                selectUserInputOption(props.threadRef, request, question, value)
-                              }
+                              onPress={() => void action.choose(question, value)}
                             />
                           )}
                         </View>
@@ -585,11 +615,11 @@ export function PendingUserInputCard(props: {
                   <TextInput
                     isUserInteractionEnabled={!disabled}
                     multiline
+                    ref={(input) => input?.setText(draft?.customAnswer ?? "")}
+                    onBeforeTextChange={(edit) => (disabled ? edit.text : edit.proposedText)}
                     defaultValue={draft?.customAnswer ?? ""}
                     placeholder={m(msg("Or type a custom answer"))}
-                    onTextChanged={(change) =>
-                      setUserInputCustomAnswer(props.threadRef, request, question, change.text)
-                    }
+                    onTextChanged={(change) => action.edit(question, change.text)}
                     layout={{
                       minHeight: 48,
                       maxHeight: 140,
@@ -626,23 +656,34 @@ export function PendingUserInputCard(props: {
           />
         </View>
         <View layout={{ flex: 1 }}>
-          <Button
-            label={m(msg("Submit answers"))}
-            fullWidth
-            tone={answers ? "primary" : "secondary"}
-            disabled={disabled || answers === null}
-            onPress={() => void submitUserInput(props.threadRef, request)}
-          />
+          {!direct || (answers && !(skips && request.dismissible)) ? (
+            <Button
+              label={
+                skips
+                  ? m(msg("Skip question"))
+                  : direct
+                    ? m(msg("Send answer"))
+                    : m(msg("Submit answers"))
+              }
+              fullWidth
+              tone={answers && !skips ? "primary" : "secondary"}
+              disabled={!props.canOperate || disabled || answers === null}
+              onPress={() => void action.send()}
+            />
+          ) : null}
         </View>
         {stop}
       </View>
+      {state.status === "failed" ? (
+        <Text color={theme.danger}>{m(msg("Failed to submit user input."))}</Text>
+      ) : null}
       {request.dismissible ? (
         <Button
           label={m(msg("Dismiss without answering"))}
           tone="text"
           fullWidth
-          disabled={!props.canOperate || responding}
-          onPress={() => void dismissUserInput(props.threadRef, request)}
+          disabled={disabled}
+          onPress={() => void action.dismiss()}
         />
       ) : null}
       {props.canOperate ? null : (
@@ -665,11 +706,12 @@ const MIN_CARD_HEIGHT = 200;
 function ScreenBoundCard(props: { readonly children: React.ReactNode }) {
   const theme = useTheme();
   const { height } = useScreenSize();
-  const insets = useSafeArea("top", "bottom");
+  const insets = useSafeArea("top");
+  const bottomInset = useBottomInset();
   const keyboard = useKeyboardInset();
   const maxHeight = Math.max(
     MIN_CARD_HEIGHT,
-    height - insets.top - insets.bottom - keyboard - COMPOSER_RESERVE,
+    height - insets.top - bottomInset - keyboard - COMPOSER_RESERVE,
   );
   return (
     <View

@@ -20,6 +20,7 @@ import {
   type ProjectTaskPage,
   type OrchestrationV2ShellSnapshot,
   ProjectTaskState,
+  projectTaskGroup,
   type ScheduledTask,
   type ScopedProjectRef,
   type ScopedThreadRef,
@@ -670,7 +671,9 @@ const REQUEST_ACTIONS = {
 
 type RequestStatus = Extract<OrchestratorChatStatus, { phase: keyof typeof REQUEST_ACTIONS }>;
 
-interface OrchestratorRequestRow {
+export interface OrchestratorRequestRow {
+  readonly questions: PendingThreadRequests["userInputs"];
+  readonly approvals: PendingThreadRequests["approvals"];
   readonly source: EnvironmentThreadShell;
   readonly status: RequestStatus;
   readonly detail: string | undefined;
@@ -763,6 +766,11 @@ export function createOrchestratorRequestRowsAtom(input: {
           : undefined;
         rows.push({
           source,
+          questions:
+            pending?.userInputs.filter(
+              (item) => item.questions.length > 0 && item.responseCapability !== "not_resumable",
+            ) ?? [],
+          approvals: pending?.approvals ?? [],
           status: first,
           detail: userOnly
             ? conciseOrchestratorReason(privateItem?.reason)
@@ -1143,7 +1151,11 @@ export const PROJECT_SHELF_LABELS = {
 };
 
 export type ProjectRowStatus =
-  | { readonly kind: "needs-you" | "failed" | "working"; readonly count: number }
+  | {
+      readonly kind: "needs-you" | "failed" | "working";
+      readonly count: number;
+      readonly threads?: readonly Pick<EnvironmentThreadShell, "id" | "title" | "environmentId">[];
+    }
   | { readonly kind: "waiting"; readonly count: number; readonly wait: ProjectWait }
   | { readonly kind: "quiet"; readonly activeAt: string };
 
@@ -1213,7 +1225,12 @@ export function projectRowStatus(
   if (requests > 0) return { kind: "needs-you", count: requests };
   const failed = chats.failed.length + Number(ownState === "failed");
   if (failed > 0) return { kind: "failed", count: failed };
-  if (running.length) return { kind: "working", count: running.length };
+  if (running.length)
+    return {
+      kind: "working",
+      count: running.length,
+      threads: running.map(({ id, title, environmentId }) => ({ id, title, environmentId })),
+    };
 
   const wakeAt =
     viewer.nextWakeAt && !DateTime.isPastUnsafe(DateTime.makeUnsafe(viewer.nextWakeAt))
@@ -1398,6 +1415,10 @@ const TASK_REASON_COPY = {
   plan: STATUS_COPY.plan,
   draft: STATUS_COPY.draft,
 } as const satisfies Record<NonNullable<ProjectTask["reason"]>, unknown>;
+
+export function projectTaskReasonLabel(reason: NonNullable<ProjectTask["reason"]>, m: M) {
+  return m(TASK_REASON_COPY[reason]);
+}
 
 export function projectTaskDetails(item: ProjectTask, m: M): readonly string[] {
   const parts: string[] = [];
@@ -1682,6 +1703,7 @@ export function launchState(entry: OrchestratorQueuedAgent): "blocked" | "queued
   return entry.task?.missingDependency ? "blocked" : "queued";
 }
 
+/** The chat without what it delivered for an earlier assignment. */
 export function assignmentChat(
   chat: EnvironmentThreadShell,
   task: OrchestratorTask | null | undefined,
@@ -1776,7 +1798,9 @@ export function projectWorkPage(
   previous?: ProjectWorkReceipts,
   receivedAt?: number,
 ) {
-  const { projectId, state: filter, cursor } = input;
+  const { projectId, state: filter, group, cursor } = input;
+  const included = (state: ProjectTaskState) =>
+    (!filter || filter === state) && (!group || group === projectTaskGroup(state));
   const rows = new Map<ThreadId, ProjectWorkRow>();
   for (const task of page?.items ?? []) {
     if (task.projectId !== projectId) continue;
@@ -1801,7 +1825,7 @@ export function projectWorkPage(
             : entry.queuedAt;
         const key = { updatedAt, threadId: entry.threadId };
         const state = launchState(entry);
-        if ((!filter || filter === state) && accepts(key, entry.title, lead.title)) {
+        if (included(state) && accepts(key, entry.title, lead.title)) {
           rows.set(entry.threadId, {
             ...key,
             state,
@@ -1887,7 +1911,7 @@ export function projectWorkPage(
     if (current && !current.queuedLaunch) {
       if (childRequest && current.state !== "needs-you") {
         const { reason: _reason, ...rest } = current;
-        if (filter && filter !== "needs-you") rows.delete(threadId);
+        if (!included("needs-you")) rows.delete(threadId);
         else rows.set(threadId, { ...rest, state: "needs-you" });
       }
       continue;
@@ -1948,7 +1972,7 @@ export function projectWorkPage(
             : live?.section === "ready"
               ? "ready"
               : (live?.state ?? "waiting");
-    if (filter && (state !== filter || (plain && phase === "idle"))) {
+    if (!included(state) || (filter && plain && phase === "idle")) {
       rows.delete(threadId);
       continue;
     }
@@ -1989,7 +2013,7 @@ export function projectWorkPage(
     });
   }
   const all = [...rows.values()]
-    .filter((row) => !filter || row.state === filter)
+    .filter((row) => included(row.state))
     .sort((a, b) => (later(a, b) ? 1 : later(b, a) ? -1 : 0));
   const items = all.slice(0, 40);
   const tail = items.at(-1);

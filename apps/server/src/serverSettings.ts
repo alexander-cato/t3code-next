@@ -53,6 +53,7 @@ import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import * as ServerConfig from "./config.ts";
+import { withdrawSimulatorAccess } from "./device/SimulatorAccess.ts";
 import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
@@ -287,14 +288,40 @@ export function applyProviderInstanceMutation(
   if (driver === undefined || mutation.instanceId === defaultInstanceIdForDriver(driver)) {
     return { ...settings, providerInstances };
   }
-  // A new instance given the same id must not inherit the removed one's per-project switch.
+  // A new instance given the same id must not inherit anything that named the removed one.
+  const names = (selection: ModelSelection | null | undefined) =>
+    selection?.instanceId === mutation.instanceId;
   const projectSettingsOverrides = { ...settings.projectSettingsOverrides };
   for (const [projectId, entry] of Object.entries(settings.projectSettingsOverrides)) {
-    if (entry?.providerInstances?.[mutation.instanceId] === undefined) continue;
-    const { [mutation.instanceId]: _removed, ...others } = entry.providerInstances;
-    projectSettingsOverrides[ProjectId.make(projectId)] = { ...entry, providerInstances: others };
+    if (entry === undefined) continue;
+    const next = { ...entry };
+    if (next.providerInstances?.[mutation.instanceId] !== undefined) {
+      const { [mutation.instanceId]: _removed, ...others } = next.providerInstances;
+      next.providerInstances = others;
+    }
+    for (const key of PROJECT_MODEL_SELECTION_KEYS) {
+      if (names(next[key])) delete next[key];
+    }
+    projectSettingsOverrides[ProjectId.make(projectId)] = next;
   }
-  return { ...settings, providerInstances, projectSettingsOverrides };
+  const { [mutation.instanceId]: _preferences, ...providerModelPreferences } =
+    settings.providerModelPreferences ?? {};
+  const cleared = Object.fromEntries(
+    NULLABLE_MODEL_SELECTION_KEYS.flatMap((key) => (names(settings[key]) ? [[key, null]] : [])),
+  );
+  return {
+    ...settings,
+    ...cleared,
+    providerInstances,
+    projectSettingsOverrides,
+    favorites:
+      settings.favorites?.filter((favorite) => favorite.provider !== mutation.instanceId) ?? null,
+    providerModelPreferences:
+      settings.providerModelPreferences === null ? null : providerModelPreferences,
+    textGenerationModelSelection: names(settings.textGenerationModelSelection)
+      ? DEFAULT_SERVER_SETTINGS.textGenerationModelSelection
+      : settings.textGenerationModelSelection,
+  };
 }
 
 function applyMcpServerChange(
@@ -315,6 +342,22 @@ function applyMcpServerChange(
     },
   });
 }
+
+const NULLABLE_MODEL_SELECTION_KEYS = [
+  "defaultModelSelection",
+  "fallbackModelSelection",
+  "sourceControlWriterModelSelection",
+  "reviewGuideModelSelection",
+  "speechPostProcessingModelSelection",
+  "sideChatModelSelection",
+] as const satisfies ReadonlyArray<keyof ServerSettings>;
+
+const PROJECT_MODEL_SELECTION_KEYS = [
+  "defaultModelSelection",
+  "textGenerationModelSelection",
+  "sourceControlWriterModelSelection",
+  "reviewGuideModelSelection",
+] as const satisfies ReadonlyArray<keyof ProjectSettingsOverrides>;
 
 const secretProviderConfigGuards = new Map(
   secretProviderDefinitions.definitions.map((definition) => [
@@ -383,6 +426,21 @@ export interface SettingsWriteHooks {
   ) => Effect.Effect<void, ServerSettingsError>;
 }
 
+/** Applies an updater to one project's overrides without replacing concurrent changes. */
+function applyProjectSettingsOverridesUpdate(
+  settings: ServerSettings,
+  projectId: ProjectId,
+  update: (current: ProjectSettingsOverrides | undefined) => ProjectSettingsOverrides,
+): ServerSettings {
+  return {
+    ...settings,
+    projectSettingsOverrides: {
+      ...settings.projectSettingsOverrides,
+      [projectId]: update(settings.projectSettingsOverrides[projectId]),
+    },
+  };
+}
+
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
   {
@@ -398,6 +456,8 @@ export class ServerSettingsService extends Context.Service<
     readonly updateSettings: (
       patch: ServerSettingsPatch,
       hooks?: SettingsWriteHooks,
+      /** Skips the write, returning the current settings, unless it holds for them. */
+      guard?: (current: ServerSettings) => boolean,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly updateProviderInstance: (
@@ -429,6 +489,13 @@ export class ServerSettingsService extends Context.Service<
       server: McpServerProjectOverride | null,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    /** Updates one project's overrides on the latest settings so no other change is lost. */
+    readonly updateProjectSettingsOverrides: (
+      projectId: ProjectId,
+      update: (current: ProjectSettingsOverrides | undefined) => ProjectSettingsOverrides,
+      patch?: ProjectSettingsOverrides,
+    ) => Effect.Effect<ServerSettings, ServerSettingsError>;
+
     readonly withSettingsSnapshot: <A, E, R>(
       use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | ServerSettingsError, R>;
@@ -444,6 +511,9 @@ export class ServerSettingsService extends Context.Service<
     managedPolicy?: ManagedPolicySummary,
   ) => layerTest(overrides, managedPolicy);
 }
+
+const deviceAccessEnabled = (value: ServerSettings) =>
+  value.enableDeviceSupport && value.enableAgentDeviceAccess;
 
 const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   overrides: DeepPartial<ServerSettings> = {},
@@ -461,6 +531,13 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       ? { providerHealthRefreshInterval: providerHealthRefreshInterval as Duration.Duration }
       : {}),
   });
+  const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const path = yield* Effect.serviceOption(Path.Path);
+  const withdraw =
+    Option.isSome(config) && Option.isSome(fs) && Option.isSome(path)
+      ? withdrawSimulatorAccess(fs.value, path.value, config.value.stateDir)
+      : Effect.void;
   const currentSettingsRef = yield* Ref.make<ServerSettings>(initialSettings);
   const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
   const writeSemaphore = yield* Semaphore.make(1);
@@ -470,13 +547,16 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, E>,
     afterSave?: (saved: ServerSettings) => Effect.Effect<void, EAfter>,
     hooks?: SettingsWriteHooks,
+    guard?: (current: ServerSettings) => boolean,
   ): Effect.Effect<ServerSettings, ServerSettingsError | E | EAfter> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
         const current = yield* Ref.get(currentSettingsRef);
+        if (guard && !guard(current)) return resolveTextGenerationProvider(current);
         const next = yield* update(current).pipe(Effect.flatMap(normalizeServerSettings));
         if (hooks !== undefined) yield* hooks.beforeSave(current, next, "test settings");
         return yield* Effect.gen(function* () {
+          if (deviceAccessEnabled(current) && !deviceAccessEnabled(next)) yield* withdraw;
           yield* Ref.set(currentSettingsRef, next);
           const saved = resolveTextGenerationProvider(next);
           yield* PubSub.publish(changesPubSub, saved);
@@ -492,11 +572,12 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
-    updateSettings: (patch, hooks) =>
+    updateSettings: (patch, hooks, guard) =>
       updateTestSettings(
         (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
         undefined,
         hooks,
+        guard,
       ),
     updateProviderInstance: (mutation, patch = {}, hooks) =>
       updateTestSettings(
@@ -524,6 +605,10 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     updateProjectMcpServer: (projectId, name, server) =>
       updateTestSettings((currentSettings) =>
         Effect.succeed(setProjectMcpServer(currentSettings, projectId, name, server)),
+      ),
+    updateProjectSettingsOverrides: (projectId, update) =>
+      updateTestSettings((currentSettings) =>
+        Effect.succeed(applyProjectSettingsOverridesUpdate(currentSettings, projectId, update)),
       ),
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
@@ -1026,9 +1111,10 @@ function foldLegacyProjectSettings(
 }
 
 const make = Effect.gen(function* () {
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const { settingsPath, stateDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
+  const withdraw = withdrawSimulatorAccess(fs, pathService, stateDir);
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const sql = yield* SqlClient.SqlClient;
   const {
@@ -1594,6 +1680,7 @@ const make = Effect.gen(function* () {
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, E>,
     afterSave?: (saved: ServerSettings) => Effect.Effect<void, EAfter>,
     hooks?: SettingsWriteHooks,
+    guard?: (current: ServerSettings) => boolean,
   ): Effect.Effect<ServerSettings, ServerSettingsError | E | EAfter> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
@@ -1604,6 +1691,11 @@ const make = Effect.gen(function* () {
             operation: "read-file",
             cause: parseFailure.value,
           });
+        }
+        if (guard) {
+          // Stored settings contain redaction markers in place of the credentials being compared.
+          const snapshot = yield* getMaterializedSettings;
+          if (!guard(snapshot)) return snapshot;
         }
         const replacement = yield* update(current);
         if (replacement === current) return yield* getMaterializedSettings;
@@ -1655,6 +1747,8 @@ const make = Effect.gen(function* () {
         );
         const next = yield* normalizeServerSettings(persisted.settings);
         return yield* Effect.gen(function* () {
+          if (deviceAccessEnabled(toEffective(current)) && !deviceAccessEnabled(toEffective(next)))
+            yield* withdraw;
           const resolved = yield* Effect.gen(function* () {
             yield* bumpSecretWriteGeneration;
             const rollbackSecretChanges = yield* applySettingsSecretChanges(persisted.changes);
@@ -1702,6 +1796,8 @@ const make = Effect.gen(function* () {
           }).pipe(Effect.as(toEffective(settings))),
         ),
       );
+      if (!deviceAccessEnabled(value))
+        yield* withdraw.pipe(Effect.catch((error) => Effect.logError(error)));
       yield* emitChange(value);
     }),
   );
@@ -1825,7 +1921,12 @@ const make = Effect.gen(function* () {
 
     const startup = Effect.gen(function* () {
       yield* startWatcher;
-      yield* reloadSettings;
+      yield* writeSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const { settings } = yield* reloadSettings;
+          if (!deviceAccessEnabled(toEffective(settings))) yield* withdraw;
+        }),
+      );
     });
 
     const startupExit = yield* Effect.exit(startup);
@@ -1842,7 +1943,7 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
-    updateSettings: (patch, hooks) =>
+    updateSettings: (patch, hooks, guard) =>
       updateAndPersistSettings(
         patch,
         (current) =>
@@ -1851,6 +1952,7 @@ const make = Effect.gen(function* () {
           ),
         undefined,
         hooks,
+        guard,
       ),
     updateProviderInstance: (mutation, patch = {}, hooks) =>
       updateAndPersistSettings(
@@ -1878,6 +1980,12 @@ const make = Effect.gen(function* () {
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>
         Effect.succeed(setProjectMcpServer(current, projectId, name, server)),
+      ),
+    updateProjectSettingsOverrides: (projectId, update, patch) =>
+      updateAndPersistSettings(
+        patch === undefined ? {} : { projectSettingsOverrides: { [projectId]: patch } },
+        (current) =>
+          Effect.succeed(applyProjectSettingsOverridesUpdate(current, projectId, update)),
       ),
     withSettingsSnapshot,
     get streamChanges() {

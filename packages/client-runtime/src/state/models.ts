@@ -241,6 +241,7 @@ export interface EnvironmentThreadShell {
   readonly archivedAt: string | null;
   readonly settledOverride: "settled" | "active" | null;
   readonly settledAt: string | null;
+  readonly unreadAfterSettlement?: true | undefined;
   readonly unsettledAt: string | null;
   readonly snoozedUntil: string | null;
   readonly snoozedAt: string | null;
@@ -348,9 +349,13 @@ export function presentThreadShell(
           startedAt: nullableIso(thread.latestRunStartedAt ?? null),
           completedAt:
             thread.latestRunCompletedAt === undefined
-              ? thread.status === "idle" || terminalRunStatus(thread.status)
-                ? updatedAt
-                : null
+              ? // A metadata change on an older server must not redate a settled failure.
+                thread.status === "failed" &&
+                (thread.settledOverride === "settled" || thread.settledAt != null)
+                ? null
+                : thread.status === "idle" || terminalRunStatus(thread.status)
+                  ? updatedAt
+                  : null
               : nullableIso(thread.latestRunCompletedAt),
           assistantMessageId: null,
         } satisfies ThreadRunSummary);
@@ -434,6 +439,7 @@ export function presentThreadShell(
     archivedAt: nullableIso(thread.archivedAt),
     settledOverride: thread.settledOverride,
     settledAt: nullableIso(thread.settledAt),
+    unreadAfterSettlement: thread.unreadAfterSettlement,
     unsettledAt: nullableIso(thread.unsettledAt ?? null),
     snoozedUntil: nullableIso(thread.snoozedUntil ?? null),
     snoozedAt: nullableIso(thread.snoozedAt ?? null),

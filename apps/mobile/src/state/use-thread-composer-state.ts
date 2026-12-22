@@ -96,6 +96,7 @@ import {
   clearComposerDraftContent,
   composerContextImportsAtom,
   getComposerDraftSnapshot,
+  holdInFlightDraft,
   isFreshSessionPending,
   mergeComposerDraftContent,
   removeComposerDraftAttachment,
@@ -769,13 +770,13 @@ export function useThreadComposerState(input: {
         alertModelUnavailable();
       } else {
         startingSideChatRef.current = true;
+        const inFlightDraft = holdInFlightDraft(threadKey, thread.environmentId);
         // Cleared at send, like a queued message, so nothing in it can vanish mid-start. The
         // holds keep the local files until the side chat has them or the draft has them back.
         const fileHolds = attachments
           .filter(isFileBackedComposerAttachment)
           .map(retainComposerAttachmentFileForPreview);
-        clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
-        const started = await settlePromise(async () => {
+        const starting = settlePromise(async () => {
           const prepared = await Effect.runPromise(
             prepareTurnAttachments({
               environmentId: thread.environmentId,
@@ -797,6 +798,7 @@ export function useThreadComposerState(input: {
                 uploadedComposerContext(draft.context, attachments, prepared.attachments),
               ),
               attachments: prepared.attachments,
+              draftAttachments: attachments,
               titleSeed: deriveThreadTitleSeed(
                 { text: sideChatCommand.prompt, attachments },
                 resolve,
@@ -808,17 +810,14 @@ export function useThreadComposerState(input: {
             },
           );
         });
+        // Only now: the side chat has joined the draft's uploads, so none of them starts over.
+        clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
+        const started = await starting;
         if (AsyncResult.isSuccess(started) && started.value) {
+          inFlightDraft.release();
           scheduleUnusedComposerAttachmentCleanup(attachments);
         } else {
-          // Restore with uncapped append; a capped merge could drop attachments added meanwhile.
-          // A failed disk write still leaves the merged draft in memory, and the append saves again.
-          await mergeComposerDraftContent(threadKey, {
-            text: draft.text,
-            context: draft.context,
-            attachments: [],
-          }).catch(() => undefined);
-          appendComposerDraftAttachments(threadKey, attachments, { restore: true });
+          await inFlightDraft.restore({ text: draft.text, context: draft.context, attachments });
           if (AsyncResult.isFailure(started)) {
             const error = squashAtomCommandFailure(started);
             const m = await getMessages();
@@ -948,11 +947,12 @@ export function useThreadComposerState(input: {
     const metadata = makeQueuedMessageMetadata();
     // A fresh session drops the context a compaction would summarize. Only a send the notice
     // announced compacts, since the notice's minute clock can trail the exact deadline.
+    const keptFullHistory = appAtomRegistry.get(fullHistoryThreadKeysAtom)[threadKey] === true;
     const compactBeforeSend =
       compactTokens !== null &&
       !freshContext &&
       followUpDispatchMode === null &&
-      appAtomRegistry.get(fullHistoryThreadKeysAtom)[threadKey] !== true &&
+      !keptFullHistory &&
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
     const messageId = MessageId.make(metadata.messageId);
     onWillEnqueue?.();
@@ -980,7 +980,8 @@ export function useThreadComposerState(input: {
     if (freshContext) setFreshSessionPending(threadKey, false);
     enqueuePromise.then(
       () => {
-        setKeepFullHistory(threadKey, false);
+        // A toggle made while this send was in flight belongs to the next message.
+        if (keptFullHistory) setKeepFullHistory(threadKey, false);
         scheduleUnusedComposerAttachmentCleanup(attachments);
       },
       (error: unknown) => {
@@ -1095,7 +1096,7 @@ export function useThreadComposerState(input: {
   } = useComposerAttachmentActions({
     draftKey: selectedThreadShell ? activeComposerDraftKey(selectedThreadShell) : null,
     serverConfig: selectedEnvironmentRuntime?.serverConfig,
-    existingAttachmentNames: queuedRunEdit?.existingAttachments.map(({ name }) => name),
+    queuedEditThreadKey: queuedRunEdit === null ? null : selectedThreadKey,
   });
 
   const onRemoveDraftImage = (imageId: string) => {

@@ -541,7 +541,13 @@ const writeItem = (
       >
     | Pick<
         Extract<OrchestrationV2TurnItem, { type: "approval_request" }>,
-        "type" | "status" | "requestId" | "requestKind" | "prompt" | "approvalDetails"
+        | "type"
+        | "status"
+        | "requestId"
+        | "requestKind"
+        | "prompt"
+        | "approvalDetails"
+        | "accessRequest"
       >,
 ) =>
   Effect.gen(function* () {
@@ -694,6 +700,40 @@ it.effect("keeps file text and approval details out of guest history and live ev
     for (const item of [...approvals, approvalDetail]) {
       assert.notProperty(item, "approvalDetails");
     }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps a one-time access request's values and prompt out of every guest read", () =>
+  Effect.gen(function* () {
+    const hidden = "message-to-another-chat";
+    const { orchestrator, guestShares, credential } = yield* shareThread;
+    const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+    const ask = (id: string) =>
+      writeItem(id, {
+        type: "approval_request",
+        status: "waiting",
+        requestId: RuntimeRequestId.make(id),
+        requestKind: "mcp-elicitation",
+        prompt: `Allow the agent to send a message to a chat with broader access, once?\nmessage: ${hidden}`,
+        accessRequest: {
+          action: "thread-send",
+          scopes: [],
+          values: [{ field: "message", value: hidden }],
+        },
+      });
+    const before = yield* ask("item:access-before");
+    const events = yield* guestShares.stream(session);
+    const during = yield* ask("item:access-during");
+    const details = yield* Effect.forEach([before, during], (id) => guestShares.item(session, id));
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.close",
+      commandId: CommandId.make("close-after-access-request"),
+      threadId,
+    });
+    const received = JSON.stringify(Array.from(yield* Stream.runCollect(events)));
+    for (const id of [before, during]) assert.include(received, id);
+    assert.notInclude(received, hidden);
+    for (const { item } of details) assert.doesNotHaveAnyKeys(item, ["prompt", "accessRequest"]);
   }).pipe(Effect.provide(layerTest)),
 );
 

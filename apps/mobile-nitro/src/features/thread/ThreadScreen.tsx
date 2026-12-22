@@ -7,13 +7,14 @@ import {
   threadRuntimeCanArchive,
 } from "@t3tools/client-runtime/state/models";
 import {
-  threadCanStartHandoff,
+  threadCanChangeProject,
   threadHandoffClosesComposer,
 } from "@t3tools/client-runtime/state/peerLinks";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
+import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import {
   executeAtomQuery,
   isAtomCommandInterrupted,
@@ -156,6 +157,7 @@ import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import {
@@ -189,6 +191,7 @@ import { threadLinkStep } from "./messageLinks.ts";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
 import { PendingApprovalCard } from "./RequestCards.tsx";
 import { NextActions } from "./NextActions.tsx";
+import { questionInbox } from "../../state/questionInbox.ts";
 import {
   ThreadInlineWorkflowCards,
   ThreadStatusPills,
@@ -330,6 +333,8 @@ function ThreadNextActions(props: {
   readonly shell: EnvironmentThreadShell | null;
   readonly decisions: ReadonlyArray<ThreadPendingUserInput>;
   readonly canOperate: boolean;
+  readonly open: boolean;
+  readonly onOpenChange: ((open: boolean) => void) | null;
 }) {
   const { viewed, loaded } = props;
   const { readPosition, readResetId, visitedAt } = useThreadReadState(props.threadRef);
@@ -359,6 +364,8 @@ function ThreadNextActions(props: {
       shell={props.shell}
       previousVisit={readWindow.since}
       canOperate={props.canOperate}
+      open={props.open}
+      onOpenChange={props.onOpenChange}
     />
   );
 }
@@ -584,7 +591,7 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("bottom");
+  const bottomInset = useBottomInset();
   const contentSides = useThreadContentInsets();
   const posture = useIOSChromePosture();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -619,6 +626,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const approval = requests?.approvals[0] ?? null;
   const userInput = requests?.userInputs.find((request) => !request.decisionCard) ?? null;
+  const [decisionsRequested, setDecisionsRequested] = useState(false);
+  // Sending a message declines this chat's approval, so its card must never be hidden.
+  const decisionsOpen = decisionsRequested && approval === null;
+  const decisionCount = useAtomValue(questionInbox.count);
+  // The panel and a waiting question together are taller than the screen, so the panel takes its place.
+  const decisionsReplaceCards = decisionsOpen && decisionCount > 0;
   const runControls = useThreadRunControls(threadRef);
   const guestShare = useThreadGuestShare(threadRef);
   const [unreadJump, setUnreadJump] = useState<UnreadJump | null>(null);
@@ -662,11 +675,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     (projects: ReadonlyArray<EnvironmentProject>) =>
       project === null
         ? null
-        : resolveProjectDisplayTitle(project, projects, {
+        : (scratchProjectDefaultLabel(project, m) ??
+          resolveProjectDisplayTitle(project, projects, {
             sidebarProjectGroupingMode: projectGroupingMode,
             sidebarProjectGroupingOverrides: {},
-          }),
-    [project, projectGroupingMode],
+          })),
+    [m, project, projectGroupingMode],
   );
   // The route's subtitle stands in until the project reaches this client.
   const threadProjectTitle =
@@ -700,8 +714,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     useCanMoveThreadWorkspace(environmentId) &&
     shell !== null &&
     shell.archivedAt === null &&
-    shell.lineage.relationshipToParent !== "subagent" &&
-    threadCanStartHandoff(shell.handoff);
+    threadCanChangeProject(shell);
   const hostPressure = useThreadHostPressureNote(environmentId, threadId);
 
   const { cwd } = useThreadWorkspace(threadRef);
@@ -1384,7 +1397,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const composerRun = useMemo(
     () => ({
       controls: runControls,
-      userInput: approval === null ? userInput : null,
+      userInput: approval === null && !decisionsReplaceCards ? userInput : null,
       approvals: composerApprovals,
       promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,
       onStop: stableStop,
@@ -1393,6 +1406,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     [
       approval,
       composerApprovals,
+      decisionsReplaceCards,
       promptSuggestion,
       runControls,
       stableResume,
@@ -1420,7 +1434,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             environmentId={environmentId}
           />
         ) : null}
-        <ChildThreadApprovals threadRef={threadRef} />
+        {decisionsReplaceCards ? null : <ChildThreadApprovals threadRef={threadRef} />}
         {guestShare !== null ? (
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
         ) : null}
@@ -1445,11 +1459,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           shell={shell}
           decisions={decisions}
           canOperate={canOperate}
+          open={decisionsOpen}
+          onOpenChange={approval === null ? setDecisionsRequested : null}
         />
         <ThreadInlineWorkflowCards threadRef={threadRef} />
         <ThreadStatusPills
           threadRef={threadRef}
           queuedCount={runControls.queuedCount}
+          hasSubagents={hasSubagents}
           onOpenAgents={openAgents}
         />
         <PendingReviewComments threadRef={threadRef} onOpenReview={openThreadReview} />
@@ -1469,8 +1486,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       backgroundTasks.length,
       canOperate,
       decisions,
+      decisionsOpen,
+      decisionsReplaceCards,
       environmentId,
       guestShare,
+      hasSubagents,
       hideAccessory,
       loaded,
       missingWorkspace,
@@ -1597,7 +1617,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               position: "absolute",
               left: contentSides.left + 12,
               right: contentSides.right + 12,
-              bottom: insets.bottom + 8,
+              bottom: bottomInset + 8,
               gap: 6,
             }}
           >
@@ -1643,7 +1663,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               position: "absolute",
               left: contentSides.left + 12,
               right: contentSides.right + 12,
-              bottom: insets.bottom + 8,
+              bottom: bottomInset + 8,
               gap: 6,
             }}
           >
@@ -1653,7 +1673,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ) : (
           <Composer
             threadRef={threadRef}
-            bottomInset={insets.bottom}
+            bottomInset={bottomInset}
             workspaceMissing={missingWorkspace !== null}
             run={composerRun}
             accessory={composerAccessory}
@@ -2569,7 +2589,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: number }) {
   const theme = useTheme();
   const m = useMessages();
-  const vertical = useSafeArea("top", "bottom");
+  const vertical = useSafeArea("top");
+  const bottomInset = useBottomInset();
   return (
     <View
       layout={{
@@ -2577,7 +2598,7 @@ function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: 
         top: vertical.top,
         left: props.left + 24,
         right: props.right + 24,
-        bottom: vertical.bottom + 84,
+        bottom: bottomInset + 84,
         justifyContent: "center",
         alignItems: "center",
         gap: 8,

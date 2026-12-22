@@ -21,7 +21,7 @@ import {
   flushFileSaveSession,
   useFileSaveSession,
 } from "../fileSaveSessions";
-import { setProjectFileQueryData } from "../projectFilesQueryState";
+import { getProjectFileContents, setProjectFileQueryData } from "../projectFilesQueryState";
 import { useJsDebuggerControl, useJsDebuggerRunState } from "./JsDebuggerPanel";
 import {
   type JsDebuggerWorkspace,
@@ -168,7 +168,10 @@ function MonacoSurface(props: MonacoFileEditorProps & { readonly monaco: Monaco 
 
   const saveEdit = useStableCallback((target: FileSaveTarget, value: string) => {
     if (readOnly) return;
-    setProjectFileQueryData(target.environmentId, target.cwd, target.relativePath, value);
+    const { environmentId, cwd, relativePath } = target;
+    // Every edit is stored as it happens, so the stored text is what this edit was made in.
+    const shown = getProjectFileContents(environmentId, cwd, relativePath) ?? "";
+    setProjectFileQueryData(environmentId, cwd, relativePath, value, shown);
     changeFileSaveSession(target, value);
   });
   const toggleBreakpoint = useStableCallback((line: number) => {

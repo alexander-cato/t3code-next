@@ -1,4 +1,3 @@
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   resolveThreadConnectionStatus,
@@ -519,7 +518,7 @@ export function sidebarThreadKeyAtY(list: HTMLElement, y: number): string | null
 
 export function resolveSidebarReorderableThreadKeys(input: {
   readonly threads: ReadonlyArray<Pick<SidebarThreadSummary, "environmentId" | "id">>;
-  readonly serverConfigs: ReadonlyMap<EnvironmentId, Pick<EnvironmentServerConfig, "environment">>;
+  readonly serverConfigs: ReadonlySet<EnvironmentId>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
 }) {
   const connectedEnvironmentIds = new Set(input.connectedEnvironmentIds);
@@ -799,6 +798,7 @@ export function applySidebarThreadDrop<
       pinOrderKey: null,
       activeOrderKey: null,
       settledOverride: "settled",
+      unreadAfterSettlement: undefined,
       settledAt: wasSettled ? (thread.settledAt ?? now) : now,
       unsettledAt: thread.activeOrderKey == null ? thread.unsettledAt : null,
     };
@@ -913,6 +913,9 @@ type ThreadStatusInput = Pick<
   | "remoteWorking"
 > & {
   lastVisitedAt?: string | null | undefined;
+  readonly settledOverride?: "settled" | "active" | null;
+  readonly settledAt?: string | null;
+  readonly unreadAfterSettlement?: true | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   source?:
     | Pick<

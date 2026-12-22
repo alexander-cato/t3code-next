@@ -40,6 +40,12 @@ export interface SubagentRequestAwareness {
 export const turnItemCanChangeUserWait = (item: { readonly type: string }) =>
   item.type === "secret_request" || item.type === "link_request" || item.type === "user_message";
 
+/** A link card stays answerable after the user writes or a later run completes, but stops asking. */
+export const linkCardStillAsks = (
+  item: { readonly startedAt: DateTime.Utc | null; readonly updatedAt: DateTime.Utc },
+  movedOnAt: DateTime.Utc | null,
+) => movedOnAt === null || !DateTime.isGreaterThan(movedOnAt, item.startedAt ?? item.updatedAt);
+
 /**
  * What a T3 subagent or side chat waits on the user for, keyed so each wait alerts once. The
  * coordinator answers child questions, but not user-only cards. A wait only the user can end

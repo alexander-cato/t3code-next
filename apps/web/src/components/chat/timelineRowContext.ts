@@ -58,15 +58,22 @@ export interface TimelineRowSharedState {
   citationRequest: AssistantCitationTarget | null;
   /** Absent hides "Reply", as in the guest view. */
   onReplyToResponse: ((response: ResponseContextRecord) => boolean) | undefined;
+  onEditAndResend?:
+    | ((turnCount: number, messageId: MessageId, text: string) => Promise<void>)
+    | undefined;
+  onDraftCorrection?: ((text: string) => boolean) | undefined;
   listRef: React.RefObject<LegendListRef | null>;
   timestampFormat: TimestampFormat;
   routeThreadKey: string;
   threadRef: ScopedThreadRef | null;
+  readAloudEnabled: boolean;
   markdownCwd: string | undefined;
   resolvedTheme: "light" | "dark";
   workspaceRoot: string | undefined;
   /** Bare commands on this host run in cmd or PowerShell. */
   windowsHost?: boolean;
+  /** The host's `windowsDrivePaths` capability; on `false` a prose `C:\x` is read aloud as written. */
+  windowsDrivePaths?: boolean | undefined;
   skills: ReadonlyArray<ProviderMentionSkill>;
   runs: ReadonlyArray<HandoffTimelineRun>;
   promptCacheByRunId: ReadonlyMap<RunId, PromptCacheReadout>;

@@ -15,9 +15,13 @@ import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import type { DeviceHostReady, DeviceOperations, HostDevice } from "./DeviceHost.ts";
+import { listIosSimulators } from "./iosSimulators.ts";
 
 const ATTACH_TIMEOUT = Duration.seconds(45);
 const BOOT_TIMEOUT = Duration.minutes(3);
+// expo-device-hub 0.26.1 spawns the emulator before its own 180 s adb wait; outlast it so its
+// failure response, which carries the serial needed to stop that emulator, arrives.
+const HUB_BOOT_REQUEST_TIMEOUT = Duration.minutes(4);
 const ANDROID_BOOT_COMPLETED_TIMEOUT = Duration.minutes(2);
 // Poll every 1.5 s once adb is online so boot completion is noticed quickly without hammering SSH hosts.
 const ANDROID_BOOT_POLL_INTERVAL = Duration.millis(1_500);
@@ -278,14 +282,16 @@ export const makeDeviceHubOperations = (options: {
   });
 
   const list: DeviceOperations["list"] = Effect.gen(function* () {
-    const listed = yield* fetchJson(
-      HttpClientRequest.get(`${origin}/api/devices`),
-      HubDeviceList,
-    ).pipe(
+    const hub = fetchJson(HttpClientRequest.get(`${origin}/api/devices`), HubDeviceList).pipe(
       Effect.mapError(
         (cause) => new DeviceOperationError({ operation: "list", reason: "request_failed", cause }),
       ),
       Effect.timeoutOption(Duration.seconds(LIST_TIMEOUT_SECONDS)),
+    );
+    const iosAvailable = yield* options.iosHardwareAvailable ?? options.platformAvailable("ios");
+    const [listed, simulators] = yield* Effect.all(
+      [hub, iosAvailable ? listIosSimulators(run) : Effect.undefined],
+      { concurrency: 2 },
     );
     if (Option.isNone(listed)) {
       return {
@@ -298,7 +304,7 @@ export const makeDeviceHubOperations = (options: {
     }
     const hubList = listed.value;
     const devices: Array<HostDevice> = [...hubList.simulators, ...hubList.emulators];
-    if (yield* options.iosHardwareAvailable ?? options.platformAvailable("ios")) {
+    if (iosAvailable) {
       const inventory = yield* run(
         "xcrun",
         [
@@ -421,11 +427,32 @@ export const makeDeviceHubOperations = (options: {
     const simulatorsUnlisted =
       hubList.simulators.length === 0 &&
       (hubList.errors ?? []).some((error) => SIMULATOR_LIST_FAILED.test(error.message));
+    const unavailable = simulatorsUnlisted && !simulators?.length;
+    const partial = !unavailable && (simulatorsUnlisted || (iosAvailable && !simulators));
+    if (iosAvailable && !simulators && !unavailable)
+      details.push("Could not check for unused iOS simulators. The list may be incomplete.");
+    const listedIds = new Set(devices.map((device) => device.id));
+    const iosSimulatorDataPaths = new Map<string, string>();
+    for (const device of simulators ?? []) {
+      if (hostId === LOCAL_DEVICE_HOST_ID && device.dataPath)
+        iosSimulatorDataPaths.set(device.udid, device.dataPath);
+      if (listedIds.has(device.udid) || !["Booted", "Shutdown"].includes(device.state)) continue;
+      devices.push({
+        id: device.udid,
+        name: device.name,
+        platform: "ios",
+        version: device.version,
+        booted: device.state === "Booted",
+        physical: false,
+      });
+    }
     return {
       devices,
       detail: details.join("\n") || undefined,
       androidDiscoveryIncomplete,
-      ...(simulatorsUnlisted ? { incompletePlatforms: ["ios"] as const } : {}),
+      ...(iosSimulatorDataPaths.size ? { iosSimulatorDataPaths } : {}),
+      ...(partial ? { iosDiscoveryIncomplete: true } : {}),
+      ...(unavailable ? { incompletePlatforms: ["ios"] as const } : {}),
     };
   }).pipe(Effect.withSpan("DeviceHubOperations.list"));
 
@@ -629,80 +656,86 @@ export const makeDeviceHubOperations = (options: {
     }
   });
 
-  const boot: DeviceOperations["boot"] = Effect.fn("DeviceHubOperations.boot")(function* (device) {
-    const result = yield* postJson(
-      "/api/devices/boot",
-      { platform: device.platform, id: device.id, name: device.name },
-      "boot",
-    ).pipe(Effect.flatMap((request) => hubJson(request, HubActionResult, "boot", BOOT_TIMEOUT)));
-    if (!result.ok) {
-      // Keep the hub's launch command and nested failure available to agents for recovery.
-      const diagnostics = [
-        result.error,
-        ...(result.errors ?? []).flatMap((error) => [error.message, error.error]),
-      ]
-        .filter((text) => text?.trim())
-        .join("\n\n");
-      // The hub reports the serial but leaves the emulator running when its wait for adb fails.
-      if (
+  const boot: DeviceOperations["boot"] = Effect.fn("DeviceHubOperations.boot")(
+    function* (device, context) {
+      const result = yield* postJson(
+        "/api/devices/boot",
+        { platform: device.platform, id: device.id, name: device.name },
+        "boot",
+      ).pipe(
+        Effect.flatMap((request) =>
+          hubJson(request, HubActionResult, "boot", HUB_BOOT_REQUEST_TIMEOUT),
+        ),
+      );
+      if (!result.ok) {
+        // Keep the hub's launch command and nested failure available to agents for recovery.
+        const diagnostics = [
+          result.error,
+          ...(result.errors ?? []).flatMap((error) => [error.message, error.error]),
+        ]
+          .filter((text) => text?.trim())
+          .join("\n\n");
+        // The hub reports the serial but leaves the emulator running when its wait for adb fails.
+        if (
+          device.platform === "android" &&
+          !device.physical &&
+          result.serial &&
+          EMULATOR_SERIAL.test(result.serial) &&
+          !result.error?.startsWith(HUB_EMULATOR_PROCESS_ENDED)
+        ) {
+          const serial = result.serial;
+          yield* waitForEmulatorListed(serial).pipe(
+            Effect.flatMap((listed) =>
+              listed
+                ? shutdown({ ...device, id: serial })
+                : Effect.logWarning("The emulator a failed boot spawned never reached adb", {
+                    hostId,
+                    serial,
+                  }),
+            ),
+            Effect.catch((cause) =>
+              Effect.logWarning("Failed to stop the emulator a failed boot left running", {
+                hostId,
+                serial,
+                cause,
+              }),
+            ),
+          );
+        }
+        return yield* new DeviceBootError({
+          hostId,
+          deviceId: device.id,
+          reason: /insufficient.*(?:disk|space)|not enough.*(?:disk|space)|no space left/i.test(
+            diagnostics,
+          )
+            ? "disk_space"
+            : /timed? out|timeout/i.test(diagnostics)
+              ? "timeout"
+              : "launch_failed",
+          ...(diagnostics ? { diagnostics: boundDiagnostics(diagnostics) } : {}),
+          cause: result,
+        });
+      }
+      const bootedId = result.serial ?? result.id ?? device.id;
+      if (device.platform === "ios") {
+        if (!context?.deferIosAttach) yield* attachIosStream(device.id, "boot");
+      } else if (
         device.platform === "android" &&
         !device.physical &&
-        result.serial &&
-        EMULATOR_SERIAL.test(result.serial) &&
-        !result.error?.startsWith(HUB_EMULATOR_PROCESS_ENDED)
+        EMULATOR_SERIAL.test(bootedId)
       ) {
-        const serial = result.serial;
-        yield* waitForEmulatorListed(serial).pipe(
-          Effect.flatMap((listed) =>
-            listed
-              ? shutdown({ ...device, id: serial })
-              : Effect.logWarning("The emulator a failed boot spawned never reached adb", {
-                  hostId,
-                  serial,
-                }),
-          ),
-          Effect.catch((cause) =>
-            Effect.logWarning("Failed to stop the emulator a failed boot left running", {
-              hostId,
-              serial,
-              cause,
-            }),
-          ),
-        );
+        const bootDeadlineMs =
+          (yield* Clock.currentTimeMillis) + Duration.toMillis(ANDROID_BOOT_COMPLETED_TIMEOUT);
+        const bootCompleted = yield* waitForAndroidBootCompleted(device, bootedId, bootDeadlineMs);
+        if (bootCompleted) {
+          const warmupDeadlineMs =
+            (yield* Clock.currentTimeMillis) + Duration.toMillis(ANDROID_BOOT_WARMUP_TIMEOUT);
+          yield* warmAndroidStream(device, bootedId, warmupDeadlineMs);
+        }
       }
-      return yield* new DeviceBootError({
-        hostId,
-        deviceId: device.id,
-        reason: /insufficient.*(?:disk|space)|not enough.*(?:disk|space)|no space left/i.test(
-          diagnostics,
-        )
-          ? "disk_space"
-          : /timed? out|timeout/i.test(diagnostics)
-            ? "timeout"
-            : "launch_failed",
-        ...(diagnostics ? { diagnostics: boundDiagnostics(diagnostics) } : {}),
-        cause: result,
-      });
-    }
-    const bootedId = result.serial ?? result.id ?? device.id;
-    if (device.platform === "ios") {
-      yield* attachIosStream(device.id, "boot");
-    } else if (
-      device.platform === "android" &&
-      !device.physical &&
-      EMULATOR_SERIAL.test(bootedId)
-    ) {
-      const bootDeadlineMs =
-        (yield* Clock.currentTimeMillis) + Duration.toMillis(ANDROID_BOOT_COMPLETED_TIMEOUT);
-      const bootCompleted = yield* waitForAndroidBootCompleted(device, bootedId, bootDeadlineMs);
-      if (bootCompleted) {
-        const warmupDeadlineMs =
-          (yield* Clock.currentTimeMillis) + Duration.toMillis(ANDROID_BOOT_WARMUP_TIMEOUT);
-        yield* warmAndroidStream(device, bootedId, warmupDeadlineMs);
-      }
-    }
-    return bootedId;
-  });
+      return bootedId;
+    },
+  );
 
   const attach: DeviceOperations["attach"] = Effect.fn("DeviceHubOperations.attach")(
     function* (device) {
@@ -763,13 +796,17 @@ export const makeDeviceHubOperations = (options: {
       yield* device.platform === "ios"
         ? postShutdown(`${vendorPrefix("ios")}/grid/api/shutdown`, { udid: device.id }).pipe(
             Effect.catch((cause) =>
-              list.pipe(
-                Effect.flatMap(({ devices }) =>
-                  devices.find((candidate) => candidate.id === device.id)?.booted === false
-                    ? Effect.logInfo("iOS simulator was already shut down", { deviceId: device.id })
-                    : Effect.fail(cause),
-                ),
-              ),
+              device.requireConfirmation
+                ? Effect.fail(cause)
+                : list.pipe(
+                    Effect.flatMap(({ devices }) =>
+                      devices.find((candidate) => candidate.id === device.id)?.booted === false
+                        ? Effect.logInfo("iOS simulator was already shut down", {
+                            deviceId: device.id,
+                          })
+                        : Effect.fail(cause),
+                    ),
+                  ),
             ),
           )
         : postShutdown(

@@ -11,6 +11,7 @@ import {
   type OrchestratorTaskPlan,
   type OrchestratorWorkPage,
   type ProjectTasksInput,
+  projectTaskGroup,
   type ProjectTaskPage,
   type ProjectTask,
   ORCHESTRATOR_RECOVERY_LIMIT,
@@ -40,13 +41,14 @@ import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { deliveryFacts, taskPullRequests, resolveTaskStages } from "@t3tools/shared/taskStages";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import { exhaustedUsageWindow, resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -62,8 +64,10 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { exceededDispatchModeLimit } from "../orchestration-v2/DispatchModeLimit.ts";
 import { WORKSPACE_PREPARATION_INPUT } from "../orchestration-v2/Orchestrator.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
+import * as AttachmentClaims from "../orchestration-v2/AttachmentClaims.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { questionHandoffInstructions } from "../orchestration-v2/questionHandoff.ts";
 import { workerToolTypes } from "../orchestration-v2/workerHealth.ts";
@@ -75,6 +79,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as OrchestratorContext from "./OrchestratorContext.ts";
+import { NO_RETURN } from "./OrchestratorReports.ts";
 import {
   changeAssignment,
   observeTaskLinks,
@@ -123,6 +128,9 @@ const WATCHED_EVENTS: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set(
   "runtime-request.updated",
 ]);
 
+const isAttachmentClaimError = Schema.is(AttachmentClaims.AttachmentClaimError);
+const isDiskFull = (error: unknown): error is AttachmentClaims.AttachmentClaimError =>
+  isAttachmentClaimError(error) && error.reason === "disk";
 const isOrchestratorError = Schema.is(OrchestratorError);
 
 const isUsableProvider = (provider: ServerProvider, settings: Settings, projectId: ProjectId) =>
@@ -157,6 +165,7 @@ interface News {
   readonly sourceQuestion?: NonNullable<OrchestrationV2Notification["sourceQuestion"]>;
   readonly dueAt: number;
   readonly recovery?: boolean;
+  readonly handoff?: { readonly key: string; readonly retry: boolean };
 }
 
 const progressKey = (
@@ -231,9 +240,13 @@ const quote = (text: string) =>
     .map((line) => `> ${line}`)
     .join("\n");
 
+export const handoffCommandId = (caller: ThreadId, projectId: ProjectId, key: string) =>
+  `orchestrator-handoff:${OrchestratorContext.digest([caller, projectId, key].map(encodeURIComponent).join("/"))}`;
+
 export class OrchestratorService extends Context.Service<
   OrchestratorService,
   {
+    readonly handoffReports: OrchestratorStore["Service"]["handoffReports"];
     readonly list: Effect.Effect<OrchestratorList>;
     readonly subscribe: Stream.Stream<OrchestratorList>;
     /** The project's orchestrator chat, created when it has none in use. Starts no turn. */
@@ -252,7 +265,12 @@ export class OrchestratorService extends Context.Service<
       input: OrchestratorHistoryInput,
       history: boolean,
       projectId?: ProjectId,
+      fits?: (page: OrchestratorWorkPage) => boolean,
     ) => Effect.Effect<OrchestratorWorkPage, OrchestratorError>;
+    readonly reissueReport: (
+      caller: OrchestrationV2ThreadShell,
+      key: string,
+    ) => Effect.Effect<{ threadId: ThreadId; handoffKey: string }, OrchestratorError>;
     readonly handoff: (
       caller: ThreadId,
       projectId: ProjectId,
@@ -272,12 +290,20 @@ export class OrchestratorService extends Context.Service<
       addedBy?: AgentRow["addedBy"],
       caller?: ThreadId,
     ) => Effect.Effect<void, OrchestratorError>;
+    readonly isQueued: (
+      orchestratorThreadId: ThreadId,
+      threadId: ThreadId,
+    ) => Effect.Effect<boolean>;
     /**
      * Runs a launch whose thread joins `orchestratorThreadId` before its first turn. With `queued`,
      * a launch past the orchestrator's agent limit waits in its queue instead, and gives null.
      */
     readonly launchAgent: <A, E, R>(
-      agent: { readonly threadId: ThreadId; readonly orchestratorThreadId: ThreadId },
+      agent: {
+        readonly threadId: ThreadId;
+        readonly orchestratorThreadId: ThreadId;
+        readonly origin?: OrchestrationV2ThreadShell;
+      },
       launch: Effect.Effect<A, E, R>,
       queued?: QueuedLaunch,
       bypassLimit?: boolean,
@@ -307,6 +333,7 @@ export interface OrchestratorDependencies {
   readonly threads: Pick<
     ThreadManagement.ThreadManagementService["Service"],
     | "dispatch"
+    | "getMessagesById"
     | "getShellSnapshot"
     | "restartContinuationPending"
     | "getThreadEventSequence"
@@ -315,6 +342,24 @@ export interface OrchestratorDependencies {
     | "streamDomainEvents"
   >;
   readonly launches: Pick<ThreadLaunch.ThreadLaunchService["Service"], "launch">;
+  /** Copies a queued launch's files, starts it, and removes copies that went unused. */
+  readonly intake: {
+    readonly claim: (
+      ...args: Parameters<typeof ThreadMessageIntake.claimLaunch>
+    ) => Effect.Effect<
+      Effect.Success<ReturnType<typeof ThreadMessageIntake.claimLaunch>>,
+      AttachmentClaims.AttachmentClaimError
+    >;
+    readonly launch: (
+      ...args: Parameters<typeof ThreadMessageIntake.launchClaimed>
+    ) => Effect.Effect<
+      ThreadLaunch.ThreadLaunchResult,
+      Effect.Error<ReturnType<typeof ThreadMessageIntake.launchClaimed>>
+    >;
+    readonly release: (
+      ...args: Parameters<typeof AttachmentClaims.releaseLaunchCopies>
+    ) => Effect.Effect<void>;
+  };
   readonly projects: Pick<
     ProjectService.ProjectService["Service"],
     "getById" | "listShells" | "withProjectLock"
@@ -329,6 +374,7 @@ export interface OrchestratorDependencies {
 export const make = Effect.fnUntraced(function* ({
   threads,
   launches,
+  intake,
   projects,
   providers,
   scheduledTasks,
@@ -337,6 +383,7 @@ export const make = Effect.fnUntraced(function* ({
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const files = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const wake = yield* Queue.dropping<void>(1);
+  const serviceScope = yield* Effect.scope;
   /** By chat: the soonest run of an enabled scheduled task bound to it. */
   const nextWakeAt = yield* Ref.make<ReadonlyMap<ThreadId, string>>(new Map());
   const lock = yield* Semaphore.make(1);
@@ -443,6 +490,7 @@ export const make = Effect.fnUntraced(function* ({
 
   // Agents to look at on the next sweep: all of them after a start, then only ones with events.
   const watched = new Set<ThreadId>();
+  const changedLeads = new Set<ThreadId>();
   let queueWakeAt = Infinity;
   const notice = (id: ThreadId) =>
     Effect.sync(() => watched.add(id)).pipe(Effect.andThen(Queue.offer(wake, undefined)));
@@ -586,6 +634,21 @@ export const make = Effect.fnUntraced(function* ({
     return text ?? null;
   });
 
+  const providerReady = Effect.fnUntraced(function* (lead: OrchestrationV2ThreadShell) {
+    if (lead.limitRecovery?.autoResume || lead.limitRecovery?.snooze) return false;
+    const now = yield* Clock.currentTimeMillis;
+    const defaults = resolveProjectSettings(
+      yield* serverSettings.getSettings,
+      lead.projectId,
+    ).settings;
+    return (yield* providers.getProviders).some(
+      (provider) =>
+        provider.instanceId === lead.providerInstanceId &&
+        isUsableProvider(provider, defaults, lead.projectId) &&
+        !exhaustedUsageWindow(provider, now, lead.modelSelection.model),
+    );
+  });
+
   const refusals = new Map<ThreadId, { readonly count: number; readonly retryAt: number }>();
 
   const needsSettledRun = (row: AgentRow, news: News) =>
@@ -643,10 +706,13 @@ export const make = Effect.fnUntraced(function* ({
           : `${news.sourceQuestion.threadId} ${news.key}`,
       )
       .toSorted();
-    const id = `orchestrator-news:${OrchestratorContext.digest(
-      `${orchestrator.id} ${keys.join(" ")}${refused === 0 ? "" : ` ${refused}`}`,
-    )}`;
+    const id = first.news.handoff?.retry
+      ? `orchestrator-return:${OrchestratorContext.digest(first.news.handoff.key)}`
+      : `orchestrator-news:${OrchestratorContext.digest(
+          `${orchestrator.id} ${keys.join(" ")}${refused === 0 ? "" : ` ${refused}`}`,
+        )}`;
     const only = fresh.length === 1 ? first : undefined;
+    const handoff = only?.news.handoff;
     const sourceQuestion = only?.news.sourceQuestion;
     const now = yield* Clock.currentTimeMillis;
     // The shell omits held messages. An unread steer can also still be turning into a queued run.
@@ -657,8 +723,9 @@ export const make = Effect.fnUntraced(function* ({
       lead.latestRunId !== orchestrator.latestRunId ||
       !canReceiveReports(lead, now) ||
       (yield* resuming(lead))
-    )
+    ) {
       return;
+    }
     const pending = yield* threads.getThreadRecords(lead.id, ["runs", "turnItems"], {
       runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
       turnItemTypes: ["user_message"],
@@ -671,22 +738,33 @@ export const make = Effect.fnUntraced(function* ({
           item.type === "user_message" &&
           (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
       )
-    )
+    ) {
       return;
+    }
     const sources = new Map<ThreadId, number>();
     const restartSources = new Map<ThreadId, RunId>();
     const assignments = new Map<ThreadId, string | null>();
+    let stale = false;
     if (lead.latestRunId !== null) restartSources.set(lead.id, lead.latestRunId);
     for (const { row, shell, news } of fresh) {
       if (row.task) assignments.set(row.threadId, row.assignmentId ?? null);
-      if (!needsSettledRun(row, news)) continue;
+      if (!news.handoff && !needsSettledRun(row, news)) continue;
       if (shell.latestRunId !== null) restartSources.set(shell.id, shell.latestRunId);
       sources.set(shell.id, yield* threads.getThreadEventSequence(shell.id));
-      if (
-        !Equal.equals(shell, yield* liveShell(shell.id)) ||
-        !Equal.equals(row.task, yield* store.task(shell.id))
-      )
-        return;
+      const live = yield* liveShell(shell.id);
+      // A handoff receipt binds this exact shell and task. Other reports only need the run they
+      // describe to still be the latest, since they tell the lead to verify the current state.
+      const moved = news.handoff
+        ? !Equal.equals(shell, live) || !Equal.equals(row.task, yield* store.task(shell.id))
+        : live?.latestRunId !== shell.latestRunId || live.status !== shell.status;
+      if (moved) {
+        watched.add(shell.id);
+        stale = true;
+      }
+    }
+    if (stale) {
+      yield* Queue.offer(wake, undefined);
+      return;
     }
     const sent = yield* threads
       .dispatch(
@@ -695,29 +773,35 @@ export const make = Effect.fnUntraced(function* ({
           commandId: CommandId.make(id),
           threadId: orchestrator.id,
           messageId: MessageId.make(`message:${id}`),
-          text: sections.join("\n\n"),
-          notification: {
-            source: {
-              kind: "subagent",
-              ...(only === undefined ? {} : { childThreadId: only.shell.id }),
-            },
-            ...(sourceQuestion === undefined ? {} : { sourceQuestion }),
-            outcome: fresh.some(({ news }) => news.outcome === "failed")
-              ? "failed"
-              : (only?.news.outcome ?? "updated"),
-            summary:
-              only === undefined
-                ? `${fresh.length} agents have news`
-                : `${only.shell.title.trim() || "Agent"} ${
-                    sourceQuestion !== undefined
-                      ? "asked a question"
-                      : only.news.outcome === "completed"
-                        ? "finished"
-                        : only.news.outcome === "failed"
-                          ? "failed"
-                          : "needs attention"
-                  }`,
-          },
+          text: handoff?.retry
+            ? `Check the unanswered handoff ${handoff.key}. Read the original request and all assigned worker results in order. Return only a verified result. Do not repeat the work.`
+            : sections.join("\n\n"),
+          ...(handoff?.retry
+            ? {}
+            : {
+                notification: {
+                  source: {
+                    kind: "subagent" as const,
+                    ...(only === undefined ? {} : { childThreadId: only.shell.id }),
+                  },
+                  ...(sourceQuestion === undefined ? {} : { sourceQuestion }),
+                  outcome: fresh.some(({ news }) => news.outcome === "failed")
+                    ? ("failed" as const)
+                    : (only?.news.outcome ?? "updated"),
+                  summary:
+                    only === undefined
+                      ? `${fresh.length} agents have news`
+                      : `${only.shell.title.trim() || "Agent"} ${
+                          sourceQuestion !== undefined
+                            ? "asked a question"
+                            : only.news.outcome === "completed"
+                              ? "finished"
+                              : only.news.outcome === "failed"
+                                ? "failed"
+                                : "needs attention"
+                        }`,
+                },
+              }),
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
           createdBy: "agent",
@@ -728,14 +812,61 @@ export const make = Effect.fnUntraced(function* ({
           sources,
           restartSources,
           assignments,
+          ...(handoff
+            ? {
+                validate: Effect.gen(function* () {
+                  const route = yield* store.handoffReports.route(
+                    lead,
+                    first.shell,
+                    handoff.key,
+                    yield* Clock.currentTimeMillis,
+                    handoff.retry,
+                  );
+                  return (
+                    route === (handoff.retry ? "retry" : "separate") && (yield* providerReady(lead))
+                  );
+                }).pipe(Effect.orElseSucceed(() => false)),
+              }
+            : {}),
           record: Effect.gen(function* () {
-            for (const { row, news, digest } of fresh) {
-              if (news.recovery && row.task) {
-                yield* store.saveTask(row.threadId, {
-                  ...row.task,
-                  attempts: row.task.attempts + 1,
-                  updatedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
-                });
+            if (handoff?.retry) {
+              yield* store.handoffReports.closeRetry(handoff.key);
+              return;
+            }
+            if (handoff && first.shell.latestRunId)
+              yield* store.handoffReports.recordNotice(
+                first.shell.id,
+                handoff.key,
+                first.shell.latestRunId,
+                id,
+                now + RETRY_AFTER,
+              );
+            for (const { row, shell, news, digest } of fresh) {
+              // Told on the ordinary path, this worker no longer holds its siblings' request open.
+              if (
+                !news.handoff &&
+                !news.recovery &&
+                news.outcome !== "updated" &&
+                row.handoffKey &&
+                row.awaitingNotice &&
+                shell.latestRunId
+              )
+                yield* store.handoffReports.recordNotice(
+                  shell.id,
+                  row.handoffKey,
+                  shell.latestRunId,
+                  id,
+                  NO_RETURN,
+                );
+              if (news.recovery) {
+                // A later dependency check in this sweep may have recorded a merge since we built the report.
+                const task = yield* store.task(row.threadId);
+                if (task)
+                  yield* store.saveTask(row.threadId, {
+                    ...task,
+                    attempts: task.attempts + 1,
+                    updatedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+                  });
               }
               yield* store.setReported(row, news.key, digest);
             }
@@ -762,6 +893,7 @@ export const make = Effect.fnUntraced(function* ({
       );
     if (!sent) return;
     refusals.delete(orchestrator.id);
+    return true;
   });
 
   const resolveDependencies = Effect.fnUntraced(function* (task: OrchestratorTask, now: number) {
@@ -802,6 +934,8 @@ export const make = Effect.fnUntraced(function* ({
     };
   });
 
+  // Alternate ready groups so a steady stream of local work cannot starve linked results.
+  const nextGroup = new Map<ThreadId, number>();
   const sweepOrchestrator = Effect.fn("OrchestratorService.sweepOrchestrator")(function* (
     id: ThreadId,
     rows: ReadonlyArray<AgentRow>,
@@ -809,8 +943,20 @@ export const make = Effect.fnUntraced(function* ({
     const orchestrator = yield* liveShell(id);
     if (orchestrator === null) return;
     const now = yield* Clock.currentTimeMillis;
+    // Report holds can wait on the recipient's snooze as well as this orchestrator's. Both end
+    // on their own, so a timed wake must re-check the hold exactly then, not a sweep late.
+    const recipientRow = yield* store.global;
+    const recipientShell = recipientRow === null ? null : yield* liveShell(recipientRow.threadId);
+    const holdWakeAt = Math.min(
+      ...[orchestrator, recipientShell].flatMap((shell) => {
+        if (!shell?.snoozedUntil) return [];
+        const end = DateTime.toEpochMillis(shell.snoozedUntil);
+        return end > now ? [end] : [];
+      }),
+    );
     let siblingWorking = false;
     const reports: Parameters<typeof tell>[1][number][] = [];
+    const retrying = new Set<string>();
     for (const candidate of rows) {
       // Consume the notice before reading. An event during the read must survive this sweep.
       watched.delete(candidate.threadId);
@@ -818,6 +964,39 @@ export const make = Effect.fnUntraced(function* ({
       if (shell === null || isFenced(shell)) continue;
       const busy = isAgentBusy(shell);
       siblingWorking ||= busy;
+      // A committed notice survives changes to task state and to the latest news marker.
+      const key = candidate.handoffKey;
+      if (key && candidate.retryAt && !retrying.has(key)) {
+        if (orchestrator.latestRunStopRequested || orchestrator.settledOverride === "settled") {
+          yield* store.handoffReports.closeRetry(key);
+        } else {
+          const route = yield* store.handoffReports
+            .route(orchestrator, shell, key, now, true)
+            .pipe(Effect.orElseSucceed(() => "wait" as const));
+          if (route === "cancel") yield* store.handoffReports.closeRetry(key);
+          if (route === "wait" || route === "retry") {
+            retrying.add(key);
+            watched.add(candidate.threadId);
+            if (Number.isFinite(holdWakeAt)) queueWakeAt = Math.min(queueWakeAt, holdWakeAt);
+            if (
+              route === "retry" &&
+              (yield* providerReady(orchestrator).pipe(Effect.orElseSucceed(() => false)))
+            ) {
+              reports.push({
+                row: candidate,
+                shell,
+                news: {
+                  text: "has an unanswered handoff.",
+                  key,
+                  outcome: "updated",
+                  dueAt: 0,
+                  handoff: { key, retry: true },
+                },
+              });
+            }
+          }
+        }
+      }
       let row = candidate;
       if (candidate.task) {
         // Another row may have observed this worker's merge earlier in the same sweep.
@@ -840,6 +1019,8 @@ export const make = Effect.fnUntraced(function* ({
       }
       if (isSnoozed(shell, now)) {
         watched.add(row.threadId);
+        if (shell.snoozedUntil)
+          queueWakeAt = Math.min(queueWakeAt, DateTime.toEpochMillis(shell.snoozedUntil));
         continue;
       }
       let news: News | null = yield* newsOf(shell, now);
@@ -882,6 +1063,39 @@ export const make = Effect.fnUntraced(function* ({
           continue;
         }
       }
+      if (
+        row.handoffKey &&
+        news &&
+        news.text !== null &&
+        !news.recovery &&
+        (news.outcome === "completed" || news.outcome === "failed") &&
+        now >= news.dueAt
+      ) {
+        if (news.key !== row.reported) {
+          // A worker whose restart still owns its next turn has no result to hand over yet.
+          if (yield* resuming(shell)) {
+            watched.add(row.threadId);
+            continue;
+          }
+          const route = yield* store.handoffReports
+            .route(orchestrator, shell, row.handoffKey, now, false)
+            .pipe(Effect.orElseSucceed(() => "wait" as const));
+          if (route === "wait" || route === "separate") {
+            watched.add(row.threadId);
+            if (Number.isFinite(holdWakeAt)) queueWakeAt = Math.min(queueWakeAt, holdWakeAt);
+            if (
+              route === "separate" &&
+              (yield* providerReady(orchestrator).pipe(Effect.orElseSucceed(() => false)))
+            )
+              reports.push({
+                row,
+                shell,
+                news: { ...news, handoff: { key: row.handoffKey, retry: false } },
+              });
+            continue;
+          }
+        }
+      }
       if (!row.task && row.reported === BASELINE) {
         yield* store.setReported(row, news?.key ?? null);
       } else if (news !== null && news.key !== row.reported) {
@@ -900,8 +1114,7 @@ export const make = Effect.fnUntraced(function* ({
       if (busy) watched.add(row.threadId);
     }
     if (reports.length === 0) return;
-    // One turn covers everything that happened while it was busy. After the user presses Stop, or
-    // before they first write, it stays still until their next message.
+    // After Stop or before the first message, wait for the user.
     if (!canReceiveReports(orchestrator, now) || now < (refusals.get(id)?.retryAt ?? 0)) {
       return;
     }
@@ -916,18 +1129,58 @@ export const make = Effect.fnUntraced(function* ({
       )
     )
       return;
-    // Give each question its own command identity and a link to its original prompt.
-    const question = reports.find(({ news }) => news.sourceQuestion !== undefined);
-    yield* tell(orchestrator, question === undefined ? reports : [question]);
+    const linked = reports.filter(({ news }) => news.handoff);
+    if (!linked.length) {
+      nextGroup.delete(id);
+      const question = reports.find(({ news }) => news.sourceQuestion !== undefined);
+      return yield* tell(orchestrator, question ? [question] : reports);
+    }
+    const groups = [
+      reports.filter(({ news }) => news.sourceQuestion),
+      reports.filter(({ news }) => !news.sourceQuestion && !news.handoff),
+      linked.filter(({ news }) => !news.handoff?.retry),
+      linked.filter(({ news }) => news.handoff?.retry),
+    ];
+    const start = nextGroup.get(id) ?? 0;
+    for (let n = 0; n < groups.length; n++) {
+      const index = (start + n) % groups.length;
+      const group = groups[index]!;
+      if (!group.length) continue;
+      const oldest = group.reduce((a, b) =>
+        DateTime.toEpochMillis(a.shell.latestRunCompletedAt ?? a.shell.updatedAt) <=
+        DateTime.toEpochMillis(b.shell.latestRunCompletedAt ?? b.shell.updatedAt)
+          ? a
+          : b,
+      );
+      if (yield* tell(orchestrator, index === 1 ? group : [oldest]))
+        nextGroup.set(id, (index + 1) % groups.length);
+      return;
+    }
   });
 
   const sweep = Effect.gen(function* () {
-    if (watched.size === 0) return;
+    queueWakeAt = Infinity;
+    if (!watched.size && !changedLeads.size) return;
     const byOrchestrator = new Map<ThreadId, AgentRow[]>();
     const rows = yield* store.agents;
+    // Recovery can create its outbox after startup. Rebuild from committed notices when the
+    // lead changes, and retain sibling candidates if the previously watched worker is reused.
+    const keys = new Set(
+      rows
+        .filter(
+          (row) =>
+            row.retryAt &&
+            (watched.has(row.threadId) || changedLeads.has(row.orchestratorThreadId)),
+        )
+        .map((row) => row.handoffKey),
+    );
     for (const row of rows) {
+      if (row.awaitingNotice && changedLeads.has(row.orchestratorThreadId))
+        watched.add(row.threadId);
+      if (row.retryAt && keys.has(row.handoffKey)) watched.add(row.threadId);
       if (row.task?.dependsOn?.some((id) => watched.has(id))) watched.add(row.threadId);
     }
+    changedLeads.clear();
     for (const row of rows) {
       if (!watched.has(row.threadId)) continue;
       const group = byOrchestrator.get(row.orchestratorThreadId);
@@ -951,7 +1204,9 @@ export const make = Effect.fnUntraced(function* ({
       !WATCHED_EVENTS.has(event.type)
         ? Effect.void
         : isOrchestratorThreadId(event.threadId)
-          ? Queue.offer(wake, undefined)
+          ? Effect.sync(() => changedLeads.add(event.threadId)).pipe(
+              Effect.andThen(Queue.offer(wake, undefined)),
+            )
           : store
               .ownerOf(event.threadId)
               .pipe(
@@ -1162,7 +1417,7 @@ export const make = Effect.fnUntraced(function* ({
             message: "Only the orchestrator that queued a launch can drop it.",
           });
         }
-        yield* store.dequeue(threadId);
+        yield* dropQueued(queued);
         yield* notice(threadId);
         yield* publish;
         return;
@@ -1247,11 +1502,20 @@ export const make = Effect.fnUntraced(function* ({
   /** Accepted launches, keyed by their thread so retries share the reservation. */
   const starting = new Map<
     ThreadId,
-    { readonly owner: ThreadId; readonly newMembership: boolean; attempts: number }
+    {
+      readonly owner: ThreadId;
+      readonly newMembership: boolean;
+      /** Still in the queue, while its files are copied. */
+      readonly queued?: true;
+      attempts: number;
+    }
   >();
 
   /** The agents it launched that are working now. Chats the user added don't count. */
-  const workingAgents = Effect.fnUntraced(function* (orchestratorThreadId: ThreadId) {
+  const workingAgents = Effect.fnUntraced(function* (
+    orchestratorThreadId: ThreadId,
+    besides?: ThreadId,
+  ) {
     const active = new Set<ThreadId>();
     for (const [threadId, reservation] of starting) {
       if (reservation.owner === orchestratorThreadId) active.add(threadId);
@@ -1267,6 +1531,7 @@ export const make = Effect.fnUntraced(function* ({
       const shell = yield* liveShell(agent.threadId);
       if (shell !== null && isAgentBusy(shell)) active.add(agent.threadId);
     }
+    if (besides !== undefined) active.delete(besides);
     return active.size;
   });
 
@@ -1296,7 +1561,11 @@ export const make = Effect.fnUntraced(function* ({
   });
 
   const launchAgent = Effect.fn("OrchestratorService.launchAgent")(function* <A, E, R>(
-    agent: { readonly threadId: ThreadId; readonly orchestratorThreadId: ThreadId },
+    agent: {
+      readonly threadId: ThreadId;
+      readonly orchestratorThreadId: ThreadId;
+      readonly origin?: OrchestrationV2ThreadShell;
+    },
     launch: Effect.Effect<A, E, R>,
     queued?: QueuedLaunch,
     bypassLimit = false,
@@ -1310,7 +1579,7 @@ export const make = Effect.fnUntraced(function* ({
       !!assigned?.dependsOn?.length ||
       assigned?.waitFor === "approval" ||
       assigned?.waitFor === "external";
-    return yield* Effect.acquireUseRelease(
+    const admitted = Effect.acquireUseRelease(
       Effect.gen(function* () {
         const orchestrator = yield* liveShell(agent.orchestratorThreadId).pipe(Effect.orDie);
         if (
@@ -1324,7 +1593,7 @@ export const make = Effect.fnUntraced(function* ({
             message: "This project orchestrator cannot start an agent here now.",
           });
         const reservation = starting.get(agent.threadId);
-        if (reservation !== undefined) {
+        if (reservation !== undefined && !reservation.queued) {
           if (reservation.owner !== agent.orchestratorThreadId)
             return yield* new OrchestratorError({
               message: "Another orchestrator is launching this agent.",
@@ -1353,11 +1622,15 @@ export const make = Effect.fnUntraced(function* ({
         if ((held || snoozed) && !queued)
           return yield* new OrchestratorError({
             message:
-              "A waiting launch needs a message and cannot hold attachments. Send the files after it starts.",
+              "This launch has to wait, and only a launch with a message can wait in the queue.",
           });
+        if (agent.origin?.id === orchestrator.id && agent.origin.activeRunId)
+          yield* store.handoffReports.linkLaunch(agent.origin, agent.threadId);
         if (queued === undefined) return "direct" as const;
-        // Behind what already waits, so the queue keeps its order.
+        // Behind what already waits, so the queue keeps its order. A reservation left here belongs
+        // to a removed launch of this thread that is still copying.
         if (
+          reservation !== undefined ||
           held ||
           snoozed ||
           (!bypassLimit &&
@@ -1401,23 +1674,30 @@ export const make = Effect.fnUntraced(function* ({
           yield* Queue.offer(wake, undefined);
         }).pipe(lock.withPermits(1)),
     );
+    return yield* agent.origin
+      ? store.handoffReports.duringLaunch(agent.threadId, admitted)
+      : admitted;
   });
 
-  const reportUnstarted = Effect.fn("OrchestratorService.reportUnstarted")(function* (
+  const reportQueued = Effect.fn("OrchestratorService.reportQueued")(function* (
     row: QueueRow,
+    kind: "unstarted" | "waiting",
     reason: string,
   ) {
-    const id = `orchestrator-unstarted:${row.threadId}`;
+    const id = `orchestrator-${kind}:${row.threadId}:${row.id}`;
+    const failed = kind === "unstarted";
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(id),
       threadId: row.orchestratorThreadId,
       messageId: MessageId.make(`message:${id}`),
-      text: `Queued agent "${row.title}" could not start: ${reason.slice(0, 300)} Launch it again once that is fixed.`,
+      text: failed
+        ? `Queued agent "${row.title}" could not start: ${reason.slice(0, 300)} Launch it again once that is fixed.`
+        : `Queued agent "${row.title}" is still waiting: ${reason.slice(0, 300)} It stays queued and tries again by itself.`,
       notification: {
         source: { kind: "subagent" },
-        outcome: "failed",
-        summary: `${row.title.trim() || "Agent"} could not start`,
+        outcome: failed ? "failed" : "updated",
+        summary: `${row.title.trim() || "Agent"} ${failed ? "could not start" : "is still waiting"}`,
       },
       attachments: [],
       dispatchMode: { type: "queue_after_active" },
@@ -1426,11 +1706,36 @@ export const make = Effect.fnUntraced(function* ({
     });
   });
 
-  const drainRow = Effect.fnUntraced(function* (row: QueueRow) {
+  /** Queued launches that could not start yet through no fault of their own, by row id. */
+  const retryAt = new Map<number, number>();
+  const retryLater = Effect.fnUntraced(function* (row: QueueRow) {
+    retryAt.set(row.id, (yield* Clock.currentTimeMillis) + RETRY_AFTER);
+  });
+
+  const launchKey = (row: QueueRow) => String(row.launch.commandId);
+
+  /** Takes a launch out of the queue. Without a chat, nothing else would remove what it left. */
+  const dropQueued = Effect.fnUntraced(function* (row: QueueRow) {
+    const { attachments } = row.launch.initialMessage;
+    // A copy in progress cleans up after itself when it finds the row gone.
+    if (attachments.length > 0 && !starting.has(row.threadId)) {
+      const shell = yield* threads.getThreadShell(row.threadId).pipe(Effect.option);
+      if (Option.isSome(shell) && shell.value === null) {
+        yield* store.remove(row.threadId);
+        yield* intake.release(row.threadId, attachments, launchKey(row));
+      }
+    }
+    // Last, so a crash before this leaves the row to clean up again.
+    yield* store.dequeue(row.threadId);
+    retryAt.delete(row.id);
+  });
+
+  /** Whether a queued launch may start now: its assignment if so, and whether later ones may. */
+  const admit = Effect.fnUntraced(function* (row: QueueRow) {
     const id = row.orchestratorThreadId;
     // A cancellation or a change to the assignment can race the snapshot used by the drain.
     const currentRow = yield* store.queuedAssignment(row.id);
-    if (!currentRow) return true;
+    if (!currentRow) return "next" as const;
     const orchestrator = yield* liveShell(id);
     if (
       orchestrator === null ||
@@ -1438,49 +1743,162 @@ export const make = Effect.fnUntraced(function* ({
       orchestrator.settledOverride === "settled" ||
       isFenced(orchestrator)
     ) {
-      return false;
+      return "blocked" as const;
     }
     if (orchestrator.snoozedUntil && isSnoozed(orchestrator, yield* Clock.currentTimeMillis)) {
       queueWakeAt = Math.min(queueWakeAt, DateTime.toEpochMillis(orchestrator.snoozedUntil));
-      return false;
+      return "blocked" as const;
     }
-    if ((yield* workingAgents(id)) >= (yield* store.agentLimit(orchestrator.projectId)))
-      return false;
-    if (exceededDispatchModeLimit(orchestrator, row.launch)) return false;
+    if (
+      (yield* workingAgents(id, row.threadId)) >= (yield* store.agentLimit(orchestrator.projectId))
+    )
+      return "blocked" as const;
+    if (exceededDispatchModeLimit(orchestrator, row.launch)) return "blocked" as const;
     let assignment = currentRow.task;
     if (assignment) {
-      if (assignment.waitFor === "approval" || assignment.waitFor === "external") return true;
+      if (assignment.waitFor === "approval" || assignment.waitFor === "external")
+        return "next" as const;
       const resolved = yield* resolveDependencies(assignment, yield* Clock.currentTimeMillis);
       if (resolved !== assignment) yield* store.saveQueuedTask(row.id, resolved);
       assignment = resolved;
-      if (assignment.dependsOn?.length) return true;
+      if (assignment.dependsOn?.length) return "next" as const;
     }
-    // The launch replays its command id, so one repeated after a crash starts nothing twice.
+    return { assignment };
+  });
+
+  const failQueued = Effect.fnUntraced(function* (row: QueueRow, cause: Cause.Cause<unknown>) {
+    const error = Cause.squash(cause);
+    yield* Effect.logWarning("Could not start a queued agent", { threadId: row.threadId, cause });
+    yield* reportQueued(
+      row,
+      "unstarted",
+      error instanceof Error ? error.message : "The launch failed.",
+    ).pipe(Effect.ignore);
+    starting.delete(row.threadId);
+    yield* dropQueued(row);
+  });
+
+  type ClaimedLaunch = Parameters<typeof intake.launch>[0];
+  const startQueued = Effect.fnUntraced(function* (
+    row: QueueRow,
+    claimed: ClaimedLaunch,
+    assignment: OrchestratorTask | undefined,
+  ) {
+    // A start cut short can leave a membership with no chat, which would look like a retry.
+    if ((yield* threads.getThreadShell(row.threadId)) === null)
+      yield* store.clearMembership(row.threadId);
     yield* startAgent(
-      { threadId: row.threadId, orchestratorThreadId: id },
-      launches.launch(row.launch),
+      { threadId: row.threadId, orchestratorThreadId: row.orchestratorThreadId },
+      intake.launch(claimed),
       true,
       assignment,
     ).pipe(
-      Effect.catchCause((cause) => {
-        const error = Cause.squash(cause);
-        return Effect.logWarning("Could not start a queued agent", {
-          threadId: row.threadId,
-          cause,
-        }).pipe(
-          Effect.andThen(
-            reportUnstarted(row, error instanceof Error ? error.message : "The launch failed."),
-          ),
-          Effect.ignore,
-        );
+      Effect.matchCauseEffect({
+        onSuccess: () => store.dequeue(row.threadId),
+        onFailure: (cause) => failQueued(row, cause),
       }),
     );
-    yield* store.dequeue(row.threadId);
+  });
+
+  const queuedInput = ({ launch: { sourceThreadIds: _, ...input } }: QueueRow) => input;
+
+  /** Copies a reserved launch's files outside the lock, then starts it if it still may. */
+  const copyAndStart = Effect.fnUntraced(function* (row: QueueRow) {
+    const sources = yield* Effect.forEach(row.launch.sourceThreadIds ?? [], threads.getThreadShell);
+    const copied = yield* Effect.gen(function* () {
+      if (sources.some((source) => source === null || source.deletedAt !== null))
+        return yield* new OrchestratorError({ message: "A chat its files come from was deleted." });
+      return yield* intake.claim(queuedInput(row), launchKey(row));
+    }).pipe(Effect.exit);
+    yield* Effect.gen(function* () {
+      const release = intake.release(
+        row.threadId,
+        row.launch.initialMessage.attachments,
+        launchKey(row),
+      );
+      if (Exit.isSuccess(copied)) {
+        const admission = yield* admit(row);
+        if (typeof admission !== "string")
+          return yield* startQueued(row, copied.value, admission.assignment);
+        // Removed, or no longer allowed to start, while its files were copied.
+        return yield* release;
+      }
+      yield* release;
+      if ((yield* store.queuedAssignment(row.id)) === null) return;
+      const error = Cause.squash(copied.cause);
+      if (isDiskFull(error)) {
+        yield* retryLater(row);
+        return yield* reportQueued(row, "waiting", error.message).pipe(Effect.ignore);
+      }
+      yield* failQueued(row, copied.cause);
+    }).pipe(lock.withPermits(1));
+  });
+
+  const drainRow = Effect.fnUntraced(function* (row: QueueRow) {
+    if (starting.has(row.threadId)) return true;
+    const retry = retryAt.get(row.id);
+    if (retry !== undefined && retry > (yield* Clock.currentTimeMillis)) {
+      queueWakeAt = Math.min(queueWakeAt, retry);
+      return true;
+    }
+    const admission = yield* admit(row);
+    if (typeof admission === "string") return admission === "next";
+    let input = queuedInput(row);
+    const { initialMessage } = input;
+    const { messageId } = initialMessage;
+    if (initialMessage.attachments.length > 0) {
+      // The launch replays its command id, so one repeated after a crash starts nothing twice. If
+      // its message was accepted before the crash, keep its files: the sources may be gone.
+      const accepted =
+        messageId === undefined
+          ? Option.some(undefined)
+          : yield* threads.getMessagesById(row.threadId, [messageId]).pipe(
+              Effect.map((messages) => messages.get(messageId)),
+              Effect.option,
+            );
+      if (Option.isNone(accepted)) {
+        yield* retryLater(row);
+        queueWakeAt = Math.min(queueWakeAt, retryAt.get(row.id)!);
+        return true;
+      }
+      if (accepted.value === undefined) {
+        starting.set(row.threadId, {
+          owner: row.orchestratorThreadId,
+          newMembership: false,
+          queued: true,
+          attempts: 1,
+        });
+        // Copying can take long, and every project's orchestrator shares this lock.
+        yield* copyAndStart(row).pipe(
+          Effect.catchCause((cause) =>
+            retryLater(row).pipe(
+              Effect.andThen(
+                Effect.logWarning("Could not prepare a queued agent", {
+                  threadId: row.threadId,
+                  cause,
+                }),
+              ),
+            ),
+          ),
+          Effect.ensuring(
+            Effect.sync(() => starting.delete(row.threadId)).pipe(
+              Effect.andThen(Queue.offer(wake, undefined)),
+            ),
+          ),
+          Effect.forkIn(serviceScope),
+        );
+        return true;
+      }
+      input = {
+        ...input,
+        initialMessage: { ...initialMessage, attachments: accepted.value.attachments },
+      };
+    }
+    yield* startQueued(row, { input, claimedPaths: [] }, admission.assignment);
     return true;
   }, lock.withPermits(1));
 
   const drain = Effect.gen(function* () {
-    queueWakeAt = Infinity;
     const blocked = new Set<ThreadId>();
     for (const row of yield* store.queue) {
       if (!blocked.has(row.orchestratorThreadId) && !(yield* drainRow(row))) {
@@ -1523,7 +1941,12 @@ export const make = Effect.fnUntraced(function* ({
       const shells = yield* pageShells(threadIds);
       for (const row of rows) {
         const item = projectTask(row, shells.get(row.threadId), stages, now, canWriteSourceControl);
-        if (item === null || (input.state && input.state !== item.state)) continue;
+        if (
+          item === null ||
+          (input.state && input.state !== item.state) ||
+          (input.group && input.group !== projectTaskGroup(item.state))
+        )
+          continue;
         if (items.length === PAGE_SIZE) {
           const { updatedAt, threadId } = items[items.length - 1]!;
           return { items, nextCursor: { updatedAt, threadId } };
@@ -1560,6 +1983,7 @@ export const make = Effect.fnUntraced(function* ({
     input: OrchestratorHistoryInput,
     history: boolean,
     projectId?: ProjectId,
+    fits?: (page: OrchestratorWorkPage) => boolean,
   ) {
     const host = yield* requireOrchestrator(input.orchestratorThreadId);
     const scope = isGlobalOrchestratorThreadId(host.id) ? (projectId ?? null) : host.projectId;
@@ -1572,7 +1996,7 @@ export const make = Effect.fnUntraced(function* ({
     const items: OrchestratorWorkPage["items"][number][] = [];
     const shells = yield* pageShells(page.items.map((item) => item.threadId));
     const now = yield* Clock.currentTimeMillis;
-    for (const row of page.items) {
+    for (const [index, row] of page.items.entries()) {
       const shell = shells.get(row.threadId);
       if (!shell || shell.deletedAt !== null || isFenced(shell)) continue;
       const status = taskStatus(shell, row.task);
@@ -1601,6 +2025,25 @@ export const make = Effect.fnUntraced(function* ({
           ...(snapshot?.mergedAt ? { mergedAt: snapshot.mergedAt } : {}),
         })),
       });
+      // Offsets count source rows, including hidden ones. Leave the first omitted row for the next page.
+      if (fits && !fits({ items, nextOffset: Number.MAX_SAFE_INTEGER })) {
+        const overflow = items.pop()!;
+        if (items.length) return { items, nextOffset: input.offset + index };
+        const { task: _, ...summary } = overflow;
+        items.push({
+          ...summary,
+          project: summary.project.slice(0, 80),
+          title: summary.title.slice(0, 80),
+          nextAction: "Read the owning chat for the full work item.",
+          pullRequests: [],
+        });
+        if (!fits({ items, nextOffset: Number.MAX_SAFE_INTEGER }))
+          return yield* new OrchestratorError({
+            message: "Work item too large. Use reports for handoff results.",
+          });
+        // The trimmed item stands in for its source row, so the next page resumes after it.
+        return { items, nextOffset: input.offset + index + 1 };
+      }
     }
     return { items, nextOffset: page.nextOffset };
   }, publicError("Could not load the work summary."));
@@ -1610,6 +2053,12 @@ export const make = Effect.fnUntraced(function* ({
     projectId: ProjectId,
     key: string,
     message: string,
+    retry?: {
+      readonly caller: OrchestrationV2ThreadShell;
+      readonly threadId: ThreadId;
+      readonly sourceSequence: number;
+      readonly commandId: string;
+    },
   ) {
     const sender = yield* requireOrchestrator(caller);
     if (
@@ -1620,25 +2069,78 @@ export const make = Effect.fnUntraced(function* ({
     ) {
       return yield* new OrchestratorError({ message: "This chat cannot direct project work." });
     }
-    const targetId = yield* ensureChat(projectId, false, false, sender);
+    const targetId = retry?.threadId ?? (yield* ensureChat(projectId, false, false, sender));
     const sequence = targetId ? yield* threads.getThreadEventSequence(targetId) : undefined;
     const target = targetId ? yield* requireOrchestrator(targetId) : null;
-    if (
-      !target ||
-      target.id === caller ||
-      target.latestRunStopRequested ||
-      target.settledOverride === "settled" ||
-      isSnoozed(target, yield* Clock.currentTimeMillis) ||
-      target.linkOrigin !== undefined ||
-      exceededDispatchModeLimit(sender, target) ||
-      (target.pendingRuntimeRequest?.blocking !== false && target.pendingRuntimeRequest !== null)
-    ) {
+    if (!target || target.id === caller || target.linkOrigin !== undefined) {
       return yield* new OrchestratorError({
-        message:
-          "The project orchestrator cannot receive this handoff. Check its requests, stop state and permissions.",
+        message: "This chat cannot send work to that project orchestrator.",
       });
     }
-    const id = `orchestrator-handoff:${OrchestratorContext.digest([caller, projectId, key].map(encodeURIComponent).join("/"))}`;
+    if (exceededDispatchModeLimit(sender, target)) {
+      return yield* new OrchestratorError({
+        message: "The project orchestrator has more permissions than this chat.",
+      });
+    }
+    let id = handoffCommandId(caller, projectId, key);
+    // A repeated handoff must learn that it arrived, whatever the target has done since. A reissue
+    // sends a new message and is checked below.
+    if (!retry) {
+      const messageId = MessageId.make(`message:${id}`);
+      const { messages } = yield* threads.getThreadRecords(target.id, ["messages"], {
+        messageIds: [messageId],
+      });
+      const delivered = messages.find((entry) => entry.id === messageId);
+      if (delivered !== undefined) {
+        if (delivered.text.slice(delivered.text.indexOf("\n") + 1) === quote(message)) {
+          return target.id;
+        }
+        return yield* new OrchestratorError({
+          message:
+            "A handoff with this key already arrived. Do not send the same work again. Use a new key only for different work.",
+        });
+      }
+    }
+    if (target.latestRunStopRequested) {
+      return yield* new OrchestratorError({ message: "The project orchestrator was stopped." });
+    }
+    if (target.settledOverride === "settled") {
+      return yield* new OrchestratorError({
+        message: "The project orchestrator is marked finished.",
+      });
+    }
+    if (isSnoozed(target, yield* Clock.currentTimeMillis)) {
+      return yield* new OrchestratorError({ message: "The project orchestrator is snoozed." });
+    }
+    if (target.pendingRuntimeRequest !== null && target.pendingRuntimeRequest.blocking !== false) {
+      return yield* new OrchestratorError({
+        message: "The project orchestrator is waiting for a response to a blocking request.",
+      });
+    }
+    if (retry) {
+      if (
+        !canReceiveReports(target, yield* Clock.currentTimeMillis) ||
+        !(yield* providerReady(target))
+      )
+        return yield* new OrchestratorError({
+          message: "The project lead cannot resume this report.",
+        });
+      const pending = yield* threads.getThreadRecords(target.id, ["runs", "turnItems"], {
+        runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+        turnItemTypes: ["user_message"],
+        turnItemStatuses: ["pending"],
+      });
+      if (pending.runs.length || pending.turnItems.length)
+        return yield* new OrchestratorError({ message: "The project lead has pending work." });
+      const verified = yield* store.handoffReports.reissue(retry.caller, key);
+      if (
+        verified.threadId !== target.id ||
+        verified.projectId !== projectId ||
+        verified.id !== retry.commandId
+      )
+        return yield* new OrchestratorError({ message: "The handoff changed." });
+      id = verified.id;
+    }
     yield* threads.dispatch(
       {
         type: "message.dispatch",
@@ -1653,6 +2155,21 @@ export const make = Effect.fnUntraced(function* ({
         creationSource: "mcp",
       },
       sequence,
+      retry && {
+        sources: new Map([[caller, retry.sourceSequence]]),
+        validate: Effect.gen(function* () {
+          const current = yield* store.handoffReports.reissue(retry.caller, key);
+          return (
+            current.id === id &&
+            current.threadId === target.id &&
+            current.projectId === projectId &&
+            current.provider === target.providerInstanceId &&
+            (yield* providerReady(sender)) &&
+            (yield* providerReady(target))
+          );
+        }).pipe(Effect.orElseSucceed(() => false)),
+        record: Effect.void,
+      },
     );
     return target.id;
   }, publicError("Could not send the project handoff."));
@@ -1664,8 +2181,10 @@ export const make = Effect.fnUntraced(function* ({
       change: { plan: OrchestratorTaskPlan | null } | { evidence: OrchestratorEvidence },
     ) {
       const agentOwner = yield* store.ownerOf(threadId);
+      const shell = yield* liveShell(threadId);
+      // A start cut short can leave a membership with no chat. The queued launch still stands.
       const queued =
-        agentOwner === null
+        shell === null
           ? (yield* store.queue).find((entry) => entry.threadId === threadId)
           : undefined;
       const owner = agentOwner ?? queued?.orchestratorThreadId;
@@ -1676,7 +2195,6 @@ export const make = Effect.fnUntraced(function* ({
         });
       }
       const lead = yield* requireOrchestrator(owner);
-      const shell = yield* liveShell(threadId);
       const modes = shell ?? queued?.launch;
       if (
         !modes ||
@@ -1702,7 +2220,7 @@ export const make = Effect.fnUntraced(function* ({
       if (typeof next === "string") return yield* new OrchestratorError({ message: next });
       if (next === previous) return previous ?? null;
       yield* validateDependencies(threadId, next);
-      if (queued && next === null) yield* store.dequeue(threadId);
+      if (queued && next === null) yield* dropQueued(queued);
       else if (queued) yield* store.saveQueuedTask(queued.id, next);
       else {
         // Follow the existing assignment boundary. Clearing prior evidence starts new work,
@@ -1731,6 +2249,7 @@ export const make = Effect.fnUntraced(function* ({
       : store.directory(shell.projectId);
   });
   return OrchestratorService.of({
+    handoffReports: store.handoffReports,
     list: readList,
     subscribe: SubscriptionRef.changes(current).pipe(
       Stream.filter((list): list is OrchestratorList => list !== null),
@@ -1740,12 +2259,32 @@ export const make = Effect.fnUntraced(function* ({
     history,
     status,
     handoff,
+    reissueReport: Effect.fn("OrchestratorService.reissueReport")(function* (
+      caller: OrchestrationV2ThreadShell,
+      key: string,
+    ) {
+      const sourceSequence = yield* threads
+        .getThreadEventSequence(caller.id)
+        .pipe(publicError("Could not verify the requesting chat."));
+      const { projectId, threadId, id } = yield* store.handoffReports.reissue(caller, key);
+      yield* handoff(
+        caller.id,
+        projectId,
+        key,
+        `Retry only the missed return for ${key}. Check its original request and evidence. If still authorized and ready, submit report with this key and finish with the result. Do not restart the work.`,
+        { caller, threadId, sourceSequence, commandId: id },
+      );
+      return { threadId, handoffKey: key };
+    }),
     updateTask,
     provision: Effect.fn("OrchestratorService.provision")(function* (projectId) {
       return (yield* ensureChat(projectId, true)) !== undefined;
     }),
     setAgent,
     launchAgent,
+    isQueued: Effect.fn("OrchestratorService.isQueued")(function* (orchestratorThreadId, threadId) {
+      return (yield* store.queuedThreadIds(orchestratorThreadId)).includes(threadId);
+    }),
     setAgentLimit: Effect.fn("OrchestratorService.setAgentLimit")(
       function* ({ orchestratorThreadId, agentLimit }) {
         if (isGlobalOrchestratorThreadId(orchestratorThreadId))
@@ -1787,9 +2326,19 @@ export const make = Effect.fnUntraced(function* ({
 export const layer = Layer.effect(
   OrchestratorService,
   Effect.gen(function* () {
+    const intake =
+      yield* Effect.context<Effect.Services<ReturnType<typeof ThreadMessageIntake.launchThread>>>();
     return yield* make({
       threads: yield* ThreadManagement.ThreadManagementService,
       launches: yield* ThreadLaunch.ThreadLaunchService,
+      intake: {
+        claim: (...args) =>
+          ThreadMessageIntake.claimLaunch(...args).pipe(Effect.provideContext(intake)),
+        launch: (...args) =>
+          ThreadMessageIntake.launchClaimed(...args).pipe(Effect.provideContext(intake)),
+        release: (...args) =>
+          AttachmentClaims.releaseLaunchCopies(...args).pipe(Effect.provideContext(intake)),
+      },
       projects: yield* ProjectService.ProjectService,
       providers: yield* ProviderRegistry.ProviderRegistry,
       scheduledTasks: yield* ScheduledTaskService.ScheduledTaskService,

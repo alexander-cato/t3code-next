@@ -1,6 +1,6 @@
 import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -214,9 +214,12 @@ export function ToggleRow(props: {
   return disabled ? body : <Pressable onPress={() => props.onChange(!on)}>{body}</Pressable>;
 }
 
+// The prompt takes the idle label's place, so a double tap must not arm and confirm.
+const CONFIRM_DELAY_MS = 350;
+
 /**
  * A row for an action that changes or deletes something. alpha.17 has no alert host, so the first
- * tap arms it and the second runs it.
+ * tap arms it. Only a tap on the confirmation label can run it.
  */
 export function ConfirmRow(props: {
   readonly icon: string;
@@ -231,41 +234,50 @@ export function ConfirmRow(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const [armed, setArmed] = useState(false);
+  const [request, setRequest] = useState<{ title: string; prompt: string } | null>(null);
+  const armed =
+    request !== null &&
+    props.disabled !== true &&
+    request.title === props.title &&
+    request.prompt === props.confirmTitle;
+  if (!armed && request !== null) setRequest(null);
+
+  // A second native tap can arrive before React removes the armed controls.
+  const pending = useRef<{ request: typeof request; shownAt: number } | null>(null);
+  useLayoutEffect(() => {
+    pending.current = { request, shownAt: performance.now() };
+    return () => {
+      pending.current = null;
+    };
+  }, [request]);
+
+  function finish(confirm: boolean) {
+    if (request === null || pending.current?.request !== request) return;
+    if (confirm && performance.now() - pending.current.shownAt < CONFIRM_DELAY_MS) return;
+    pending.current = null;
+    setRequest(null);
+    if (confirm) props.onConfirm();
+  }
+
   const iconTint =
     props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.icon;
   const textTint =
     props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.foreground;
-  const content = (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 14,
-        minHeight: 48,
-        paddingLeft: 18,
-        paddingRight: 18,
-      }}
-    >
+  const row = {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    paddingHorizontal: 18,
+    paddingVertical: 2,
+    minHeight: 48,
+  } as const;
+  const idle = (
+    <View layout={row}>
       <Icon name={props.icon} size={22} color={iconTint} />
       <Text fontSize={17} lineHeight={22} color={textTint} numberOfLines={0} layout={{ flex: 1 }}>
-        {armed ? props.confirmTitle : props.title}
+        {props.title}
       </Text>
-      {armed ? (
-        <Pressable
-          onPress={() => setArmed(false)}
-          layout={{
-            minHeight: 44,
-            justifyContent: "center",
-            paddingLeft: 8,
-            paddingRight: 4,
-          }}
-        >
-          <Text fontSize={15} color={theme.secondary}>
-            {m(msg("Cancel"))}
-          </Text>
-        </Pressable>
-      ) : props.detail === undefined ? null : (
+      {props.detail === undefined ? null : (
         <Text
           fontSize={15}
           color={theme.secondary}
@@ -278,20 +290,46 @@ export function ConfirmRow(props: {
       )}
     </View>
   );
-  if (props.disabled === true) return content;
+  const target = {
+    minWidth: 44,
+    minHeight: 44,
+    maxWidth: "100%",
+    justifyContent: "center",
+  } as const;
+  const cancelTarget = {
+    ...target,
+    alignItems: "center",
+    maxWidth: "40%",
+    paddingHorizontal: 6,
+  } as const;
+  if (armed) {
+    return (
+      <View layout={row}>
+        <Icon name={props.icon} size={22} color={iconTint} />
+        <View layout={{ flex: 1, alignItems: "flex-start" }}>
+          <Pressable layout={target} onPress={() => finish(true)}>
+            <Text fontSize={17} lineHeight={22} color={textTint} numberOfLines={0}>
+              {props.confirmTitle}
+            </Text>
+          </Pressable>
+        </View>
+        <Pressable layout={cancelTarget} onPress={() => finish(false)}>
+          <Text fontSize={15} color={theme.secondary} numberOfLines={0} textAlign="center">
+            {m(msg("Cancel"))}
+          </Text>
+        </Pressable>
+      </View>
+    );
+  }
+  if (props.disabled === true) return idle;
   return (
     <Pressable
       onPress={() => {
-        if (!armed) {
-          props.onArm?.();
-          setArmed(true);
-          return;
-        }
-        setArmed(false);
-        props.onConfirm();
+        props.onArm?.();
+        setRequest({ title: props.title, prompt: props.confirmTitle });
       }}
     >
-      {content}
+      {idle}
     </Pressable>
   );
 }

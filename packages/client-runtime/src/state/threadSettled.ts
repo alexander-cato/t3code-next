@@ -478,7 +478,8 @@ export type CustomSnoozeInput =
 export function resolveCustomSnooze(input: CustomSnoozeInput, now: Date): string | null {
   let wake: Date;
   if (input.mode === "duration") {
-    const amount = Number(input.amount);
+    // Accept a decimal comma ("1,5") from free-text input, like the other typed number fields.
+    const amount = Number(input.amount.trim().replace(",", "."));
     if (!Number.isFinite(amount) || amount <= 0) return null;
     const unitMs = { minutes: 60_000, hours: HOUR_MS, days: 24 * HOUR_MS }[input.unit];
     wake = new Date(now.getTime() + amount * unitMs);
@@ -522,19 +523,27 @@ export function isThreadWokeUnseen(input: {
 }
 
 /**
- * Whether the latest run failed after the user last saw the thread. Only the run dates the
+ * Whether the latest run failed after the user last saw or settled the thread. Only the run dates the
  * failure, since the shell's updatedAt also moves on renames. A failed run without a
  * completion time, from older data, is dated by its start.
  */
 export function hasUnseenRunFailure(
   thread: Pick<EnvironmentThreadShell, "latestRun"> & {
     readonly lastVisitedAt?: string | null | undefined;
+    readonly settledOverride?: EnvironmentThreadShell["settledOverride"];
+    readonly settledAt?: string | null;
+    readonly unreadAfterSettlement?: true | undefined;
   },
 ): boolean {
   const run = thread.latestRun;
   if (run?.status !== "failed") return false;
-  if (!thread.lastVisitedAt) return true;
   const failedAtMs = Date.parse(run.completedAt ?? run.startedAt ?? run.requestedAt ?? "");
+  if (!thread.unreadAfterSettlement && thread.settledAt != null) {
+    const settledAtMs = Date.parse(thread.settledAt);
+    if (Number.isFinite(settledAtMs) && (Number.isNaN(failedAtMs) || failedAtMs <= settledAtMs))
+      return false;
+  }
+  if (!thread.lastVisitedAt) return true;
   const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
   if (Number.isNaN(failedAtMs) || Number.isNaN(lastVisitedAtMs)) return true;
   return failedAtMs > lastVisitedAtMs;

@@ -56,7 +56,7 @@ const THREAD_KEYBINDING_COMMANDS = [
   "thread.markUnread",
   "thread.split",
   "thread.toggleSideChat",
-  "thread.nextNeedsYou",
+  "workspace.decisions",
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
 ] as const;
 
@@ -140,6 +140,9 @@ export const STATIC_KEYBINDING_COMMANDS = [
   ...THREAD_KEYBINDING_COMMANDS,
 ] as const;
 
+/** Still decoded and run so saved shortcuts keep working, but no longer offered in Settings. */
+const RETIRED_KEYBINDING_COMMANDS = ["thread.nextNeedsYou"] as const;
+
 export const SCRIPT_RUN_COMMAND_PATTERN = Schema.TemplateLiteral([
   Schema.Literal("script."),
   Schema.NonEmptyString.check(
@@ -151,6 +154,7 @@ export const SCRIPT_RUN_COMMAND_PATTERN = Schema.TemplateLiteral([
 
 export const KeybindingCommand = Schema.Union([
   Schema.Literals(STATIC_KEYBINDING_COMMANDS),
+  Schema.Literals(RETIRED_KEYBINDING_COMMANDS),
   SCRIPT_RUN_COMMAND_PATTERN,
 ]);
 export type KeybindingCommand = typeof KeybindingCommand.Type;

@@ -39,6 +39,7 @@ type Candidate = {
   resource: Resource;
   warm: boolean;
   holders: readonly ThreadId[];
+  temporary?: DeviceSummary;
 };
 
 const LEASE_MS = 60 * 60_000;
@@ -65,6 +66,7 @@ export class OrchestratorResources extends Context.Service<
       threadId: ThreadId,
       target: DeviceSummary,
       workspaceRoot: string | undefined,
+      testSimulator?: "reuse" | "fresh",
     ) => Effect.Effect<
       DeviceSession,
       DeviceError | DeviceToolUnavailableError,
@@ -103,7 +105,7 @@ const candidates = Effect.fn("OrchestratorResources.candidates")(function* (
     const state = yield* (yield* Devices.DeviceService).state;
     if (state.hostStatus === "disabled" || !state.agentAccessEnabled) return [];
     return state.devices.flatMap((device) => {
-      if (device.hostId !== hostId) return [];
+      if (device.hostId !== hostId || device.stale) return [];
       const sessions = state.sessions.filter(
         (s) => s.hostId === hostId && (s.deviceId === device.id || s.openedAs === device.id),
       );
@@ -116,7 +118,14 @@ const candidates = Effect.fn("OrchestratorResources.candidates")(function* (
       for (const boot of state.bootingDevices ?? []) {
         if (boot.hostId === hostId && boot.id === device.id) holders.push(boot.threadId);
       }
-      return [{ resource: { kind, hostId, target: device.id }, warm: device.booted, holders }];
+      return [
+        {
+          resource: { kind, hostId, target: device.id },
+          warm: device.booted,
+          holders,
+          ...(device.temporary ? { temporary: device } : {}),
+        },
+      ];
     });
   }
   const state = yield* (yield* Vms.VirtualMachineService).state;
@@ -248,7 +257,7 @@ const make = Effect.gen(function* () {
     const owners = new Set<ThreadId>();
     const rank = (candidate: Candidate) =>
       find(candidate.resource)?.lease.threadId === owner.id ? 2 : Number(candidate.warm);
-    for (const { resource, holders } of options.toSorted((a, b) => rank(b) - rank(a))) {
+    for (const { resource, holders, temporary } of options.toSorted((a, b) => rank(b) - rank(a))) {
       const existing = find(resource);
       const busy = holders.filter((holder) => holder !== owner.id);
       if (existing && (existing.releasing || existing.lease.threadId !== owner.id))
@@ -268,6 +277,15 @@ const make = Effect.gen(function* () {
         resource.target &&
         !(yield* (yield* Vms.VirtualMachineService).reserve(
           resource.target,
+          owner.id,
+          now + LEASE_MS,
+        ))
+      )
+        continue;
+      if (
+        temporary &&
+        !(yield* (yield* Devices.DeviceService).reserveTestSimulator(
+          temporary.id,
           owner.id,
           now + LEASE_MS,
         ))
@@ -320,20 +338,34 @@ const make = Effect.gen(function* () {
       return yield* reserveOrList(owner, input, deviceAccess);
     }),
     openDevice: Effect.fn("OrchestratorResources.openDevice")(
-      function* (threadId, target, workspaceRoot) {
+      function* (threadId, target, workspaceRoot, testSimulator) {
         const devices = yield* Devices.DeviceService;
-        const { hostId, id: deviceId, platform } = target;
+        const { hostId, id, platform } = target;
+        // A reference supplies only the model and runtime. Its lease must never follow a copy.
+        const deviceId = testSimulator
+          ? yield* withUse(threadId, { kind: "device", hostId, target: id }, () =>
+              devices.allocateTestSimulator(
+                { threadId, hostId, deviceId: id, platform },
+                testSimulator,
+              ),
+            )
+          : id;
         return yield* withUse(threadId, { kind: "device", hostId, target: deviceId }, (entry) =>
           devices
             .open(
               { threadId, hostId, deviceId, platform },
-              { workspaceRoot, agentSession: true, agentLeaseId: entry?.lease.leaseId },
+              {
+                workspaceRoot,
+                agentSession: true,
+                agentLeaseId: entry?.lease.leaseId,
+                ...(testSimulator ? { testSimulator } : {}),
+              },
             )
             .pipe(
               Effect.tap((session) =>
                 Effect.sync(() => {
                   // Android and cloud pools can assign a new device ID on boot.
-                  if (entry && entry.lease.target !== session.deviceId) {
+                  if (!testSimulator && entry && entry.lease.target !== session.deviceId) {
                     entry.openedAs ??= deviceId;
                     entry.lease = { ...entry.lease, target: session.deviceId };
                   }

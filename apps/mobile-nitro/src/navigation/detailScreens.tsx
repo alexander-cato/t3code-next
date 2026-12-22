@@ -45,8 +45,8 @@ import { HtmlRenderScreen } from "../features/thread/HtmlRender.tsx";
 import {
   OrchestratorsScreen,
   ThreadAgentsScreen,
-  ProjectTasksScreen,
 } from "../features/orchestrators/OrchestratorsScreen.tsx";
+import { ProjectTasksScreen } from "../features/orchestrators/ProjectWork.tsx";
 import { LinkedThreadScreen } from "../features/thread/LinkedThreadScreen.tsx";
 import { McpAppScreen } from "../features/thread/McpApp.tsx";
 

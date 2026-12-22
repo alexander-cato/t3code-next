@@ -115,7 +115,12 @@ function makeWindows(): AgentScopeShape {
       Effect.sync(() => ({ command, args, unit: unitName(name, "job") })),
     hold: (unit, pid) =>
       Effect.sync(() => {
-        if (unit === undefined || jobs.has(unit)) return;
+        if (unit === undefined) return;
+        const existing = jobs.get(unit);
+        if (existing) {
+          existing.add(pid);
+          return;
+        }
         const job = windowsKillJob(pid);
         if (job !== undefined) jobs.set(unit, job);
       }),

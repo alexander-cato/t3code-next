@@ -12,8 +12,8 @@ import {
   type ThreadGuestShare,
 } from "@t3tools/contracts";
 import { msg, T, useGT, plural, part } from "gt-react";
-import { CheckIcon, CopyIcon, UserIcon } from "lucide-react";
-import { useState } from "react";
+import { CheckIcon, ClockIcon, CopyIcon, Link2OffIcon, UserIcon } from "lucide-react";
+import { useId, useState, type ReactNode, type RefObject } from "react";
 import { Atom } from "effect/reactivity";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -36,6 +36,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useAssetUrls } from "~/assets/assetUrls";
 import { type ChatFileAttachment, isImageAttachment } from "../../types";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -194,52 +195,122 @@ function GuestShareDialog({
 }
 
 /** Header status for a shared thread, with the way to end the share. */
-export function GuestShareIndicator({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+export function GuestShareIndicator({
+  threadRef,
+  canOperate,
+  titleButtonRef,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly canOperate: boolean;
+  readonly titleButtonRef: RefObject<HTMLButtonElement | null>;
+}) {
   const share = useThreadGuestShare(threadRef);
-  const closeGuestShare = useOrchestrationCommand(threadEnvironment.closeGuestShare, {
-    label: "stop guest share",
-  });
-  const [closing, setClosing] = useState(false);
+  const gt = useGT();
+  const statusId = useId();
+  const expired = useDeadlinePassed(share === null ? null : Date.parse(share.expiresAt));
   if (share === null) return null;
+  const status = expired ? (
+    <T>Guest link expired</T>
+  ) : share.guestName !== null ? (
+    gt`${{ guestName: share.guestName }} is a guest`
+  ) : (
+    gt`Guest link active`
+  );
+  const StatusIcon = expired ? ClockIcon : UserIcon;
   return (
-    <div className="flex h-8 min-w-0 max-w-64 shrink items-center gap-1.5 text-xs text-muted-foreground">
-      <UserIcon aria-hidden className="size-3.5 shrink-0" />
-      <GuestShareStatus share={share} />
-      <Button
-        size="xs"
-        variant="ghost-muted"
-        disabled={closing}
-        onClick={async () => {
-          setClosing(true);
-          await closeGuestShare({
-            environmentId: threadRef.environmentId,
-            input: { threadId: threadRef.threadId },
-          });
-          setClosing(false);
-        }}
+    <div className="flex h-8 shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+      <StatusIcon aria-hidden className="size-3.5" />
+      <SharedTooltipTrigger
+        render={
+          <span
+            id={statusId}
+            className={cn(
+              "whitespace-nowrap",
+              !expired &&
+                share.guestName !== null &&
+                "max-w-40 truncate @max-[48rem]/chat-header:max-w-20",
+            )}
+          />
+        }
+        label={status}
       >
-        <T>Stop sharing</T>
-      </Button>
+        {status}
+      </SharedTooltipTrigger>
+      {canOperate ? (
+        <StopGuestShare
+          key={share.id}
+          threadRef={threadRef}
+          titleButtonRef={titleButtonRef}
+          status={status}
+          statusId={statusId}
+        />
+      ) : null}
     </div>
   );
 }
 
-function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
-  const gt = useGT();
-  const expired = useDeadlinePassed(Date.parse(share.expiresAt));
-  // The share stays on the thread after it expires, until the owner clears it.
-  if (expired) {
-    return (
-      <span className="min-w-0 truncate">
-        <T>Guest link expired</T>
-      </span>
-    );
-  }
+function StopGuestShare({
+  threadRef,
+  titleButtonRef,
+  status,
+  statusId,
+}: {
+  threadRef: ScopedThreadRef;
+  titleButtonRef: RefObject<HTMLButtonElement | null>;
+  status: ReactNode;
+  statusId: string;
+}) {
+  const closeGuestShare = useOrchestrationCommand(threadEnvironment.closeGuestShare, {
+    label: "stop guest share",
+  });
+  const [closing, setClosing] = useState(false);
+  const restoreTitleOnRemoval = (control: HTMLSpanElement | null) => {
+    if (!control) return;
+    return () => {
+      const { ownerDocument } = control;
+      if (!control.contains(ownerDocument.activeElement)) return;
+      queueMicrotask(() => {
+        if (!control.isConnected && ownerDocument.activeElement === ownerDocument.body) {
+          titleButtonRef.current?.focus({ preventScroll: true });
+        }
+      });
+    };
+  };
+  const stopLabel = <T>Stop sharing</T>;
   return (
-    <span className="min-w-0 truncate">
-      {share.guestName !== null
-        ? gt`${{ guestName: share.guestName }} is a guest`
-        : gt`Guest link active`}
+    <span
+      ref={restoreTitleOnRemoval}
+      className="inline-flex shrink-0 @max-[36rem]/chat-header:order-first"
+    >
+      <SharedTooltipTrigger
+        render={
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            aria-describedby={statusId}
+            aria-disabled={closing}
+            onClick={async () => {
+              if (closing) return;
+              setClosing(true);
+              const result = await closeGuestShare({
+                environmentId: threadRef.environmentId,
+                input: { threadId: threadRef.threadId },
+              });
+              // Success can precede the projection that removes this share.
+              if (result._tag === "Failure") setClosing(false);
+            }}
+          />
+        }
+        label={
+          <div>
+            <div>{stopLabel}</div>
+            {status}
+          </div>
+        }
+      >
+        <Link2OffIcon aria-hidden className="@min-[30rem]/chat-header:hidden" />
+        <span className="@max-[30rem]/chat-header:sr-only">{stopLabel}</span>
+      </SharedTooltipTrigger>
     </span>
   );
 }

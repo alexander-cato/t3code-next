@@ -925,7 +925,11 @@ it("tells running work from waits and the user's turn on a project row", () => {
       },
       viewer,
     ),
-  ).toEqual({ kind: "working", count: 2 });
+  ).toMatchObject({
+    kind: "working",
+    count: 2,
+    threads: [{ id: running.id }, { id: delegated.id }],
+  });
   // An orchestrator that ended its turn with a question in prose has nothing structured to show.
   expect(
     projectRowStatus(standing({ working: [awaitingMerge] }), { shell: done }, viewer),
@@ -1165,7 +1169,7 @@ it("sums up the Hub on a project row: snoozes, stopped agents and request counts
     row: { kind: "waiting", count: 1, wait: "ci" },
     hub: hub({ working: 1 }),
   });
-  expect(row([], shell("orchestrator:own", { status: "running" })).row).toEqual({
+  expect(row([], shell("orchestrator:own", { status: "running" })).row).toMatchObject({
     kind: "working",
     count: 1,
   });

@@ -190,6 +190,7 @@ type ApiTool = { readonly name: string; readonly [key: string]: unknown };
 type Usage = Record<keyof (typeof PRICES)[PricedModel], number>;
 type Call = {
   readonly step: number;
+  readonly cell?: { readonly id: string; readonly completed: number; readonly ordinal: number };
   readonly tool: string;
   readonly input: unknown;
   /** The tool_use id, when the call was a tool use of its own. */
@@ -248,6 +249,8 @@ type McpToolUseCall = typeof McpToolUseExpectedCall.Type;
 const McpToolUseCallsExpect = Schema.Struct({
   /** Each entry needs one matching call. */
   calls: Schema.optional(Schema.Array(McpToolUseExpectedCall)),
+  /** Each predecessor must have returned before the next request was made. */
+  orderedCalls: Schema.optional(Schema.Array(McpToolUseExpectedCall)),
   /** Each entry matches a different call, and no call matches two entries; tool names are exact. */
   distinctCalls: Schema.optional(Schema.Array(McpToolUseCall)),
   minCalls: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
@@ -355,7 +358,7 @@ const McpToolUseWorld = Schema.StructWithRest(
     deviceAgentAccess: Schema.optional(Schema.Boolean),
     /** false: agent browser access is off. T3 denies every preview call and drops its browser text. */
     browserAgentAccess: Schema.optional(Schema.Boolean),
-    /** The Agent feedback mode; absent is off. On, T3 lists its tools and its text has the mode's line. */
+    /** Override the server default for Agent feedback. */
     agentFeedback: Schema.optional(Contracts.AgentFeedbackMode),
     /** Every capture reaches T3 with adb screencap's warning ahead of the PNG: T3 reports 0×0. */
     deviceInvalidCapture: Schema.optional(Schema.Boolean),
@@ -649,7 +652,7 @@ const pastedSecret = (name: string, input: Readonly<Record<string, unknown>>) =>
   savesPastedSecrets && name === "request_secret" && typeof input.value === "string";
 // T3 does not offer these to a delegated child, so its harness never lists them.
 const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents);
-// Agent feedback starts off, and T3 lists its tools only while it is on.
+const defaultAgentFeedback = Contracts.DEFAULT_SERVER_SETTINGS.agentFeedback.mode;
 const hiddenWhileFeedbackOff = enabledWhen(McpInvocationContext.hiddenWhileFeedbackOff);
 // T3 lists PR and CI tools only to a thread whose project is on a forge it reads.
 const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
@@ -678,7 +681,8 @@ const visibleT3Tools = (options: {
     (tool) =>
       (options.virtualMachines || !tool.name.startsWith(`${T3_PREFIX}vm_`)) &&
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
-      ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&
+      ((options.agentFeedback ?? defaultAgentFeedback) !== "off" ||
+        !hiddenWhileFeedbackOff.has(tool.name)) &&
       (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
       !(options.subagent === true && hiddenFromSubagents.has(tool.name)),
   );
@@ -692,7 +696,7 @@ const claudeQueryOptions = (
   model: Model,
   device = true,
   browser = true,
-  agentFeedback: Contracts.AgentFeedbackMode = "off",
+  agentFeedback: Contracts.AgentFeedbackMode = defaultAgentFeedback,
 ) => {
   // Refs whose text follows a capability read its flag; older ones ignore it.
   const input: Parameters<typeof makeClaudeQueryOptions>[0] & {
@@ -718,7 +722,7 @@ export const t3SystemAppend = (
   model: Model,
   device = true,
   browser = true,
-  agentFeedback: Contracts.AgentFeedbackMode = "off",
+  agentFeedback: Contracts.AgentFeedbackMode = defaultAgentFeedback,
 ) => {
   const { systemPrompt } = claudeQueryOptions(model, device, browser, agentFeedback);
   if (isRecord(systemPrompt) && systemPrompt.type === "preset" && systemPrompt.append) {
@@ -766,7 +770,7 @@ const t3ContextReport = (model: Model) => {
   const descriptions = t3Tools.reduce((sum, tool) => sum + valueText(tool.description).length, 0);
   const schemas = JSON.stringify(t3Tools).length;
   return [
-    `- CCode context: system text ${size((isCodex(model) ? JSON.stringify(buildCodexAdditionalContext({ model }, { browser: true, device: true })) : t3SystemAppend(model)).length)}`,
+    `- CCode context: system text ${size((isCodex(model) ? JSON.stringify(buildCodexAdditionalContext({ model, agentFeedback: defaultAgentFeedback }, { browser: true, device: true })) : t3SystemAppend(model)).length)}`,
     `tool descriptions ${size(descriptions)}`,
     `full tool schemas ${size(schemas)} across ${t3Tools.length} tools.`,
   ].join(", ");
@@ -951,7 +955,7 @@ const buildCodexBase = (
     {
       model: options.model,
       reasoningEffort: effort,
-      agentFeedback: options.agentFeedback ?? "off",
+      agentFeedback: options.agentFeedback ?? defaultAgentFeedback,
     },
     {
       browser: options.browserAccess ?? true,
@@ -1199,10 +1203,22 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
  * A `{"$byArgs": [{"args": {...}, "result": ...}]}` mock answers with the first entry whose `args`
  * match the call partially, as `expect` matches them; with none, the runner's default.
  */
-const nextMock = (sample: Sample, name: string, mock: unknown, input: unknown) => {
+const nextMock = (sample: Sample, name: string, mock: unknown, input: unknown): unknown => {
   if (isRecord(mock) && Array.isArray(mock.$byArgs)) {
-    const hit = mock.$byArgs.find((entry) => isRecord(entry) && matches(entry.args ?? {}, input));
-    return isRecord(hit) ? hit.result : undefined;
+    const hit = mock.$byArgs.find((entry) => {
+      if (!isRecord(entry) || !matches(entry.args ?? {}, input)) return false;
+      const args = entry.args;
+      return (
+        entry.exact !== true ||
+        (isRecord(args) &&
+          isRecord(input) &&
+          Object.keys(input).every((key) => Object.hasOwn(args, key)))
+      );
+    });
+    if (!isRecord(hit)) return undefined;
+    return isRecord(hit.result) && Array.isArray(hit.result.$sequence)
+      ? nextMock(sample, `${name}:${mock.$byArgs.indexOf(hit)}`, hit.result, input)
+      : hit.result;
   }
   if (!isRecord(mock) || !Array.isArray(mock.$sequence) || mock.$sequence.length === 0) return mock;
   const n = sample.mockCalls.get(name) ?? 0;
@@ -2629,7 +2645,10 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     if (Result.isFailure(decoded)) return failed(decoded.failure.message);
     const report = decoded.success;
     // The same refusals as FeedbackService, in its order.
-    if (sample.testCase.setup.world?.agentFeedback === "on-request" && !report.userRequested)
+    if (
+      (sample.testCase.setup.world?.agentFeedback ?? defaultAgentFeedback) === "on-request" &&
+      !report.userRequested
+    )
       return failed(new FeedbackNotRequestedError({ source: "mcp" }).message);
     const subject = resolveFeedbackSubject(
       report.subject,
@@ -2898,6 +2917,25 @@ export const gradeSample = (
     );
   const label = ({ tool, args }: McpToolUseCall) => (args ? `${tool} ${valueText(args)}` : tool);
   for (const call of expect.calls ?? []) add(`calls ${label(call)}`, found(call));
+  if (expect.orderedCalls !== undefined) {
+    let previous: Call | undefined;
+    for (const expected of expect.orderedCalls) {
+      const before = previous;
+      const match: Call | undefined = calls.find(
+        (call) =>
+          (!before ||
+            call.step > before.step ||
+            (call.step === before.step &&
+              before.cell !== undefined &&
+              call.cell?.id === before.cell.id &&
+              call.cell.completed >= before.cell.ordinal)) &&
+          found(expected, [call]),
+      );
+      add(`ordered call ${label(expected)}`, match !== undefined);
+      if (!match) break;
+      previous = match;
+    }
+  }
   if (expect.distinctCalls !== undefined) {
     const expected = expect.distinctCalls.map(({ tool, args }) => ({ tool, input: args ?? {} }));
     add(
@@ -3039,13 +3077,24 @@ const codexRequest = (base: Base, input: ReadonlyArray<Block>) => ({
 export const executeCodex = async (
   code: string,
   catalog: ReadonlyArray<{ name: string; description: string }>,
-  answer: (name: string, input: unknown) => Promise<unknown>,
+  answer: (
+    name: string,
+    input: unknown,
+    timing: { completed: number; ordinal: number },
+  ) => Promise<unknown>,
   saved: Record<string, unknown> = {},
 ) => {
-  const pending: Array<{ name: string; input: string; resolve: (value: string) => void }> = [];
+  // The VM queues parallel calls before it sees any responses. Count at enqueue, not dequeue.
+  let completed = 0;
+  const pending: Array<{
+    name: string;
+    input: string;
+    completed: number;
+    resolve: (value: string) => void;
+  }> = [];
   const bridge = Object.setPrototypeOf(
     (name: string, input: string, resolve: (value: string) => void) =>
-      pending.push({ name, input, resolve }),
+      pending.push({ name, input, resolve, completed }),
     null,
   );
   const context = NodeVM.createContext(
@@ -3068,7 +3117,11 @@ export const executeCodex = async (
     if (count === 128) throw new Error("Code cell exceeded 128 tool calls.");
     const job = pending.shift();
     if (!job) throw new Error("Code cell stalled without a tool call.");
-    const result = await answer(job.name, JSON.parse(job.input));
+    const result = await answer(job.name, JSON.parse(job.input), {
+      completed: job.completed,
+      ordinal: count + 1,
+    });
+    completed++;
     context.__resolve = job.resolve;
     context.__result = JSON.stringify(result ?? null);
     run("__resolve(__result); delete globalThis.__resolve; delete globalThis.__result;");
@@ -3289,13 +3342,13 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
         if (!input) {
           return settle(own, yield* answerToolCall(sample, config, use));
         }
-        const answer = (name: string, args: unknown, record = true) => {
+        const answer = (name: string, args: unknown, cell?: Call["cell"]) => {
           const tool = normalizeToolName(name);
           const normalized = normalizeToolInput(name, args);
           // A code cell's calls are recorded here; a direct function call already was.
           let recorded = own;
-          if (record) {
-            recorded = { step, tool, input: normalized };
+          if (cell) {
+            recorded = { step, tool, input: normalized, cell };
             calls.push(recorded);
           }
           const call = { ...use, name, input: normalized };
@@ -3328,10 +3381,10 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
                 ? await executeCodex(
                     valueText(use.input),
                     codexCatalog(base),
-                    answer,
+                    (name, args, timing) => answer(name, args, { id: use.id, ...timing }),
                     sample.codeStore,
                   )
-                : await answer(use.name, use.input, false);
+                : await answer(use.name, use.input);
             const item = {
               type: use.name === "exec" ? "custom_tool_call_output" : "function_call_output",
               call_id: use.id,
@@ -3679,7 +3732,7 @@ const main = Effect.gen(function* () {
     browserAccess: boolean,
     forge: boolean,
     virtualMachines = false,
-    agentFeedback: Contracts.AgentFeedbackMode = "off",
+    agentFeedback: Contracts.AgentFeedbackMode = defaultAgentFeedback,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3721,9 +3774,9 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup, area }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${area === "virtual-machines"}:${setup.world?.agentFeedback ?? "off"}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${area === "virtual-machines"}:${setup.world?.agentFeedback ?? defaultAgentFeedback}`;
   const base = yield* buildFor("top", true, true, true);
-  const bases = new Map<string, Base>([["top:true:true:true:false:off", base]]);
+  const bases = new Map<string, Base>([[`top:true:true:true:false:${defaultAgentFeedback}`, base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;

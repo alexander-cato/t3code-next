@@ -19,6 +19,8 @@ import {
   countPreparingComposerImages,
 } from "./components/chat/preparingComposerImages";
 import { DraftId, queuedRunEditDraftId, useComposerDraftStore } from "./composerDraftStore";
+import { pendingDraftWork } from "./components/chat/pendingDraftWork";
+import * as pendingKeys from "./components/chat/pendingKeys";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { threadContextReference } from "./lib/composerContextRecords";
 import {
@@ -27,6 +29,7 @@ import {
   changeQuestionAttachmentPreparation,
   clearQuestionAttachmentDraft,
   holdQuestionAttachmentPreparation,
+  prepareQuestionAnswer,
   setQuestionAttachmentsAside,
   trackPendingUserInputRequest,
   usePendingUserInputAnswers,
@@ -83,6 +86,42 @@ it("keeps question files separate from the normal draft and other questions", ()
   expect(release).toHaveBeenCalledWith([image]);
   expect(revoke).toHaveBeenCalledWith(image.previewUrl);
   revoke.mockRestore();
+});
+
+it("holds a grouped answer until every question has finished importing and reviewing keys", async () => {
+  const id = RuntimeRequestId.make("review");
+  const ref = { environmentId, threadId };
+  const first = questionAttachmentDraftId(environmentId, threadId, id, "first");
+  const second = questionAttachmentDraftId(environmentId, threadId, id, "second");
+  const answers = { first: "Keep", second: "Review" };
+  const prepare = () =>
+    prepareQuestionAnswer(
+      ref,
+      {
+        requestId: id,
+        createdAt: "2026-12-19T00:00:00.000Z",
+        responseCapability: "message",
+        dismissible: true,
+        questions: Object.keys(answers).map((key) => ({
+          id: key,
+          header: key,
+          question: key,
+          options: [],
+          multiSelect: false,
+        })),
+      },
+      answers,
+    );
+  using keys = vi.spyOn(pendingKeys, "hasPendingKeys").mockImplementation((key) => key === second);
+  expect(await prepare()).toBeNull();
+  keys.mockReturnValue(false);
+  pendingDraftWork.begin(first);
+  try {
+    expect(await prepare()).toBeNull();
+  } finally {
+    pendingDraftWork.end(first);
+  }
+  expect(await prepare()).toMatchObject({ answers });
 });
 
 it("keeps a download held before its attachments were set aside out of the next answer", () => {

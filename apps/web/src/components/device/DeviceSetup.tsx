@@ -37,6 +37,7 @@ export const incompleteListings = (
     (platform) =>
       status?.status === "ready" &&
       (status.incompletePlatforms?.includes(platform) ||
+        (platform === "ios" && status.iosDiscoveryIncomplete === true) ||
         (platform === "android" && status.androidDiscoveryIncomplete === true)),
   );
 
@@ -131,9 +132,7 @@ export function platformSetupStatus(
   );
   if (readyHosts.length > 0 && !hasDevices) {
     if (
-      readyHosts.some((host) =>
-        state.hostStatuses[host.id]?.incompletePlatforms?.includes(platform),
-      )
+      readyHosts.some((host) => incompleteListings(state.hostStatuses[host.id]).includes(platform))
     ) {
       return {
         ready: false,

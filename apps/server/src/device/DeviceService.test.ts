@@ -4,17 +4,21 @@ import {
   DeviceHostId,
   DeviceOperationError,
   LOCAL_DEVICE_HOST_ID,
+  ProjectId,
   ThreadId,
+  type DeviceSession,
   type DeviceSummary,
   type ServerSettings as Settings,
   type SshDeviceHostConfig,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -22,6 +26,7 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import * as Logger from "effect/Logger";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -33,6 +38,18 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import {
+  idleThreadProjection,
+  liveThreadShell,
+  liveThreadsLayer,
+} from "../mcp/McpToolAccess.testkit.ts";
+import * as Resources from "../orchestrators/OrchestratorResources.ts";
+import * as Vms from "../vm/VirtualMachineService.ts";
+import { revokeAgentDeviceLauncher } from "./AgentDeviceShim.ts";
+import { simulatorRegistration } from "./LocalDeviceHost.ts";
+import * as TestSimulators from "./TestSimulators.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceHost from "./DeviceHost.ts";
@@ -42,6 +59,9 @@ import { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
 import * as DeviceService from "./DeviceService.ts";
 import { agentDeviceSession, releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 
+const decodeRegistryEntries = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Struct({ entries: Schema.Array(Schema.Unknown) })),
+);
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
 const pngChunk = (type: string, length: number) => {
@@ -241,6 +261,90 @@ describe("local simulator screenshot recovery", () => {
   );
 });
 
+it.effect.each([LOCAL_DEVICE_HOST_ID, "remote"])(
+  "lists never-booted iOS devices by UDID without waking them or merging matching names on %s",
+  (hostId) =>
+    Effect.gen(function* () {
+      const known = {
+        id: "11111111-1111-4111-8111-111111111111",
+        name: "iPhone",
+        version: "iOS 27.2",
+        platform: "ios",
+        booted: true,
+        physical: false,
+      };
+      const cold = { ...known, id: "22222222-2222-4222-8222-222222222222", booted: false };
+      const dataPath = `/synthetic/${known.id}/data`;
+      const inventory = {
+        "com.apple.CoreSimulator.SimRuntime.iOS-27-2": [
+          { udid: known.id, name: known.name, state: "Booted", isAvailable: true, dataPath },
+          { udid: cold.id, name: cold.name, state: "Shutdown", isAvailable: true },
+          {
+            udid: "33333333-3333-4333-8333-333333333333",
+            name: "old",
+            state: "Shutdown",
+            isAvailable: false,
+          },
+        ],
+        "com.apple.CoreSimulator.SimRuntime.watchOS-27-2": [
+          {
+            udid: "44444444-4444-4444-8444-444444444444",
+            name: "watch",
+            state: "Shutdown",
+            isAvailable: true,
+          },
+        ],
+      };
+      let failed = false;
+      let hubFailed = false;
+      const operations = makeDeviceHubOperations({
+        hostId,
+        origin: "http://device.test",
+        http: HttpClient.make((request) => {
+          expect(request.url).toBe("http://device.test/api/devices");
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json(
+                hubFailed
+                  ? { simulators: [], emulators: [], errors: [{ message: simctlMessage }] }
+                  : { simulators: [known], emulators: [] },
+              ),
+            ),
+          );
+        }),
+        platformAvailable: (platform) => Effect.succeed(platform === "ios"),
+        run: (command, args) => {
+          expect(command).toBe("xcrun");
+          if (args[0] === "devicectl") return Effect.succeed({ code: 1, stdout: "", stderr: "" });
+          expect(args).toEqual(["simctl", "list", "devices", "available", "--json"]);
+          return Effect.succeed({
+            code: failed ? 1 : 0,
+            stdout: JSON.stringify({ devices: inventory }),
+            stderr: "** WARNING: connection is not using a post-quantum key exchange algorithm.",
+          });
+        },
+      });
+      const listed = yield* operations.list;
+      expect(listed.devices).toEqual([known, cold]);
+      expect(listed.iosSimulatorDataPaths?.get(known.id)).toBe(
+        hostId === LOCAL_DEVICE_HOST_ID ? dataPath : undefined,
+      );
+      hubFailed = true;
+      expect(yield* operations.list).toMatchObject({
+        devices: [known, cold],
+        iosDiscoveryIncomplete: true,
+      });
+      hubFailed = false;
+      failed = true;
+      expect(yield* operations.list).toMatchObject({
+        devices: [known],
+        iosDiscoveryIncomplete: true,
+        detail: expect.stringContaining("incomplete"),
+      });
+    }),
+);
+
 it.effect.each([true, false])(
   "discovers physical iOS devices when screenshot support is present (supported: %s)",
   (captureSupported) =>
@@ -280,6 +384,8 @@ it.effect.each([true, false])(
         ),
         run: (command, args) => {
           expect(command).toBe("xcrun");
+          if (args[0] === "simctl")
+            return Effect.succeed({ code: 0, stdout: '{"devices":{}}', stderr: "" });
           if (args[1] === "device") {
             expect(args.slice(2, 5)).toEqual(["info", "lockState", "--device"]);
             probes.push(args[5]!);
@@ -578,20 +684,22 @@ const fixture = Effect.fn("fixture")(function* (
     }),
   );
   const run = (command: string, args: ReadonlyArray<string>) =>
-    command === "emulator"
-      ? Effect.succeed({ code: 0, stdout: "Pixel_API_35\n", stderr: "" })
-      : command === "adb" && args.join(" ") === "devices"
-        ? Effect.sync(
-            () =>
-              connection.adbDevices ?? {
-                code: 0,
-                stdout: `List of devices attached\n${booted ? "emulator-5554\tdevice\n" : ""}`,
-                stderr: "",
-              },
-          )
-        : command === "adb" && args.includes("sys.boot_completed")
-          ? Effect.succeed({ code: 0, stdout: "1\n", stderr: "" })
-          : Ref.get(encoderResult);
+    args[0] === "simctl"
+      ? Effect.succeed({ code: 0, stdout: '{"devices":{}}', stderr: "" })
+      : command === "emulator"
+        ? Effect.succeed({ code: 0, stdout: "Pixel_API_35\n", stderr: "" })
+        : command === "adb" && args.join(" ") === "devices"
+          ? Effect.sync(
+              () =>
+                connection.adbDevices ?? {
+                  code: 0,
+                  stdout: `List of devices attached\n${booted ? "emulator-5554\tdevice\n" : ""}`,
+                  stderr: "",
+                },
+            )
+          : command === "adb" && args.includes("sys.boot_completed")
+            ? Effect.succeed({ code: 0, stdout: "1\n", stderr: "" })
+            : Ref.get(encoderResult);
   const hubDevices = makeDeviceHubOperations({
     ...(options.helper ? { localHubPid: 123 } : {}),
     hostId: LOCAL_DEVICE_HOST_ID,
@@ -1061,6 +1169,28 @@ describe("device setup consent", () => {
   );
 });
 
+const layerProjections = ProjectionStore.layer.pipe(
+  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provide(NodeCrypto.layer),
+);
+const projectionsWith = (overrides: Partial<ProjectionStore.ProjectionStoreV2["Service"]>) =>
+  Layer.effect(
+    ProjectionStore.ProjectionStoreV2,
+    Effect.map(ProjectionStore.ProjectionStoreV2, (real) =>
+      ProjectionStore.ProjectionStoreV2.of({ ...real, ...overrides }),
+    ),
+  ).pipe(Layer.provide(layerProjections));
+// A host that cannot run VMs, so the real service never reaches one.
+const layerVirtualMachines = Vms.layer.pipe(
+  Layer.provide(ProcessRunner.layer),
+  Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+);
+// File handles keep private state, so the original must stay the receiver.
+const withSync = (handle: FileSystem.File, sync: FileSystem.File["sync"]): FileSystem.File =>
+  new Proxy(handle, {
+    get: (target, key) => (key === "sync" ? sync : Reflect.get(target, key, target)),
+  });
+
 const layerSecretResolver = Layer.succeed(SecretResolver.SecretResolver, {
   label: (provider) => Effect.succeed(provider),
   read: (references) => Effect.succeed(references.map(() => undefined)),
@@ -1133,6 +1263,8 @@ it.effect(
       yield* Ref.set(discoveryErrors, [{ message: simctlMessage }]);
       const failed = yield* service.list;
       expect(failed.devices.map((device) => device.id)).toEqual(["iphone", "Pixel_API_35"]);
+      expect(failed.devices[0]?.stale).toBe(true);
+      yield* Effect.flip(service.shutdown({ deviceId: simulator.id, platform: "ios" }));
       expect(failed.hostStatuses.local).toEqual({
         status: "ready",
         detail: simctlMessage,
@@ -1508,6 +1640,9 @@ it.effect.each([{ hubReports: "off", outcome: "succeeds" }] as const)(
       expect(paths.filter((path) => path.endsWith("shutdown"))).toEqual([
         "/vendor/serve-sim/grid/api/shutdown",
       ]);
+      yield* Effect.flip(
+        ready.devices.shutdown({ id: deviceId, platform: "ios", requireConfirmation: true }),
+      );
       if (outcome === "succeeds") {
         expect(Exit.isSuccess(exit)).toBe(true);
         expect(
@@ -1557,7 +1692,10 @@ it.effect.each([LOCAL_DEVICE_HOST_ID])(
   (hostId) =>
     Effect.gen(function* () {
       let enumeration = { code: 1, stdout: "private stdout", stderr: "private stderr" };
-      const run = () => Effect.sync(() => enumeration);
+      const run: DeviceHost.DeviceHostReady["run"] = (_, args) =>
+        args[0] === "simctl"
+          ? Effect.succeed({ code: 0, stdout: '{"devices":{}}', stderr: "" })
+          : Effect.sync(() => enumeration);
       const hubDevices = [
         { id: "iphone", name: "iPhone", platform: "ios", physical: false },
         { id: "phone", name: "Pixel", platform: "android", physical: true },
@@ -1696,6 +1834,7 @@ it.effect("reconciles SSH host settings without publishing no-op changes", () =>
       stopAgent: Effect.void,
     };
     const service = yield* DeviceService.make.pipe(
+      Effect.provide(layerProjections),
       Effect.provideService(DeviceHost.DeviceHost, localHost),
       Effect.provideService(ServerSettings.ServerSettingsService, {
         ...settings,
@@ -1817,6 +1956,7 @@ it.effect.each(["exit"] as const)("a failed tool update reports a safe %s failur
       stderrInvalidUtf8: false,
     };
     const service = yield* DeviceService.make.pipe(
+      Effect.provide(layerProjections),
       Effect.provideService(DeviceHost.DeviceHost, host),
       Effect.provideService(ProcessRunner.ProcessRunner, {
         run: ({ command, args }) =>
@@ -2133,6 +2273,2964 @@ describe("locating a device id across hosts", () => {
       stop: Effect.void,
     };
   };
+  it.effect.each([
+    "retire",
+    "intent-restart",
+    "intent-at-commit",
+    "intent-neighbor",
+    "released-agent-reuse",
+    "two-expired-unreadable",
+    "two-expired-pending",
+    "two-expired-clear",
+    "lease-cleanup",
+    "lease-upgrade",
+    "lease-replaced",
+    "lease-restart",
+    "user-takeover",
+    "user-start",
+    "user-stop",
+    "outside-boot",
+    "run-during-teardown",
+    "fresh-race",
+    "fresh-only",
+    "gone-session",
+    "reopen-after-miss",
+    "takeover-after-bind",
+    "takeover-before-bind",
+    "takeover-during-bind",
+    "replace-during-bind",
+    "takeover-read",
+    "takeover-remove",
+    "takeover-verify",
+    "takeover-timeout",
+    "power-timeout-open",
+    "power-timeout-stop",
+    "keep-failed-open",
+    "keep-restart-open",
+    "issued-disable",
+    "issued-settings-toggle",
+    "interrupted-disable",
+    "settings-toggle-bind",
+    "ack-unlink",
+    "lost-close",
+    "wrong-platform",
+    "tools-takeover",
+    "tools-detach",
+    "registration-preflight",
+    "changed-before-bind",
+    "changed-during-bind",
+    "disabled-during-bind",
+    "rebind-after-death",
+    "ack-sync",
+    "ack-restart",
+    "detached-restart",
+    "claim-sync",
+    "keep-parent-sync",
+    "released-readback-sync",
+    "daemon-restart",
+    "daemon-disabled",
+    "canceled-bind",
+    "failed-prune-close",
+    "released-no-boot",
+    "released-restart",
+    "released-write-fails",
+    "keep-hold-revoke",
+    "keep-hold",
+    "keep-before-rename",
+    "keep-after-rename",
+    "keep-sync",
+    "keep-sync-manual",
+    "keep-sync-tabless",
+    "detach-released",
+    "detach-orphan",
+    "detach-manual",
+    "detach-agent",
+    "held-deleted",
+    "held-moved",
+    "held-named",
+    "held-intent-sync",
+    "detach-mixed",
+    "detach-exact-power",
+    "detach-plain",
+    "detach-delete-first",
+    "detach-stopped-claim",
+    "lock-order",
+    "keep-unknown",
+    "keep-manual",
+    "keep-replaced",
+    "keep-restart",
+    "power-disagrees",
+    "stop-incomplete",
+    "keep-retry",
+    "keep-power",
+    "orphan-after-create",
+    "orphan-after-delete",
+    "deleted-owner",
+    "moved-owner",
+    "absent-owner",
+    "unreadable-owner",
+    "failed-stage",
+    "failed-activation",
+    "interrupted-activation",
+    "failed-directory-sync",
+    "interrupted-directory-sync",
+    "lost-receipt",
+    "keep",
+    "modified",
+    "replaced-directory",
+    "unconfirmed",
+    "unconfirmed-partial",
+    "bulk",
+    "reboot",
+    "settled",
+    "paired",
+    "unknown-pairs",
+    "failed-pairs",
+    "missing-runtime",
+    "missing-registry",
+    "old-registry",
+    "malformed-registry",
+    "external-boot",
+    "paired-before-close",
+    "panel-close",
+    "incomplete-shutdown",
+    "partial",
+    "attach-failed",
+    "shutdown-failed",
+    "busy-after-shutdown",
+    "hold-during-release",
+    "reboot-during-release",
+    "hold-during-retirement",
+    "changed-during-retirement",
+    "changed-during-release",
+    "event-during-release",
+    "event-during-save",
+    "interrupted-save",
+    "early-edit-during-release",
+    "disabled-during-release",
+    "disabled-during-retirement",
+    "failed-delete",
+  ] as const)("isolates test simulators and checks ownership again after restart (%s)", (outcome) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      yield* fs.makeDirectory(stateDir, { recursive: true });
+      const root = yield* fs.realPath(stateDir);
+      const source = "11111111-1111-4111-8111-111111111111";
+      const copy = "22222222-2222-4222-8222-222222222222";
+      const orphanId = "33333333-3333-4333-8333-333333333333";
+      const bindId = "55555555-5555-4555-8555-555555555555";
+      const orphanOwner = ThreadId.make("orphan-owner");
+      const binder = ThreadId.make("bind-owner");
+      let orphaned = false;
+      let pauseDaemon = false;
+      let insideCommit = false;
+      const scanned = yield* Deferred.make<boolean>();
+      const commitNow = yield* Deferred.make<void>();
+      const registryHeld = yield* Deferred.make<boolean>();
+      const requestLauncher = yield* Deferred.make<void>();
+      const launcherHeld = yield* Deferred.make<boolean>();
+      const settingsHeld = yield* Deferred.make<boolean>();
+      const runtime = "com.apple.CoreSimulator.SimRuntime.iOS-27-2";
+      const type = "com.apple.CoreSimulator.SimDeviceType.iPhone-17";
+      const twoExpired = outcome.startsWith("two-expired-");
+      const inventory = new Map([[source, "CCode Test existing"]]);
+      const mutations: string[] = [];
+      const booted = new Set<string>();
+      const idle = {
+        ...liveThreadShell(threadId, { activeRunId: null }),
+        status: "idle" as const,
+        updatedAt: yield* DateTime.now,
+      };
+      let shell: ReturnType<typeof liveThreadShell> = idle;
+      let failList = false;
+      let pending = "";
+      let released = false;
+      let boot = "2026-12-01T01:02:03Z";
+      let partial = false;
+      let attachFailed = false;
+      let releaseProbes = 0;
+      let retirementProbes = 0;
+      let revision = 0;
+      // A real simulator reports Shutdown while it is still writing its databases.
+      let flushing = false;
+      const observe = () =>
+        Effect.sync(() => {
+          const baseline = revision;
+          return { changed: () => flushing || revision !== baseline };
+        });
+      const settle = () =>
+        Effect.sync(() => {
+          flushing = false;
+          return outcome !== "busy-after-shutdown";
+        });
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const disable = settings
+        .updateSettings({ enableAgentDeviceAccess: false })
+        .pipe(Effect.orDie);
+      const database = root + "/" + copy + "/data/db";
+      const unconfirmed =
+        outcome === "unconfirmed" ||
+        outcome === "unconfirmed-partial" ||
+        outcome === "orphan-after-create";
+      const commands = new Set<string>();
+      let interruptedDelete = false;
+      let missingOwner = false;
+      let missingRuntime = false;
+      let daemonCloses = 0;
+      let launcherCloses = 0;
+      const bindEntered = yield* Deferred.make<void>();
+      const bindResume = yield* Deferred.make<void>();
+      const holdWritten = yield* Deferred.make<void>();
+      const testPath = yield* Path.Path;
+      const targets = root + "/device/targets";
+      const other = targets + "/t3-aaaaaaaaaaaaaaaaaaaaaaaa";
+      let oldPath = "";
+      let issued = "";
+      let noEndpoint = false;
+      let daemonGone = false;
+      let refuseClose = false;
+      let refuseHold = false;
+      const registration = {
+        pid: 4321,
+        httpPort: 8765,
+        processStartTime: "fixture",
+        token: "fixture-a",
+      };
+      const parse = (patch: Partial<typeof registration> & { version?: string }) =>
+        simulatorRegistration(JSON.stringify({ ...registration, ...patch }));
+      const daemon = (yield* parse({}))!.daemon;
+      const replacement = (yield* parse({ token: "fixture-b" }))!.daemon;
+      const next = (yield* parse({ pid: 4322, token: "fixture-b" }))!.daemon;
+      let currentDaemon = daemon;
+      const configured = new Map<string, string>();
+      let ordinaryCloses = 0;
+      let failedUnlink = false;
+      const toolCalls: string[] = [];
+      const closeEntered = yield* Deferred.make<void>();
+      const closeResume = yield* Deferred.make<void>();
+      let bindCount = 0;
+      const grants: string[] = [];
+      const lostReply = HttpClient.make((request) =>
+        Effect.sync(() => {
+          expect(request.url).toBe("http://agent.test/rpc");
+          if (request.body._tag !== "Uint8Array") throw new Error("Missing close body");
+          expect(decodeJson(new TextDecoder().decode(request.body.body))).toMatchObject({
+            params: { command: "close", session: issued },
+          });
+          // The close committed, the first reply was lost and its retry also
+          // failed. Only the third response proves that the session is absent.
+          return HttpClientResponse.fromWeb(
+            request,
+            daemonCloses < 3
+              ? new Response(daemonCloses === 1 ? "truncated" : "offline", {
+                  status: daemonCloses === 1 ? 200 : 503,
+                })
+              : Response.json({ error: { data: { code: "SESSION_NOT_FOUND" } } }, { status: 404 }),
+          );
+        }),
+      );
+      const claimFile = root + "/test-simulators/" + copy + ".claim";
+      const closedNames: string[] = [];
+      let revocations = 0;
+      let wroteHold = false;
+      let detachWrites = 0;
+      let failReadback = false;
+      let failFirstHold = false;
+      let failSync = false;
+      // The atomic writer syncs the parent itself and ignores failures. Faults target the checked sync.
+      let writerSync = false;
+      let failDetachSync = false;
+      let failIntentRemoval = false;
+      let pauseAbsence = false;
+      const checkingAbsence = yield* Deferred.make<boolean>();
+      const answerAbsence = yield* Deferred.make<void>();
+      let rejectedSyncs = 0;
+      let skipSyncs = 0;
+      let permissionFailure = false;
+      const syncFault =
+        outcome === "keep-sync" ||
+        outcome === "keep-sync-manual" ||
+        outcome === "keep-sync-tabless";
+      const heldFault =
+        outcome === "held-deleted" ||
+        outcome === "held-moved" ||
+        outcome === "held-named" ||
+        outcome === "held-intent-sync";
+      let blockIntentSync = outcome === "held-intent-sync";
+      const injected =
+        heldFault ||
+        outcome === "keep-failed-open" ||
+        outcome === "keep-before-rename" ||
+        outcome === "keep-after-rename" ||
+        syncFault ||
+        outcome === "keep-unknown";
+      let powerRejected = false;
+      const registryDir = root + "/test-simulators";
+      const detachIntent = registryDir + "/" + copy + ".detaching";
+      let releaseWrites = 0;
+      const diskFailure = Effect.fail(
+        PlatformError.systemError({
+          _tag: "Unknown",
+          module: "FileSystem",
+          method: "sync",
+          description: "simulated release write failure",
+        }),
+      );
+      let unreadableIntent = false;
+      let failedIntentReads = 0;
+      const registryFs = FileSystem.FileSystem.of({
+        ...fs,
+        exists: (path) => {
+          if (path === detachIntent && unreadableIntent) {
+            failedIntentReads++;
+            return diskFailure;
+          }
+          return fs.exists(path);
+        },
+        remove: (file, options) => {
+          if (file === detachIntent && failIntentRemoval) {
+            failIntentRemoval = false;
+            return diskFailure;
+          }
+          if (file === claimFile && outcome === "ack-unlink" && !failedUnlink) {
+            failedUnlink = true;
+            return diskFailure;
+          }
+          return fs.remove(file, options);
+        },
+        readFileString: (path, encoding) =>
+          failReadback && path === registryDir + "/registry.json"
+            ? diskFailure
+            : fs.readFileString(path, encoding),
+        open: (path, options) =>
+          fs.open(path, options).pipe(
+            Effect.map((handle) => {
+              if (path === registryDir && writerSync) {
+                writerSync = false;
+                return handle;
+              }
+              if (path === registryDir && rejectedSyncs > 0 && skipSyncs-- <= 0) {
+                rejectedSyncs--;
+                const error = PlatformError.systemError({
+                  _tag: permissionFailure ? "PermissionDenied" : "Unknown",
+                  module: "FileSystem",
+                  method: "sync",
+                  cause: Object.assign(new Error("fixture"), {
+                    code: permissionFailure ? "EACCES" : "ENOTSUP",
+                  }),
+                });
+                return withSync(handle, Effect.fail(error));
+              }
+              if (path === registryDir && failSync) {
+                failSync = false;
+                return withSync(handle, diskFailure);
+              }
+              if (
+                path !== registryDir ||
+                releaseWrites !== 2 ||
+                !outcome.endsWith("-directory-sync")
+              )
+                return handle;
+              return withSync(
+                handle,
+                outcome === "failed-directory-sync" ? diskFailure : Effect.interrupt,
+              );
+            }),
+          ),
+        rename: (from, to) =>
+          Effect.gen(function* () {
+            const registryWrite = to === registryDir + "/registry.json";
+            if (interruptedDelete && registryWrite) return yield* diskFailure;
+            if (registryWrite && refuseHold) return yield* diskFailure;
+            if (
+              registryWrite &&
+              oldPath &&
+              (outcome === "keep-hold" || outcome === "keep-hold-revoke") &&
+              !failFirstHold
+            ) {
+              failFirstHold = true;
+              return yield* diskFailure;
+            }
+            const failDetach = registryWrite && injected && wroteHold && ++detachWrites === 1;
+            if (
+              failDetach &&
+              (heldFault || outcome === "keep-before-rename" || outcome === "keep-failed-open")
+            )
+              return yield* diskFailure;
+            yield* fs.rename(from, to);
+            if (to === detachIntent && blockIntentSync) {
+              blockIntentSync = false;
+              failSync = true;
+            }
+            if (registryWrite && failDetachSync && (yield* fs.exists(detachIntent))) {
+              failDetachSync = false;
+              failSync = true;
+            }
+            if (registryWrite && oldPath && !wroteHold) {
+              wroteHold = true;
+              yield* Deferred.succeed(holdWritten, undefined);
+            }
+            if (failDetach) {
+              if (syncFault) failSync = true;
+              else {
+                failReadback = outcome === "keep-unknown";
+                return yield* diskFailure;
+              }
+            }
+          }).pipe(
+            Effect.tap(() => {
+              if (to !== registryDir + "/registry.json" || releaseProbes !== 2 || released)
+                return Effect.void;
+              releaseWrites++;
+              if (releaseWrites === 1) {
+                if (outcome === "failed-stage") return diskFailure;
+                if (outcome === "interrupted-save") return Effect.interrupt;
+                if (outcome === "event-during-save") revision++;
+              }
+              if (releaseWrites === 2) {
+                if (outcome === "failed-activation") return diskFailure;
+                if (outcome === "interrupted-activation") return Effect.interrupt;
+              }
+              return Effect.void;
+            }),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                writerSync = from.endsWith("/contents.tmp");
+              }),
+            ),
+          ),
+      });
+      const ready: DeviceHost.DeviceHostReady = {
+        nodePath: process.execPath,
+        hub: { origin: "http://device.test" },
+        helpers: { serveSimAxSettings: null, serveSimCli: null },
+        simulatorDaemon: {
+          registrationPath: root + "/synthetic-registration",
+          current: Effect.gen(function* () {
+            if (pauseDaemon) {
+              pauseDaemon = false;
+              yield* Deferred.succeed(launcherHeld, true);
+              yield* Deferred.await(bindResume);
+            }
+            return noEndpoint ? undefined : currentDaemon;
+          }),
+          gone: (identity) =>
+            Effect.gen(function* () {
+              if (pauseAbsence) {
+                pauseAbsence = false;
+                yield* Deferred.succeed(checkingAbsence, true);
+                yield* Deferred.await(answerAbsence);
+              }
+              return identity.pid === daemon.pid && daemonGone;
+            }),
+
+          close: (identity, name) =>
+            Effect.gen(function* () {
+              expect(identity).toEqual(daemon);
+              expect(name).toBe(issued);
+              closedNames.push(name);
+              if (daemonGone) return true;
+              if (identity.generation !== currentDaemon.generation) return false;
+              daemonCloses++;
+              if (outcome === "lost-close")
+                return yield* Effect.isSuccess(
+                  releaseAgentDeviceSession(lostReply, {
+                    baseUrl: "http://agent.test",
+                    token: "fixture",
+                  })(name),
+                );
+              if (outcome === "tools-detach" && daemonCloses === 1) {
+                yield* Deferred.succeed(closeEntered, undefined);
+                yield* Deferred.await(closeResume);
+              }
+              if (outcome === "run-during-teardown") shell = liveThreadShell(threadId);
+              if (outcome === "ack-sync" || outcome === "ack-restart") failSync = true;
+              return (
+                !refuseClose &&
+                !(
+                  daemonCloses === 1 &&
+                  (outcome === "keep-retry" ||
+                    outcome === "keep-power" ||
+                    outcome === "keep-replaced" ||
+                    outcome === "keep-restart" ||
+                    outcome === "keep-restart-open" ||
+                    outcome === "takeover-timeout")
+                )
+              );
+            }),
+        },
+        releaseAgentSession: () =>
+          Effect.sync(() => {
+            ordinaryCloses++;
+            daemonCloses++;
+          }),
+        devices: {
+          list: Effect.sync(() => ({
+            iosDiscoveryIncomplete: partial,
+            iosSimulatorDataPaths: new Map(
+              [...inventory.keys()].map((id) => [id, root + "/" + id + "/data"] as const),
+            ),
+            devices: [...inventory]
+              .filter(([id]) => !partial || id !== copy)
+              .map(([id, name]) => ({
+                id,
+                name,
+                platform: "ios" as const,
+                physical: false,
+                booted: booted.has(id) && !(powerRejected && outcome === "power-disagrees"),
+                version: "iOS 27.2",
+              })),
+            detail: undefined,
+          })),
+          boot: ({ id }) =>
+            Effect.gen(function* () {
+              const data = root + "/" + id + "/data";
+              yield* fs.makeDirectory(data, { recursive: true });
+              yield* fs.writeFileString(data + "/db", "before");
+              mutations.push("boot " + id);
+              booted.add(id);
+              return id;
+            }).pipe(Effect.orDie),
+          attach: () =>
+            Effect.gen(function* () {
+              if (!attachFailed && outcome === "attach-failed") {
+                attachFailed = true;
+                return yield* new DeviceOperationError({
+                  operation: "open",
+                  reason: "request_failed",
+                  cause: "stream",
+                });
+              }
+            }),
+          shutdown: ({ id, requireConfirmation }) =>
+            Effect.gen(function* () {
+              mutations.push("shutdown " + id);
+              flushing = true;
+              if (
+                outcome === "keep-power" ||
+                outcome === "keep-failed-open" ||
+                heldFault ||
+                outcome === "detach-exact-power"
+              )
+                expect(requireConfirmation).toBe(true);
+              if (
+                !powerRejected &&
+                (outcome === "power-disagrees" || outcome === "stop-incomplete")
+              ) {
+                powerRejected = true;
+                partial = outcome === "stop-incomplete";
+                // A permissive adapter would accept a stale stopped hub row here.
+                if (!requireConfirmation) return;
+                return yield* new DeviceOperationError({
+                  operation: "shutdown",
+                  reason: "request_failed",
+                  cause: "still booted",
+                });
+              }
+              booted.delete(id);
+              if (outcome === "incomplete-shutdown") failList = true;
+              if (outcome === "shutdown-failed") {
+                expect(requireConfirmation).toBe(true);
+                return yield* new DeviceOperationError({
+                  operation: "shutdown",
+                  reason: "request_failed",
+                  cause: "lost response",
+                });
+              }
+            }),
+          screenshot: () =>
+            Effect.sync(() => {
+              toolCalls.push("screenshot");
+              return minimalPng;
+            }),
+        },
+        run: (command, args) =>
+          Effect.gen(function* () {
+            expect(command).toBe("xcrun");
+            if (args[1] === "ui" || args[1] === "launch") {
+              expect(args[2]).toBe(copy);
+              toolCalls.push(args[1]);
+              return { code: 0, stdout: "", stderr: "" };
+            }
+            expect(args[0]).toBe("simctl");
+            if (args[2] === "pairs") {
+              expect(args).toEqual(["simctl", "list", "pairs", "--json"]);
+              if (released) {
+                if (++retirementProbes === 2) {
+                  if (outcome === "hold-during-retirement")
+                    shell = { ...idle, pinnedAt: yield* DateTime.now };
+                  if (outcome === "changed-during-retirement")
+                    yield* fs.writeFileString(database, "edited").pipe(Effect.orDie);
+                  if (outcome === "disabled-during-retirement") yield* disable;
+                }
+              } else if (
+                !booted.has(copy) &&
+                ++releaseProbes === 1 &&
+                outcome === "early-edit-during-release"
+              ) {
+                yield* fs.writeFileString(database, "edited").pipe(Effect.orDie);
+              } else if (!booted.has(copy) && releaseProbes === 2) {
+                if (outcome === "event-during-release") revision++;
+                if (outcome === "changed-during-release")
+                  yield* fs.writeFileString(database, "edited").pipe(Effect.orDie);
+                if (outcome === "hold-during-release")
+                  shell = { ...idle, pinnedAt: yield* DateTime.now };
+                if (outcome === "disabled-during-release") yield* disable;
+                if (outcome === "reboot-during-release") boot = "2026-12-01T03:04:05Z";
+              }
+              if (released && outcome === "failed-pairs")
+                return { code: 1, stderr: "", stdout: '{"pairs":{}}' };
+              const phone = {
+                udid:
+                  (released && outcome === "paired") || outcome === "paired-before-close"
+                    ? copy
+                    : source,
+              };
+              const watch = { udid: "33333333-3333-4333-8333-333333333333" };
+              const pair =
+                released && outcome === "unknown-pairs"
+                  ? { watch }
+                  : { phone, watch, state: "(inactive, disconnected)" };
+              return {
+                code: 0,
+                stderr: "",
+                stdout: JSON.stringify({
+                  pairs: { "44444444-4444-4444-8444-444444444444": pair },
+                }),
+              };
+            }
+            if (args[1] === "list") {
+              if (released && outcome === "missing-runtime")
+                return { code: 0, stderr: "", stdout: '{"devices":{}}' };
+              const devices = [...inventory].map(([udid, name]) => ({
+                udid,
+                name,
+                state: booted.has(udid) ? "Booted" : "Shutdown",
+                isAvailable: true,
+                deviceTypeIdentifier: type,
+                dataPath: root + "/" + udid + "/data",
+                lastUsedAt: mutations.includes("boot " + udid) ? boot : null,
+              }));
+              return {
+                code: failList ? 1 : 0,
+                stderr: "",
+                stdout: JSON.stringify({
+                  runtimes: [
+                    {
+                      identifier: runtime,
+                      name: "iOS 27.2",
+                      isAvailable: !missingRuntime,
+                      supportedDeviceTypes: [{ identifier: type, name: "iPhone 17" }],
+                    },
+                  ],
+                  devices: { [runtime]: devices },
+                }),
+              };
+            }
+            if (args[1] === "create") {
+              expect(args.slice(3)).toEqual([type, runtime]);
+              mutations.push("create");
+              if (unconfirmed) {
+                pending = "pending-" + args[2]!.split(" ").at(-1);
+                inventory.set(copy, args[2]!);
+                return { code: 1, stderr: "", stdout: "" };
+              }
+              const id =
+                outcome === "lock-order"
+                  ? [copy, orphanId, bindId][inventory.size - 1]!
+                  : twoExpired && inventory.has(copy)
+                    ? bindId
+                    : copy;
+              if (twoExpired) expect(inventory.has(id)).toBe(false);
+              inventory.set(id, args[2]!);
+              return { code: 0, stderr: "", stdout: id + "\n" };
+            }
+            if (outcome.startsWith("detach-") && (args[1] === "rename" || args[1] === "erase")) {
+              const rename = args[1] === "rename";
+              expect(args).toEqual(["simctl", args[1], copy, ...(rename ? ["Kept fixture"] : [])]);
+              mutations.push(args.slice(1).join(" "));
+              if (rename) inventory.set(copy, "Kept fixture");
+              return { code: 0, stderr: "", stdout: "" };
+            }
+            const removed = twoExpired && args[2] === bindId ? bindId : copy;
+            expect(args).toEqual(["simctl", "delete", removed]);
+            mutations.push("delete " + removed);
+            if (outcome === "failed-delete" && mutations.length === 4)
+              return { code: 1, stderr: "busy", stdout: "" };
+            inventory.delete(removed);
+            if (outcome === "orphan-after-delete") interruptedDelete = true;
+            return { code: 0, stderr: "", stdout: "" };
+          }),
+      };
+      yield* fs.makeDirectory(root + "/" + copy);
+      yield* fs.writeFileString(root + "/" + copy + "/device.plist", "fixture");
+      const currentHost = Effect.sync(() => {
+        if (!noEndpoint) return ready;
+        const { releaseAgentSession: _release, ...withoutEndpoint } = ready;
+        return withoutEndpoint;
+      });
+      const host = {
+        ...listingHost(thisMachine, []),
+        current: currentHost,
+        ensureReady: () => currentHost,
+        ensureAgentReady: () =>
+          Effect.sync(() => ({
+            ...ready,
+            agentDevice: {
+              baseUrl: "http://agent.test",
+              token: currentDaemon === daemon ? registration.token : "fixture-b",
+              entryPath: "/agent",
+            },
+          })),
+        stopAgent: Effect.sync(() => {
+          noEndpoint = true;
+        }),
+      };
+      const start = Effect.gen(function* () {
+        const managed = yield* TestSimulators.makeWithObserver(observe, settle).pipe(
+          Effect.provideService(FileSystem.FileSystem, registryFs),
+          Effect.provide(
+            projectionsWith({
+              getThreadShell: (id) =>
+                Effect.sync(() =>
+                  id !== threadId
+                    ? { ...idle, id }
+                    : missingOwner ||
+                        (released &&
+                          (outcome === "deleted-owner" ||
+                            outcome === "absent-owner" ||
+                            outcome === "unreadable-owner"))
+                      ? null
+                      : shell,
+                ),
+              findThread: (id) => {
+                if (outcome === "lock-order" && id !== threadId)
+                  return Effect.succeed(
+                    idleThreadProjection({
+                      ...idle,
+                      id,
+                      deletedAt: orphaned && id === orphanOwner ? idle.updatedAt : null,
+                    }).thread,
+                  );
+                if (missingOwner)
+                  return Effect.succeed(
+                    idleThreadProjection({ ...idle, id, deletedAt: idle.updatedAt }).thread,
+                  );
+                if (released && outcome === "unreadable-owner")
+                  return Effect.fail(
+                    new ProjectionStore.ProjectionStoreReadError({ threadId, cause: "offline" }),
+                  );
+                return Effect.sync(() =>
+                  released && outcome === "absent-owner"
+                    ? null
+                    : idleThreadProjection(
+                        released && outcome === "deleted-owner"
+                          ? { ...shell, deletedAt: shell.updatedAt }
+                          : shell,
+                      ).thread,
+                );
+              },
+            }),
+          ),
+        );
+        return yield* DeviceService.makeWithHosts(
+          new Map([[host.id, host]]),
+          undefined,
+          (_hostId, endpoint, _deviceId, simulator) =>
+            Effect.sync(() => {
+              const path = simulator
+                ? targets + "/" + simulator.session + "/" + simulator.generation + "/endpoint.json"
+                : root + "/ordinary.json";
+              configured.set(path, endpoint.token);
+              return path;
+            }),
+          undefined,
+          {
+            bind: ({ session, simulator }) =>
+              Effect.gen(function* () {
+                issued = session;
+                bindCount++;
+                if (simulator) grants.push(simulator.grant);
+                const directory =
+                  targets +
+                  "/" +
+                  session +
+                  (simulator ? "/" + simulator.generation + "-" + simulator.grant : "");
+                oldPath = directory + "/agent-device";
+                yield* fs.makeDirectory(directory, { recursive: true });
+                yield* fs.writeFileString(oldPath, "synthetic");
+                yield* fs.writeFileString(directory + "/agent-device-launcher.mjs", "synthetic");
+                commands.add(session);
+                if (
+                  outcome === "canceled-bind" ||
+                  (outcome === "interrupted-disable" && bindCount === 1)
+                )
+                  return yield* Effect.interrupt;
+                if (
+                  outcome === "takeover-during-bind" ||
+                  outcome === "replace-during-bind" ||
+                  outcome === "changed-during-bind" ||
+                  outcome === "disabled-during-bind" ||
+                  (outcome === "settings-toggle-bind" && bindCount === 1)
+                ) {
+                  yield* Deferred.succeed(bindEntered, undefined);
+                  yield* Deferred.await(bindResume);
+                }
+                return oldPath;
+              }).pipe(Effect.orDie),
+            revoke: (session) =>
+              Effect.gen(function* () {
+                const first = ++revocations === 1;
+                let reads = 0;
+                const launcherFs = FileSystem.FileSystem.of({
+                  ...fs,
+                  readDirectory: (path) =>
+                    Effect.suspend(() =>
+                      first &&
+                      path === targets &&
+                      ++reads ===
+                        (outcome === "takeover-read" ? 1 : outcome === "takeover-verify" ? 2 : -1)
+                        ? diskFailure
+                        : fs.readDirectory(path),
+                    ),
+                  remove: (path, options) =>
+                    first &&
+                    (outcome === "takeover-remove" ||
+                      outcome === "failed-prune-close" ||
+                      outcome === "keep-hold-revoke") &&
+                    path === targets + "/" + session
+                      ? diskFailure
+                      : fs.remove(path, options),
+                });
+                const removed = yield* revokeAgentDeviceLauncher(root, session).pipe(
+                  Effect.provideService(FileSystem.FileSystem, launcherFs),
+                  Effect.provideService(Path.Path, testPath),
+                );
+                if (removed) commands.delete(session);
+                return removed;
+              }),
+            release: () =>
+              Effect.sync(() => {
+                launcherCloses++;
+              }),
+            prune: (live) =>
+              Effect.sync(() => {
+                for (const id of commands) if (!live.has(id)) commands.delete(id);
+              }),
+          },
+          outcome === "intent-at-commit"
+            ? {
+                ...managed,
+                checkRetirement: (run, id, commit) =>
+                  managed.checkRetirement(run, id, (mutation) =>
+                    commit(
+                      Effect.gen(function* () {
+                        // Both scans are complete. Inject the conflict immediately before final revalidation.
+                        const nonce = yield* fs
+                          .readFileString(registryDir + "/" + id)
+                          .pipe(Effect.orDie);
+                        yield* fs.writeFileString(detachIntent, nonce).pipe(Effect.orDie);
+                        return yield* mutation;
+                      }),
+                    ),
+                  ),
+              }
+            : outcome !== "lock-order"
+              ? managed
+              : {
+                  ...managed,
+                  checkRetirement: (run, id, commit) =>
+                    managed.checkRetirement(run, id, (mutation) =>
+                      Effect.gen(function* () {
+                        yield* Deferred.succeed(scanned, true);
+                        yield* Deferred.await(commitNow);
+                        return yield* commit(
+                          Effect.gen(function* () {
+                            insideCommit = true;
+                            yield* Deferred.succeed(settingsHeld, true);
+                            return yield* mutation;
+                          }).pipe(
+                            Effect.ensuring(
+                              Effect.sync(() => {
+                                insideCommit = false;
+                              }),
+                            ),
+                          ),
+                        );
+                      }),
+                    ),
+                  retainOrphan: (run, id, revoke) =>
+                    managed.retainOrphan(run, id, (key, owner) =>
+                      Effect.gen(function* () {
+                        yield* Deferred.succeed(registryHeld, true);
+                        yield* Deferred.await(requestLauncher);
+                        yield* Deferred.succeed(bindResume, undefined);
+                        yield* revoke(key, owner);
+                      }),
+                    ),
+                },
+        ).pipe(
+          Effect.provideService(ServerSettings.ServerSettingsService, {
+            ...settings,
+            // Fail immediately if the binder tries to queue behind the blocked commit.
+            withSettingsSnapshot: (use) =>
+              insideCommit
+                ? Effect.die("launcher attempted to reacquire settings during retirement")
+                : settings.withSettingsSnapshot(use),
+          }),
+        );
+      });
+      const service = yield* start;
+      const input = {
+        threadId,
+        deviceId: source,
+        platform: "ios" as const,
+        hostId: thisMachine.id,
+      };
+      const openCopy = (devices: typeof service, mode: "reuse" | "fresh" = "reuse") =>
+        Effect.gen(function* () {
+          const deviceId = yield* devices.allocateTestSimulator(input, mode);
+          return yield* devices.open(
+            { ...input, deviceId },
+            {
+              agentSession: true,
+              testSimulator: mode,
+              ...(outcome === "lease-cleanup" ? { agentLeaseId: "lease" } : {}),
+            },
+          );
+        });
+      failList = true;
+      yield* Effect.flip(openCopy(service));
+      failList = false;
+      const recoverOrphans = Effect.gen(function* () {
+        const registry = registryDir + "/registry.json";
+        const { entries } = yield* decodeRegistryEntries(yield* fs.readFileString(registry));
+        expect(entries).toHaveLength(1);
+        const additional = [3, 4, 5].map((n) => {
+          const reservation = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa" + n;
+          const id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb" + n;
+          inventory.set(id, "CCode Test iPhone-17 " + reservation);
+          return {
+            threadId: "lost-" + n,
+            projectId: idle.projectId,
+            reservation,
+            runtime,
+            deviceType: type,
+            copy: null,
+          };
+        });
+        yield* fs.writeFileString(
+          registry,
+          JSON.stringify({ version: 1, entries: [...entries, ...additional] }),
+        );
+        const old = [...inventory];
+        const effects = [...mutations];
+        const clean = yield* start;
+        const blocked = yield* Effect.flip(
+          clean.allocateTestSimulator({ ...input, threadId: ThreadId.make("new-owner") }, "reuse"),
+        );
+        expect(blocked.message).toContain("All four");
+        const catalog = clean.iosSimulator({ type: "catalog", hostId: input.hostId });
+        const forget = (reservation: string) =>
+          clean.iosSimulator({ type: "forgetReservation", hostId: input.hostId, reservation });
+        expect((yield* catalog)[0]?.orphanedReservations).toBeUndefined();
+        missingOwner = true;
+        const ids = (yield* catalog)[0]?.orphanedReservations ?? [];
+        expect(ids).toHaveLength(4);
+        missingRuntime = true;
+        expect(yield* catalog).toEqual([]);
+        yield* Effect.flip(forget(ids[0]!));
+        missingRuntime = false;
+        missingOwner = false;
+        yield* Effect.flip(forget(ids[0]!));
+        missingOwner = true;
+        for (const id of ids) yield* forget(id);
+        yield* Effect.flip(forget(ids[0]!));
+        expect(decodeJson(yield* fs.readFileString(registry))).toMatchObject({ entries: [] });
+        yield* TestClock.adjust("25 hours");
+        yield* (yield* start).retireTestSimulators;
+        expect(mutations).toEqual(effects);
+        expect([...inventory]).toEqual(old);
+      });
+      if (unconfirmed) {
+        yield* Effect.flip(openCopy(service));
+        if (outcome === "orphan-after-create") {
+          yield* recoverOrphans;
+          expect(mutations).toEqual(["create"]);
+          return;
+        }
+        const recovered = yield* start;
+        const ambiguous = (yield* recovered.list).devices.find((row) => row.id === copy);
+        expect(ambiguous?.temporary).toBeUndefined();
+        expect(ambiguous?.stale).toBe(true);
+        const error = yield* Effect.flip(openCopy(recovered));
+        expect(error.message).toContain(pending);
+        yield* Effect.flip(
+          recovered.open({ ...input, deviceId: copy, threadId: ThreadId.make("other") }),
+        );
+        partial = outcome === "unconfirmed-partial";
+        yield* recovered.list;
+        yield* recovered.close({ ...input, deviceId: pending }, { keepTestSimulator: true });
+        const kept = (yield* recovered.state).devices.find((row) => row.id === copy);
+        expect(kept?.id).toBe(copy);
+        expect(kept?.stale).toBe(partial ? true : undefined);
+        partial = false;
+        expect(
+          (yield* recovered.list).devices.find((row) => row.id === copy)?.stale,
+        ).toBeUndefined();
+        expect(mutations).toEqual(["create"]);
+        return;
+      }
+      const target = { ...input, deviceId: copy };
+      const prepare = (devices: typeof service, expectedSession: DeviceSession) =>
+        Effect.gen(function* () {
+          const agent = yield* devices.agentTarget(target);
+          return devices.agentLauncher({
+            ...target,
+            expectedSession,
+            targetArgs: ["--platform", "ios", "--udid", copy, ...agent.args],
+          });
+        });
+      const expectProtected = Effect.gen(function* () {
+        yield* TestClock.adjust("25 hours");
+        yield* (yield* start).retireTestSimulators;
+        expect(inventory.has(copy)).toBe(true);
+        expect(mutations.filter((item) => item.startsWith("delete"))).toEqual([]);
+      });
+      if (outcome === "lock-order") {
+        for (const id of [orphanId, bindId]) {
+          yield* fs.makeDirectory(root + "/" + id);
+          yield* fs.writeFileString(root + "/" + id + "/device.plist", "fixture");
+        }
+        const closing = yield* openCopy(service);
+        yield* service.close(
+          { ...target, shutdown: true },
+          {
+            releaseTestSimulator: true,
+            expectedSession: closing,
+          },
+        );
+        released = true;
+        expect(
+          yield* service.allocateTestSimulator({ ...input, threadId: orphanOwner }, "reuse"),
+        ).toBe(orphanId);
+        expect(yield* service.allocateTestSimulator({ ...input, threadId: binder }, "reuse")).toBe(
+          bindId,
+        );
+        const third = { ...target, threadId: binder, deviceId: bindId };
+        const opened = yield* service.open(third, { agentSession: true, testSimulator: "reuse" });
+        const agent = yield* service.agentTarget(third);
+        orphaned = true;
+        yield* TestClock.adjust("25 hours");
+        // Stop A after both scans, B inside registry ownership, C inside launcher ownership.
+        const retirement = yield* Effect.forkChild(
+          service.retireTestSimulators.pipe(
+            Effect.ensuring(Deferred.succeed(scanned, false)),
+            Effect.ensuring(Deferred.succeed(settingsHeld, false)),
+          ),
+        );
+        expect(yield* Deferred.await(scanned)).toBe(true);
+        const keep = yield* Effect.forkChild(
+          service
+            .iosSimulator({
+              type: "retain",
+              hostId: input.hostId,
+              deviceId: orphanId,
+            })
+            .pipe(Effect.ensuring(Deferred.succeed(registryHeld, false))),
+        );
+        expect(yield* Deferred.await(registryHeld)).toBe(true);
+        pauseDaemon = true;
+        const binding = yield* Effect.forkChild(
+          service
+            .agentLauncher({
+              ...third,
+              expectedSession: opened,
+              targetArgs: ["--platform", "ios", "--udid", bindId, ...agent.args],
+            })
+            .pipe(Effect.ensuring(Deferred.succeed(launcherHeld, false))),
+        );
+        expect(yield* Deferred.await(launcherHeld)).toBe(true);
+        yield* Deferred.succeed(commitNow, undefined);
+        expect(yield* Deferred.await(settingsHeld)).toBe(true);
+        yield* Deferred.succeed(requestLauncher, undefined);
+        expect(Option.isSome(yield* Fiber.join(binding))).toBe(true);
+        yield* Fiber.join(keep);
+        yield* Fiber.join(retirement);
+        expect(commands.has(issued)).toBe(true);
+        expect([daemonCloses, launcherCloses, ordinaryCloses]).toEqual([0, 0, 0]);
+        expect(mutations).toEqual([
+          "create",
+          "boot " + copy,
+          "shutdown " + copy,
+          "create",
+          "create",
+          "boot " + bindId,
+          "delete " + copy,
+        ]);
+        const devices = (yield* service.list).devices;
+        expect(devices.find((row) => row.id === orphanId)).toMatchObject({ booted: false });
+        expect(devices.find((row) => row.id === orphanId)?.temporary).toBeUndefined();
+        expect(devices.find((row) => row.id === bindId)?.temporary).toBe(true);
+        yield* disable;
+        expect(yield* fs.exists(registryDir + "/launcher-access")).toBe(false);
+        return;
+      }
+      const launch = service.action({ ...target, type: "launchApp", appId: "com.example.fixture" });
+      const checkTools = (active: typeof service, allowed: boolean) =>
+        Effect.gen(function* () {
+          toolCalls.length = 0;
+          const action = active.action({
+            ...target,
+            type: "launchApp",
+            appId: "com.example.fixture",
+          });
+          if (allowed) {
+            yield* active.screenshot(target);
+            yield* active.detail(target);
+            yield* action;
+            expect(toolCalls).toContain("screenshot");
+            expect(toolCalls).toContain("ui");
+            expect(toolCalls.filter((name) => name === "launch")).toHaveLength(1);
+          } else {
+            yield* Effect.flip(active.screenshot(target));
+            yield* Effect.flip(active.detail(target));
+            yield* Effect.flip(action);
+            expect(toolCalls).toEqual([]);
+          }
+          toolCalls.length = 0;
+        });
+      const denied = checkTools(service, false);
+      const permitted = checkTools(service, true);
+      if (
+        outcome === "issued-disable" ||
+        outcome === "issued-settings-toggle" ||
+        outcome === "interrupted-disable" ||
+        outcome === "settings-toggle-bind"
+      ) {
+        const original = yield* openCopy(service);
+        const bind = yield* prepare(service, original);
+        yield* denied;
+        const marker = registryDir + "/launcher-access";
+        const before = yield* fs.readFileString(marker);
+        const binding = yield* Effect.forkChild(bind);
+        if (outcome === "settings-toggle-bind") {
+          yield* Deferred.await(bindEntered);
+          yield* disable;
+          expect(yield* fs.exists(marker)).toBe(false);
+          yield* settings.updateSettings({ enableAgentDeviceAccess: true });
+          yield* Deferred.succeed(bindResume, undefined);
+          expect(Option.isNone(yield* Fiber.join(binding))).toBe(true);
+        } else {
+          if (outcome === "interrupted-disable")
+            expect(Exit.hasInterrupts(yield* Fiber.await(binding))).toBe(true);
+          else expect(Option.isSome(yield* Fiber.join(binding))).toBe(true);
+          yield* checkTools(service, outcome !== "interrupted-disable");
+          expect(yield* fs.exists(oldPath)).toBe(true);
+          if (outcome === "issued-settings-toggle") {
+            currentDaemon = replacement;
+            yield* denied;
+            currentDaemon = daemon;
+            yield* disable;
+            yield* denied;
+            yield* settings.updateSettings({ enableAgentDeviceAccess: true });
+            // Reading tools applied the opt-out and stopped the daemon. Reopening starts it again.
+            expect(noEndpoint).toBe(true);
+            noEndpoint = false;
+          } else {
+            yield* service.configure({ agentAccessEnabled: false });
+            expect(yield* fs.exists(marker)).toBe(false);
+            // The service forgot its endpoint. The original registration still answers.
+            noEndpoint = false;
+            expect(yield* ready.simulatorDaemon!.current).toEqual(daemon);
+            yield* denied;
+            yield* service.configure({ agentAccessEnabled: true });
+          }
+        }
+        expect(yield* fs.exists(marker)).toBe(false);
+        yield* denied;
+        if (outcome === "issued-settings-toggle") {
+          // A different tab can issue a new grant while the original tab is still open.
+          yield* fs.writeFileString(marker, "77777777-7777-4777-8777-777777777777");
+          yield* denied;
+        }
+        const first = oldPath;
+        const reopened = yield* openCopy(service);
+        yield* denied;
+        const after = yield* fs.readFileString(marker);
+        expect(after).not.toBe(before);
+        expect(Option.isSome(yield* yield* prepare(service, reopened))).toBe(true);
+        yield* permitted;
+        expect(grants).toEqual([before, after]);
+        expect(first).not.toBe(oldPath);
+        expect(daemonCloses).toBe(0);
+        expect(mutations).toEqual(["create", "boot " + copy]);
+        return;
+      }
+      if (outcome === "ack-unlink") {
+        const original = yield* openCopy(service);
+        expect(Option.isSome(yield* yield* prepare(service, original))).toBe(true);
+        refuseClose = true;
+        yield* Effect.flip(service.close(target, { keepTestSimulator: true }));
+        refuseClose = false;
+        const replacement = yield* service.open(target, { agentSession: true });
+        expect(replacement.temporary).toBeUndefined();
+        expect(failedUnlink).toBe(true);
+        expect(decodeJson(yield* fs.readFileString(claimFile))).toMatchObject({
+          acknowledged: true,
+        });
+        const agent = yield* service.agentTarget(target);
+        expect(
+          Option.isSome(yield* service.agentLauncher({ ...target, targetArgs: agent.args })),
+        ).toBe(true);
+        const before = revocations;
+        const another = { ...target, threadId: ThreadId.make("another") };
+        expect(yield* service.agentClaims(another)).toEqual([replacement]);
+        yield* service.open(another);
+        expect(yield* fs.exists(claimFile)).toBe(false);
+        expect(yield* fs.exists(oldPath)).toBe(true);
+        expect(commands.has(agent.session)).toBe(true);
+        expect(yield* service.agentClaims(another)).toEqual([replacement]);
+        expect(revocations).toBe(before);
+        expect(daemonCloses).toBe(2);
+        expect(ordinaryCloses).toBe(0);
+        return;
+      }
+      if (outcome === "lost-close") {
+        const original = yield* openCopy(service);
+        expect(Option.isSome(yield* yield* prepare(service, original))).toBe(true);
+        yield* Effect.flip(service.close(target));
+        expect(decodeJson(yield* fs.readFileString(claimFile))).toMatchObject({ closing: true });
+        yield* Effect.flip(openCopy(service));
+        expect((yield* service.state).sessions[0]).toBe(original);
+        expect(bindCount).toBe(1);
+        const reopened = yield* openCopy(service);
+        expect(reopened).not.toBe(original);
+        expect(daemonCloses).toBe(3);
+        expect(yield* fs.exists(claimFile)).toBe(false);
+        expect(Option.isSome(yield* yield* prepare(service, reopened))).toBe(true);
+        expect((yield* service.state).sessions[0]).toBe(reopened);
+        expect(mutations).toEqual(["create", "boot " + copy]);
+        return;
+      }
+      if (outcome === "wrong-platform") {
+        const original = yield* openCopy(service);
+        expect(Option.isSome(yield* yield* prepare(service, original))).toBe(true);
+        const reject = Effect.gen(function* () {
+          const before = yield* service.state;
+          const claim = yield* fs.readFileString(claimFile);
+          const disk = yield* fs.readFileString(registryDir + "/registry.json");
+          const command = yield* fs.exists(oldPath);
+          const effects = [
+            daemonCloses,
+            launcherCloses,
+            ordinaryCloses,
+            revocations,
+            commands.size,
+          ];
+          const error = yield* Effect.flip(service.shutdown({ ...target, platform: "android" }));
+          expect(error._tag).toBe("DeviceNotFoundError");
+          expect((yield* service.state).sessions[0]).toBe(before.sessions[0]);
+          expect(yield* fs.readFileString(claimFile)).toBe(claim);
+          expect(yield* fs.readFileString(registryDir + "/registry.json")).toBe(disk);
+          expect(yield* fs.exists(oldPath)).toBe(command);
+          expect([
+            daemonCloses,
+            launcherCloses,
+            ordinaryCloses,
+            revocations,
+            commands.size,
+          ]).toEqual(effects);
+          expect(mutations).toEqual(["create", "boot " + copy]);
+        });
+        yield* reject;
+        refuseClose = true;
+        yield* Effect.flip(service.close(target, { keepTestSimulator: true }));
+        expect((yield* service.state).sessions[0]?.temporary).toBeUndefined();
+        yield* reject;
+        return;
+      }
+      if (outcome === "tools-takeover" || outcome === "tools-detach") {
+        const original = yield* openCopy(service);
+        expect(Option.isSome(yield* yield* prepare(service, original))).toBe(true);
+        yield* permitted;
+        refuseClose = true;
+        if (outcome === "tools-detach") {
+          const keep = yield* Effect.forkChild(
+            Effect.flip(service.close(target, { keepTestSimulator: true })),
+          );
+          yield* Deferred.await(closeEntered);
+          const requested = yield* Deferred.make<void>();
+          const action = yield* Effect.forkChild(
+            Deferred.succeed(requested, undefined).pipe(Effect.andThen(Effect.flip(launch))),
+          );
+          yield* Deferred.await(requested);
+          yield* Deferred.succeed(closeResume, undefined);
+          yield* Fiber.join(keep);
+          yield* Fiber.join(action);
+        } else yield* Effect.flip(service.open(target));
+        yield* Effect.flip(service.screenshot(target));
+        yield* Effect.flip(service.detail(target));
+        yield* Effect.flip(launch);
+        expect(toolCalls).toEqual([]);
+        expect(daemonCloses).toBe(1);
+        expect(yield* fs.exists(claimFile)).toBe(true);
+        refuseClose = false;
+        yield* service.open(target);
+        expect(yield* fs.exists(claimFile)).toBe(false);
+        yield* permitted;
+        return;
+      }
+      if (outcome === "registration-preflight") {
+        expect(
+          yield* simulatorRegistration(JSON.stringify({ httpPort: 8765, token: "fixture" })),
+        ).toBeUndefined();
+        expect(yield* parse({ processStartTime: " " })).toBeUndefined();
+        expect(yield* parse({ version: "incompatible" })).toBeUndefined();
+        expect(yield* parse({ token: "" })).toBeUndefined();
+        expect(daemon.generation).not.toBe(replacement.generation);
+        noEndpoint = true;
+        yield* Effect.flip(openCopy(service, "fresh"));
+        expect(mutations).toEqual([]);
+        yield* service.open({ ...input, boot: false });
+        expect((yield* service.state).sessions[0]?.deviceId).toBe(source);
+        yield* service.close(input);
+        noEndpoint = false;
+        yield* service.allocateTestSimulator(input, "fresh");
+        noEndpoint = true;
+        const fresh = service.open(target, { agentSession: true, testSimulator: "fresh" });
+        yield* Effect.flip(fresh);
+        expect(mutations).toEqual(["create"]);
+        expect((yield* service.state).sessions).toEqual([]);
+        noEndpoint = false;
+        expect((yield* fresh).deviceId).toBe(copy);
+        return;
+      }
+      if (
+        outcome === "changed-before-bind" ||
+        outcome === "changed-during-bind" ||
+        outcome === "disabled-during-bind" ||
+        outcome === "rebind-after-death" ||
+        outcome === "ack-sync" ||
+        outcome === "ack-restart" ||
+        outcome === "detached-restart" ||
+        outcome === "claim-sync"
+      ) {
+        const original = yield* openCopy(service);
+        const bind = yield* prepare(service, original);
+        yield* fs.makeDirectory(other, { recursive: true });
+        yield* fs.writeFileString(other + "/agent-device", "neighbor");
+        const [originalConfig] = configured.keys();
+        if (outcome === "changed-before-bind" || outcome === "claim-sync") {
+          if (outcome === "claim-sync") rejectedSyncs = 1;
+          else currentDaemon = replacement;
+          yield* Effect.flip(bind);
+          expect(rejectedSyncs).toBe(0);
+          expect(commands.size).toBe(0);
+          expect(issued).toBe("");
+          expect(yield* fs.exists(claimFile)).toBe(outcome === "claim-sync");
+          currentDaemon = daemon;
+          yield* denied;
+        } else if (outcome === "changed-during-bind" || outcome === "disabled-during-bind") {
+          const binding = yield* Effect.forkChild(bind);
+          yield* Deferred.await(bindEntered);
+          if (outcome === "disabled-during-bind")
+            yield* service.configure({ agentAccessEnabled: false });
+          else currentDaemon = replacement;
+          yield* Deferred.succeed(bindResume, undefined);
+          expect(Option.isNone(yield* Fiber.join(binding))).toBe(true);
+          expect(yield* fs.exists(oldPath)).toBe(false);
+          expect(yield* fs.exists(claimFile)).toBe(true);
+          currentDaemon = daemon;
+          noEndpoint = false;
+          if (outcome === "disabled-during-bind")
+            yield* service.configure({ agentAccessEnabled: true });
+          yield* denied;
+          currentDaemon = replacement;
+          const ordinary = yield* service.agentTarget(input);
+          expect(ordinary.args[1]).not.toBe(originalConfig);
+          expect(configured.get(originalConfig!)).toBe("fixture-a");
+          expect(configured.get(ordinary.args[1]!)).toBe("fixture-b");
+          yield* Effect.flip(service.open(target));
+          expect(daemonCloses).toBe(0);
+        } else {
+          expect(Option.isSome(yield* bind)).toBe(true);
+          const first = oldPath;
+          if (outcome === "rebind-after-death") {
+            currentDaemon = replacement;
+            const ordinary = yield* service.agentTarget(input);
+            expect(configured.get(ordinary.args[1]!)).toBe("fixture-b");
+            expect(configured.get(originalConfig!)).toBe("fixture-a");
+            yield* Effect.flip(openCopy(service));
+            expect((yield* service.state).sessions[0]).toBe(original);
+            expect(yield* fs.exists(first)).toBe(true);
+            daemonGone = true;
+            currentDaemon = next;
+            const reopened = yield* openCopy(service);
+            expect(yield* fs.exists(first)).toBe(false);
+            expect(Option.isSome(yield* yield* prepare(service, reopened))).toBe(true);
+            expect(oldPath).not.toBe(first);
+            expect(daemonCloses).toBe(0);
+            expect(decodeJson(yield* fs.readFileString(claimFile))).toEqual({
+              id: copy,
+              owner: threadId,
+              daemon: next,
+            });
+          } else {
+            const keep = service.close(target, { keepTestSimulator: true });
+            refuseClose = outcome === "detached-restart";
+            yield* Effect.flip(keep);
+            expect(daemonCloses).toBe(1);
+            expect(yield* fs.exists(first)).toBe(false);
+            const active = outcome === "ack-sync" ? service : yield* start;
+            currentDaemon = replacement;
+            if (outcome === "detached-restart") {
+              booted.delete(copy);
+              const another = { ...target, threadId: ThreadId.make("other"), boot: false };
+              for (const candidate of [daemon, replacement, undefined]) {
+                noEndpoint = !candidate;
+                currentDaemon = candidate ?? replacement;
+                expect((yield* Effect.flip(active.open(another))).message).toContain(
+                  "prior session",
+                );
+                expect((yield* Effect.flip(active.shutdown(target))).message).toContain(
+                  "prior session",
+                );
+                expect((yield* Effect.flip(active.detail(target))).message).toContain(
+                  "prior session",
+                );
+                for (const action of [
+                  { type: "rename", name: "Renamed" },
+                  { type: "erase" },
+                  { type: "delete" },
+                ] as const)
+                  expect(
+                    (yield* Effect.flip(
+                      active.iosSimulator({
+                        ...action,
+                        hostId: target.hostId,
+                        deviceId: copy,
+                      }),
+                    )).message,
+                  ).toContain("prior session");
+                expect(yield* fs.exists(claimFile)).toBe(true);
+                expect((yield* active.state).sessions).toEqual([]);
+              }
+              daemonGone = true;
+              expect((yield* active.open(another)).threadId).toBe(another.threadId);
+            } else {
+              expect(decodeJson(yield* fs.readFileString(claimFile))).toMatchObject({
+                daemon,
+                acknowledged: true,
+              });
+              if (active === service) yield* keep;
+              const session = yield* active.open(target, { agentSession: true });
+              expect(session.temporary).toBeUndefined();
+              const agent = yield* active.agentTarget(target);
+              expect(
+                Option.isSome(yield* active.agentLauncher({ ...target, targetArgs: agent.args })),
+              ).toBe(true);
+            }
+            expect(daemonCloses).toBe(1);
+            expect(closedNames).toHaveLength(1);
+            expect(yield* fs.exists(claimFile)).toBe(false);
+          }
+        }
+        expect(ordinaryCloses).toBe(0);
+        expect(yield* fs.readFileString(other + "/agent-device")).toBe("neighbor");
+        expect(mutations).toEqual(["create", "boot " + copy]);
+        return;
+      }
+      if (
+        outcome === "power-timeout-open" ||
+        outcome === "power-timeout-stop" ||
+        outcome === "keep-failed-open" ||
+        outcome === "keep-restart-open" ||
+        outcome === "daemon-restart" ||
+        outcome === "daemon-disabled" ||
+        outcome === "canceled-bind" ||
+        outcome === "failed-prune-close" ||
+        outcome === "keep-hold-revoke"
+      ) {
+        const original = yield* openCopy(service);
+        yield* fs.makeDirectory(other, { recursive: true });
+        yield* fs.writeFileString(other + "/agent-device", "neighbor");
+        const bind = yield* prepare(service, original);
+        if (outcome === "canceled-bind") {
+          const exit = yield* Fiber.await(yield* Effect.forkChild(bind));
+          expect(Exit.hasInterrupts(exit)).toBe(true);
+        } else expect(Option.isSome(yield* bind)).toBe(true);
+        expect(yield* fs.exists(oldPath)).toBe(true);
+        expect(decodeJson(yield* fs.readFileString(claimFile))).toEqual({
+          owner: threadId,
+          id: copy,
+          daemon,
+        });
+        refuseClose = true;
+        if (outcome === "power-timeout-open" || outcome === "power-timeout-stop") {
+          yield* Effect.flip(service.close({ ...target, shutdown: true }));
+        } else if (
+          outcome === "keep-failed-open" ||
+          outcome === "keep-restart-open" ||
+          outcome === "keep-hold-revoke"
+        ) {
+          const error = yield* Effect.flip(service.close(target, { keepTestSimulator: true }));
+          if (outcome === "keep-hold-revoke")
+            expect(error.message).toContain("hold on disk or revoke");
+          else
+            expect(error.message).toContain(
+              outcome === "keep-failed-open" ? "not confirmed" : "keep true",
+            );
+        } else if (outcome === "daemon-disabled") {
+          yield* service.configure({ agentAccessEnabled: false });
+          expect(noEndpoint).toBe(true);
+        } else if (outcome === "failed-prune-close") {
+          yield* Effect.flip(service.open(target));
+          yield* Effect.flip(service.close(target));
+        }
+        const restart =
+          outcome === "daemon-restart" ||
+          outcome === "keep-restart-open" ||
+          outcome === "failed-prune-close";
+        const active = restart ? yield* start : service;
+        const transfer = () =>
+          outcome === "power-timeout-stop"
+            ? active.shutdown(target)
+            : active.open({ ...target, boot: false }).pipe(Effect.asVoid);
+        const failure = yield* Effect.flip(transfer());
+        expect(failure.message).toContain("prior session");
+        expect(yield* fs.exists(claimFile)).toBe(true);
+        expect(yield* fs.exists(oldPath)).toBe(false);
+        expect(booted.has(copy)).toBe(true);
+        if (restart) expect((yield* active.state).sessions).toEqual([]);
+        if (outcome !== "keep-restart-open")
+          expect(
+            decodeJson(yield* fs.readFileString(registryDir + "/registry.json")),
+          ).toMatchObject({
+            entries: [{ copy: { userHeld: true, release: null } }],
+          });
+        if (outcome === "daemon-disabled") daemonGone = true;
+        else refuseClose = false;
+        yield* transfer();
+        expect(yield* fs.exists(claimFile)).toBe(false);
+        expect((yield* active.state).sessions).toHaveLength(
+          outcome === "power-timeout-stop" ? 0 : 1,
+        );
+        expect(booted.has(copy)).toBe(outcome !== "power-timeout-stop");
+        expect(closedNames.length).toBeGreaterThanOrEqual(2);
+        expect(new Set(closedNames)).toEqual(new Set([issued]));
+        if (outcome === "keep-failed-open") {
+          expect(yield* fs.exists(detachIntent)).toBe(false);
+          yield* active.shutdown(target);
+          expect(booted.has(copy)).toBe(false);
+          expect(mutations).toEqual(["create", "boot " + copy, "shutdown " + copy]);
+        }
+        expect(yield* fs.readFileString(other + "/agent-device")).toBe("neighbor");
+        yield* expectProtected;
+        return;
+      }
+      if (outcome === "reopen-after-miss") {
+        yield* openCopy(service);
+        yield* service.close(target);
+        const lookup = yield* service.locateSession(target);
+        expect(Option.isNone(lookup)).toBe(true);
+        const delayedClose = service.close(
+          { ...target, shutdown: true },
+          {
+            expectedSession: Option.getOrNull(lookup),
+            allowAgentShutdown: () => Effect.succeed(true),
+          },
+        );
+        const replacement = yield* openCopy(service);
+        expect((yield* Effect.flip(delayedClose)).message).toContain("session changed");
+        expect((yield* service.state).sessions[0]).toBe(replacement);
+        expect(booted.has(copy)).toBe(true);
+        expect(mutations).toEqual(["create", "boot " + copy]);
+        return;
+      }
+      if (
+        outcome === "takeover-during-bind" ||
+        outcome === "replace-during-bind" ||
+        outcome === "takeover-read" ||
+        outcome === "takeover-remove" ||
+        outcome === "takeover-verify" ||
+        outcome === "takeover-timeout"
+      ) {
+        const opened = yield* openCopy(service);
+        yield* fs.makeDirectory(other, { recursive: true });
+        yield* fs.writeFileString(other + "/agent-device", "unrelated");
+        const bind = yield* prepare(service, opened);
+        if (outcome === "takeover-during-bind" || outcome === "replace-during-bind") {
+          const binding = yield* Effect.forkChild(bind);
+          yield* Deferred.await(bindEntered);
+          expect(yield* fs.exists(oldPath)).toBe(true);
+          if (outcome === "replace-during-bind") {
+            const replacement = yield* openCopy(service);
+            yield* Deferred.succeed(bindResume, undefined);
+            expect(Option.isNone(yield* Fiber.join(binding))).toBe(true);
+            expect((yield* service.state).sessions[0]).toBe(replacement);
+            expect(Option.isSome(yield* yield* prepare(service, replacement))).toBe(true);
+            expect(revocations).toBe(0);
+            expect(yield* fs.readFileString(other + "/agent-device")).toBe("unrelated");
+            return;
+          }
+          const taking = yield* Effect.forkChild(service.open(target));
+          yield* Deferred.await(holdWritten);
+          yield* Deferred.succeed(bindResume, undefined);
+          expect(Option.isNone(yield* Fiber.join(binding))).toBe(true);
+          const manual = yield* Fiber.join(taking);
+          expect((yield* service.state).sessions[0]).toBe(manual);
+        } else {
+          expect(Option.isSome(yield* bind)).toBe(true);
+          const failure = yield* Effect.flip(service.open(target));
+          expect(failure.message).toContain(
+            outcome === "takeover-timeout" ? "prior session" : "prior launcher",
+          );
+          expect((yield* service.state).sessions[0]).toBe(opened);
+          expect(Option.isNone(yield* bind)).toBe(true);
+          expect(yield* fs.exists(oldPath)).toBe(
+            outcome === "takeover-read" || outcome === "takeover-remove",
+          );
+          expect(
+            decodeJson(yield* fs.readFileString(registryDir + "/registry.json")),
+          ).toMatchObject({
+            entries: [{ copy: { userHeld: true, release: null } }],
+          });
+          yield* Effect.flip(openCopy(service));
+          const manual = yield* service.open(target);
+          expect((yield* service.state).sessions[0]).toBe(manual);
+          expect(revocations).toBe(2);
+        }
+        expect(yield* fs.exists(oldPath)).toBe(false);
+        expect(yield* fs.exists(oldPath + "-launcher.mjs")).toBe(false);
+        expect(yield* fs.readFileString(other + "/agent-device")).toBe("unrelated");
+        expect(daemonCloses).toBe(outcome === "takeover-timeout" ? 2 : 1);
+        expect(booted.has(copy)).toBe(true);
+        yield* expectProtected;
+        return;
+      }
+      const closeCounts = () => [daemonCloses, launcherCloses, ordinaryCloses, revocations];
+      if (heldFault) {
+        const session = yield* openCopy(service);
+        expect(Option.isSome(yield* yield* prepare(service, session))).toBe(true);
+        const marker = registryDir + "/" + copy;
+        const registry = registryDir + "/registry.json";
+        const nonce = yield* fs.readFileString(marker);
+        const claim = yield* fs.readFileString(claimFile);
+        const unheld = yield* fs.readFileString(registry);
+        const baseline = [...mutations];
+        const before = closeCounts();
+        yield* Effect.flip(service.close(target, { keepTestSimulator: true }));
+        expect(mutations).toEqual(baseline);
+        expect(closeCounts().slice(0, 3)).toEqual(before.slice(0, 3));
+        expect(revocations).toBe(before[3]! + 1);
+        expect(yield* fs.readFileString(detachIntent)).toBe(nonce);
+        const disk = yield* fs.readFileString(registry);
+        expect(decodeJson(disk)).toMatchObject({
+          entries: [
+            { threadId, reservation: nonce, copy: { id: copy, userHeld: true, release: null } },
+          ],
+        });
+        expect(blockIntentSync).toBe(false);
+        expect(detachWrites).toBe(outcome === "held-intent-sync" ? 0 : 1);
+        if (outcome === "held-deleted") missingOwner = true;
+        if (outcome === "held-moved") shell = { ...idle, projectId: ProjectId.make("other") };
+        const active = outcome === "held-named" ? service : yield* start;
+        const orphan = outcome === "held-deleted" || outcome === "held-moved";
+        const listed = (yield* active.list).devices.find((d) => d.id === copy);
+        expect(listed?.temporary).toBe(true);
+        expect(!!listed?.orphaned).toBe(orphan);
+        const keepOrphan = active.iosSimulator({
+          type: "retain",
+          hostId: target.hostId,
+          deviceId: copy,
+        });
+        if (orphan) {
+          yield* Effect.flip(active.open({ ...target, boot: false }));
+          yield* Effect.flip(keepOrphan);
+        }
+        const stop =
+          outcome === "held-named"
+            ? active.close({ threadId, deviceId: copy, shutdown: true })
+            : active.shutdown(target);
+        const prior = closeCounts();
+        const refuse = Effect.gen(function* () {
+          yield* Effect.flip(stop);
+          expect(mutations).toEqual(baseline);
+          expect(closeCounts()).toEqual(prior);
+          expect(yield* fs.readFileString(claimFile)).toBe(claim);
+          expect(yield* fs.exists(detachIntent)).toBe(true);
+          expect((yield* active.state).sessions[0]).toBe(
+            outcome === "held-named" ? session : undefined,
+          );
+        });
+        if (outcome === "held-named") {
+          // The original service still has the protective overlay, but the disk disagrees.
+          yield* fs.writeFileString(registry, JSON.stringify({ version: 1, entries: [] }));
+          yield* refuse;
+          yield* fs.writeFileString(registry, disk);
+        }
+        if (orphan) {
+          yield* fs.writeFileString(registry, unheld);
+          yield* refuse;
+          yield* fs.writeFileString(registry, disk.replaceAll(copy, orphanId));
+          yield* refuse;
+          yield* fs.writeFileString(registry, disk);
+        }
+        yield* fs.writeFileString(detachIntent, orphanId);
+        yield* refuse;
+        yield* fs.writeFileString(detachIntent, nonce);
+        yield* fs.rename(marker, marker + ".saved");
+        yield* refuse;
+        yield* fs.writeFileString(marker, orphanId);
+        yield* refuse;
+        yield* fs.rename(marker + ".saved", marker);
+        const tree = root + "/" + copy;
+        yield* fs.rename(tree, tree + "-saved");
+        yield* fs.makeDirectory(tree + "/data", { recursive: true });
+        yield* fs.writeFileString(tree + "/device.plist", "replacement");
+        yield* refuse;
+        yield* fs.rename(tree, tree + "-replacement");
+        yield* fs.rename(tree + "-saved", tree);
+        failSync = true;
+        yield* refuse;
+        expect(failSync).toBe(false);
+        failIntentRemoval = true;
+        yield* refuse;
+        expect(failIntentRemoval).toBe(false);
+        expect(yield* fs.readFileString(registry)).toBe(disk);
+        // Clearing an abandoned intent cannot substitute for the original daemon's reply.
+        refuseClose = true;
+        expect((yield* Effect.flip(stop)).message).toContain("prior session");
+        expect(yield* fs.exists(detachIntent)).toBe(false);
+        expect(yield* fs.exists(claimFile)).toBe(true);
+        expect(mutations).toEqual(baseline);
+        refuseClose = false;
+        yield* stop;
+        expect(mutations).toEqual([...baseline, "shutdown " + copy]);
+        expect(yield* fs.readFileString(registry)).toBe(disk);
+        expect(yield* fs.readFileString(marker)).toBe(nonce);
+        expect(yield* fs.exists(claimFile)).toBe(false);
+        expect((yield* active.state).sessions).toEqual([]);
+        yield* expectProtected;
+        if (orphan) {
+          yield* keepOrphan;
+          expect(decodeJson(yield* fs.readFileString(registry))).toMatchObject({ entries: [] });
+          expect(yield* fs.exists(marker)).toBe(false);
+          expect(inventory.has(copy)).toBe(true);
+          expect(mutations).toEqual([...baseline, "shutdown " + copy]);
+        }
+        return;
+      }
+      // Mirror the named close handler's nullable lookup and both local host forms.
+      const shutdownMiss = (active: typeof service, deviceId: string, explicit: boolean) =>
+        Effect.gen(function* () {
+          const scope = { threadId, deviceId, ...(explicit ? { hostId: target.hostId } : {}) };
+          const expectedSession = Option.getOrNull(yield* active.locateSession(scope));
+          expect(expectedSession).toBeNull();
+          return active.close(
+            { ...scope, shutdown: true },
+            {
+              expectedSession,
+              allowAgentShutdown: () => Effect.die("A lookup miss cannot authorize shutdown"),
+            },
+          );
+        });
+      const rejectMiss = (active: typeof service) =>
+        Effect.gen(function* () {
+          const before = [...mutations];
+          const counts = closeCounts();
+          const tabs = (yield* active.state).sessions;
+          for (const explicit of [true, false]) {
+            const miss = yield* shutdownMiss(active, copy, explicit);
+            expect((yield* Effect.flip(miss)).message).toContain("Shutdown was not confirmed");
+            yield* yield* shutdownMiss(active, orphanId, explicit);
+          }
+          expect((yield* active.state).sessions).toEqual(tabs);
+          expect(closeCounts()).toEqual(counts);
+          expect(mutations).toEqual(before);
+        });
+      if (
+        outcome === "detach-released" ||
+        outcome === "detach-orphan" ||
+        outcome === "detach-manual" ||
+        outcome === "detach-agent" ||
+        outcome === "detach-plain" ||
+        outcome === "detach-mixed" ||
+        outcome === "detach-exact-power" ||
+        outcome === "detach-delete-first" ||
+        outcome === "detach-stopped-claim"
+      ) {
+        const stopped =
+          outcome === "detach-released" ||
+          outcome === "detach-orphan" ||
+          outcome === "detach-delete-first";
+        const marker = registryDir + "/" + copy;
+        const receipt = marker + ".release";
+        const local = { hostId: target.hostId, deviceId: copy };
+        const neighborClaim = registryDir + "/" + source + ".claim";
+        if (outcome === "detach-mixed") yield* service.open({ ...input, boot: false });
+        if (outcome === "detach-orphan") {
+          expect(yield* service.allocateTestSimulator(input, "reuse")).toBe(copy);
+          missingOwner = true;
+          expect((yield* service.list).devices.find((d) => d.id === copy)?.orphaned).toBe(true);
+          failIntentRemoval = true;
+        } else {
+          const session = yield* openCopy(service);
+          if (stopped) {
+            yield* service.close(
+              { ...target, shutdown: true },
+              {
+                releaseTestSimulator: true,
+                expectedSession: session,
+              },
+            );
+            released = true;
+            expect(
+              decodeJson(yield* fs.readFileString(registryDir + "/registry.json")),
+            ).toMatchObject({
+              entries: [{ copy: { release: { receipt: yield* fs.readFileString(receipt) } } }],
+            });
+          } else {
+            expect(Option.isSome(yield* yield* prepare(service, session))).toBe(true);
+            if (
+              outcome === "detach-manual" ||
+              outcome === "detach-plain" ||
+              outcome === "detach-mixed"
+            )
+              yield* service.open(target);
+            if (outcome === "detach-mixed")
+              yield* fs.writeFileString(
+                neighborClaim,
+                JSON.stringify({ id: source, owner: threadId, daemon }),
+              );
+          }
+          failDetachSync = true;
+        }
+        const nonce = yield* fs.readFileString(marker);
+        const proof = released ? yield* fs.readFileString(receipt) : undefined;
+        const keep =
+          outcome === "detach-orphan"
+            ? service.iosSimulator({ ...local, type: "retain" }).pipe(Effect.asVoid)
+            : service.close(target, { keepTestSimulator: true });
+        const beforeKeep = [...mutations];
+        const countsBeforeKeep = closeCounts();
+        expect((yield* Effect.flip(keep)).message).toContain("storage sync");
+        expect(mutations).toEqual(beforeKeep);
+        expect(closeCounts().slice(0, 3)).toEqual(countsBeforeKeep.slice(0, 3));
+        expect(revocations).toBe(countsBeforeKeep[3]! + 1);
+        expect([failDetachSync, failIntentRemoval, failSync]).toEqual([false, false, false]);
+        expect(yield* fs.readFileString(detachIntent)).toBe(nonce);
+        expect(decodeJson(yield* fs.readFileString(registryDir + "/registry.json"))).toMatchObject({
+          entries: [],
+        });
+        const prior = [...mutations];
+        const originalTabs = (yield* service.state).sessions;
+        expect(originalTabs).toHaveLength(stopped ? 0 : outcome === "detach-mixed" ? 2 : 1);
+        const effects = closeCounts;
+        const counts = effects();
+        const management = (active: typeof service) =>
+          [
+            active
+              .iosSimulator({ ...local, type: "rename", name: "Kept fixture" })
+              .pipe(Effect.asVoid),
+            active.iosSimulator({ ...local, type: "erase" }).pipe(Effect.asVoid),
+            active.iosSimulator({ ...local, type: "delete" }).pipe(Effect.asVoid),
+          ] as const;
+        const refuse = (active: typeof service) =>
+          Effect.gen(function* () {
+            const tabs = (yield* active.state).sessions;
+            const row = (yield* active.list).devices.find((d) => d.id === copy);
+            expect(row).toMatchObject({ id: copy, booted: !stopped });
+            expect(row?.temporary).toBeUndefined();
+            const requests = stopped
+              ? management(active)
+              : [active.shutdown(target), active.shutdown({ deviceId: copy, platform: "ios" })];
+            for (const request of requests) {
+              yield* fs.writeFileString(detachIntent, orphanId);
+              expect((yield* Effect.flip(request)).message).toContain("storage sync");
+              expect(yield* fs.readFileString(detachIntent)).toBe(orphanId);
+              yield* fs.writeFileString(detachIntent, nonce);
+              failSync = true;
+              expect((yield* Effect.flip(request)).message).toContain("storage sync");
+              expect(failSync).toBe(false);
+              expect(yield* fs.readFileString(detachIntent)).toBe(nonce);
+              expect(yield* fs.readFileString(marker)).toBe(nonce);
+              if (proof) expect(yield* fs.readFileString(receipt)).toBe(proof);
+              expect(mutations).toEqual(prior);
+              expect(effects()).toEqual(counts);
+              expect(booted.has(copy)).toBe(!stopped);
+              expect((yield* active.state).sessions).toHaveLength(tabs.length);
+              expect((yield* active.state).sessions[0]).toBe(tabs[0]);
+            }
+          });
+        yield* refuse(service);
+        if (outcome === "detach-plain") {
+          yield* service.close(target);
+          expect((yield* service.state).sessions).toEqual([]);
+          yield* rejectMiss(service);
+          const same = yield* shutdownMiss(service, copy, true);
+          const implicit = yield* shutdownMiss(service, copy, false);
+          const replacement = yield* service.open({ ...target, boot: false });
+          const afterOpen = effects();
+          for (const late of [same, implicit]) {
+            expect((yield* Effect.flip(late)).message).toContain("replacement tab");
+            expect((yield* service.state).sessions[0]).toBe(replacement);
+            expect(effects()).toEqual(afterOpen);
+            expect(mutations).toEqual(prior);
+          }
+          return;
+        }
+        if (outcome === "detach-exact-power") {
+          const power = service.close({ threadId, deviceId: copy, shutdown: true });
+          failSync = true;
+          expect((yield* Effect.flip(power)).message).toContain("storage sync");
+          expect((yield* service.state).sessions[0]).toBe(originalTabs[0]);
+          expect(effects()).toEqual(counts);
+          expect(mutations).toEqual(prior);
+          yield* power;
+          expect(mutations).toEqual([...prior, "shutdown " + copy]);
+          expect(daemonCloses).toBe(1);
+          expect((yield* service.state).sessions).toEqual([]);
+          return;
+        }
+        if (outcome === "detach-manual" || outcome === "detach-mixed") {
+          for (const input of [
+            { ...target, shutdown: true },
+            { threadId, deviceId: copy, shutdown: true },
+            { threadId, shutdown: true },
+          ]) {
+            expect((yield* Effect.flip(service.close(input))).message).toContain("storage sync");
+            expect((yield* service.state).sessions[0]).toBe(originalTabs[0]);
+            expect(mutations).toEqual(prior);
+            expect(effects()).toEqual(counts);
+          }
+        }
+        if (outcome === "detach-mixed") {
+          expect(originalTabs.map((tab) => tab.deviceId)).toEqual([source, copy]);
+          expect((yield* service.state).sessions[1]).toBe(originalTabs[1]);
+          expect(decodeJson(yield* fs.readFileString(neighborClaim))).toEqual({
+            id: source,
+            owner: threadId,
+            daemon,
+          });
+          return;
+        }
+        const restarted = yield* start;
+        expect((yield* restarted.state).devices).toEqual([]);
+        yield* rejectMiss(restarted);
+        const wrong = yield* Effect.flip(
+          restarted.shutdown({ deviceId: copy, platform: "android" }),
+        );
+        expect(wrong._tag).toBe("DeviceNotFoundError");
+        yield* TestClock.adjust("25 hours");
+        yield* restarted.retireTestSimulators;
+        expect(mutations).toEqual(prior);
+        yield* refuse(restarted);
+        failIntentRemoval = true;
+        const retry = stopped ? management(restarted)[2] : restarted.shutdown(target);
+        expect((yield* Effect.flip(retry)).message).toContain("storage sync");
+        expect(failIntentRemoval).toBe(false);
+        expect(yield* fs.readFileString(detachIntent)).toBe(nonce);
+        expect(yield* fs.readFileString(marker)).toBe(nonce);
+        expect(mutations).toEqual(prior);
+        expect(effects()).toEqual(counts);
+        if (outcome === "detach-delete-first") {
+          yield* retry;
+          expect(mutations).toEqual([...prior, "delete " + copy]);
+          expect(yield* fs.exists(detachIntent)).toBe(false);
+          return;
+        }
+        if (outcome === "detach-stopped-claim") {
+          booted.delete(copy);
+          for (const request of management(restarted)) {
+            expect((yield* Effect.flip(request)).message).toContain("prior session");
+            expect(yield* fs.exists(claimFile)).toBe(true);
+            expect(effects()).toEqual(counts);
+            expect(mutations).toEqual(prior);
+          }
+          yield* rejectMiss(restarted);
+          daemonGone = true;
+          yield* management(restarted)[0];
+          expect(mutations).toEqual([...prior, "rename " + copy + " Kept fixture"]);
+          return;
+        }
+        if (stopped) {
+          const [rename, erase, remove] = management(restarted);
+          if (outcome === "detach-released") {
+            yield* rename;
+            yield* erase;
+          } else {
+            yield* erase;
+            yield* rename;
+          }
+          const renamed = "rename " + copy + " Kept fixture";
+          const erased = "erase " + copy;
+          yield* remove;
+          expect(mutations).toEqual([
+            ...prior,
+            ...(released ? [renamed, erased] : [erased, renamed]),
+            "delete " + copy,
+          ]);
+          expect([...inventory.keys()]).toEqual([source]);
+        } else {
+          const active = outcome === "detach-agent" ? restarted : service;
+          if (outcome === "detach-agent") {
+            // Successful sync gives an ownerless caller no right to close a surviving daemon.
+            pauseAbsence = true;
+            const stop = yield* Effect.forkChild(
+              Effect.flip(active.shutdown(target)).pipe(
+                Effect.ensuring(Deferred.succeed(checkingAbsence, false)),
+              ),
+            );
+            yield* Effect.gen(function* () {
+              expect(yield* Deferred.await(checkingAbsence)).toBe(true);
+              expect(yield* fs.exists(detachIntent)).toBe(false);
+              expect(yield* fs.exists(claimFile)).toBe(true);
+              expect(mutations).toEqual(prior);
+              expect(effects()).toEqual(counts);
+            }).pipe(Effect.ensuring(Deferred.succeed(answerAbsence, undefined)));
+            expect((yield* Fiber.join(stop)).message).toContain("prior session");
+            yield* rejectMiss(active);
+            expect(yield* fs.exists(detachIntent)).toBe(false);
+            expect(yield* fs.exists(claimFile)).toBe(true);
+            expect(mutations).toEqual(prior);
+            expect(effects()).toEqual(counts);
+            daemonGone = true;
+          }
+          yield* active.shutdown(target);
+          expect((yield* active.state).sessions).toEqual([]);
+          expect(yield* fs.exists(claimFile)).toBe(false);
+          expect(mutations).toEqual([...prior, "shutdown " + copy]);
+        }
+        expect(yield* fs.exists(detachIntent)).toBe(false);
+        expect(yield* fs.exists(marker)).toBe(false);
+        expect(yield* fs.exists(receipt)).toBe(false);
+        return;
+      }
+      if (syncFault) {
+        const original = yield* openCopy(service);
+        const bind = yield* prepare(service, original);
+        expect(Option.isSome(yield* bind)).toBe(true);
+        yield* permitted;
+        if (outcome === "keep-sync-manual") {
+          yield* service.open(target);
+          yield* permitted;
+        }
+        if (outcome === "keep-sync-tabless") yield* service.close(target);
+        const failure = yield* Effect.flip(service.close(target, { keepTestSimulator: true }));
+        expect(failure.message).toContain("storage sync");
+        expect(detachWrites).toBe(1);
+        const now = yield* service.state;
+        const prior = now.sessions[0];
+        expect(now.sessions).toHaveLength(outcome === "keep-sync-tabless" ? 0 : 1);
+        expect(prior?.temporary).toBeUndefined();
+        expect(now.devices.find((d) => d.id === copy)?.temporary).toBeUndefined();
+        expect(yield* fs.exists(oldPath)).toBe(false);
+        expect(Option.isNone(yield* bind)).toBe(true);
+        expect(decodeJson(yield* fs.readFileString(registryDir + "/registry.json"))).toMatchObject({
+          entries: [],
+        });
+        const intent = registryDir + "/" + copy + ".detaching";
+        expect(yield* fs.exists(intent)).toBe(true);
+        yield* denied;
+        failSync = true;
+        expect((yield* Effect.flip(service.open({ ...target, boot: false }))).message).toContain(
+          "storage sync",
+        );
+        expect((yield* service.state).sessions[0]).toBe(prior);
+        yield* denied;
+        const active = outcome === "keep-sync" ? service : yield* start;
+        expect((yield* active.list).devices.find((d) => d.id === copy)?.temporary).toBeUndefined();
+        yield* checkTools(active, false);
+        if (outcome === "keep-sync-tabless") {
+          const nonce = yield* fs.readFileString(intent);
+          yield* fs.writeFileString(intent, orphanId);
+          yield* Effect.flip(active.open({ ...target, boot: false }));
+          yield* checkTools(active, false);
+          yield* fs.writeFileString(intent, nonce);
+        }
+        yield* active.open({ ...target, boot: false });
+        expect(yield* fs.exists(intent)).toBe(false);
+        expect((yield* active.state).sessions[0]).not.toBe(prior);
+        yield* checkTools(active, true);
+        expect(mutations).toEqual(["create", "boot " + copy]);
+        yield* expectProtected;
+        return;
+      }
+      if (
+        injected ||
+        outcome === "keep-hold" ||
+        outcome === "keep-manual" ||
+        outcome === "keep-restart" ||
+        outcome === "keep-replaced"
+      ) {
+        const original = yield* openCopy(service);
+        const bind = yield* prepare(service, original);
+        expect(Option.isSome(yield* bind)).toBe(true);
+        const keep = service.close(target, { keepTestSimulator: true });
+        if (outcome === "keep-manual") {
+          yield* service.open(target);
+          yield* keep;
+          expect((yield* service.state).sessions).toMatchObject([{ deviceId: copy }]);
+        } else {
+          const failure = yield* Effect.flip(keep);
+          if (
+            outcome === "keep-before-rename" ||
+            outcome === "keep-unknown" ||
+            outcome === "keep-hold"
+          ) {
+            expect(failure.message).toContain(
+              outcome === "keep-hold" ? "confirm the hold" : "not confirmed",
+            );
+            expect(yield* fs.exists(oldPath)).toBe(false);
+            failReadback = false;
+            const retained = yield* service.list;
+            expect(retained.sessions[0]?.temporary).toBe(true);
+            expect(retained.devices.find((d) => d.id === copy)?.temporary).toBe(true);
+            expect(Option.isNone(yield* bind)).toBe(true);
+            yield* Effect.flip(openCopy(service));
+            yield* keep;
+            if (injected) expect(detachWrites).toBe(3);
+          } else {
+            expect(failure.message).toContain(injected ? "storage sync" : "simulator was kept");
+            const now = yield* service.state;
+            expect(now.sessions).toHaveLength(1);
+            expect(now.sessions[0]?.temporary).toBeUndefined();
+            expect(now.devices.find((d) => d.id === copy)?.temporary).toBeUndefined();
+            if (outcome === "keep-after-rename") {
+              yield* denied;
+              failSync = true;
+              expect((yield* Effect.flip(keep)).message).toContain("storage sync");
+              expect((yield* service.state).sessions[0]).toBe(now.sessions[0]);
+              yield* keep;
+              expect((yield* service.state).sessions).toEqual([]);
+              expect(detachWrites).toBe(1);
+            }
+            if (outcome === "keep-replaced") {
+              const prior = now.sessions[0]!;
+              const manual = yield* service.open(target);
+              const options = {
+                expectedSession: prior,
+                allowAgentShutdown: () => Effect.succeed(true),
+              };
+              yield* Effect.flip(service.close(target, options));
+              yield* Effect.flip(service.close(target, { ...options, keepTestSimulator: true }));
+              yield* Effect.flip(service.close(target, { ...options, expectedSession: manual }));
+              yield* Effect.flip(keep);
+              expect((yield* service.state).sessions[0]).toBe(manual);
+            }
+          }
+        }
+        expect(yield* fs.exists(oldPath)).toBe(false);
+        expect(Option.isNone(yield* bind)).toBe(true);
+        expect(decodeJson(yield* fs.readFileString(registryDir + "/registry.json"))).toMatchObject({
+          entries: [],
+        });
+        const restarted = yield* start;
+        expect(
+          (yield* restarted.list).devices.find((d) => d.id === copy)?.temporary,
+        ).toBeUndefined();
+        yield* TestClock.adjust("25 hours");
+        yield* restarted.retireTestSimulators;
+        expect(mutations).toEqual(["create", "boot " + copy]);
+        return;
+      }
+      if (
+        outcome === "takeover-after-bind" ||
+        outcome === "takeover-before-bind" ||
+        outcome === "power-disagrees" ||
+        outcome === "stop-incomplete" ||
+        outcome === "keep-retry" ||
+        outcome === "keep-power"
+      ) {
+        const original = yield* openCopy(service);
+        const bind = yield* prepare(service, original);
+        if (outcome !== "takeover-before-bind") {
+          expect(Option.isSome(yield* bind)).toBe(true);
+          expect(commands.size).toBe(1);
+        }
+        if (outcome === "keep-retry" || outcome === "keep-power") {
+          const keep = service.close(target, { keepTestSimulator: true });
+          expect((yield* Effect.flip(keep)).message).toContain("simulator was kept");
+          const state = yield* service.state;
+          expect(state.devices.find((d) => d.id === copy)?.temporary).toBeUndefined();
+          expect(state.sessions).toHaveLength(1);
+          expect(state.sessions[0]?.temporary).toBeUndefined();
+          expect(
+            decodeJson(yield* fs.readFileString(registryDir + "/registry.json")),
+          ).toMatchObject({ entries: [] });
+          expect(commands.size).toBe(0);
+          expect(Option.isNone(yield* bind)).toBe(true);
+          if (outcome === "keep-retry") yield* keep;
+          else yield* service.close({ ...target, shutdown: true });
+          expect(daemonCloses).toBe(2);
+          expect(launcherCloses).toBe(0);
+          expect((yield* service.state).sessions).toEqual([]);
+          expect(booted.has(copy)).toBe(outcome === "keep-retry");
+          const restarted = yield* start;
+          expect(
+            (yield* restarted.list).devices.find((d) => d.id === copy)?.temporary,
+          ).toBeUndefined();
+          yield* expectProtected;
+          return;
+        }
+        if (outcome === "power-disagrees" || outcome === "stop-incomplete") {
+          shell = { ...idle, pinnedAt: yield* DateTime.now };
+          const stop =
+            outcome === "power-disagrees"
+              ? service.close({ ...target, shutdown: true })
+              : service.shutdown(target);
+          yield* Effect.flip(stop);
+          expect(daemonCloses).toBe(1);
+          expect((yield* service.state).sessions[0]).toBe(original);
+          expect(booted.has(copy)).toBe(true);
+          expect(commands.size).toBe(0);
+          expect(Option.isNone(yield* bind)).toBe(true);
+          expect(launcherCloses).toBe(0);
+          const conflicted = yield* service.list;
+          const row = conflicted.devices.find((d) => d.id === copy);
+          if (outcome === "stop-incomplete") expect(row?.stale).toBe(true);
+          else expect(row?.booted).toBe(false);
+          expect(conflicted.sessions[0]).toBe(original);
+          expect(booted.has(copy)).toBe(true);
+          partial = false;
+          yield* service.list;
+          yield* stop;
+          expect((yield* service.state).sessions).toEqual([]);
+          expect(booted.has(copy)).toBe(false);
+          expect(daemonCloses).toBe(1);
+          expect(ordinaryCloses).toBe(0);
+          shell = idle;
+          yield* expectProtected;
+          return;
+        }
+        const manual = yield* service.open(target);
+        expect(daemonCloses).toBe(outcome === "takeover-after-bind" ? 1 : 0);
+        expect(commands.size).toBe(0);
+        expect(Option.isNone(yield* bind)).toBe(true);
+        expect(Option.isNone(yield* service.agentLauncher({ ...target, targetArgs: [] }))).toBe(
+          true,
+        );
+        expect((yield* service.state).sessions[0]).toBe(manual);
+        expect(booted.has(copy)).toBe(true);
+        yield* expectProtected;
+        return;
+      }
+      if (outcome === "fresh-only" || outcome === "fresh-race") {
+        const id = yield* service.allocateTestSimulator(input, "fresh");
+        expect(id).toBe(copy);
+        const fresh = service.open(target, { agentSession: true, testSimulator: "fresh" });
+        if (outcome === "fresh-race") {
+          yield* openCopy(service);
+          yield* fs.writeFileString(database, "changed");
+          expect((yield* Effect.flip(fresh)).message).toContain("fresh start");
+          expect(yield* fs.readFileString(database)).toBe("changed");
+        } else expect((yield* fresh).deviceId).toBe(copy);
+        expect(mutations).toEqual(["create", "boot " + copy]);
+        return;
+      }
+      if (outcome === "user-start" || outcome === "user-stop" || outcome === "user-takeover") {
+        if (outcome === "user-takeover") yield* openCopy(service);
+        else yield* service.allocateTestSimulator(input, "reuse");
+        const manual = yield* service.open(target);
+        expect(manual.temporary).toBe(true);
+        yield* Effect.flip(openCopy(service));
+        shell = { ...idle, settledOverride: "settled" };
+        yield* service.close(target, { shutdownExclusiveAgentBoot: true, expectedSession: manual });
+        expect((yield* service.state).sessions).toEqual([manual]);
+        expect(booted.has(copy)).toBe(true);
+        yield* Effect.flip(
+          service.close(
+            { ...target, shutdown: true },
+            { releaseTestSimulator: true, expectedSession: manual },
+          ),
+        );
+        shell = { ...idle, pinnedAt: yield* DateTime.now };
+        if (outcome === "user-stop") yield* service.shutdown(target);
+        else yield* service.close({ ...target, shutdown: true });
+        expect((yield* service.state).sessions).toEqual([]);
+        expect(booted.has(copy)).toBe(false);
+        expect(mutations).toEqual(["create", "boot " + copy, "shutdown " + copy]);
+        shell = idle;
+        const persisted = yield* fs.readFileString(registryDir + "/registry.json");
+        expect(decodeJson(persisted)).toMatchObject({
+          entries: [{ copy: { userHeld: true, release: null } }],
+        });
+        yield* Effect.flip(openCopy(yield* start));
+        yield* expectProtected;
+        return;
+      }
+      if (outcome === "lease-upgrade" || outcome === "lease-replaced") {
+        yield* Effect.gen(function* () {
+          const resources = yield* Resources.OrchestratorResources;
+          const caller = liveThreadShell(threadId);
+          const reserve = (id: string) =>
+            resources.update(
+              caller,
+              {
+                action: "reserve",
+                kind: "device",
+                hostId: input.hostId,
+                targets: [id],
+              },
+              true,
+            );
+          const cleanup = (leaseId: string) =>
+            resources.update(caller, { action: "release", leaseId, cleanup: true }, true);
+          const reference = (yield* service.list).devices.find((row) => row.id === source)!;
+          const refLease = yield* reserve(source);
+          if (refLease.status !== "reserved") throw new Error("expected reference lease");
+          const open = resources.openDevice(threadId, reference, undefined, "reuse");
+          expect((yield* open).deviceId).toBe(copy);
+          yield* cleanup(refLease.leaseId);
+          expect(booted.has(copy)).toBe(true);
+          const lease = yield* reserve(copy);
+          if (lease.status !== "reserved") throw new Error("expected copy lease");
+          yield* open;
+          expect(yield* reserve(copy)).toMatchObject({ leaseId: lease.leaseId });
+          yield* Effect.flip(cleanup("wrong"));
+          if (outcome === "lease-replaced") {
+            yield* TestClock.adjust("61 minutes");
+            yield* Effect.flip(cleanup(lease.leaseId));
+            const replacement = yield* reserve(copy);
+            if (replacement.status !== "reserved") throw new Error("expected renewed lease");
+            expect(replacement.leaseId).not.toBe(lease.leaseId);
+            yield* Effect.flip(open);
+            expect(booted.has(copy)).toBe(true);
+            yield* service.close(target);
+            yield* open;
+            yield* cleanup(replacement.leaseId);
+          } else yield* cleanup(lease.leaseId);
+          expect(mutations).toEqual(["create", "boot " + copy, "shutdown " + copy]);
+          expect((yield* service.state).sessions).toEqual([]);
+        }).pipe(
+          Effect.provideService(DeviceService.DeviceService, service),
+          Effect.provide(
+            Layer.merge(
+              Resources.layer.pipe(Layer.provide(liveThreadsLayer)),
+              layerVirtualMachines,
+            ),
+          ),
+        );
+        yield* expectProtected;
+        return;
+      }
+      if (outcome === "attach-failed") {
+        yield* Effect.flip(openCopy(service));
+        expect((yield* openCopy(service)).deviceId).toBe(copy);
+        expect(mutations).toEqual(["create", "boot " + copy]);
+        return;
+      }
+      const sessions = yield* Effect.all([openCopy(service), openCopy(service)], {
+        concurrency: 2,
+      });
+      expect(sessions.map((session) => session.deviceId)).toEqual([copy, copy]);
+      expect(mutations).toEqual(["create", "boot " + copy]);
+      yield* Effect.flip(openCopy(service, "fresh"));
+      yield* Effect.flip(
+        service.open({ ...input, threadId: ThreadId.make("other"), deviceId: copy }),
+      );
+      if (outcome === "outside-boot") {
+        yield* service.close(target);
+        booted.delete(copy);
+        boot = "2026-12-01T02:04:05Z";
+        yield* Effect.flip(openCopy(yield* start));
+        yield* expectProtected;
+        return;
+      }
+      if (outcome === "gone-session") {
+        const restarted = yield* start;
+        yield* Effect.flip(
+          restarted.close(
+            { ...target, shutdown: true },
+            { allowAgentShutdown: () => Effect.succeed(true) },
+          ),
+        );
+        yield* restarted.close({ ...input, shutdown: true });
+        expect(mutations).toEqual(["create", "boot " + copy]);
+        return;
+      }
+      if (outcome === "panel-close") {
+        yield* service.close(target);
+        expect((yield* openCopy(service)).deviceId).toBe(copy);
+        expect(mutations).toEqual(["create", "boot " + copy]);
+      }
+      if (outcome === "partial") {
+        partial = true;
+        const state = yield* service.list;
+        expect(state.devices.find((row) => row.id === copy)?.stale).toBe(true);
+        yield* Effect.flip(service.open(target));
+        yield* Effect.flip(openCopy(service));
+        partial = false;
+      }
+      if (outcome === "lease-cleanup") {
+        shell = { ...idle, settledOverride: "settled" };
+        yield* Effect.flip(
+          service.close(target, { expectedLeaseId: "wrong", shutdownExclusiveAgentBoot: true }),
+        );
+        expect(booted.has(copy)).toBe(true);
+        yield* service.close(target, {
+          expectedLeaseId: "lease",
+          shutdownExclusiveAgentBoot: true,
+        });
+        expect(booted.has(copy)).toBe(false);
+        yield* TestClock.adjust("25 hours");
+        yield* (yield* start).retireTestSimulators;
+        expect(mutations).toEqual(["create", "boot " + copy, "shutdown " + copy]);
+        return;
+      }
+      if (outcome === "bulk") {
+        yield* service.close({ threadId, shutdown: true });
+        yield* TestClock.adjust("25 hours");
+        yield* (yield* start).retireTestSimulators;
+        expect(inventory.has(copy)).toBe(true);
+        return;
+      }
+      const current = (yield* service.state).sessions[0]!;
+      const stale = sessions.find((session) => session !== current)!;
+      yield* Effect.flip(
+        service.close(
+          { ...target, shutdown: true },
+          { releaseTestSimulator: true, expectedSession: stale },
+        ),
+      );
+      expect(booted.has(copy)).toBe(true);
+      const close = service.close(
+        { ...target, shutdown: true },
+        { releaseTestSimulator: true, expectedSession: current },
+      );
+      shell = {
+        ...idle,
+        pendingBackgroundTasks: [{ kind: "command", taskId: "build", description: "Build" }],
+      };
+      yield* Effect.flip(close);
+      expect(booted.has(copy)).toBe(true);
+      shell = idle;
+      if (outcome === "run-during-teardown") {
+        expect(Option.isSome(yield* yield* prepare(service, current))).toBe(true);
+        yield* Effect.flip(close);
+        expect(booted.has(copy)).toBe(true);
+        expect((yield* service.state).sessions).toEqual([current]);
+        shell = idle;
+        yield* expectProtected;
+        return;
+      }
+      if (outcome === "external-boot" || outcome === "paired-before-close") {
+        if (outcome === "external-boot") boot = "2026-12-01T02:03:04Z";
+        yield* Effect.flip(close);
+        expect(mutations).toEqual(["create", "boot " + copy]);
+        return;
+      }
+      if (
+        outcome === "event-during-save" ||
+        outcome === "interrupted-save" ||
+        outcome === "failed-stage" ||
+        outcome.endsWith("-activation") ||
+        outcome.endsWith("-directory-sync")
+      ) {
+        if (outcome.startsWith("interrupted-")) {
+          const result = yield* Fiber.await(yield* Effect.forkChild(close));
+          expect(Exit.hasInterrupts(result)).toBe(true);
+        } else {
+          expect((yield* Effect.flip(close)).message).toContain("release could not be confirmed");
+        }
+        const staged = !outcome.endsWith("-activation") && !outcome.endsWith("-directory-sync");
+        expect(releaseWrites).toBe(staged ? 1 : 2);
+        const registry = decodeJson(yield* fs.readFileString(registryDir + "/registry.json"));
+        expect(registry).toMatchObject({
+          entries: [
+            {
+              copy: {
+                release: { receipt: expect.any(String), ...(staged ? { suspended: true } : {}) },
+              },
+            },
+          ],
+        });
+        expect(yield* fs.exists(registryDir + "/" + copy + ".release")).toBe(false);
+        yield* expectProtected;
+        expect(mutations).toEqual(["create", "boot " + copy, "shutdown " + copy]);
+        return;
+      }
+      if (outcome.endsWith("-during-release") || outcome === "busy-after-shutdown") {
+        expect((yield* Effect.flip(close)).message).toContain("release could not be confirmed");
+        shell = idle;
+        yield* settings.updateSettings({ enableAgentDeviceAccess: true });
+        yield* TestClock.adjust("25 hours");
+        yield* service.retireTestSimulators;
+        expect(inventory.has(copy)).toBe(true);
+        return;
+      }
+      if (outcome === "incomplete-shutdown" || outcome === "shutdown-failed") {
+        expect((yield* Effect.flip(close)).message).toContain("release could not be confirmed");
+        expect((yield* service.state).sessions).toEqual([]);
+        failList = false;
+        expect((yield* openCopy(service)).deviceId).toBe(copy);
+        expect(mutations).toEqual(["create", "boot " + copy, "shutdown " + copy, "boot " + copy]);
+        return;
+      }
+      if (outcome === "settled") {
+        shell = { ...idle, settledOverride: "settled" };
+        yield* service.close(target, {
+          shutdownExclusiveAgentBoot: true,
+          expectedSession: current,
+        });
+      } else yield* close;
+      expect(mutations.at(-1)).toBe("shutdown " + copy);
+      released = true;
+      if (outcome === "released-agent-reuse" || twoExpired) {
+        const registry = registryDir + "/registry.json";
+        const evidence = (id: string, owner: ThreadId) =>
+          Effect.gen(function* () {
+            const directory = root + "/" + id;
+            const stat = yield* fs.stat(directory);
+            const identity = [
+              directory,
+              stat.dev,
+              Option.getOrThrow(stat.ino),
+              +Option.getOrThrow(stat.birthtime),
+            ].join(":");
+            const reservation = yield* fs.readFileString(registryDir + "/" + id);
+            const receipt = yield* fs.readFileString(registryDir + "/" + id + ".release");
+            expect(booted.has(id)).toBe(false);
+            expect(yield* fs.exists(registryDir + "/" + id + ".claim")).toBe(false);
+            return { threadId: owner, reservation, copy: { id, identity, release: { receipt } } };
+          });
+        const first = yield* evidence(copy, threadId);
+        const firstEffects = ["create", "boot " + copy, "shutdown " + copy];
+        expect(mutations).toEqual(firstEffects);
+        expect(decodeJson(yield* fs.readFileString(registry))).toMatchObject({ entries: [first] });
+        if (outcome === "released-agent-reuse") {
+          const access = registryDir + "/launcher-access";
+          const previous = yield* fs.readFileString(access);
+          yield* fs.rename(access, access + ".prior");
+          const active = yield* start;
+          const reopened = yield* openCopy(active);
+          expect(reopened).toMatchObject({ ...target, temporary: true });
+          expect((yield* active.state).sessions[0]).toBe(reopened);
+          const grant = yield* fs.readFileString(access);
+          expect(grant).not.toBe(previous);
+          const bound = yield* yield* prepare(active, reopened);
+          expect(bound).toEqual(Option.some(oldPath));
+          expect(commands.has(issued)).toBe(true);
+          expect(grants).toEqual([grant]);
+          expect(decodeJson(yield* fs.readFileString(claimFile))).toEqual({
+            id: copy,
+            owner: threadId,
+            daemon,
+          });
+          const consumed = { ...first, copy: { ...first.copy, release: null } };
+          expect(decodeJson(yield* fs.readFileString(registry))).toMatchObject({
+            entries: [consumed],
+          });
+          yield* checkTools(active, true);
+          yield* TestClock.adjust("25 hours");
+          yield* active.retireTestSimulators;
+          expect(decodeJson(yield* fs.readFileString(registry))).toMatchObject({
+            entries: [consumed],
+          });
+          expect((yield* active.state).sessions[0]).toBe(reopened);
+          expect([...inventory.keys()]).toEqual([source, copy]);
+          expect(mutations).toEqual([...firstEffects, "boot " + copy]);
+          return;
+        }
+        yield* fs.makeDirectory(root + "/" + bindId);
+        yield* fs.writeFileString(root + "/" + bindId + "/device.plist", "second");
+        const secondInput = { ...input, threadId: binder };
+        expect(yield* service.allocateTestSimulator(secondInput, "reuse")).toBe(bindId);
+        const secondTarget = { ...secondInput, deviceId: bindId };
+        const secondSession = yield* service.open(secondTarget, {
+          agentSession: true,
+          testSimulator: "reuse",
+        });
+        yield* service.close(
+          { ...secondTarget, shutdown: true },
+          {
+            releaseTestSimulator: true,
+            expectedSession: secondSession,
+          },
+        );
+        const second = yield* evidence(bindId, binder);
+        const before = [...firstEffects, "create", "boot " + bindId, "shutdown " + bindId];
+        expect(mutations).toEqual(before);
+        expect(second.reservation).not.toBe(first.reservation);
+        expect(second.copy.release.receipt).not.toBe(first.copy.release.receipt);
+        expect(decodeJson(yield* fs.readFileString(registry))).toMatchObject({
+          entries: [first, second],
+        });
+        if (outcome === "two-expired-pending")
+          yield* fs.writeFileString(detachIntent, first.reservation);
+        const active = yield* start;
+        yield* TestClock.adjust("25 hours");
+        unreadableIntent = outcome === "two-expired-unreadable";
+        const failures = failedIntentReads;
+        yield* active.retireTestSimulators;
+        if (unreadableIntent) expect(failedIntentReads).toBeGreaterThan(failures);
+        const both = outcome === "two-expired-clear";
+        expect(mutations).toEqual([
+          ...before,
+          ...(both ? ["delete " + copy] : []),
+          "delete " + bindId,
+        ]);
+        expect([...inventory.keys()]).toEqual(both ? [source] : [source, copy]);
+        expect(decodeJson(yield* fs.readFileString(registry))).toMatchObject({
+          entries: both ? [] : [first],
+        });
+        expect(yield* fs.exists(registryDir + "/" + bindId)).toBe(false);
+        expect(yield* fs.exists(registryDir + "/" + bindId + ".release")).toBe(false);
+        if (both) {
+          expect(yield* fs.exists(registryDir + "/" + copy)).toBe(false);
+          expect(yield* fs.exists(registryDir + "/" + copy + ".release")).toBe(false);
+        } else {
+          expect(yield* evidence(copy, threadId)).toEqual(first);
+          if (!unreadableIntent)
+            expect(yield* fs.readFileString(detachIntent)).toBe(first.reservation);
+        }
+        return;
+      }
+      if (
+        outcome === "intent-restart" ||
+        outcome === "intent-at-commit" ||
+        outcome === "intent-neighbor"
+      ) {
+        const file = registryDir + "/registry.json";
+        const marker = registryDir + "/" + copy;
+        const access = registryDir + "/launcher-access";
+        const neighbor = registryDir + "/" + orphanId + ".detaching";
+        const nonce = yield* fs.readFileString(marker);
+        const receipt = yield* fs.readFileString(marker + ".release");
+        const original = yield* fs.readFileString(file);
+        const guest = yield* fs.readFileString(database);
+        const baseline = [...mutations];
+        const counts = closeCounts();
+        expect(decodeJson(original)).toMatchObject({
+          entries: [{ reservation: nonce, copy: { id: copy, release: { receipt } } }],
+        });
+        expect(booted.has(copy)).toBe(false);
+        expect(yield* fs.exists(claimFile)).toBe(false);
+        // Start without a shared access grant so even an attempted issue is visible.
+        yield* fs.rename(access, access + ".prior");
+        if (outcome === "intent-restart") yield* fs.writeFileString(detachIntent, nonce);
+        if (outcome === "intent-neighbor") yield* fs.writeFileString(neighbor, orphanId);
+        const active = yield* start;
+        yield* TestClock.adjust("25 hours");
+        const refused = Effect.gen(function* () {
+          yield* Effect.flip(active.allocateTestSimulator(input, "reuse"));
+          const until = DateTime.toEpochMillis(yield* DateTime.now) + 3_600_000;
+          expect(yield* active.reserveTestSimulator(copy, threadId, until)).toBe(false);
+          yield* Effect.flip(active.open(target, { agentSession: true, testSimulator: "reuse" }));
+          yield* Effect.flip(active.open(target, { agentSession: true }));
+          expect(yield* fs.exists(access)).toBe(false);
+          expect(yield* fs.exists(claimFile)).toBe(false);
+          expect((yield* active.state).sessions).toEqual([]);
+          expect(mutations).toEqual(baseline);
+          expect(closeCounts()).toEqual(counts);
+        });
+        if (outcome === "intent-neighbor") {
+          unreadableIntent = true;
+          yield* refused;
+          yield* active.retireTestSimulators;
+          expect(yield* fs.readFileString(file)).toBe(original);
+          expect(mutations).toEqual(baseline);
+          unreadableIntent = false;
+          expect(yield* active.allocateTestSimulator(input, "reuse")).toBe(copy);
+          yield* active.retireTestSimulators;
+          expect(mutations).toEqual([...baseline, "delete " + copy]);
+          expect(yield* fs.readFileString(neighbor)).toBe(orphanId);
+          expect([...inventory.keys()]).toEqual([source]);
+          return;
+        }
+        yield* active.retireTestSimulators;
+        expect(retirementProbes).toBe(outcome === "intent-restart" ? 0 : 2);
+        expect(yield* fs.readFileString(detachIntent)).toBe(nonce);
+        if (outcome === "intent-restart") expect(yield* fs.readFileString(file)).toBe(original);
+        else
+          expect(decodeJson(yield* fs.readFileString(file))).toMatchObject({
+            entries: [{ copy: { release: { receipt } } }],
+          });
+        yield* refused;
+        yield* (yield* start).retireTestSimulators;
+        expect(yield* fs.readFileString(database)).toBe(guest);
+        expect(yield* fs.readFileString(marker + ".release")).toBe(receipt);
+        expect(yield* fs.readFileString(marker)).toBe(nonce);
+        expect(mutations).toEqual(baseline);
+        yield* active.close(target, { keepTestSimulator: true });
+        expect(yield* fs.exists(detachIntent)).toBe(false);
+        expect(decodeJson(yield* fs.readFileString(file))).toMatchObject({ entries: [] });
+        expect(inventory.has(copy)).toBe(true);
+        expect(mutations).toEqual(baseline);
+        return;
+      }
+      if (
+        outcome === "released-no-boot" ||
+        outcome === "released-restart" ||
+        outcome === "released-write-fails" ||
+        outcome === "keep-parent-sync" ||
+        outcome === "released-readback-sync"
+      ) {
+        const file = registryDir + "/registry.json";
+        const marker = registryDir + "/" + copy;
+        const receipt = marker + ".release";
+        const prior = yield* fs.readFileString(file);
+        const proof = yield* fs.readFileString(receipt);
+        const identity = yield* fs.readFileString(marker);
+        const guest = yield* fs.readFileString(database);
+        const changes = [...mutations];
+        expect(decodeJson(prior)).toMatchObject({
+          entries: [{ copy: { release: { receipt: proof } } }],
+        });
+        if (outcome === "keep-parent-sync" || outcome === "released-readback-sync") {
+          permissionFailure = outcome === "keep-parent-sync";
+          rejectedSyncs = 1;
+          skipSyncs = permissionFailure ? 0 : 1;
+          if (permissionFailure)
+            yield* Effect.flip(service.close(target, { keepTestSimulator: true }));
+          else yield* Effect.flip(service.open({ ...target, boot: false }));
+          expect(rejectedSyncs).toBe(0);
+          expect((yield* service.state).sessions).toEqual([]);
+          expect(decodeJson(yield* fs.readFileString(file))).toMatchObject({
+            entries: [{ copy: { userHeld: true, release: null } }],
+          });
+          const restarted = yield* start;
+          rejectedSyncs = 1;
+          const retry = restarted.open({ ...target, boot: false });
+          yield* Effect.flip(retry);
+          expect((yield* restarted.state).sessions).toEqual([]);
+          yield* TestClock.adjust("25 hours");
+          yield* restarted.retireTestSimulators;
+          expect(yield* fs.readFileString(database)).toBe(guest);
+          expect(yield* fs.readFileString(marker)).toBe(identity);
+          expect(yield* fs.readFileString(receipt)).toBe(proof);
+          expect((yield* retry).deviceId).toBe(copy);
+          expect(mutations).toEqual(changes);
+          return;
+        }
+        refuseHold = true;
+        const failure = yield* Effect.flip(service.close(target, { keepTestSimulator: true }));
+        expect(failure.message).toContain("hold on disk");
+        expect(yield* fs.readFileString(file)).toBe(prior);
+        const active = outcome === "released-restart" ? yield* start : service;
+        const openStopped = active.open({ ...target, boot: false });
+        if (outcome === "released-write-fails") {
+          yield* Effect.flip(openStopped);
+          expect((yield* active.state).sessions).toEqual([]);
+          expect(yield* fs.readFileString(file)).toBe(prior);
+        }
+        refuseHold = false;
+        if (outcome === "released-write-fails") {
+          failSync = true;
+          yield* Effect.flip(openStopped);
+          expect((yield* active.state).sessions).toEqual([]);
+          expect(booted.has(copy)).toBe(false);
+        }
+        const manual = yield* openStopped;
+        expect((yield* active.state).sessions[0]).toBe(manual);
+        expect(booted.has(copy)).toBe(false);
+        const persisted = yield* fs.readFileString(file);
+        expect(decodeJson(persisted)).toMatchObject({
+          entries: [{ copy: { userHeld: true, release: null } }],
+        });
+        const after = yield* start;
+        yield* TestClock.adjust("25 hours");
+        yield* after.retireTestSimulators;
+        expect(yield* fs.readFileString(file)).toBe(persisted);
+        expect(yield* fs.readFileString(marker)).toBe(identity);
+        expect(yield* fs.readFileString(receipt)).toBe(proof);
+        expect(yield* fs.readFileString(database)).toBe(guest);
+        expect(mutations).toEqual(changes);
+        return;
+      }
+      if (outcome === "orphan-after-delete") {
+        yield* TestClock.adjust("25 hours");
+        yield* service.retireTestSimulators;
+        expect(interruptedDelete).toBe(true);
+        interruptedDelete = false;
+        expect(mutations).toEqual(["create", "boot " + copy, "shutdown " + copy, "delete " + copy]);
+        yield* recoverOrphans;
+        return;
+      }
+      if (outcome === "failed-delete") {
+        const attempts = ["create", "boot " + copy, "shutdown " + copy];
+        yield* TestClock.adjust("25 hours");
+        yield* service.retireTestSimulators;
+        expect(mutations).toEqual([...attempts, "delete " + copy]);
+        expect(inventory.has(copy)).toBe(true);
+        yield* (yield* start).retireTestSimulators;
+        expect(mutations).toEqual([...attempts, "delete " + copy, "delete " + copy]);
+        expect([...inventory.keys()]).toEqual([source]);
+        return;
+      }
+      if (outcome === "lost-receipt") {
+        yield* fs.writeFileString(registryDir + "/" + copy + ".release", "different release");
+        yield* expectProtected;
+        return;
+      }
+      if (outcome === "lease-restart") {
+        yield* TestClock.adjust("25 hours");
+        const until = DateTime.toEpochMillis(yield* DateTime.now) + 3_600_000;
+        expect(yield* service.reserveTestSimulator(copy, threadId, until)).toBe(true);
+        const restarted = yield* start;
+        yield* restarted.retireTestSimulators;
+        expect(inventory.has(copy)).toBe(true);
+        yield* TestClock.adjust("61 minutes");
+        yield* restarted.retireTestSimulators;
+        expect(mutations).toEqual(["create", "boot " + copy, "shutdown " + copy, "delete " + copy]);
+        return;
+      }
+      if (outcome.endsWith("-owner")) {
+        if (outcome === "moved-owner") shell = { ...idle, projectId: ProjectId.make("other") };
+        yield* expectProtected;
+        const restarted = yield* start;
+        const retain = restarted.iosSimulator({
+          type: "retain",
+          hostId: target.hostId,
+          deviceId: copy,
+        });
+        const row = (yield* restarted.list).devices.find((item) => item.id === copy);
+        if (outcome === "deleted-owner" || outcome === "moved-owner") {
+          expect(row?.orphaned).toBe(true);
+          yield* retain;
+          expect(
+            (yield* restarted.state).devices.find((item) => item.id === copy)?.temporary,
+          ).toBeUndefined();
+          expect(
+            decodeJson(yield* fs.readFileString(registryDir + "/registry.json")),
+          ).toMatchObject({ entries: [] });
+        } else {
+          expect(row?.orphaned).toBeUndefined();
+          yield* Effect.flip(retain);
+          expect(row?.temporary).toBe(true);
+        }
+        yield* expectProtected;
+        expect(mutations).toEqual(["create", "boot " + copy, "shutdown " + copy]);
+        return;
+      }
+      const registry = root + "/test-simulators/registry.json";
+      if (outcome === "missing-registry") yield* fs.remove(registry);
+      if (outcome === "old-registry")
+        yield* fs.writeFileString(registry, '{"version":0,"entries":[]}');
+      if (outcome === "malformed-registry")
+        yield* fs.writeFileString(registry, '{"version":1,"entries":[{}]}');
+      const restarted = yield* start;
+      if (outcome.endsWith("-registry")) {
+        yield* Effect.flip(openCopy(restarted));
+        yield* Effect.flip(restarted.open(target));
+        expect((yield* restarted.open({ ...input, boot: false })).deviceId).toBe(source);
+        yield* TestClock.adjust("25 hours");
+        yield* Effect.flip(restarted.retireTestSimulators);
+        expect(mutations).toEqual(["create", "boot " + copy, "shutdown " + copy]);
+        return;
+      }
+      if (outcome === "missing-runtime") yield* Effect.flip(openCopy(restarted));
+      yield* restarted.retireTestSimulators;
+      if (outcome === "replaced-directory") {
+        const tree = root + "/" + copy;
+        yield* fs.rename(tree, tree + "-original");
+        yield* fs.makeDirectory(tree + "/data", { recursive: true });
+        yield* fs.writeFileString(tree + "/device.plist", "fixture");
+        const replacement = (yield* restarted.list).devices.find((row) => row.id === copy);
+        expect(replacement?.temporary).toBeUndefined();
+        expect(replacement?.stale).toBe(true);
+        yield* Effect.flip(restarted.open(target));
+      }
+      if (outcome === "keep") {
+        yield* Effect.flip(
+          restarted.iosSimulator({ type: "retain", hostId: input.hostId, deviceId: copy }),
+        );
+        for (const operation of [
+          { type: "rename", name: "Renamed" },
+          { type: "erase" },
+          { type: "delete" },
+        ] as const) {
+          expect(
+            yield* Effect.flip(
+              restarted.iosSimulator({ ...operation, hostId: input.hostId, deviceId: copy }),
+            ),
+          ).toMatchObject({ operation: "management of a temporary simulator" });
+        }
+        expect((yield* restarted.list).devices.find((row) => row.id === copy)?.temporary).toBe(
+          true,
+        );
+        yield* Effect.flip(
+          restarted.close(
+            { ...target, threadId: ThreadId.make("other") },
+            { keepTestSimulator: true },
+          ),
+        );
+        yield* restarted.close(target, { keepTestSimulator: true });
+        expect(
+          (yield* restarted.state).devices.find((row) => row.id === copy)?.temporary,
+        ).toBeUndefined();
+        expect(
+          (yield* restarted.list).devices.find((row) => row.id === copy)?.temporary,
+        ).toBeUndefined();
+      }
+      if (outcome === "modified") {
+        const tree = root + "/" + copy;
+        expect(yield* TestSimulators.fingerprint(tree, boot, 3)).toBeUndefined();
+        expect(yield* TestSimulators.fingerprint(tree, boot, 4, 0)).toBeUndefined();
+        expect(yield* TestSimulators.fingerprint(tree, boot, 4)).toMatch(/^[a-f0-9]{64}$/);
+        yield* fs.writeFileString(database, "edited");
+      }
+      if (outcome === "reboot") booted.add(copy);
+      yield* TestClock.adjust("25 hours");
+      if (!["retire", "settled", "panel-close", "partial"].includes(outcome)) {
+        yield* restarted.retireTestSimulators;
+        if (outcome === "modified" || outcome.endsWith("-during-retirement")) {
+          expect(retirementProbes).toBe(outcome === "modified" ? 1 : 2);
+          const attempts = ["create", "boot " + copy, "shutdown " + copy];
+          expect(mutations).toEqual(attempts);
+          shell = idle;
+          yield* settings.updateSettings({ enableAgentDeviceAccess: true });
+          yield* (yield* start).retireTestSimulators;
+          const edited = outcome === "modified" || outcome === "changed-during-retirement";
+          expect(mutations).toEqual(edited ? attempts : [...attempts, "delete " + copy]);
+          return;
+        }
+        expect(mutations).toEqual(["create", "boot " + copy, "shutdown " + copy]);
+        return;
+      }
+      const until = DateTime.toEpochMillis(yield* DateTime.now) + 3_600_000;
+      expect(yield* restarted.reserveTestSimulator(copy, ThreadId.make("other"), until)).toBe(
+        false,
+      );
+      expect(yield* restarted.reserveTestSimulator(copy, threadId, until)).toBe(true);
+      yield* restarted.retireTestSimulators;
+      expect(inventory.has(copy)).toBe(true);
+      yield* TestClock.adjust("61 minutes");
+      shell = { ...idle, status: "interrupted" };
+      yield* restarted.retireTestSimulators;
+      shell = { ...idle, latestRunStopRequested: true };
+      yield* restarted.retireTestSimulators;
+      shell = { ...idle, activeRunId: liveThreadShell(threadId).activeRunId };
+      yield* restarted.retireTestSimulators;
+      shell = { ...idle, pinnedAt: yield* DateTime.now };
+      yield* restarted.retireTestSimulators;
+      shell = { ...idle, pendingDecisionCount: 1 };
+      yield* restarted.retireTestSimulators;
+      shell = { ...idle, pendingBackgroundTasks: [{ kind: "background_task", taskId: "check" }] };
+      yield* restarted.retireTestSimulators;
+      shell = idle;
+      failList = true;
+      yield* restarted.retireTestSimulators;
+      failList = false;
+      expect(inventory.size).toBe(2);
+      yield* restarted.retireTestSimulators;
+      expect(mutations).toEqual(["create", "boot " + copy, "shutdown " + copy, "delete " + copy]);
+      expect([...inventory.keys()]).toEqual([source]);
+    }).pipe(
+      Effect.provide(
+        ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: true }).pipe(
+          Layer.provideMerge(
+            ServerConfig.layerTest("/home/user/acme/app", { prefix: "ccode-simulator-" }),
+          ),
+          Layer.provideMerge(Layer.mergeAll(NodeCrypto.layer, NodeServices.layer)),
+        ),
+      ),
+      Effect.scoped,
+    ),
+  );
   const withHosts = <A, E>(
     hosts: ReadonlyArray<DeviceHost.DeviceHost["Service"]>,
     test: (service: DeviceService.DeviceService["Service"]) => Effect.Effect<A, E>,
@@ -2301,7 +5399,7 @@ describe("locating a device id across hosts", () => {
       let listed = false;
       return withHosts(
         [
-          listingHost(thisMachine, [{ id: "emulator-5554", name: "Medium_Phone" }], {
+          listingHost(thisMachine, ["ios-copy", { id: "emulator-5554", name: "Medium_Phone" }], {
             list: (defaultList) =>
               Effect.suspend(() => {
                 if (!listed) {
@@ -2323,6 +5421,9 @@ describe("locating a device id across hosts", () => {
           Effect.gen(function* () {
             yield* service.list;
             yield* service.list;
+            yield* Effect.flip(
+              service.shutdown({ hostId: thisMachine.id, deviceId: "ios-copy", platform: "ios" }),
+            );
             // A successful readiness check without a new listing must not erase the failed listing.
             yield* service.readiness(LOCAL_DEVICE_HOST_ID);
             for (const input of [
@@ -2702,6 +5803,51 @@ describe("Android boot and stream readiness", () => {
 
       registered = true;
       yield* TestClock.adjust(Duration.millis(1_500));
+      const error = yield* Effect.flip(Fiber.join(booting));
+      expect(error._tag).toBe("DeviceBootError");
+      expect(shutdowns.map((body) => decodeJson(body))).toEqual([
+        { platform: "android", id: "emulator-5554" },
+      ]);
+    }),
+  );
+
+  it.effect("stops the emulator when the hub's own 180 s adb wait times out", () =>
+    Effect.gen(function* () {
+      const shutdowns: string[] = [];
+      const bootStarted = yield* Deferred.make<void>();
+      const operations = makeOps(
+        HttpClient.make((request) =>
+          Effect.gen(function* () {
+            if (new URL(request.url).pathname === "/api/devices/shutdown") {
+              if (request.body._tag !== "Uint8Array") throw new Error("Missing shutdown body");
+              shutdowns.push(new TextDecoder().decode(request.body.body));
+              return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
+            }
+            yield* Deferred.succeed(bootStarted, undefined);
+            // expo-device-hub 0.26.1 spawns the emulator, then waits 180 s for adb to come online.
+            yield* Effect.sleep(Duration.seconds(185));
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                ok: false,
+                id: "emulator-5554",
+                serial: "emulator-5554",
+                error: "Timed out waiting for the emulator to come online",
+              }),
+            );
+          }),
+        ),
+        () =>
+          Effect.succeed({
+            code: 0,
+            stdout: "List of devices attached\nemulator-5554\tunauthorized\n",
+            stderr: "",
+          }),
+      );
+      const booting = yield* Effect.forkChild(operations.boot(avd));
+      yield* Deferred.await(bootStarted);
+      yield* TestClock.adjust(Duration.seconds(185));
+      yield* TestClock.adjust(Duration.seconds(5));
       const error = yield* Effect.flip(Fiber.join(booting));
       expect(error._tag).toBe("DeviceBootError");
       expect(shutdowns.map((body) => decodeJson(body))).toEqual([

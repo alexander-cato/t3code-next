@@ -14,6 +14,7 @@ import {
   FileIcon,
   FolderIcon,
   ImageIcon,
+  KeyRoundIcon,
   PaperclipIcon,
   PlayIcon,
   XIcon,
@@ -86,7 +87,12 @@ const attachmentProgressClassName =
   "pointer-events-none absolute inset-x-0 bottom-0 bg-background/90 px-1 py-0.5 text-center font-medium text-2xs leading-4 text-foreground";
 
 const attachmentPreviewFocusClassName =
-  "outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  "relative outline-none focus-visible:after:pointer-events-none focus-visible:after:absolute focus-visible:after:inset-0 focus-visible:after:z-20 focus-visible:after:rounded-[inherit] focus-visible:after:border-2 focus-visible:after:border-white focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-black";
+
+const restingAttachmentButtonClassName = cn(
+  attachmentPreviewFocusClassName,
+  "flex size-7 shrink-0 items-center justify-center rounded-md pointer-coarse:size-11 pointer-coarse:focus-visible:after:inset-2",
+);
 
 function ComposerImageFallback() {
   const gt = useGT();
@@ -288,7 +294,7 @@ export function ComposerAttachmentMediaRow({
                 <button
                   type="button"
                   className={cn(
-                    "h-full w-full",
+                    "h-full w-full rounded-[inherit]",
                     attachmentPreviewFocusClassName,
                     ready && "cursor-zoom-in",
                   )}
@@ -449,7 +455,7 @@ export function ComposerAttachmentMediaRow({
             <button
               type="button"
               className={cn(
-                "flex h-full w-full cursor-zoom-in flex-col items-center justify-center gap-1 px-1 text-white",
+                "flex h-full w-full cursor-zoom-in flex-col items-center justify-center gap-1 rounded-[inherit] px-1 text-white",
                 attachmentPreviewFocusClassName,
               )}
               aria-label={gt`Play ${{ name: file.name }}`}
@@ -702,69 +708,74 @@ export function ComposerRestingImagePreviews({
   const counts = getRestingComposerImagePreviewCounts(images.length);
   const visibleImages = images.slice(0, counts.visibleCount);
   return (
-    <div data-chat-composer-resting-images="true" className="flex shrink-0 items-center gap-1 ps-1">
-      {visibleImages.map((image) => (
-        <button
-          key={image.id}
-          type="button"
-          className="relative size-7 shrink-0 cursor-zoom-in rounded-md border border-border/70 bg-muted/60 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:z-10 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2"
-          aria-label={gt`Preview ${{ name: image.name }}`}
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => {
-            const preview = buildExpandedImagePreview(
-              allImages,
-              image.id,
-              onCopySnapshot,
-              onSaveImageEdit,
-            );
-            if (preview) onExpandImage(preview);
-          }}
-        >
-          <span
-            className={cn(
-              "pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]",
-              image.previewUrl ? undefined : "flex items-center justify-center",
-            )}
+    <div
+      data-chat-composer-resting-images="true"
+      className="flex shrink-0 items-center gap-1 ps-1 pointer-coarse:-my-2 pointer-coarse:max-w-[calc(100%-6rem)] pointer-coarse:gap-0 pointer-coarse:ps-0"
+    >
+      <div className="flex min-w-0 items-center gap-1 pointer-coarse:gap-0 pointer-coarse:overflow-x-auto pointer-coarse:overscroll-x-contain pointer-coarse:[scrollbar-width:none]">
+        {visibleImages.map((image) => (
+          <button
+            key={image.id}
+            type="button"
+            className={cn(restingAttachmentButtonClassName, "cursor-zoom-in")}
+            aria-label={gt`Preview ${{ name: image.name }}`}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() => {
+              const preview = buildExpandedImagePreview(
+                allImages,
+                image.id,
+                onCopySnapshot,
+                onSaveImageEdit,
+              );
+              if (preview) onExpandImage(preview);
+            }}
           >
-            {image.previewUrl ? (
-              <ComposerImageThumbnail
-                file={image.file}
-                alt=""
-                className="size-full object-cover"
-                fallback={
-                  isHeicImageFile({ name: image.name, type: image.mimeType }) ? (
-                    <AttachmentImage
-                      name={image.name}
-                      mimeType={image.mimeType}
-                      src={image.previewUrl}
-                      alt=""
-                      className="size-full object-cover"
-                    />
-                  ) : (
-                    <PierreEntryIcon
-                      pathValue={image.name}
-                      kind="file"
-                      theme={resolvedTheme}
-                      className="m-auto size-3.5"
-                    />
-                  )
-                }
-              />
-            ) : (
-              <PierreEntryIcon
-                pathValue={image.name}
-                kind="file"
-                theme={resolvedTheme}
-                className="size-3.5"
-              />
-            )}
-          </span>
-        </button>
-      ))}
+            <span
+              className={cn(
+                "pointer-events-none relative size-7 overflow-hidden rounded-[inherit] border border-border/70 bg-muted/60",
+                image.previewUrl ? undefined : "flex items-center justify-center",
+              )}
+            >
+              {image.previewUrl ? (
+                <ComposerImageThumbnail
+                  file={image.file}
+                  alt=""
+                  className="size-full object-cover"
+                  fallback={
+                    isHeicImageFile({ name: image.name, type: image.mimeType }) ? (
+                      <AttachmentImage
+                        name={image.name}
+                        mimeType={image.mimeType}
+                        src={image.previewUrl}
+                        alt=""
+                        className="size-full object-cover"
+                      />
+                    ) : (
+                      <PierreEntryIcon
+                        pathValue={image.name}
+                        kind="file"
+                        theme={resolvedTheme}
+                        className="m-auto size-3.5"
+                      />
+                    )
+                  }
+                />
+              ) : (
+                <PierreEntryIcon
+                  pathValue={image.name}
+                  kind="file"
+                  theme={resolvedTheme}
+                  className="size-3.5"
+                />
+              )}
+            </span>
+          </button>
+        ))}
+      </div>
       {counts.overflowCount > 0 ? (
         <button
           type="button"
-          className="relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border/70 bg-muted/60 font-medium text-secondary-label text-xs tabular-nums outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2"
+          className={cn(restingAttachmentButtonClassName, "group/more cursor-pointer")}
           aria-label={gt`${plural(
             { count: counts.overflowCount },
             {
@@ -775,7 +786,9 @@ export function ComposerRestingImagePreviews({
           onPointerDown={(event) => event.preventDefault()}
           onClick={onShowMore}
         >
-          +{counts.overflowCount}
+          <span className="flex size-7 items-center justify-center rounded-[inherit] border border-border/70 bg-muted/60 font-medium text-secondary-label text-xs tabular-nums group-hover/more:bg-muted">
+            +{counts.overflowCount}
+          </span>
         </button>
       ) : null}
     </div>
@@ -878,15 +891,18 @@ export function ComposerAttachInput({
 export function ComposerAttachButton({
   onOpenPicker,
   onPickFolder,
+  onAddSecret,
 }: {
   readonly onOpenPicker: () => void;
-  /** Present when a folder can be attached; the button then opens a Files / Folder menu. */
+  /** Present when a folder can be attached; the button then opens a menu. */
   readonly onPickFolder?: (() => void) | undefined;
+  /** Present when the environment can keep a key out of chat; the button then opens a menu. */
+  readonly onAddSecret?: (() => void) | undefined;
 }) {
   const gt = useGT();
   // The clip's weight sits in its upper loop; 1px down reads as centered on the row.
   const icon = <PaperclipIcon className="translate-y-px" />;
-  if (onPickFolder === undefined) {
+  if (onPickFolder === undefined && onAddSecret === undefined) {
     return (
       <SharedTooltipTrigger
         render={
@@ -909,26 +925,21 @@ export function ComposerAttachButton({
       </SharedTooltipTrigger>
     );
   }
+  const label =
+    onAddSecret === undefined
+      ? gt`Attach files or a folder`
+      : onPickFolder === undefined
+        ? gt`Attach files or a secret`
+        : gt`Attach`;
   return (
     <Menu>
       <SharedTooltipTrigger
         render={
           <MenuTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={gt`Attach files or a folder`}
-              />
-            }
+            render={<Button type="button" variant="ghost" size="icon-sm" aria-label={label} />}
           />
         }
-        label={
-          <>
-            <T>Attach files or a folder</T>
-          </>
-        }
+        label={label}
       >
         {icon}
       </SharedTooltipTrigger>
@@ -937,10 +948,20 @@ export function ComposerAttachButton({
           <FileIcon />
           <T context="attach menu item, opens a file picker">Files…</T>
         </MenuItem>
-        <MenuItem onClick={onPickFolder}>
-          <FolderIcon />
-          <T context="attach menu item, opens a folder picker">Folder…</T>
-        </MenuItem>
+        {onPickFolder ? (
+          <MenuItem onClick={onPickFolder}>
+            <FolderIcon />
+            <T context="attach menu item, opens a folder picker">Folder…</T>
+          </MenuItem>
+        ) : null}
+        {onAddSecret ? (
+          <MenuItem onClick={onAddSecret}>
+            <KeyRoundIcon />
+            <T context="attach menu item, opens a dialog to add an API key or password to the message">
+              Secret…
+            </T>
+          </MenuItem>
+        ) : null}
       </MenuPopup>
     </Menu>
   );

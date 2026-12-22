@@ -1,6 +1,8 @@
 import {
+  AuthOrchestrationOperateScope,
   type EnvironmentId,
   type OrchestrationV2LinkOrigin,
+  type OrchestrationV2ThreadShell,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   type ProviderInteractionMode,
@@ -10,9 +12,11 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import { identity } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
 import type * as Layer from "effect/Layer";
@@ -33,6 +37,7 @@ import {
   callerLinkOrigin,
 } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import * as OneTimeAccess from "./oneTimeAccess.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import {
   assertBroadestAccess,
@@ -40,6 +45,7 @@ import {
   assertLiveCaller,
   assertTargetWithinLimits,
   type Caller,
+  type CallerLimits,
   loadCaller,
   readCaller,
   unavailable,
@@ -161,8 +167,10 @@ export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>)
 const historyReads = Semaphore.makeUnsafe(2);
 
 /** A read over many threads or a whole timeline. Only two run at once; the rest wait their turn. */
+export const withHistoryPermit = historyReads.withPermits(1);
+
 export const readsHistory = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
-  reads((params: P) => historyReads.withPermits(1)(handle(params)));
+  reads((params: P) => withHistoryPermit(handle(params)));
 
 export const readsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare((params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))), undefined);
@@ -238,39 +246,93 @@ export const writesWithCapability = <P, A, E, R>(
     () => writingCaller,
   );
 
-export const writesThreads = <P, A, E, R>(
+type Shown = Omit<OneTimeAccess.AccessDescription, "action" | "scopes">;
+
+/** What a person sees before allowing a call once. Tools that give none stay refused. */
+export interface AllowedOnce<P, Subject, R> {
+  readonly action: OneTimeAccess.AccessDescription["action"];
+  /** Replaces the default, every field of the call. */
+  readonly describe?: (
+    params: P,
+    subject: Subject,
+  ) => Effect.Effect<Shown, OrchestratorMcpFailure, R>;
+}
+
+/**
+ * Writes only to threads whose modes are within the caller's. With `allowedOnce`, a person may
+ * let one call reach a broader thread, up to the modes it ran in when they were asked.
+ */
+export const writesThreads = <P extends object, A, E, R, R2 = never>(
   threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
-  handle: (params: P) => Effect.Effect<A, E, R>,
-) =>
-  declare(
-    (params: P) =>
-      Effect.gen(function* () {
-        const caller = yield* writingCaller;
-        for (const threadId of threads(params)) {
-          if (threadId === undefined || threadId === caller.scope.thread?.threadId) continue;
-          const target = yield* caller.threads
-            .getThreadShell(threadId)
-            .pipe(Effect.mapError(unavailable));
-          if (target !== null && target.deletedAt === null) {
-            yield* assertTargetWithinLimits(caller.limits, target, caller.scope.client);
-            yield* assertSameLink(caller, target);
-          }
-        }
-        // Modes can rise after this check; the orchestrator rechecks under lock and records refusal before handlers wrap errors.
-        const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
-        return yield* handle(params).pipe(
-          Effect.provideService(DispatchModeLimit, { ...caller.limits, refused }),
-          Effect.catch((error) =>
-            Effect.flatMap(Ref.get(refused), (refusal) =>
-              Effect.fail<E | OrchestratorMcpFailure>(
-                refusal === undefined ? error : escalationDenied(refusal),
-              ),
-            ),
+  handle: (params: P, caller: Caller) => Effect.Effect<A, E, R>,
+  allowedOnce?: AllowedOnce<P, OrchestrationV2ThreadShell, R2>,
+) => {
+  // Modes can rise after this check; the orchestrator rechecks under lock and records refusal before handlers wrap errors.
+  const within = Effect.fnUntraced(function* (params: P, caller: Caller, limits: CallerLimits) {
+    const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
+    return yield* handle(params, caller).pipe(
+      Effect.provideService(DispatchModeLimit, { ...limits, refused }),
+      Effect.catch((error) =>
+        Effect.flatMap(Ref.get(refused), (refusal) =>
+          Effect.fail<E | OrchestratorMcpFailure>(
+            refusal === undefined ? error : escalationDenied(refusal),
           ),
-        );
-      }),
+        ),
+      ),
+    );
+  });
+  const attempt = Effect.fnUntraced(function* (params: P) {
+    const caller = yield* writingCaller;
+    for (const threadId of threads(params)) {
+      if (threadId === undefined || threadId === caller.scope.thread?.threadId) continue;
+      const target = yield* caller.threads
+        .getThreadShell(threadId)
+        .pipe(Effect.mapError(unavailable));
+      if (target === null || target.deletedAt !== null) continue;
+      const refusal = yield* assertTargetWithinLimits(
+        caller.limits,
+        target,
+        caller.scope.client,
+      ).pipe(Effect.flip, Effect.option);
+      if (Option.isSome(refusal)) {
+        if (allowedOnce === undefined) return yield* refusal.value;
+        const limits = { runtimeMode: target.runtimeMode, interactionMode: target.interactionMode };
+        return {
+          refusal: refusal.value,
+          caller,
+          reach: target.runtimeMode,
+          describe: Effect.gen(function* () {
+            const described: Shown =
+              allowedOnce.describe === undefined
+                ? { values: OneTimeAccess.accessValues(params, ["threadId", "clientRequestId"]) }
+                : yield* allowedOnce.describe(params, target);
+            return {
+              action: allowedOnce.action,
+              scopes: [AuthOrchestrationOperateScope],
+              values: [...OneTimeAccess.threadValues(target), ...described.values],
+              bound: [limits, target.archivedAt, described.bound],
+              files: described.files,
+            };
+          }),
+          approved: (
+            _runId: RunId,
+            _limits: CallerLimits | undefined,
+            files: ReadonlyArray<string> | undefined,
+          ) =>
+            within(params, caller, limits).pipe(
+              Effect.provideService(OneTimeAccess.OneTimeAccess, { limits, files }),
+            ),
+        };
+      }
+      yield* assertSameLink(caller, target);
+    }
+    return { allowed: within(params, caller, caller.limits) };
+  });
+  return declare(
+    (params: P) => OneTimeAccess.once(params, attempt(params)),
     () => writingCaller,
   );
+};
 
 const escalationDenied = (refusal: DispatchModeRefusal) =>
   new OrchestratorMcpFailure({
@@ -289,17 +351,22 @@ export interface StartedModes {
 }
 
 /**
- * Starts threads with the modes `modes` requests, which may not be broader
- * than the caller's. `linked` says what a linked caller gets: threads stamped
- * with its `linkOrigin`, or a refusal where the tool cannot carry one.
+ * Starts threads in the modes `modes` requests, within the caller's. Never through
+ * `allowedOnce`: a started thread acts on its own in its modes, past the one call a person
+ * allowed. `linked`: threads carry a linked caller's `linkOrigin`, or a refusal where the
+ * tool cannot.
  */
-export const startsThreads = <P, A, E, R>(
+export const startsThreads = <P extends object, A, E, R, R2 = never>(
   modes: (params: P) => {
     readonly runtimeMode?: RuntimeMode | undefined;
     readonly interactionMode?: ProviderInteractionMode | undefined;
   },
   handle: (params: P, modes: StartedModes) => Effect.Effect<A, E, R>,
   linked: "stamped" | { readonly refused: string },
+  allowedOnce?: AllowedOnce<P, Caller, R2> & {
+    /** Calls whose thread the caller would go on directing, which one approval cannot cover. */
+    readonly refuses: (params: P, caller: Caller) => boolean;
+  },
 ) => {
   const started = Effect.fn("McpToolAccess.started")(function* (caller: Caller, params: P) {
     const requested = modes(params);
@@ -312,13 +379,41 @@ export const startsThreads = <P, A, E, R>(
       linkOrigin: callerLinkOrigin(caller),
     } satisfies StartedModes;
   });
-  return declare(
-    (params: P) =>
-      Effect.gen(function* () {
-        const caller = yield* writingCaller;
-        if (linked !== "stamped") yield* assertNotLinked(caller, linked.refused);
-        return yield* handle(params, yield* started(caller, params));
+  const attempt = Effect.fnUntraced(function* (params: P) {
+    const caller = yield* writingCaller;
+    if (linked !== "stamped") yield* assertNotLinked(caller, linked.refused);
+    const resolved = yield* started(caller, params).pipe(Effect.result);
+    if (Result.isSuccess(resolved)) return { allowed: handle(params, resolved.success) };
+    const refusal = resolved.failure;
+    const { runtimeMode, interactionMode = caller.limits.interactionMode } = modes(params);
+    if (
+      allowedOnce === undefined ||
+      runtimeMode === undefined ||
+      refusal.code !== "runtime_mode_escalation_denied" ||
+      allowedOnce.refuses(params, caller)
+    )
+      return yield* refusal;
+    return {
+      refusal,
+      caller,
+      reach: runtimeMode,
+      describe: Effect.gen(function* () {
+        const described: Shown =
+          allowedOnce.describe === undefined
+            ? { values: OneTimeAccess.accessValues(params, ["clientRequestId"]) }
+            : yield* allowedOnce.describe(params, caller);
+        return {
+          ...described,
+          action: allowedOnce.action,
+          scopes: [AuthOrchestrationOperateScope],
+        };
       }),
+      approved: () =>
+        handle(params, { runtimeMode, interactionMode, linkOrigin: callerLinkOrigin(caller) }),
+    };
+  });
+  return declare(
+    (params: P) => OneTimeAccess.once(params, attempt(params)),
     (params: P) => Effect.flatMap(writingCaller, (caller) => started(caller, params)),
   );
 };
@@ -365,7 +460,7 @@ const fullAccessRequired =
 const changesEnvironment = "change projects or environment settings";
 
 /** Recheck after waits before writing; caller modes may have changed. */
-export const writesEnvironment = <P, A, E, R>(
+export const writesEnvironment = <P extends object, A, E, R, R2 = never>(
   handle: (
     params: P,
     check: Effect.Effect<Caller, OrchestratorMcpFailure, CheckServices>,
@@ -376,20 +471,59 @@ export const writesEnvironment = <P, A, E, R>(
      * everything already here as it was.
      */
     readonly linkedCallers?: "allowed";
+    /** Lets a person allow one call. Its scopes are those their own client needs for the change. */
+    readonly allowedOnce?: (
+      params: P,
+    ) => Effect.Effect<OneTimeAccess.AccessDescription, OrchestratorMcpFailure, R2>;
   },
 ) => {
-  const check = orchestratingCaller.pipe(
+  const allowedOnce = options?.allowedOnce;
+  const environmentCaller = orchestratingCaller.pipe(
     Effect.tap((caller) =>
       options?.linkedCallers === "allowed"
         ? Effect.void
         : assertNotLinked(caller, changesEnvironment),
     ),
-    Effect.tap((caller) =>
-      assertFullAccessNamingLink(caller, fullAccessRequired, changesEnvironment),
+  );
+  const check = environmentCaller.pipe(
+    Effect.tap(
+      Effect.fnUntraced(function* (caller) {
+        const access = yield* OneTimeAccess.OneTimeAccess;
+        if (
+          access !== undefined &&
+          "settings" in access &&
+          access.settings === caller.caller?.activeRunId &&
+          caller.limits.interactionMode === "default"
+        )
+          return;
+        yield* assertFullAccessNamingLink(caller, fullAccessRequired, changesEnvironment);
+      }),
     ),
   );
+  const attempt = Effect.fnUntraced(function* (params: P) {
+    const caller = yield* environmentCaller;
+    const refusal = yield* assertFullAccessNamingLink(
+      caller,
+      fullAccessRequired,
+      changesEnvironment,
+    ).pipe(Effect.flip, Effect.option);
+    if (Option.isNone(refusal)) return { allowed: handle(params, check) };
+    if (allowedOnce === undefined) return yield* refusal.value;
+    return {
+      refusal: refusal.value,
+      caller,
+      reach: "full-access" as const,
+      describe: allowedOnce(params),
+      approved: (runId: RunId, limits: CallerLimits | undefined) =>
+        check.pipe(
+          Effect.andThen(handle(params, check)),
+          Effect.provideService(OneTimeAccess.OneTimeAccess, { settings: runId }),
+          limits === undefined ? identity : Effect.provideService(DispatchModeLimit, limits),
+        ),
+    };
+  });
   return declare(
-    (params: P) => check.pipe(Effect.flatMap(() => handle(params, check))),
+    (params: P) => OneTimeAccess.once(params, attempt(params)),
     // Linked work never reaches a link at all; that is checked as the call goes.
     () =>
       orchestratingCaller.pipe(
@@ -513,6 +647,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
       (handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>)(
         params,
       ).pipe(
+        Effect.provideService(OneTimeAccess.CallingTool, name),
         Effect.tapError(
           Effect.fnUntraced(function* (error) {
             const failure = yield* ToolFailures.ToolCallFailure;

@@ -121,7 +121,14 @@ it("keeps project tasks scoped when searching, filtering or paging past the chat
     nextCursor: { threadId, updatedAt },
   });
   const older = taskPage({
-    items: [{ ...base, title: "Abandoned release", state: "stopped" }],
+    items: [
+      {
+        ...base,
+        threadId: ThreadId.make("abandoned"),
+        title: "Abandoned release",
+        state: "stopped",
+      },
+    ],
     nextCursor: null,
   });
   const archived = taskPage({
@@ -149,16 +156,22 @@ it("keeps project tasks scoped when searching, filtering or paging past the chat
     <ProjectTasksPanel projectRef={{ environmentId: local, projectId }} />,
   );
   await expect.element(screen.getByText("Working")).toBeVisible();
-  expect(screen.getByRole("link", { name: "Update docs" }).element().getAttribute("href")).toBe(
-    "/local/lead",
-  );
-  await screen.getByRole("button", { name: "Next page" }).click();
-  await expect.element(screen.getByText("Stopped")).toBeVisible();
-  await expect.element(screen.getByText("Release client")).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: "Previous page" }).click();
-  await expect.element(screen.getByText("Release client")).toBeVisible();
-  await screen.getByRole("button", { name: "Next page" }).click();
+  const waiting = screen.getByRole("region", { name: "Waiting" });
+  await waiting.getByRole("button", { name: /Waiting/ }).click();
+  await waiting.getByRole("button", { name: /Update docs/ }).click();
+  await expect
+    .element(waiting.getByRole("link", { name: "Open chat" }))
+    .toHaveAttribute("href", "/local/lead");
+  const finished = screen.getByRole("region", { name: "Finished" });
+  await finished.getByRole("button", { name: /Finished/ }).click();
+  await finished.getByRole("button", { name: "Next page" }).click();
+  await expect.element(finished.getByText("Stopped")).toBeVisible();
+  await finished.getByRole("button", { name: "Previous page" }).click();
+  await expect.element(finished.getByText("Stopped")).not.toBeInTheDocument();
+  await finished.getByRole("button", { name: "Next page" }).click();
+  await screen.getByRole("button", { name: "Search tasks" }).click();
   await screen.getByRole("searchbox", { name: "Search tasks" }).fill("candidate");
+  await finished.getByRole("button", { name: /^(?!Unarchive).*Release candidate/ }).click();
   await expect
     .element(screen.getByRole("button", { name: "Unarchive Release candidate" }))
     .toBeVisible();
@@ -166,8 +179,12 @@ it("keeps project tasks scoped when searching, filtering or paging past the chat
   await page.getByRole("menuitemradio", { name: "Working" }).click();
   await expect.element(screen.getByText("No results found.")).toBeVisible();
   await screen.rerender(<ProjectTasksPanel projectRef={{ environmentId: remote, projectId }} />);
+  await waiting.getByRole("button", { name: /Waiting/ }).click();
+  await waiting.getByRole("button", { name: /Fix notifications/ }).click();
   await expect
-    .element(screen.getByRole("link", { name: "Fix notifications" }))
+    .element(waiting.getByRole("link", { name: "Open chat" }))
     .toHaveAttribute("href", "/remote/release");
-  await expect.element(screen.getByRole("searchbox", { name: "Search tasks" })).toHaveValue("");
+  await expect
+    .element(screen.getByRole("searchbox", { name: "Search tasks" }))
+    .not.toBeInTheDocument();
 });

@@ -155,6 +155,7 @@ it.effect("lists a server several agents share once, with each file", () =>
               agent: "Claude",
               driver: ProviderDriverKind.make("claudeAgent"),
               file: "~/.claude.json",
+              instances: [ProviderInstanceId.make("claudeAgent")],
             },
             {
               agent: "Grok Build",
@@ -171,6 +172,7 @@ it.effect("lists a server several agents share once, with each file", () =>
               agent: "Claude",
               driver: ProviderDriverKind.make("claudeAgent"),
               file: "~/.claude.json",
+              instances: [ProviderInstanceId.make("claudeAgent")],
             },
           ],
         },
@@ -182,6 +184,7 @@ it.effect("lists a server several agents share once, with each file", () =>
               agent: "Claude",
               driver: ProviderDriverKind.make("claudeAgent"),
               file: "~/.claude.json",
+              instances: [ProviderInstanceId.make("claudeAgent")],
             },
           ],
         },
@@ -261,9 +264,10 @@ it.effect("previews a project migration, rejects scope and stale names, then app
       const wrongScope = yield* service.preview({ source }).pipe(Effect.flip);
       assert.include(wrongScope.message, "native scope");
       const input = { source, projectId };
-      const globalReview = yield* service.preview({
+      const fromAgent = {
         source: { kind: "native", name: global!.name, source: global!.sources[0]! },
-      });
+      } as const;
+      const globalReview = yield* service.preview(fromAgent);
       assert.equal(globalReview.name, "global-docs-3");
       const longNameReview = yield* service.preview({
         source: { kind: "native", name: long!.name, source: long!.sources[0]! },
@@ -328,6 +332,38 @@ it.effect("previews a project migration, rejects scope and stale names, then app
       );
       const changedSource = yield* service.preview(input).pipe(Effect.flip);
       assert.include(changedSource.message, "docs-3");
+
+      const beforeAdd = yield* service.preview(fromAgent);
+      const existing = {
+        enabled: false,
+        transport: {
+          type: "http",
+          url: "https://global.example/mcp",
+          headers: [],
+          oauth: { clientId: "existing-client" },
+        },
+      } as const;
+      yield* settings.updateSettings({ mcpServers: { "global-docs-3": existing } });
+      const staleImport = yield* service
+        .apply({ ...fromAgent, revision: beforeAdd.revision })
+        .pipe(Effect.flip);
+      assert.include(staleImport.message, "preview changed");
+      const reuse = yield* service.preview(fromAgent);
+      assert.equal(reuse.name, "global-docs-3");
+      assert.isUndefined(reuse.native);
+      assert.isFalse(reuse.enabled);
+      assert.isTrue(reuse.usesCustomOAuth);
+      yield* service.apply({ ...fromAgent, revision: reuse.revision });
+      assert.deepStrictEqual((yield* settings.getSettings).mcpServers, {
+        "docs-2": direct,
+        "global-docs-3": { ...existing, transport: { ...existing.transport, gateway: {} } },
+      });
+      assert.isTrue((yield* service.preview(fromAgent)).applied);
+      yield* settings.updateSettings({
+        mcpServers: { "global-docs": existing },
+      });
+      const ambiguous = yield* service.preview(fromAgent).pipe(Effect.flip);
+      assert.include(ambiguous.message, "saved CCode copy");
 
       const configure = (clientId: string) =>
         settings.updateSettings({
@@ -580,5 +616,78 @@ it.effect("reads managed Codex's own home, not an instance CODEX_HOME it overrid
       },
     );
     assert.deepStrictEqual(names, ["managed-home"]);
+  }),
+);
+
+it("keeps a Codex server with blank names, skipping only the blank entries", () => {
+  const servers = parseCodexToml(`
+[mcp_servers.notes]
+command = "notes-mcp"
+env_vars = ["   ", " NOTES_HOME "]
+
+[mcp_servers.api]
+url = "https://api.example/mcp"
+
+[mcp_servers.api.http_headers]
+"   " = "sk-blank"
+" X-Api-Key " = "sk-one"
+"x-api-key" = "sk-two"
+
+[mcp_servers.api.env_http_headers]
+"" = "TENANT_ID"
+`);
+  assert.deepStrictEqual(
+    servers.map(({ name, transport, valuesToEnter }) => ({ name, transport, valuesToEnter })),
+    [
+      {
+        name: "notes",
+        transport: {
+          type: "stdio",
+          command: "notes-mcp",
+          args: [],
+          env: [{ name: "NOTES_HOME", value: "${NOTES_HOME:-}", sensitive: false }],
+        },
+        valuesToEnter: [],
+      },
+      {
+        name: "api",
+        transport: {
+          type: "http",
+          url: "https://api.example/mcp",
+          headers: [
+            { name: "X-Api-Key", value: "", sensitive: true },
+            { name: "x-api-key", value: "", sensitive: true },
+          ],
+        },
+        valuesToEnter: ["X-Api-Key header", "x-api-key header"],
+      },
+    ],
+  );
+});
+
+it.effect("expands ~/ in an instance CLAUDE_CONFIG_DIR as Claude's launch does", () =>
+  Effect.gen(function* () {
+    const names = yield* serverNamesWith(
+      () => ({
+        providerInstances: {
+          [ProviderInstanceId.make("claudeAgent")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            environment: [
+              { name: "CLAUDE_CONFIG_DIR", value: "~/custom-claude", sensitive: false },
+            ],
+          },
+          [ProviderInstanceId.make("codex")]: {
+            driver: ProviderDriverKind.make("codex"),
+            enabled: false,
+          },
+        },
+      }),
+      {
+        "custom-claude/.claude.json": JSON.stringify({
+          mcpServers: { "custom-home": { command: "echo" } },
+        }),
+      },
+    );
+    assert.deepStrictEqual(names, ["custom-home"]);
   }),
 );

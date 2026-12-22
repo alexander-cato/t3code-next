@@ -178,7 +178,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+alt+u", command: "thread.markUnread", when: "!terminalFocus" },
   { key: "mod+\\", command: "thread.split", when: "!terminalFocus" },
   { key: "mod+alt+s", command: "thread.toggleSideChat", when: "!terminalFocus" },
-  { key: "mod+alt+y", command: "thread.nextNeedsYou", when: "!terminalFocus" },
+  { key: "mod+shift+y", command: "workspace.decisions", when: "!terminalFocus" },
   // Browsers keep Ctrl+Tab for their own tabs, so the web app cycles with mod+alt+[ and ].
   { key: "ctrl+tab", command: "workspace.nextTab", when: "isDesktop" },
   { key: "ctrl+shift+tab", command: "workspace.previousTab", when: "isDesktop" },

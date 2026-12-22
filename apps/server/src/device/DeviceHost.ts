@@ -83,6 +83,8 @@ export type HostDevice = Omit<DeviceSummary, "hostId">;
 export interface DeviceOpenContext {
   readonly workspaceRoot?: string | undefined;
   readonly agentSession?: boolean;
+  readonly testSimulator?: "reuse" | "fresh" | undefined;
+  readonly deferIosAttach?: boolean;
 }
 
 export type AgentDaemonEndpoint = Pick<AgentDeviceEndpoint, "baseUrl" | "token">;
@@ -113,6 +115,9 @@ export interface DeviceOperations {
       readonly detail: string | undefined;
       /** Some Android virtual devices could not be listed; the rest are. */
       readonly androidDiscoveryIncomplete?: boolean;
+      readonly iosDiscoveryIncomplete?: boolean;
+      /** Local filesystem identity checks only. Never include paths in published device rows. */
+      readonly iosSimulatorDataPaths?: ReadonlyMap<string, string>;
       /** Platforms that could not be listed; their last known devices stay listed. */
       readonly incompletePlatforms?: ReadonlyArray<DevicePlatform>;
     },
@@ -131,6 +136,7 @@ export interface DeviceOperations {
   readonly shutdown: (device: {
     readonly id: string;
     readonly platform: DevicePlatform;
+    readonly requireConfirmation?: boolean;
   }) => Effect.Effect<void, DeviceOperationError>;
   readonly screenshot: (device: HostDevice) => Effect.Effect<Uint8Array, DeviceOperationError>;
   /**
@@ -148,7 +154,22 @@ export interface DeviceOperations {
   readonly endsDevices?: boolean;
 }
 
+// A bound simulator command can outlive its launcher and the server that issued it.
+export const SimulatorDaemon = Schema.Struct({
+  pid: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2147483647 })),
+  port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })),
+  started: Schema.String.check(Schema.isPattern(/\S/)),
+  generation: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+});
+export type SimulatorDaemon = typeof SimulatorDaemon.Type;
+
 export interface DeviceHostReady {
+  readonly simulatorDaemon?: {
+    readonly registrationPath: string;
+    readonly current: Effect.Effect<SimulatorDaemon | undefined>;
+    readonly gone: (daemon: SimulatorDaemon) => Effect.Effect<boolean>;
+    readonly close: (daemon: SimulatorDaemon, session: string) => Effect.Effect<boolean>;
+  };
   readonly nodePath: string;
   /**
    * Ends an agent-device session on the daemon that serves `deviceId`. Hosts

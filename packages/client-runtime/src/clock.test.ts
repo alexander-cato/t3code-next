@@ -1,6 +1,12 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { deadlineStore, recordServerClock, secondTick, toServerClock } from "./clock.ts";
+import {
+  deadlineStore,
+  durationClock,
+  recordServerClock,
+  secondTick,
+  toServerClock,
+} from "./clock.ts";
 
 describe("deadlineStore", () => {
   afterEach(() => {
@@ -51,6 +57,23 @@ describe("secondTick", () => {
 
 describe("server clock", () => {
   const HOUR = 3_600_000;
+
+  it("switches live durations to seconds after ten seconds on the host clock", () => {
+    vi.useFakeTimers({ now: 1_000 });
+    const id = EnvironmentId.make("remote-duration");
+    recordServerClock(id, { serverTimeMs: 91_000, requestedAtMs: 1_000, receivedAtMs: 1_000 });
+    const clock = durationClock(91_000, id);
+    const unsubscribe = clock.subscribe(() => {});
+    try {
+      vi.advanceTimersByTime(9_900);
+      expect(clock.getSnapshot()).toBe(100_900);
+      vi.advanceTimersByTime(600);
+      expect(clock.getSnapshot()).toBe(101_000);
+    } finally {
+      unsubscribe();
+      vi.useRealTimers();
+    }
+  });
 
   it("counts from a host clock running ahead, minus only the reply's latency", () => {
     const environmentId = EnvironmentId.make("ahead");

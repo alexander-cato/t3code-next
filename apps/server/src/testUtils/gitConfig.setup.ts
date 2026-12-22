@@ -1,10 +1,9 @@
-// Override inherited autocrlf, signing and init-branch settings through env so every git child gets stable fixtures.
+// Override inherited autocrlf, file watcher and init-branch settings through env so every git child gets stable fixtures.
 const entries: ReadonlyArray<readonly [key: string, value: string]> = [
   ["core.autocrlf", "false"],
   ["core.filemode", "false"],
+  ["core.fsmonitor", "false"],
   ["core.longpaths", "true"],
-  ["commit.gpgsign", "false"],
-  ["tag.gpgsign", "false"],
   ["init.defaultBranch", "main"],
 ];
 

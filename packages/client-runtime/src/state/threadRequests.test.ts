@@ -1,26 +1,38 @@
-import { presentThreadShell } from "./models.ts";
+import { type EnvironmentThreadShell, presentThreadShell } from "./models.ts";
 import { threadKey } from "./entities.ts";
 import {
   EnvironmentId,
   EventId,
   MessageId,
+  ProviderInstanceId,
   ThreadId,
   type ScopedThreadRef,
   NodeId,
   ProviderSessionId,
+  RunId,
   RuntimeRequestId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import { minuteTick } from "../clock.ts";
+import {
+  createQuestionInbox,
+  reconcileQuestionQueue,
+  withoutHeldRequests,
+} from "./questionInbox.ts";
 import * as Cause from "effect/Cause";
+import { togglePendingUserInputOptionSelection } from "./pendingUserInput.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
   getProjectionArrayReplacementIndex,
 } from "./orchestrationV2Projection.ts";
 import { v2Now, v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import {
+  accessRequestView,
   createQuestionHistoryProjector,
   createChildThreadApprovalsAtom,
   type PendingThreadRequests,
@@ -31,6 +43,7 @@ import {
   makeThreadRequestsResolvedAnnouncer,
   onThreadRequestsResolved,
   appendUnsentAnswers,
+  displacedCustomAnswer,
   pruneResolvedUserInputDrafts,
   seedUserInputDraftAnswers,
   unsentCustomAnswers,
@@ -161,6 +174,27 @@ describe("returning unsent answers", () => {
   });
 });
 
+describe("displacedCustomAnswer", () => {
+  const question = { id: "color", options: [{ label: "Red" }, { label: "Green" }] };
+
+  it("hands back typed text an option replaced", () => {
+    const draft = { customAnswer: "Neither. Use a deep teal gradient. " };
+    const next = togglePendingUserInputOptionSelection(question, draft, "Green");
+    expect(displacedCustomAnswer(draft, next)).toBe("Neither. Use a deep teal gradient.");
+  });
+
+  it("hands back nothing when the option was not taken or nothing was typed", () => {
+    const draft = { customAnswer: "teal" };
+    expect(
+      displacedCustomAnswer(draft, togglePendingUserInputOptionSelection(question, draft, "Blue")),
+    ).toBe("");
+    const blank = { customAnswer: "  " };
+    expect(
+      displacedCustomAnswer(blank, togglePendingUserInputOptionSelection(question, blank, "Red")),
+    ).toBe("");
+  });
+});
+
 describe("announcing resolved thread requests", () => {
   const environmentId = EnvironmentId.make("env");
   const threadId = v2Projection.thread.id;
@@ -272,6 +306,383 @@ const projection: OrchestrationV2ThreadProjection = {
 };
 
 describe("pending v2 questions", () => {
+  it("sends only to the displayed owner once and never answers a replacement", async () => {
+    const registry = AtomRegistry.make();
+    using clock = vi.spyOn(minuteTick, "getSnapshot").mockReturnValue("2026-06-21T00:00");
+    using ticks = vi.spyOn(minuteTick, "subscribe").mockImplementation(() => () => {});
+    const owners = [EnvironmentId.make("local"), EnvironmentId.make("remote")].map((id) => ({
+      ...presentThreadShell(id, {
+        ...v2ThreadShell,
+        pendingRuntimeRequest:
+          id === "local"
+            ? {
+                kind: "user_input",
+                id: RuntimeRequestId.make("private"),
+                createdAt: v2Now,
+                userOnly: true,
+              }
+            : null,
+      }),
+      hasPendingApprovals: id === "remote",
+      snoozedAt: "2026-06-20T23:59:00.000Z",
+      snoozedUntil: "2026-06-21T00:01:00.000Z",
+    }));
+    const pending = derivePendingThreadRequests(projection);
+    const remote = Atom.make(pending);
+    const local = Atom.make(pending);
+    const send = vi.fn(() => Effect.succeed({ sequence: 1 }));
+    const dismiss = vi.fn(() => Effect.succeed({ sequence: 2 }));
+    const pick = { instanceId: ProviderInstanceId.make("provider-a"), model: "chosen" };
+    let selection: typeof pick | undefined;
+    const inbox = createQuestionInbox(
+      registry,
+      {
+        quietThreadShellsAtom: Atom.make(owners),
+        childThreadInputsAtom: () => Atom.make<EnvironmentThreadShell[]>([]),
+      },
+      {
+        pendingRequestsAtom: (ref) =>
+          ref.environmentId === owners[0]!.environmentId ? local : remote,
+        quietThreadAtom: () => Atom.make(null),
+        statusAtom: () => Atom.make("live" as const),
+      },
+      {
+        respondToUserInput: { label: "answer", run: send },
+        dismissUserInput: { label: "dismiss", run: dismiss },
+      },
+      () => true,
+      {
+        model: () => selection,
+        prepare: (_, __, answers) => ({ answers }),
+      },
+    );
+    const unmount = registry.mount(inbox.count);
+    expect(registry.get(inbox.count)).toBe(1);
+    clock.mockReturnValue("2026-06-21T00:01");
+    ticks.mock.calls[0]![0]();
+    expect(registry.get(inbox.count)).toBe(2);
+    // Re-subscribing inside a tick would add the listener back into the live iteration.
+    expect(ticks).toHaveBeenCalledTimes(1);
+    registry.set(local, { approvals: [], userInputs: [] });
+    expect(registry.get(inbox.count)).toBe(1);
+    expect(registry.get(inbox.sources)).toEqual([owners[1]]);
+    registry.set(local, pending);
+    const rows = registry.get(inbox.queue).entries;
+    expect(rows).toHaveLength(2);
+    const row = rows.find((item) => item.source === owners[1])!;
+    const action = inbox.actions(row.ref, row.request, registry.get(inbox.answerAtom(row.key)));
+    const choose = () => action.choose(row.request.questions[0]!, "  continue  ", false);
+    registry.set(remote, { approvals: [], userInputs: [{ ...row.request, questions: [] }] });
+    await choose();
+    expect(send).not.toHaveBeenCalled();
+    registry.set(remote, pending);
+    await Promise.all([choose(), choose()]);
+    expect(send).toHaveBeenCalledExactlyOnceWith(registry, {
+      environmentId: owners[1]!.environmentId,
+      input: { threadId: owners[1]!.id, requestId, answers: { next: "  continue  " } },
+    });
+    expect(dismiss).not.toHaveBeenCalled();
+    registry.set(remote, { approvals: [], userInputs: [] });
+    expect(registry.get(inbox.queue).entries.map((item) => item.source)).toEqual([owners[0]]);
+    const sibling = registry.get(inbox.queue).entries[0]!;
+    const reply = inbox.actions(sibling.ref, sibling.request, undefined, {
+      next: { selectedOptionValues: ["  continue  "] },
+    });
+    selection = pick;
+    const submitted = reply.send(false);
+    selection = undefined;
+    await submitted;
+    expect(send).toHaveBeenLastCalledWith(registry, {
+      environmentId: owners[0]!.environmentId,
+      input: {
+        threadId: owners[0]!.id,
+        requestId,
+        answers: { next: "  continue  " },
+        modelSelection: pick,
+      },
+    });
+    unmount();
+    inbox.dispose();
+    registry.dispose();
+  });
+
+  it("leaves a chat to open only while it waits on something the inbox cannot answer", () => {
+    const registry = AtomRegistry.make();
+    const environmentId = EnvironmentId.make("local");
+    const answerable = derivePendingThreadRequests(projection);
+    const unanswerable = {
+      ...answerable,
+      userInputs: [
+        ...answerable.userInputs,
+        {
+          ...answerable.userInputs[0]!,
+          requestId: RuntimeRequestId.make("stale"),
+          responseCapability: "not_resumable" as const,
+        },
+      ],
+    };
+    const approvalId = RuntimeRequestId.make("approval");
+    const approvable = {
+      ...answerable,
+      approvals: [
+        {
+          requestId: approvalId,
+          requestKind: "command" as const,
+          createdAt: "2026-06-19T00:00:00.000Z",
+          responseCapability: "live" as const,
+        },
+      ],
+    };
+    const asks = { kind: "user_input" as const, id: requestId, createdAt: v2Now };
+    const withCard = (
+      card:
+        | { type: "link_request"; linkStatus: "pending" | "linked" }
+        | { type: "secret_request"; label: string; secretStatus: "pending" },
+      status: "waiting" | "completed" = "waiting",
+    ): OrchestrationV2ThreadProjection => ({
+      ...projection,
+      turnItems: [
+        {
+          id: TurnItemId.make("card"),
+          threadId: projection.thread.id,
+          runId: null,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 0,
+          status,
+          title: null,
+          startedAt: v2Now,
+          completedAt: null,
+          updatedAt: v2Now,
+          reason: "Needed for the deploy",
+          ...card,
+        },
+        ...projection.turnItems,
+      ],
+    });
+    const later = DateTime.add(v2Now, { minutes: 1 });
+    const link = { type: "link_request", linkStatus: "pending" } as const;
+    const secret = { type: "secret_request", label: "Token", secretStatus: "pending" } as const;
+    const prompt: OrchestrationV2ThreadProjection["messages"][number] = {
+      id: MessageId.make("later"),
+      threadId: projection.thread.id,
+      runId: null,
+      nodeId: null,
+      createdBy: "user",
+      creationSource: "web",
+      role: "user",
+      text: "Do this instead",
+      attachments: [],
+      streaming: false,
+      createdAt: later,
+      updatedAt: later,
+    };
+    const run: OrchestrationV2ThreadProjection["runs"][number] = {
+      id: RunId.make("later"),
+      threadId: projection.thread.id,
+      ordinal: 1,
+      providerInstanceId: projection.thread.providerInstanceId,
+      modelSelection: projection.thread.modelSelection,
+      providerThreadId: null,
+      userMessageId: prompt.id,
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "completed",
+      requestedAt: later,
+      startedAt: later,
+      completedAt: later,
+      checkpointId: null,
+      contextHandoffId: null,
+    };
+    const cards: Record<string, OrchestrationV2ThreadProjection> = {
+      "question-over-link": withCard(link),
+      "question-over-secret": withCard(secret),
+      "link-over-question": withCard(link),
+      "approval-over-secret": withCard(secret),
+      "link-resolved": withCard({ ...link, linkStatus: "linked" }, "completed"),
+      "link-passed-by-message": { ...withCard(link), messages: [prompt] },
+      "link-passed-by-run": {
+        ...withCard(link),
+        messages: [{ ...prompt, createdBy: "agent" }],
+        runs: [run],
+      },
+      "link-over-idle-compaction": {
+        ...withCard(link),
+        messages: [
+          {
+            ...prompt,
+            createdBy: "agent",
+            creationSource: "server",
+            text: "/compact",
+            idleCompaction: "beforeCacheExpires",
+          },
+        ],
+        runs: [run],
+      },
+    };
+    const shell = (
+      id: string,
+      fields: Partial<typeof v2ThreadShell>,
+      relayed: "approval" | "user_input" | null = null,
+    ) =>
+      presentThreadShell(
+        environmentId,
+        {
+          ...v2ThreadShell,
+          id: ThreadId.make(id),
+          pendingRuntimeRequest: null,
+          pendingBackgroundTasks: [],
+          ...fields,
+        },
+        relayed,
+      );
+    const shells = [
+      shell("question", { pendingRuntimeRequest: asks }),
+      shell("approval-and-decision", {
+        pendingRuntimeRequest: { ...asks, kind: "command" },
+        pendingDecisionCount: 1,
+      }),
+      shell("just-answered", { pendingRuntimeRequest: asks }),
+      shell("loading", { pendingRuntimeRequest: asks }),
+      shell("private", {
+        pendingRuntimeRequest: { ...asks, id: RuntimeRequestId.make("card"), userOnly: true },
+      }),
+      shell("question-over-link", { pendingRuntimeRequest: asks }),
+      shell("question-over-secret", { pendingRuntimeRequest: asks }),
+      shell("link-over-question", {
+        pendingRuntimeRequest: { ...asks, id: RuntimeRequestId.make("card"), userOnly: true },
+      }),
+      shell("link-resolved", { pendingRuntimeRequest: asks }),
+      shell("link-passed-by-message", { pendingRuntimeRequest: asks }),
+      shell("link-passed-by-run", { pendingRuntimeRequest: asks }),
+      shell("link-over-idle-compaction", { pendingRuntimeRequest: asks }),
+      shell("unanswerable", { pendingRuntimeRequest: asks }),
+      shell("sign-in", {
+        pendingRuntimeRequest: asks,
+        pendingBackgroundTasks: [
+          { taskId: "login", kind: "command", description: "Sign in", needsUserAction: true },
+        ],
+      }),
+      shell("relays-question", {}, "user_input"),
+      shell("relays-private", {}, "user_input"),
+      shell("relays-question-over-link", {}, "user_input"),
+      shell("relays-question-over-secret", {}, "user_input"),
+      shell("relays-link-over-question", {}, "user_input"),
+      shell("relays-link-resolved", {}, "user_input"),
+      shell("approval-and-question", {
+        pendingRuntimeRequest: { ...asks, id: approvalId, kind: "command" },
+        pendingDecisionCount: 1,
+      }),
+      shell("approval-over-secret", {
+        pendingRuntimeRequest: { ...asks, id: approvalId, kind: "command" },
+      }),
+      shell("relays-approval", {}, "approval"),
+      shell("relays-approval-over-secret", {}, "approval"),
+    ];
+    const children: Record<string, EnvironmentThreadShell[]> = {
+      "relays-question": [shells[0]!],
+      "relays-private": [shells[0]!, shells[4]!],
+      "relays-question-over-link": [shells[5]!],
+      "relays-question-over-secret": [shells[6]!],
+      "relays-link-over-question": [shells[7]!],
+      "relays-link-resolved": [shells[8]!],
+      "relays-approval": [shells[20]!],
+      "relays-approval-over-secret": [shells[21]!],
+    };
+    const inbox = createQuestionInbox(
+      registry,
+      {
+        quietThreadShellsAtom: Atom.make(shells),
+        childThreadInputsAtom: (ref) => Atom.make(children[ref.threadId] ?? []),
+      },
+      {
+        pendingRequestsAtom: (ref) =>
+          Atom.make(
+            ref.threadId === "loading"
+              ? null
+              : ref.threadId === "just-answered"
+                ? { approvals: [], userInputs: [] }
+                : ref.threadId === "unanswerable"
+                  ? unanswerable
+                  : ref.threadId.startsWith("approval-") && ref.threadId !== "approval-and-decision"
+                    ? approvable
+                    : answerable,
+          ),
+        quietThreadAtom: (ref) =>
+          Atom.make(
+            ref.threadId === "just-answered"
+              ? {
+                  environmentId,
+                  projection: {
+                    ...projection,
+                    runtimeRequests: projection.runtimeRequests.map((request) => ({
+                      ...request,
+                      status: "resolved" as const,
+                    })),
+                  },
+                }
+              : cards[ref.threadId]
+                ? { environmentId, projection: cards[ref.threadId]! }
+                : null,
+          ),
+        statusAtom: () => Atom.make("live" as const),
+      },
+      {
+        respondToUserInput: { label: "answer", run: () => Effect.succeed({ sequence: 1 }) },
+        dismissUserInput: { label: "dismiss", run: () => Effect.succeed({ sequence: 1 }) },
+      },
+      () => true,
+    );
+    const held = registry.get(inbox.held);
+    const left = shells
+      .map((item) => withoutHeldRequests(item, held))
+      .filter(
+        (item) =>
+          item.hasPendingApprovals ||
+          item.hasPendingUserInput ||
+          item.pendingSubagentRequest !== null,
+      );
+    expect(left.map((item) => item.id)).toEqual([
+      "approval-and-decision",
+      "loading",
+      "private",
+      "question-over-link",
+      "question-over-secret",
+      "link-over-question",
+      "link-over-idle-compaction",
+      "unanswerable",
+      "sign-in",
+      "relays-private",
+      "relays-question-over-link",
+      "relays-question-over-secret",
+      "relays-link-over-question",
+      "approval-over-secret",
+      "relays-approval-over-secret",
+    ]);
+    expect(registry.get(inbox.approvals).map((item) => item.source.id)).toEqual([
+      "approval-and-question",
+      "approval-over-secret",
+    ]);
+    expect(left.at(-2)).toMatchObject({ hasPendingApprovals: false, hasPendingUserInput: true });
+    expect(left[0]).toMatchObject({
+      hasPendingApprovals: true,
+      hasPendingUserInput: false,
+      pendingDecisionCount: 0,
+    });
+    inbox.dispose();
+    registry.dispose();
+  });
+
+  it("keeps the selected question stable and advances past resolved requests before new arrivals", () => {
+    const initial = { keys: ["first", "second", "third"], current: "second" };
+    const queue = reconcileQuestionQueue(initial, ["incoming", "third", "first", "second"]);
+    expect(queue).toEqual({ keys: [...initial.keys, "incoming"], current: "second" });
+    expect(reconcileQuestionQueue(queue, ["incoming", "first", "third"]).current).toBe("third");
+  });
+
   it("keeps message responses available after the originating runtime exits", () => {
     expect(projection.providerSessions).toEqual([]);
     expect(derivePendingThreadRequests(projection).userInputs).toEqual([
@@ -568,4 +979,30 @@ it("shows the beginning and the end of approval text that passes its limit", () 
     expect(hiddenLength > 0).toBe(text.length > limit.length);
     expect(`${read(parts)}|${read(tail)}`).not.toMatch(/\p{Cs}/u);
   }
+});
+
+it("offers an access request to a session with its permissions, in words it knows", () => {
+  const approval = (action: string, field: string) => ({
+    requestId: RuntimeRequestId.make("access"),
+    requestKind: "mcp-elicitation" as const,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    detail: "Allow the agent to water the plants, once?\nthread: Garden",
+    accessRequest: { action, scopes: [], values: [{ field, value: "full-access" }] },
+    responseCapability: "live" as const,
+  });
+  const allowed = accessRequestView(approval("thread-send", "runtimeMode"), true)!;
+  expect(allowed.rows).toEqual([{ label: "Access mode", code: "Full access" }]);
+  expect(allowed.options.map(({ decision }) => decision)).toEqual(["decline", "accept"]);
+  const replaced = accessRequestView(
+    approval("project-update", "current.script.runOnSettle"),
+    true,
+  )!;
+  expect(replaced.rows[0]?.label).toBe(
+    "Current value: Run in the thread's worktree when the thread settles",
+  );
+  // From a newer server. An inherited property is not a name this client knows.
+  const unknown = accessRequestView(approval("constructor", "toString"), false)!;
+  expect(unknown.question).toBe("Allow the agent to water the plants, once?");
+  expect(unknown.rows).toEqual([{ label: "toString", code: "full-access" }]);
+  expect(unknown.options.map(({ decision }) => decision)).toEqual(["decline"]);
 });

@@ -171,6 +171,13 @@ export class SourceControlProvider extends Context.Service<
       }) => Effect.Effect<SourceControlProviderContext | null, SourceControlProviderError>;
     }) => Effect.Effect<string | null, SourceControlProviderError>;
     readonly resolveLink?: ResolveSourceControlLink;
+    /** Check the publish destination before pushing and pin the base for the PR lookup and write. */
+    readonly prepareChangeRequest?: (input: {
+      readonly cwd: string;
+      readonly pushRemote: string | null;
+      readonly projectRemoteUrl?: string | undefined;
+      readonly context?: SourceControlProviderContext;
+    }) => Effect.Effect<string, SourceControlProviderError>;
     /**
      * Whether `createChangeRequest` from `cwd` targets `repository`, the `owner/name` of the
      * context's remote, for a host whose tools let configuration outside the remotes name another
@@ -212,8 +219,7 @@ export class SourceControlProvider extends Context.Service<
       readonly state: ChangeRequestState | "all";
       readonly limit?: number;
       /**
-       * `owner/name` to search instead of the repository `createChangeRequest` targets. Only a
-       * host with `createsChangeRequestsIn` can target another repository, so others ignore it.
+       * An explicit `owner/name` or the repository selected by `prepareChangeRequest`.
        */
       readonly repository?: string;
     }) => Effect.Effect<ReadonlyArray<ChangeRequest>, SourceControlProviderError>;
@@ -222,6 +228,7 @@ export class SourceControlProvider extends Context.Service<
       readonly context?: SourceControlProviderContext;
       readonly reference: string;
     }) => Effect.Effect<ChangeRequest, SourceControlProviderError>;
+    /** Returns the change request as the host's reply describes it, or void when the reply lacks it. */
     readonly createChangeRequest: (input: {
       readonly cwd: string;
       readonly context?: SourceControlProviderContext;
@@ -235,7 +242,7 @@ export class SourceControlProvider extends Context.Service<
       readonly draft?: boolean;
       /** Asked only of a provider with `privateChangeRequestRemote`, which holds the head. */
       readonly private?: boolean;
-    }) => Effect.Effect<void, SourceControlProviderError>;
+    }) => Effect.Effect<ChangeRequest | void, SourceControlProviderError>;
     readonly getRepositoryCloneUrls: (input: {
       readonly cwd: string;
       readonly context?: SourceControlProviderContext;

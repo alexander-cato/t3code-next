@@ -1,7 +1,7 @@
 import type { DeviceServiceState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { deviceHubReadiness, platformSetupStatus } from "./DeviceSetup";
+import { deviceHubReadiness, incompleteListings, platformSetupStatus } from "./DeviceSetup";
 
 const deviceState = (overrides: Partial<DeviceServiceState> = {}): DeviceServiceState => ({
   hosts: [
@@ -29,6 +29,20 @@ const deviceState = (overrides: Partial<DeviceServiceState> = {}): DeviceService
 });
 
 describe("device setup guidance", () => {
+  it("warns about partial iOS discovery before suggesting a runtime", () => {
+    const state = deviceState({
+      hostStatuses: { local: { status: "ready", iosDiscoveryIncomplete: true } },
+    });
+    expect(incompleteListings(state.hostStatuses.local)).toEqual(["ios"]);
+    expect(platformSetupStatus(state, "ios")).toEqual({
+      ready: false,
+      message: "No iOS devices were listed because device discovery reported a problem.",
+    });
+    expect(platformSetupStatus(state, "android")).toEqual(
+      platformSetupStatus(deviceState(), "android"),
+    );
+  });
+
   it("counts a remote device host when this machine has no simulator tooling", () => {
     const state = deviceState({
       hostStatus: "idle",

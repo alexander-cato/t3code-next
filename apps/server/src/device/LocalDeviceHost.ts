@@ -21,6 +21,7 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -79,6 +80,43 @@ const AgentDeviceDaemonFile = Schema.Struct({
   version: Schema.optional(Schema.String),
 });
 const decodeDaemonFile = Schema.decodeUnknownEffect(Schema.fromJsonString(AgentDeviceDaemonFile));
+
+const isSimulatorDaemon = Schema.is(DeviceHost.SimulatorDaemon);
+
+// Bind to the exact registration, including its endpoint credential, without copying
+// credentials into a claim or treating PID reuse as proof of identity.
+export const simulatorRegistration = Effect.fn("LocalDeviceHost.simulatorRegistration")(
+  function* (raw: string) {
+    const file = yield* decodeDaemonFile(raw);
+    const digest = yield* Effect.tryPromise({
+      try: () => globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw)),
+      catch: () => ({ _tag: "SimulatorDigestUnavailable" as const }),
+    });
+    const daemon = {
+      pid: file.pid,
+      port: file.httpPort,
+      started: file.processStartTime,
+      generation: Hex.encode(new Uint8Array(digest)),
+    };
+    if (
+      !isSimulatorDaemon(daemon) ||
+      !file.token.trim() ||
+      (file.version !== undefined && file.version !== AGENT_DEVICE_VERSION)
+    )
+      return undefined;
+    return { file, daemon };
+  },
+  Effect.orElseSucceed(() => undefined),
+);
+
+const processState = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return "present";
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "ESRCH" ? "gone" : "unknown";
+  }
+};
 
 const decodeAgentDeviceFailure = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -884,7 +922,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
             running.hub.nodePath,
           );
           yield* Ref.set(runningRef, { ...running, agentDevice });
-          return { ...toReady(running), agentDevice };
+          return { ...toReady({ ...running, agentDevice }), agentDevice };
         }
         const installed = yield* isAgentDeviceInstalled(config.baseDir).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
@@ -969,7 +1007,54 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       Effect.catch((cause) => Effect.succeed({ stdout: "", stderr: String(cause), code: 127 })),
     );
 
+  // A prior daemon may survive server restart. Cleanup must not start one or send a
+  // previous owner's session key to a different daemon. Only ESRCH proves process absence.
+  const registration = fs.readFileString(daemonFilePath()).pipe(
+    Effect.flatMap(simulatorRegistration),
+    Effect.orElseSucceed(() => undefined),
+  );
+  const simulatorDaemon = (
+    running: RunningHost,
+  ): NonNullable<DeviceHost.DeviceHostReady["simulatorDaemon"]> => ({
+    registrationPath: daemonFilePath(),
+    gone: (expected) => Effect.sync(() => processState(expected.pid) === "gone"),
+    current: Effect.gen(function* () {
+      const active = yield* registration;
+      if (
+        !active ||
+        !running.agentDevice ||
+        running.agentDevice.baseUrl !== "http://127.0.0.1:" + active.daemon.port ||
+        running.agentDevice.token !== active.file.token ||
+        processState(active.daemon.pid) !== "present"
+      )
+        return undefined;
+      return active.daemon;
+    }),
+    close: Effect.fn("LocalDeviceHost.closeSimulatorSession")(
+      function* (expected: DeviceHost.SimulatorDaemon, session: string) {
+        const state = processState(expected.pid);
+        if (state !== "present") return state === "gone";
+        const active = yield* registration;
+        if (
+          !active ||
+          active.daemon.generation !== expected.generation ||
+          active.daemon.pid !== expected.pid ||
+          active.daemon.port !== expected.port ||
+          active.daemon.started !== expected.started
+        )
+          return false;
+        yield* releaseAgentDeviceSession(httpClient, {
+          baseUrl: "http://127.0.0.1:" + active.daemon.port,
+          token: active.file.token,
+        })(session);
+        return true;
+      },
+      Effect.orElseSucceed(() => false),
+    ),
+  });
+
   const toReady = (running: RunningHost): DeviceHost.DeviceHostReady => ({
+    simulatorDaemon: simulatorDaemon(running),
     hub: {
       origin: running.hub.origin,
       token: running.hub.token,

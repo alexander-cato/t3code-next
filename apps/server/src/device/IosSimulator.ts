@@ -1,5 +1,6 @@
 import {
   DeviceOperationError,
+  type DeviceError,
   type IosSimulatorInput,
   type IosSimulatorCatalog,
 } from "@t3tools/contracts";
@@ -23,18 +24,37 @@ const decodeInventory = Schema.decodeUnknownEffect(
       devices: Schema.Record(
         Schema.String,
         Schema.Array(
-          Schema.Struct({ udid: Schema.String, state: Schema.String, isAvailable: Schema.Boolean }),
+          Schema.Struct({
+            udid: Schema.String,
+            state: Schema.String,
+            name: Schema.optional(Schema.String),
+            isAvailable: Schema.Boolean,
+          }),
         ),
       ),
     }),
   ),
 );
 
+export type IosInventory = Effect.Success<ReturnType<typeof decodeInventory>>;
+
 export const runIosSimulator = Effect.fn("IosSimulator.run")(function* (
   run: DeviceHostReady["run"],
   input: IosSimulatorInput,
+  reservations?: (
+    inventory: IosInventory,
+    catalog: IosSimulatorCatalog,
+    forget: string | undefined,
+  ) => Effect.Effect<IosSimulatorCatalog, DeviceError>,
 ) {
   const operation = "iOS simulator " + input.type;
+  // Retention only changes local ownership records. It is never a host command.
+  if (input.type === "retain" || (input.type === "forgetReservation" && !reservations))
+    return yield* new DeviceOperationError({
+      operation,
+      reason: "invalid_payload",
+      cause: "Local registry operation",
+    });
   const command = (...args: string[]) =>
     run("xcrun", ["simctl", ...args], { timeoutMs: 60000, maxOutputBytes: 8388608 }).pipe(
       Effect.flatMap((result) =>
@@ -68,7 +88,14 @@ export const runIosSimulator = Effect.fn("IosSimulator.run")(function* (
     }))
     .filter((r) => r.models.length > 0)
     .sort((a, b) => b.name.localeCompare(a.name, "en", { numeric: true }));
-  if (input.type === "catalog") return catalog;
+  if (input.type === "catalog" || input.type === "forgetReservation")
+    return reservations
+      ? yield* reservations(
+          inventory,
+          catalog,
+          input.type === "catalog" ? undefined : input.reservation,
+        )
+      : catalog;
   if (input.type === "create") {
     if (!catalog.some((r) => r.id === input.runtime && r.models.some((m) => m.id === input.model)))
       return yield* new DeviceOperationError({

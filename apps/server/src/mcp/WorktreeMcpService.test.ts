@@ -20,8 +20,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -47,7 +49,14 @@ import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
+import {
+  approveLayoutCommands,
+  layerTaskFoldersWithGit,
+} from "../workspace/TaskFolders.testkit.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
 
@@ -85,6 +94,12 @@ interface ThreadFixture {
 }
 
 interface HarnessOptions {
+  /** Runs Git for real in this project folder. */
+  readonly realProject?: {
+    readonly root: string;
+    readonly taskFolders: TaskFolders.TaskFolders["Service"];
+  };
+  readonly realRefs?: boolean;
   readonly git?: Partial<GitWorkflowService.GitWorkflowService["Service"]>;
   readonly thread?: ThreadFixture;
   readonly currentBranch?: string | null;
@@ -243,7 +258,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
         payload: {
           projectId,
           title: "Worktree test project",
-          workspaceRoot,
+          workspaceRoot: options.realProject?.root ?? workspaceRoot,
           defaultModelSelection: null,
           scripts: [],
           createdAt: "2026-01-01T00:00:00.000Z",
@@ -311,13 +326,17 @@ const makeHarness = (options: HarnessOptions = {}) => {
     Effect.map(GitWorkflowService.GitWorkflowService, (real) =>
       GitWorkflowService.GitWorkflowService.of({
         ...real,
-        listRefs,
-        listLocalBranchNames,
         localStatus,
-        fetchWorktreeBaseCommit,
-        createWorktree,
-        removeWorktree,
-        deleteLocalBranch,
+        ...(options.realProject === undefined
+          ? {
+              listRefs: options.realRefs ? real.listRefs : listRefs,
+              listLocalBranchNames,
+              fetchWorktreeBaseCommit,
+              createWorktree,
+              removeWorktree,
+              deleteLocalBranch,
+            }
+          : {}),
         ...options.git,
       }),
     ),
@@ -354,11 +373,16 @@ const makeHarness = (options: HarnessOptions = {}) => {
 
   const layer = WorktreeMcpService.layer.pipe(
     Layer.provide(layerSeed),
+    Layer.provide(
+      options.realProject === undefined
+        ? Layer.empty
+        : Layer.succeed(TaskFolders.TaskFolders, options.realProject.taskFolders),
+    ),
     Layer.provide(layerWrappedThreads),
     Layer.provide(layerWrappedGit),
     Layer.provide(layerWrappedSetupRunner),
     Layer.provide(layerVcsBroadcaster),
-    Layer.provide(layerSupport),
+    Layer.provideMerge(layerSupport),
   );
 
   return {
@@ -514,6 +538,100 @@ describe("t3_worktree_handoff", () => {
     });
   });
 
+  it.live("a failed handoff deletes only the branches it made and nobody committed to", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const processes = yield* VcsProcess.VcsProcess;
+      const shop = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-rollback-" }),
+      );
+      const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+        processes
+          .run({
+            operation: "handoff-rollback-test",
+            command: "git",
+            args: ["-c", "user.name=Test", "-c", "user.email=test@example.test", ...args],
+            cwd,
+          })
+          .pipe(Effect.map(({ stdout }) => stdout.trim()));
+      const commit = (cwd: string, message: string) =>
+        git(cwd, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", message);
+      for (const folder of ["", "had", "made", "moved"]) {
+        const cwd = path.join(shop, folder);
+        yield* fileSystem.makeDirectory(cwd, { recursive: true });
+        yield* git(cwd, "init", "-q", "-b", "main");
+        yield* commit(cwd, "initial");
+      }
+      const had = path.join(shop, "had");
+      // The project's own `feature` rules out a free name, so `feature/x` is used as asked.
+      yield* git(shop, "branch", "feature");
+      yield* git(had, "switch", "-q", "-c", "feature/x");
+      yield* commit(had, "only here");
+      yield* git(had, "switch", "-q", "main");
+      const layoutCommand = `mkdir -p "$T3_WORKTREE_PROJECT_PATH" && for name in had made moved; do (cd "$name" && { git worktree add -q "$T3_WORKTREE_PROJECT_PATH/$name" "$T3_WORKTREE_BRANCH" 2>/dev/null || git worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH/$name"; }) || exit 1; done`;
+      yield* fileSystem.writeFileString(
+        path.join(shop, "t3.json"),
+        JSON.stringify({ worktreeLayout: { create: layoutCommand } }),
+      );
+      const taskFolders = yield* Effect.gen(function* () {
+        yield* approveLayoutCommands;
+        return yield* TaskFolders.TaskFolders;
+      }).pipe(
+        Effect.provide(
+          yield* Layer.build(
+            layerTaskFoldersWithGit({
+              workspaceRoot: shop,
+              trackedFolders: ["had", "made", "moved"].map((name) => ({
+                name,
+                path: path.join(shop, name),
+              })),
+              thread: null,
+            }),
+          ),
+        ),
+      );
+      const harness = makeHarness({
+        realProject: { root: shop, taskFolders },
+        dispatchDies: true,
+        dispatchGate: Effect.suspend(() => {
+          const command = harness.dispatch.mock.calls[0]![0];
+          return command.type === "thread.metadata.update"
+            ? commit(path.join(command.worktreePath!, "moved"), "new work").pipe(Effect.orDie)
+            : Effect.void;
+        }),
+      });
+
+      const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/x" }));
+      expectTypedFailure(exit, { code: "operation_failed" });
+      const left = (name: string) =>
+        Effect.all({
+          branch: git(
+            path.join(shop, name),
+            "for-each-ref",
+            "--format=%(contents:subject)",
+            "refs/heads/feature/x",
+          ),
+          worktrees: git(path.join(shop, name), "worktree", "list").pipe(
+            Effect.map((list) => list.split("\n").length),
+          ),
+        });
+      expect(yield* left("had")).toEqual({ branch: "only here", worktrees: 1 });
+      expect(yield* left("made")).toEqual({ branch: "", worktrees: 1 });
+      expect(yield* left("moved")).toEqual({ branch: "new work", worktrees: 1 });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.merge(GitVcsDriver.layer, VcsProcess.layer).pipe(
+          Layer.provideMerge(
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-rollback-" }),
+          ),
+          Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     {
       cause: "The current session is still running background agents or commands.",
@@ -610,3 +728,35 @@ describe("t3_worktree_status", () => {
     }).pipe(Effect.provide(harness.layer));
   });
 });
+
+it.live("lists project branches when a removed worktree folder keeps leftovers", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    const service = yield* WorktreeMcpService.WorktreeMcpService;
+    const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "mcp-list-" });
+    const repo = `${tmp}/repo`;
+    const worktreePath = `${tmp}/feature`;
+    yield* fs.makeDirectory(repo);
+    for (const args of [
+      ["init", "-b", "main"],
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.test",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "base",
+      ],
+      ["worktree", "add", "-b", "feature", worktreePath],
+      ["worktree", "remove", worktreePath],
+    ])
+      yield* git.execute({ operation: "list-test", cwd: repo, args });
+    yield* fs.makeDirectory(`${worktreePath}/node_modules`, { recursive: true });
+
+    const result = yield* service.listRefs({ workspaceRoot: repo, worktreePath });
+    expect(result.refs.map((ref) => ref.name).sort()).toEqual(["feature", "main"]);
+  }).pipe(Effect.provide(makeHarness({ realRefs: true }).layer), Effect.scoped),
+);

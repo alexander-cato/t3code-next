@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { orchestratorQueue } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { createProjectPromptsAtom } from "@t3tools/client-runtime/project-work";
 import { createOrchestratorEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestrators";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -15,7 +16,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { connectedEnvironmentIdsAtom, environmentPresentations } from "./presentation";
 import { environmentProjects } from "./projects";
 import { environmentSession, sessionHasScope, useEnvironmentScope } from "./session";
-import { environmentThreadShells } from "./threads";
+import { environmentThreadShells, orchestratorRequestRowsAtom } from "./threads";
 
 const sameIds = (left: ReadonlyArray<EnvironmentId>, right: ReadonlyArray<EnvironmentId>) =>
   left.length === right.length && left.every((id, index) => id === right[index]);
@@ -40,6 +41,13 @@ export const orchestratorEnvironment = createOrchestratorEnvironmentAtoms(connec
   environmentIdsAtom: orchestratorEnvironmentIdsAtom,
   threadShellsAtom: environmentThreadShells.quietThreadShellsAtom,
   delegatedUnderParentAtom: environmentThreadShells.delegatedUnderParentAtom,
+});
+
+/** Every open request in a project, with the tasks each is about. */
+export const projectPromptsAtom = createProjectPromptsAtom({
+  projectStandingsAtom: orchestratorEnvironment.projectStandingsAtom,
+  quietThreadShellAtom: environmentThreadShells.quietThreadShellAtom,
+  requestRowsAtom: orchestratorRequestRowsAtom,
 });
 
 /** A global chat stays accessible without permission to create another one. */

@@ -35,6 +35,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import { fencingLinkOrigin } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import { limitsForCall } from "./oneTimeAccess.ts";
 
 const delegatedTaskPrefix = "thread:delegated-task:";
 
@@ -164,7 +165,8 @@ export const dispatchFailure = (
   error._tag === "OrchestratorProviderSelectionBusyError"
     ? new OrchestratorMcpFailure({ code: "invalid_request", message: error.message })
     : error._tag === "OrchestratorSteerBlockedByQuestionError" ||
-        error._tag === "OrchestratorSubagentThreadReadOnlyError"
+        error._tag === "OrchestratorSubagentThreadReadOnlyError" ||
+        error._tag === "OrchestratorThreadMovedError"
       ? new OrchestratorMcpFailure({ code: "thread_not_sendable", message: error.message })
       : (error._tag === "OrchestratorDispatchError" ||
             error._tag === "OrchestratorCommandRejectedError") &&
@@ -174,7 +176,12 @@ export const dispatchFailure = (
             code: "orchestration_error",
             message: Array.from(error.cause).slice(0, 1000).join(""),
           })
-        : unavailable();
+        : error._tag === "OrchestratorCommandPreviouslyRejectedError"
+          ? new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: Array.from(error.detail).slice(0, 1000).join(""),
+            })
+          : unavailable();
 
 export interface CallerLimits {
   readonly runtimeMode: RuntimeMode;
@@ -223,7 +230,10 @@ export const loadCaller = Effect.fn("mcp.loadCaller")(function* () {
     scope,
     threads,
     caller,
-    limits: { runtimeMode: caller.runtimeMode, interactionMode: caller.interactionMode },
+    limits: yield* limitsForCall({
+      runtimeMode: caller.runtimeMode,
+      interactionMode: caller.interactionMode,
+    }),
   } satisfies Caller;
 });
 

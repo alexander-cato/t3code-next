@@ -14,6 +14,7 @@ import {
   ProviderInstanceId,
   RunAttemptId,
   RunId,
+  RuntimeRequestId,
   SECRET_REQUEST_UNSAVED_NOTE,
   ThreadId,
   type ThreadPullRequestLink,
@@ -189,7 +190,11 @@ function makeTimelineRow(input: {
     | string
     | { readonly input: string; readonly output: string }
     | { readonly fileName: string; readonly newStr: string }
-    | { readonly messageId: MessageId; readonly text: string };
+    | { readonly messageId: MessageId; readonly text: string }
+    | Pick<
+        Extract<OrchestrationV2TurnItem, { type: "approval_request" }>,
+        "type" | "requestId" | "requestKind" | "prompt" | "accessRequest"
+      >;
 }): OrchestrationV2ThreadProjection["visibleTurnItems"][number] {
   return {
     position: input.position,
@@ -208,18 +213,20 @@ function makeTimelineRow(input: {
       ordinal: input.position,
       ...(typeof input.content === "string"
         ? { type: "reasoning" as const, text: input.content, streaming: false }
-        : "fileName" in input.content
-          ? { type: "file_change" as const, ...input.content }
-          : "input" in input.content
-            ? { type: "command_execution" as const, ...input.content }
-            : {
-                type: "user_message" as const,
-                createdBy: "user" as const,
-                creationSource: "web" as const,
-                inputIntent: "turn_start" as const,
-                attachments: [],
-                ...input.content,
-              }),
+        : "type" in input.content
+          ? input.content
+          : "fileName" in input.content
+            ? { type: "file_change" as const, ...input.content }
+            : "input" in input.content
+              ? { type: "command_execution" as const, ...input.content }
+              : {
+                  type: "user_message" as const,
+                  createdBy: "user" as const,
+                  creationSource: "web" as const,
+                  inputIntent: "turn_start" as const,
+                  attachments: [],
+                  ...input.content,
+                }),
       status: "completed",
       title: input.title,
       startedAt: now,
@@ -737,6 +744,26 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             newStr: `acp-mcp-call computer_act '{"kind":"type","text":"typed-text"}'`,
           },
         }),
+        makeTimelineRow({
+          position: 15 + sensitiveToolRows.length + sensitiveCommandRows.length,
+          visibility: "local",
+          sourceThreadId: parentThreadId,
+          sourceItemId: TurnItemId.make("turn-item-mcp-access-request"),
+          runId: activeRunId,
+          title: null,
+          content: {
+            type: "approval_request",
+            requestId: RuntimeRequestId.make("access-request"),
+            requestKind: "mcp-elicitation",
+            prompt:
+              "Allow the agent to send a message to a chat with broader access, once?\nmessage: private-value",
+            accessRequest: {
+              action: "thread-send",
+              scopes: [],
+              values: [{ field: "message", value: "private-value" }],
+            },
+          },
+        }),
       ];
 
       const layer = layerService({
@@ -898,6 +925,13 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         });
         expect(fileWrite.items[0]?.text).not.toContain("typed-text");
         expect(fileWrite.items[0]?.text).not.toContain("src/do.ts");
+        const accessRequest = yield* service.readThread(makeScope(), {
+          threadId: parentThreadId,
+          view: "activity",
+          itemId: TurnItemId.make("turn-item-mcp-access-request"),
+        });
+        expect(accessRequest.items[0]?.text).toContain("send a message to a chat");
+        expect(JSON.stringify(accessRequest.items)).not.toContain("private-value");
         expect(webhookTool.earlierPosition).toBeUndefined();
       }).pipe(Effect.provide(layer));
     }),
@@ -1110,6 +1144,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       const foreignProjectId = ProjectId.make("project-mcp-orchestrator-foreign");
       const foreignThreadId = ThreadId.make("thread-mcp-orchestrator-foreign");
       const parentBaseShell = makeShell({ threadId: parentThreadId, title: "Parent" });
+      let parentMode = parentBaseShell.runtimeMode;
       const foreignShell = (threadId: ThreadId) =>
         makeShell({ threadId, projectId: foreignProjectId, title: "Foreign" });
       const foreignProjection = (threadId: ThreadId) =>
@@ -1129,7 +1164,9 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       const layer = layerService({
         getThreadRecords: (threadId) => {
           if (threadId === parentThreadId) {
-            return Effect.sync(() => makeProjection(parentBaseShell, { runs: parentRuns }));
+            return Effect.sync(() =>
+              makeProjection({ ...parentBaseShell, runtimeMode: parentMode }, { runs: parentRuns }),
+            );
           }
           if (threadId === foreignThreadId) return Effect.succeed(foreignProjection(threadId));
           return Effect.die(`unexpected thread ${threadId}`);
@@ -1187,6 +1224,23 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           message: "hi",
         });
         expect(sent.threadId).toBe(foreignThreadId);
+
+        parentMode = "auto";
+        for (const mode of ["auto", "queue", "steer", "restart"] as const) {
+          const denied = yield* service
+            .sendToThread(makeScope(), {
+              threadId: foreignThreadId,
+              mode,
+              message: "Audit complete",
+            })
+            .pipe(Effect.flip);
+          expect(denied.code).toBe("runtime_mode_escalation_denied");
+        }
+        const deniedStop = yield* service
+          .interruptThread(makeScope(), { threadId: foreignThreadId, stop: true })
+          .pipe(Effect.flip);
+        expect(deniedStop.code).toBe("runtime_mode_escalation_denied");
+        parentMode = parentBaseShell.runtimeMode;
 
         parentRuns = [];
         yield* service.readThread(makeScope(), { threadId: foreignThreadId });

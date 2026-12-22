@@ -482,6 +482,54 @@ it.effect(
   },
 );
 
+it.effect("keeps the reference lease separate from a test simulator lease", () => {
+  const copy = { ...device, id: "test-copy", temporary: true as const };
+  const leases: Array<string | undefined> = [];
+  const layerDevices = makeLayerDevices({
+    state: Effect.succeed({ ...state, devices: [device, copy], sessions: [] }),
+    allocateTestSimulator: (input, mode) => {
+      expect(input.deviceId).toBe(device.id);
+      expect(mode).toBe("reuse");
+      return Effect.succeed(copy.id);
+    },
+    reserveTestSimulator: (id, owner) => Effect.succeed(id === copy.id && owner === threadId),
+    open: (input, context) => {
+      expect(input.deviceId).toBe(copy.id);
+      expect(context?.testSimulator).toBe("reuse");
+      leases.push(context?.agentLeaseId);
+      return Effect.succeed({ ...openSession, deviceId: copy.id, temporary: true as const });
+    },
+  });
+  return Effect.gen(function* () {
+    const service = yield* Resources.OrchestratorResources;
+    const reserve = (owner: ThreadId, id: string) =>
+      service.update(
+        McpToolAccessTestkit.liveThreadShell(owner),
+        { action: "reserve", kind: "device", hostId: device.hostId, targets: [id] },
+        true,
+      );
+    const reference = yield* reserve(threadId, device.id);
+    if (reference.status !== "reserved") throw new Error("expected a reference lease");
+    yield* service.openDevice(threadId, device, undefined, "reuse");
+    expect(yield* reserve(threadId, device.id)).toMatchObject({
+      leaseId: reference.leaseId,
+      target: device.id,
+    });
+    expect(yield* reserve(ThreadId.make("other"), copy.id)).toMatchObject({ status: "busy" });
+    const own = yield* reserve(threadId, copy.id);
+    if (own.status !== "reserved") throw new Error("expected a copy lease");
+    yield* service.openDevice(threadId, device, undefined, "reuse");
+    expect(leases).toEqual([undefined, own.leaseId]);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Resources.layer.pipe(Layer.provide(McpToolAccessTestkit.liveThreadsLayer)),
+        layerDevices,
+      ).pipe(Layer.provideMerge(layerSupport)),
+    ),
+  );
+});
+
 it.effect(
   "keeps the same reservation across an Android boot and a retryable cleanup failure",
   () => {
@@ -729,6 +777,110 @@ describe("device targeting across hosts", () => {
 
   const localOpen = { hostId: device.hostId, deviceId: device.id };
   const macOpen = { hostId: macIphone.hostId, deviceId: macIphone.id };
+
+  it.effect("carries a missed session lookup through a named shutdown", () =>
+    run(
+      [],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const result = yield* call("device_close", { ...localOpen, shutdown: true });
+          expect(result.isError).toBe(true);
+          expect(text(result)).toContain("replacement");
+        }),
+      {
+        close: (_, options) => {
+          expect(options?.expectedSession).toBeNull();
+          return Effect.fail(
+            new DeviceHostUnavailableError({
+              hostId: device.hostId,
+              reason: "Preserved the replacement session.",
+            }),
+          );
+        },
+      },
+    ),
+  );
+
+  it.effect.each([false, true])("guards the original tab on named close (keep %s)", (keep) => {
+    const original = session(device.hostId, device.id, "ios");
+    return run(
+      [original],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const result = yield* call("device_close", { ...localOpen, ...(keep ? { keep } : {}) });
+          expect(result.isError).toBe(true);
+          expect(text(result)).toContain("replacement");
+        }),
+      {
+        close: (_, options) => {
+          expect(options?.expectedSession).toBe(original);
+          expect(options?.keepTestSimulator === true).toBe(keep);
+          return Effect.fail(
+            new DeviceHostUnavailableError({
+              hostId: device.hostId,
+              reason: "Leave the replacement tab open.",
+            }),
+          );
+        },
+      },
+    );
+  });
+
+  it.effect("prefers an open local simulator even with Android available", () =>
+    run([openSession], ({ opened, call }) =>
+      Effect.gen(function* () {
+        yield* call("device_open", { hostId: "local" });
+        expect(opened).toEqual([localOpen]);
+      }),
+    ),
+  );
+
+  it.effect("skips other threads' temporary simulators when choosing a default", () =>
+    run(
+      [],
+      ({ opened, call }) =>
+        Effect.gen(function* () {
+          yield* call("device_open", { platform: "ios" });
+          expect(opened).toEqual([localOpen]);
+        }),
+      {
+        list: Effect.succeed({
+          ...multiHostState,
+          devices: [
+            { ...device, temporary: true, id: "other" },
+            { ...device, booted: false },
+          ],
+        }),
+      },
+    ),
+  );
+
+  it.effect(
+    "never falls back to opening a reference or closing everything for invalid test targets",
+    () =>
+      run([], ({ opened, closed, call }) =>
+        Effect.gen(function* () {
+          for (const target of [
+            macOpen,
+            { hostId: "local" },
+            { hostId: "local", deviceId: localPixel.id },
+            { ...localOpen, reuseIdentity: "a".repeat(64) },
+            { ...localOpen, virtualMachine: "native-tile" },
+            { virtualMachine: "native-tile", reuseIdentity: "a".repeat(64) },
+          ]) {
+            expect(
+              (yield* call("device_open", { ...target, testSimulator: "reuse" })).isError,
+            ).toBe(true);
+          }
+          expect((yield* call("device_close", { keep: true })).isError).toBe(true);
+          expect(
+            (yield* call("device_close", { ...localOpen, keep: true, shutdown: true })).isError,
+          ).toBe(true);
+          expect(opened).toEqual([]);
+          expect(closed).toEqual([]);
+        }),
+      ),
+  );
 
   it.effect("lists open devices for the current thread", () =>
     run(

@@ -250,6 +250,8 @@ function makeService(input: {
   readonly trackers: ReadonlyArray<IssueTrackerApi>;
   readonly bindings?: Record<string, IssueTrackerProjectBinding>;
   readonly unreadableBindings?: boolean;
+  /** What the checkouts' origin says now, when it changed after the project was read. */
+  readonly currentOrigin?: OrchestrationProjectShell;
 }) {
   return Effect.gen(function* () {
     const bindingsLayer = Layer.effect(
@@ -286,7 +288,10 @@ function makeService(input: {
           Layer.succeed(
             RepositoryIdentityResolver.RepositoryIdentityResolver,
             RepositoryIdentityResolver.RepositoryIdentityResolver.of({
-              resolve: () => Effect.succeed(null),
+              resolve: (cwd) => {
+                const known = input.projects.find(({ workspaceRoot }) => workspaceRoot === cwd);
+                return Effect.succeed((input.currentOrigin ?? known)?.repositoryIdentity ?? null);
+              },
             }),
           ),
         ),
@@ -719,6 +724,40 @@ describe("IssueService with a standalone tracker", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("files no issue in a repository that stopped being the checkout's origin", () =>
+    Effect.gen(function* () {
+      const filed: string[] = [];
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "parent/web" })],
+        currentOrigin: project({ id: "web", repository: "me/web" }),
+        trackers: [
+          fakeTracker({
+            create: ({ scope }) =>
+              Effect.sync(() => {
+                filed.push(scope);
+                return { key: "1", url: `https://github.com/${scope}/issues/1`, displayKey: "#1" };
+              }),
+          }),
+        ],
+      });
+      const create = (scope: string) =>
+        service.create({
+          projectId: "web" as ProjectId,
+          tracker: GITHUB,
+          scope,
+          title: "Title",
+          body: "Body",
+          labels: [],
+          assignees: [],
+        });
+      expect((yield* create("parent/web").pipe(Effect.flip)).message).toContain(
+        "no issue was filed",
+      );
+      yield* create("me/web");
+      expect(filed).toEqual(["me/web"]);
+    }),
+  );
+
   it.effect("lists a bound project's standalone scopes beside its git host and serves them", () =>
     Effect.gen(function* () {
       const listed: string[] = [];
@@ -878,6 +917,41 @@ describe("IssueService with a standalone tracker", () => {
         _tag: "IssueOperationError",
         operation: "listProjects",
       });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not send a key its git host cannot hold to that host", () =>
+    Effect.gen(function* () {
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" }), project({ id: "notes" })],
+        trackers: [fakeTracker(), fakeStandaloneTracker()],
+        bindings: { ["notes" as ProjectId]: { tracker: LINEAR, scope: "ENG" } },
+      });
+
+      // ENG-7 names a Linear team, not a GitHub issue number, so acme/web's GitHub is the wrong tracker.
+      const scope = yield* service
+        .projectScope("web" as ProjectId, { key: "ENG-7" })
+        .pipe(Effect.result);
+      expect(scope).not.toMatchObject({ _tag: "Success", success: { tracker: GITHUB } });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reads another team's key from a project bound to a named account", () =>
+    Effect.gen(function* () {
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [fakeTracker(), fakeStandaloneTracker()],
+        bindings: {
+          ["web" as ProjectId]: {
+            tracker: LINEAR,
+            accountId: IssueTrackerAccountId.make("second"),
+            scope: "ENG",
+          },
+        },
+      });
+
+      const scope = yield* service.projectScope("web" as ProjectId, { key: "OPS-12" });
+      expect(scope).toMatchObject({ tracker: LINEAR, scope: "ENG" });
     }).pipe(Effect.scoped),
   );
 });

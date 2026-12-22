@@ -1,5 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderThreadId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as McpProviderSessions from "./McpProviderSessions.ts";
@@ -36,6 +42,48 @@ it.effect("a healthy server cannot clear a different project’s same-named MCP 
     );
     yield* sessions.reportStartup(a, instance, name, null);
     assert.deepEqual(yield* sessions.startupFailures, []);
+  }).pipe(Effect.provide(McpProviderSessions.layer)),
+);
+
+it.effect("files a user-wide sign-in once and keeps a project's own same-named server apart", () =>
+  Effect.gen(function* () {
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    const work = ProviderInstanceId.make("claude-work");
+    const home = ProviderInstanceId.make("claude-home");
+    const threads = ["a", "b", "c"].map((id) => ThreadId.make(id));
+    const [a, b, c] = threads as [ThreadId, ThreadId, ThreadId];
+    for (const threadId of threads) {
+      yield* sessions.set({
+        environmentId: EnvironmentId.make("env"),
+        threadId,
+        providerSessionId: threadId,
+        providerInstanceId: work,
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer token",
+        browserToolsAvailable: false,
+        mcpProject: { id: ProjectId.make(`project-${threadId}`), servers: new Set() },
+      });
+    }
+    const needsSignIn = (threadId: ThreadId) => ({
+      canDisable: true,
+      signIn: { threadId, providerThreadId: ProviderThreadId.make(`provider-${threadId}`) },
+    });
+    const reported = Effect.map(sessions.startupFailures, (failures) =>
+      failures.map(({ instanceId, projectId, projectDefined }) => [
+        instanceId,
+        projectId,
+        projectDefined ?? false,
+      ]),
+    );
+    yield* sessions.reportStartup(a, work, "docs", { canDisable: true }, "user");
+    yield* sessions.reportStartup(a, work, "docs", needsSignIn(a), "user");
+    yield* sessions.reportStartup(b, work, "docs", needsSignIn(b), "user");
+    yield* sessions.reportStartup(b, home, "docs", needsSignIn(b), "user");
+    yield* sessions.reportStartup(c, work, "docs", needsSignIn(c), "project");
+    const own = [work, ProjectId.make("project-c"), true];
+    assert.deepEqual(yield* reported, [[work, null, false], [home, null, false], own]);
+    yield* sessions.reportStartup(b, work, "docs", null, "user");
+    assert.deepEqual(yield* reported, [[home, null, false], own]);
   }).pipe(Effect.provide(McpProviderSessions.layer)),
 );
 

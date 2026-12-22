@@ -40,13 +40,18 @@ function isRootPath(value: string): boolean {
   return value === "/" || value === "\\" || /^[a-zA-Z]:[/\\]$/.test(value);
 }
 
+// A loop, as a `[\\/]+$` regex is quadratic on long separator runs.
+export function withoutTrailingSeparators(value: string, separators = "/\\"): string {
+  let end = value.length;
+  while (end > 0 && separators.includes(value.charAt(end - 1))) end -= 1;
+  return value.slice(0, end);
+}
+
 function trimTrailingPathSeparators(value: string): string {
   if (value.length === 0 || isRootPath(value) || /^[a-zA-Z]:$/.test(value)) {
     return value;
   }
-  const trimmed = value.startsWith("/")
-    ? value.replace(/\/+$/g, "")
-    : value.replace(/[\\/]+$/g, "");
+  const trimmed = withoutTrailingSeparators(value, value.startsWith("/") ? "/" : "/\\");
   if (trimmed.length === 0) {
     return value;
   }
@@ -126,12 +131,17 @@ export function foldLatinDiacritics(text: string): string {
 }
 
 /** Lowercases and folds accented Latin letters, leaving marks on other scripts intact. */
-export function foldSearchText(text: string): string {
+export function foldLatinLowercase(text: string): string {
   if (!/[^\x00-\x7f]/.test(text)) return text.toLowerCase();
   return text
     .toLowerCase()
     .normalize("NFC")
     .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
+}
+
+/** `foldLatinLowercase` for matching: a query ending in Σ lowercases to final ς, names keep σ. */
+export function foldSearchText(text: string): string {
+  return foldLatinLowercase(text).replace(/ς/g, "σ");
 }
 
 export function newProjectFolderName(name: string): string {
@@ -220,6 +230,11 @@ const QUOTED_PATH_AT_END =
 const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=,])/g;
 // Inside POSIX double quotes a backslash only escapes these; `"\q"` keeps its backslash.
 const DOUBLE_QUOTED_ESCAPE = /\\(["\\$`])/g;
+
+/** Decodes backslash escapes in an unquoted POSIX shell path. */
+export function unescapeShellPath(value: string): string {
+  return value.replace(SHELL_ESCAPE, "$1");
+}
 
 // Folder browsers only navigate `~/` home paths, so a pasted `~\` path is not a replacement.
 function isPastedFolderPath(value: string): boolean {

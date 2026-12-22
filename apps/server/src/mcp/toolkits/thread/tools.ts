@@ -224,7 +224,7 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
 const ThreadSearchTool = Tool.make("t3_thread_search", {
   ...commandTool,
   description:
-    "Search active threads by title, branch, PR, project, then message text. Skips subagent threads. `projectId`: one project, else yours, else all outside a thread. Not exhaustive.",
+    "Search active non-subagent threads by title, branch, PR, project, then messages. `projectId`: one project, else yours, else all outside a thread. Not exhaustive.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...OrchestrationSearchThreadsInput.fields,
@@ -292,7 +292,7 @@ const scheduledRunTool = {
 const ScheduledTaskReportTool = Tool.make("t3_scheduled_task_report", {
   ...scheduledRunTool,
   description:
-    "Report the result of a turn a scheduled task started. Call once before ending the turn. `notify`: the user should look at it. `silent`: nothing needs them; this thread settles. `stop: true` turns the task off, such as when its stop condition holds.",
+    "Report once before ending a scheduled task turn. Use `notify` if the user should look at the result. Otherwise use `silent`, which settles the thread unless it is an orchestrator. Set `stop: true` to turn off the task when its stop condition holds.",
   parameters: Schema.Struct({
     decision: ScheduledTaskRunResultDecision,
     title: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),

@@ -62,7 +62,9 @@ export function ThreadAccountMenu({
           title={tightest ? usageLabel(tightest) : active.displayName}
         >
           <GaugeIcon className={cn(tightest && tightest.usedPercent >= 80 && "text-warning")} />
-          <span className="hidden max-w-32 truncate sm:inline">{active.displayName}</span>
+          <span className="max-w-32 truncate max-sm:hidden @max-[36rem]/chat-header:hidden">
+            {active.displayName}
+          </span>
           {tightest ? (
             <span className="tabular-nums">{Math.floor(tightest.usedPercent)}%</span>
           ) : null}

@@ -114,6 +114,7 @@ interface ActiveCloudflaredConnector {
   readonly protocol: Ref.Ref<string | null>;
   /** `--protocol http2` came from the automatic fallback, so it rolls back if it never registers. */
   readonly automaticHttp2: boolean;
+  readonly superseded: Ref.Ref<ActiveCloudflaredConnector | null>;
 }
 
 interface ActiveRelayTunnelConnector {
@@ -283,6 +284,11 @@ const stopConnector = (connector: ActiveConnector | null) =>
       )
     : Effect.void;
 
+const stopSuperseded = (connector: ActiveCloudflaredConnector) =>
+  Effect.uninterruptible(
+    Ref.getAndSet(connector.superseded, null).pipe(Effect.flatMap(stopConnector)),
+  );
+
 /** @public */
 export const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -346,7 +352,11 @@ export const make = Effect.gen(function* () {
   );
   const quicStallsRef = yield* Ref.make<ReadonlyArray<number>>([]);
   const quicStartupFailuresRef = yield* Ref.make(0);
-  let reconcileConfig: CloudManagedEndpointRuntime["Service"]["applyConfig"];
+  let reconcileConfig: (
+    config: RelayManagedEndpointRuntimeConfig | null,
+    origin?: RelayManagedEndpointOrigin,
+    superseded?: ActiveCloudflaredConnector | null,
+  ) => Effect.Effect<CloudManagedEndpointRuntimeStatus>;
 
   const { logsDir } = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
@@ -417,6 +427,72 @@ export const make = Effect.gen(function* () {
     }),
   );
 
+  // Restore ownership before probing so the supervisor cannot miss an exit.
+  const restorePreviousConnector = Effect.fnUntraced(function* (
+    previous: ActiveCloudflaredConnector | null,
+    fallback: ActiveConnector | null,
+  ) {
+    if (!previous) return false;
+    yield* Ref.set(activeRef, previous);
+    const previousRunning = yield* previous.child.isRunning.pipe(Effect.orElseSucceed(() => false));
+    if (previousRunning) {
+      yield* Queue.offer(readinessChanges, undefined);
+      return true;
+    }
+    yield* Ref.update(activeRef, (current) => (current === previous ? fallback : current));
+    return false;
+  });
+
+  const restoreSupersededConnector = Effect.fnUntraced(function* (
+    connector: ActiveCloudflaredConnector,
+  ) {
+    if (yield* Deferred.isDone(connector.registered)) return null;
+    const previous = yield* Ref.getAndSet(connector.superseded, null);
+    if (!previous) return null;
+    if (yield* restorePreviousConnector(previous, connector)) {
+      const previousUsesHttp2 =
+        previous.automaticHttp2 || (yield* Ref.get(previous.protocol)) === "http2";
+      if (connector.automaticHttp2 && !previousUsesHttp2) {
+        yield* rollBackHttp2("exited before registering");
+        yield* Ref.update(savedHintRef, (hint) => (hint === "saved" ? "suspect" : hint));
+      }
+      yield* stopConnector(connector);
+      return previous;
+    }
+    yield* stopConnector(previous);
+    return null;
+  }, Effect.uninterruptible);
+
+  const handoffConnector = (
+    config: RelayManagedEndpointRuntimeConfig,
+    detachPrevious: Effect.Effect<ActiveCloudflaredConnector | null>,
+    onStartFailure: (status: CloudManagedEndpointRuntimeStatus) => Effect.Effect<void> = () =>
+      Effect.void,
+  ) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const previous = yield* detachPrevious;
+        const status = yield* restore(reconcileConfig(config, undefined, previous)).pipe(
+          Effect.onInterrupt(() =>
+            Ref.get(activeRef).pipe(
+              Effect.flatMap((current) =>
+                current === null ? stopConnector(previous) : Effect.void,
+              ),
+            ),
+          ),
+        );
+        const next = yield* Ref.get(activeRef);
+        if (!next) {
+          yield* onStartFailure(status);
+          if (yield* restorePreviousConnector(previous, null)) {
+            return;
+          }
+          yield* stopConnector(previous);
+          yield* Queue.offer(recoveryRequests, config);
+        }
+      }),
+    );
+
   // Lives until connector exit and starts replacements; avoid nested lifetime spans.
   const superviseConnector = Effect.fnUntraced(
     function* (connector: ActiveCloudflaredConnector) {
@@ -429,7 +505,53 @@ export const make = Effect.gen(function* () {
       ) {
         return;
       }
-      const registered = yield* Deferred.isDone(connector.registered);
+      let registered = yield* Deferred.isDone(connector.registered);
+      if (!registered && (yield* Ref.get(connector.superseded)) !== null) {
+        const handled = yield* reconcileSemaphore.withPermits(1)(
+          Effect.gen(function* () {
+            const active = yield* Ref.get(activeRef);
+            if (
+              active?.kind !== "cloudflare_tunnel" ||
+              active.child.pid !== connector.child.pid ||
+              active.configKey !== connector.configKey
+            ) {
+              return true;
+            }
+            const desiredConfig = yield* Ref.get(desiredConfigRef);
+            if (
+              shutdownSignalReceived ||
+              !desiredConfig ||
+              desiredConfig.providerKind !== "cloudflare_tunnel" ||
+              runtimeConfigKey(desiredConfig) !== connector.configKey
+            ) {
+              yield* Ref.set(activeRef, null);
+              yield* stopConnector(connector);
+              return true;
+            }
+            const previous = yield* restoreSupersededConnector(connector);
+            if (!previous) {
+              return false;
+            }
+            yield* Effect.logWarning(
+              "Updated relay client exited before registering; keeping previous connector",
+              {
+                pid: Number(connector.child.pid),
+                previousPid: Number(previous.child.pid),
+                ...(Result.isSuccess(result)
+                  ? { exitCode: Number(result.success) }
+                  : { cause: result.failure }),
+                tunnelId: connector.config.tunnelId,
+                tunnelName: connector.config.tunnelName,
+              },
+            );
+            return true;
+          }),
+        );
+        if (handled) {
+          return;
+        }
+        registered = yield* Deferred.isDone(connector.registered);
+      }
       if (connector.automaticHttp2 && !registered) {
         yield* rollBackHttp2("exited before registering");
         yield* Ref.update(savedHintRef, (hint) => (hint === "saved" ? "suspect" : hint));
@@ -540,37 +662,18 @@ export const make = Effect.gen(function* () {
                         version: installed.version,
                         previousVersion: cfActive?.executable.version,
                       });
-                      const previous = yield* Ref.getAndSet(activeRef, null);
-                      const status = yield* reconcileConfig(desiredConfig);
-                      const next = yield* Ref.get(activeRef);
-                      if (!next) {
-                        yield* Effect.logWarning(
-                          "Relay client did not start after the update",
-                          status,
-                        );
-                        // The supervisor skips exits while detached; request recovery explicitly.
-                        const previousRunning =
-                          previous?.kind === "cloudflare_tunnel"
-                            ? yield* previous.child.isRunning.pipe(
-                                Effect.orElseSucceed(() => false),
-                              )
-                            : false;
-                        if (previous && previousRunning) {
-                          yield* Ref.set(activeRef, previous);
-                        } else {
-                          yield* stopConnector(previous);
-                          yield* Queue.offer(recoveryRequests, desiredConfig);
-                        }
-                        return;
-                      }
-                      if (previous && next.kind === "cloudflare_tunnel") {
-                        yield* Deferred.await(next.registered).pipe(
-                          Effect.ensuring(stopConnector(previous)),
-                          Effect.forkIn(next.scope),
-                        );
-                      } else if (previous) {
-                        yield* stopConnector(previous);
-                      }
+                      yield* handoffConnector(
+                        desiredConfig,
+                        Ref.getAndSet(activeRef, null).pipe(
+                          Effect.filterOrElse(
+                            (previous): previous is ActiveCloudflaredConnector | null =>
+                              previous?.kind !== "t3_relay",
+                            (previous) => stopConnector(previous).pipe(Effect.as(null)),
+                          ),
+                        ),
+                        (status) =>
+                          Effect.logWarning("Relay client did not start after the update", status),
+                      );
                     }),
                   ),
                 ),
@@ -610,8 +713,10 @@ export const make = Effect.gen(function* () {
       if (!desiredConfig || desiredConfig.providerKind !== "cloudflare_tunnel") return;
       // An installed pin still needs activation after a failed probe or while an older connector runs.
       const active = yield* Ref.get(activeRef);
-      if (active?.kind === "cloudflare_tunnel" && !needsPinnedRelayClient(active.executable))
-        return;
+      if (active?.kind === "cloudflare_tunnel" && !needsPinnedRelayClient(active.executable)) {
+        if ((yield* Ref.get(active.superseded)) === null) return;
+        continue;
+      }
       yield* installPinnedRelayClient;
     }
   }).pipe(Effect.ensuring(Ref.set(retryLoopRunningRef, false)));
@@ -755,12 +860,10 @@ export const make = Effect.gen(function* () {
       tunnelName: connector.config.tunnelName,
     });
     // Shutdown must not interrupt cleanup after active ownership is cleared.
-    yield* Effect.uninterruptible(stopActive);
-    const status = yield* reconcileConfig(desiredConfig);
-    // A failed spawn has no supervisor to request recovery.
-    if (status.status !== "running") {
-      yield* Queue.offer(recoveryRequests, desiredConfig);
-    }
+    yield* handoffConnector(
+      desiredConfig,
+      Ref.getAndSet(connector.superseded, null).pipe(Effect.tap(() => stopActive)),
+    );
   }, reconcileSemaphore.withPermits(1));
 
   const noteQuicStartupFailure = Effect.fnUntraced(function* (
@@ -938,289 +1041,305 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  reconcileConfig = Effect.fn("CloudManagedEndpointRuntime.reconcileConfig")(
-    function* (config, originArg) {
-      if (
-        !config ||
-        (config.providerKind !== "cloudflare_tunnel" && config.providerKind !== "t3_relay")
-      ) {
-        yield* stopActive;
-        return config
-          ? { status: "unsupported", providerKind: config.providerKind }
-          : { status: "disabled" };
-      }
+  reconcileConfig = Effect.fn("CloudManagedEndpointRuntime.reconcileConfig")(function* (
+    config,
+    originArg,
+    superseded = null,
+  ) {
+    if (
+      !config ||
+      (config.providerKind !== "cloudflare_tunnel" && config.providerKind !== "t3_relay")
+    ) {
+      yield* stopActive;
+      return config
+        ? { status: "unsupported", providerKind: config.providerKind }
+        : { status: "disabled" };
+    }
 
-      const nextConfigKey = runtimeConfigKey(config);
-      const active = yield* Ref.get(activeRef);
-      if (config.providerKind === "t3_relay") {
-        const relayUrlBytes = yield* secrets
-          .get(RELAY_URL_SECRET)
+    const nextConfigKey = runtimeConfigKey(config);
+    const active = yield* Ref.get(activeRef);
+    if (config.providerKind === "t3_relay") {
+      const relayUrlBytes = yield* secrets
+        .get(RELAY_URL_SECRET)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      const relayUrl = Option.isSome(relayUrlBytes)
+        ? new TextDecoder().decode(relayUrlBytes.value).trim()
+        : "";
+      let origin = originArg;
+      if (!origin) {
+        const markerBytes = yield* secrets
+          .get(CLOUD_ENDPOINT_CONFIRMED_ORIGIN)
           .pipe(Effect.orElseSucceed(() => Option.none()));
-        const relayUrl = Option.isSome(relayUrlBytes)
-          ? new TextDecoder().decode(relayUrlBytes.value).trim()
-          : "";
-        let origin = originArg;
-        if (!origin) {
-          const markerBytes = yield* secrets
-            .get(CLOUD_ENDPOINT_CONFIRMED_ORIGIN)
-            .pipe(Effect.orElseSucceed(() => Option.none()));
-          if (Option.isSome(markerBytes)) {
-            origin = Option.getOrNull(
-              decodeConfirmedOrigin(new TextDecoder().decode(markerBytes.value)),
-            )?.origin;
-          }
+        if (Option.isSome(markerBytes)) {
+          origin = Option.getOrNull(
+            decodeConfirmedOrigin(new TextDecoder().decode(markerBytes.value)),
+          )?.origin;
         }
-        if (!relayUrl || !origin) {
-          yield* stopActive;
-          return {
-            status: "failed",
-            providerKind: "t3_relay",
-            failure: "spawn-failed",
-            reason: !relayUrl
-              ? "Relay URL is not configured."
-              : "Managed endpoint origin is unavailable.",
-            ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
-            ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
-          } satisfies CloudManagedEndpointRuntimeStatus;
-        }
-        if (
-          active?.kind === "t3_relay" &&
-          active.configKey === nextConfigKey &&
-          active.relayUrl === relayUrl &&
-          originsMatch(active.origin, origin)
-        ) {
-          return {
-            status: "running",
-            providerKind: "t3_relay",
-            pid: process.pid,
-            ...(active.config.tunnelId ? { tunnelId: active.config.tunnelId } : {}),
-            ...(active.config.tunnelName ? { tunnelName: active.config.tunnelName } : {}),
-          } satisfies CloudManagedEndpointRuntimeStatus;
-        }
-
+      }
+      if (!relayUrl || !origin) {
         yield* stopActive;
-        const connectorScope = yield* Scope.make("sequential");
-        let handle: RelayTunnelClient.RelayTunnelClientHandle | null = null;
-        yield* Scope.addFinalizer(
-          connectorScope,
-          Effect.sync(() => {
-            handle?.stop();
-          }),
-        );
-        const runFork = Effect.runForkWith(yield* Effect.context<never>());
-        yield* Effect.uninterruptibleMask(() =>
-          Effect.gen(function* () {
-            const started = RelayTunnelClient.connectRelayTunnel({
-              relayUrl,
-              config,
-              origin,
-              onConnected: () => {
-                Queue.offerUnsafe(tunnelConnections, undefined);
-              },
-              onReadinessChanged: () => {
-                Queue.offerUnsafe(readinessChanges, undefined);
-              },
-              onRejected: (rejectedConfig) => {
-                Queue.offerUnsafe(recoveryRequests, rejectedConfig);
-              },
-              onLog: (level, message, data) => {
-                const log =
-                  level === "info"
-                    ? Effect.logInfo(message, data)
-                    : level === "warn"
-                      ? Effect.logWarning(message, data)
-                      : Effect.logDebug(message, data);
-                runFork(withRelayClientLog(log));
-              },
-            });
-            handle = started;
-            yield* Ref.set(activeRef, {
-              kind: "t3_relay",
-              handle: started,
-              scope: connectorScope,
-              configKey: nextConfigKey,
-              config,
-              origin,
-              relayUrl,
-            });
-          }),
-        );
+        return {
+          status: "failed",
+          providerKind: "t3_relay",
+          failure: "spawn-failed",
+          reason: !relayUrl
+            ? "Relay URL is not configured."
+            : "Managed endpoint origin is unavailable.",
+          ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
+          ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
+        } satisfies CloudManagedEndpointRuntimeStatus;
+      }
+      if (
+        active?.kind === "t3_relay" &&
+        active.configKey === nextConfigKey &&
+        active.relayUrl === relayUrl &&
+        originsMatch(active.origin, origin)
+      ) {
         return {
           status: "running",
           providerKind: "t3_relay",
           pid: process.pid,
-          ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
-          ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
+          ...(active.config.tunnelId ? { tunnelId: active.config.tunnelId } : {}),
+          ...(active.config.tunnelName ? { tunnelName: active.config.tunnelName } : {}),
         } satisfies CloudManagedEndpointRuntimeStatus;
-      }
-
-      if (active?.kind === "cloudflare_tunnel" && active.configKey === nextConfigKey) {
-        const isRunning = yield* active.child.isRunning.pipe(Effect.orElseSucceed(() => false));
-        if (isRunning) {
-          return {
-            status: "running",
-            providerKind: "cloudflare_tunnel",
-            pid: Number(active.child.pid),
-            ...(active.config.tunnelId ? { tunnelId: active.config.tunnelId } : {}),
-            ...(active.config.tunnelName ? { tunnelName: active.config.tunnelName } : {}),
-          } satisfies CloudManagedEndpointRuntimeStatus;
-        }
       }
 
       yield* stopActive;
-
-      const executable = yield* relayClient.resolve;
-      if (needsPinnedRelayClient(executable)) {
-        yield* ensurePinnedRelayClient;
-        yield* startPinnedRelayClientRetries;
-      }
-      if (executable.status !== "available") {
-        return {
-          status: "failed",
-          providerKind: "cloudflare_tunnel",
-          failure: executable.status === "unsupported" ? "unsupported-platform" : "not-installed",
-          reason:
-            executable.status === "unsupported"
-              ? `Relay client is unsupported on ${executable.platform}-${executable.arch}.`
-              : "The relay client is not installed.",
-          ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
-          ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
-        } satisfies CloudManagedEndpointRuntimeStatus;
-      }
-
-      const http2 = yield* Ref.get(http2Ref);
+      yield* stopConnector(superseded);
       const connectorScope = yield* Scope.make("sequential");
-      // Added before the spawn so it runs after the spawner's finalizer has stopped the client.
-      let forgetRelayClient: Effect.Effect<void> = Effect.void;
+      let handle: RelayTunnelClient.RelayTunnelClientHandle | null = null;
       yield* Scope.addFinalizer(
         connectorScope,
-        Effect.suspend(() => forgetRelayClient),
+        Effect.sync(() => {
+          handle?.stop();
+        }),
       );
-      const child = yield* Effect.uninterruptibleMask((restore) =>
-        restore(
-          spawner
-            .spawn(
-              ChildProcess.make(
-                executable.executablePath,
-                [
-                  "tunnel",
-                  "--no-autoupdate",
-                  "--loglevel",
-                  "info",
-                  "--output",
-                  "default",
-                  "--metrics",
-                  "127.0.0.1:0",
-                  ...(http2 ? ["--protocol", "http2"] : []),
-                  "run",
-                ],
-                {
-                  detached: false,
-                  forceKillAfter: RELAY_CLIENT_FORCE_KILL_AFTER,
-                  env: {
-                    ...env,
-                    // cloudflared otherwise still offers the edge classical P-256 key agreement. The
-                    // user's own value wins; reading it finds any spelling on Windows, where a second
-                    // spelling of the name would lose to this one.
-                    ...(env.TUNNEL_POST_QUANTUM?.trim() ? {} : { TUNNEL_POST_QUANTUM: "true" }),
-                    TUNNEL_TOKEN: config.connectorToken,
-                  },
-                  shell: false,
-                  stderr: "pipe",
-                  stdout: "pipe",
-                },
-              ),
-            )
-            .pipe(
-              Effect.provideService(Scope.Scope, connectorScope),
-              Effect.tap((child) =>
-                Effect.logInfo("Relay client process started; waiting for tunnel connection", {
-                  pid: Number(child.pid),
-                  source: executable.source,
-                  version: executable.version,
-                  protocol: http2 ? "http2" : "auto",
-                  tunnelId: config.tunnelId,
-                  tunnelName: config.tunnelName,
-                }),
-              ),
-              Effect.catch((cause) =>
-                Effect.logWarning("Failed to start relay client", {
-                  cause,
-                  tunnelId: config.tunnelId,
-                  tunnelName: config.tunnelName,
-                }).pipe(
-                  Effect.andThen(Scope.close(connectorScope, Exit.void).pipe(Effect.ignore)),
-                  Effect.andThen(http2 ? rollBackHttp2("failed to start") : Effect.void),
-                  Effect.as({
-                    status: "failed",
-                    providerKind: "cloudflare_tunnel",
-                    failure: "spawn-failed",
-                    reason: String(cause),
-                    ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
-                    ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
-                  } satisfies CloudManagedEndpointRuntimeStatus),
-                ),
-              ),
-            ),
-        ).pipe(
-          Effect.onInterrupt(() => Scope.close(connectorScope, Exit.void).pipe(Effect.ignore)),
-          // Same region as the spawn: an interrupt before activeRef owns the connector would
-          // leave its client open or unwatched.
-          Effect.tap((child) =>
-            "status" in child
-              ? Effect.void
-              : Effect.gen(function* () {
-                  forgetRelayClient = yield* relayClientLedger.track(Number(child.pid));
-                  const connector = {
-                    kind: "cloudflare_tunnel",
-                    child,
-                    executable,
-                    scope: connectorScope,
-                    configKey: nextConfigKey,
-                    config,
-                    startedAtMillis: yield* Clock.currentTimeMillis,
-                    registered: yield* Deferred.make<void>(),
-                    metricsAddress: yield* Deferred.make<string>(),
-                    protocol: yield* Ref.make<string | null>(null),
-                    automaticHttp2: http2,
-                  } satisfies ActiveCloudflaredConnector;
-                  yield* Ref.set(activeRef, connector);
-                  yield* Effect.forkIn(restore(observeConnectorOutput(connector)), connectorScope);
-                  yield* Effect.forkIn(restore(superviseConnector(connector)), connectorScope);
-                  yield* Effect.forkIn(
-                    restore(watchConnectorRegistration(connector)),
-                    connectorScope,
-                  );
-                  yield* Effect.forkIn(restore(watchConnectorReadiness(connector)), connectorScope);
-                }),
-          ),
-        ),
+      const runFork = Effect.runForkWith(yield* Effect.context<never>());
+      yield* Effect.uninterruptibleMask(() =>
+        Effect.gen(function* () {
+          const started = RelayTunnelClient.connectRelayTunnel({
+            relayUrl,
+            config,
+            origin,
+            onConnected: () => {
+              Queue.offerUnsafe(tunnelConnections, undefined);
+            },
+            onReadinessChanged: () => {
+              Queue.offerUnsafe(readinessChanges, undefined);
+            },
+            onRejected: (rejectedConfig) => {
+              Queue.offerUnsafe(recoveryRequests, rejectedConfig);
+            },
+            onLog: (level, message, data) => {
+              const log =
+                level === "info"
+                  ? Effect.logInfo(message, data)
+                  : level === "warn"
+                    ? Effect.logWarning(message, data)
+                    : Effect.logDebug(message, data);
+              runFork(withRelayClientLog(log));
+            },
+          });
+          handle = started;
+          yield* Ref.set(activeRef, {
+            kind: "t3_relay",
+            handle: started,
+            scope: connectorScope,
+            configKey: nextConfigKey,
+            config,
+            origin,
+            relayUrl,
+          });
+        }),
       );
-
-      if ("status" in child && child.status === "failed") {
-        return child;
-      }
-
-      if (!("status" in child)) {
-        return {
-          status: "running",
-          providerKind: "cloudflare_tunnel",
-          pid: Number(child.pid),
-          ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
-          ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
-        } satisfies CloudManagedEndpointRuntimeStatus;
-      }
-
       return {
-        status: "failed",
-        providerKind: "cloudflare_tunnel",
-        failure: "spawn-failed",
-        reason: "Relay client did not start.",
+        status: "running",
+        providerKind: "t3_relay",
+        pid: process.pid,
         ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
         ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
       } satisfies CloudManagedEndpointRuntimeStatus;
-    },
-  );
+    }
+
+    if (active?.kind === "cloudflare_tunnel" && active.configKey === nextConfigKey) {
+      const isRunning = yield* active.child.isRunning.pipe(Effect.orElseSucceed(() => false));
+      const kept = isRunning ? active : yield* restoreSupersededConnector(active);
+      if (kept) {
+        return {
+          status: "running",
+          providerKind: "cloudflare_tunnel",
+          pid: Number(kept.child.pid),
+          ...(kept.config.tunnelId ? { tunnelId: kept.config.tunnelId } : {}),
+          ...(kept.config.tunnelName ? { tunnelName: kept.config.tunnelName } : {}),
+        } satisfies CloudManagedEndpointRuntimeStatus;
+      }
+    }
+
+    yield* stopActive;
+
+    const executable = yield* relayClient.resolve;
+    if (needsPinnedRelayClient(executable)) {
+      yield* ensurePinnedRelayClient;
+      yield* startPinnedRelayClientRetries;
+    }
+    if (executable.status !== "available") {
+      return {
+        status: "failed",
+        providerKind: "cloudflare_tunnel",
+        failure: executable.status === "unsupported" ? "unsupported-platform" : "not-installed",
+        reason:
+          executable.status === "unsupported"
+            ? `Relay client is unsupported on ${executable.platform}-${executable.arch}.`
+            : "The relay client is not installed.",
+        ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
+        ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
+      } satisfies CloudManagedEndpointRuntimeStatus;
+    }
+
+    const http2 = yield* Ref.get(http2Ref);
+    const connectorScope = yield* Scope.make("sequential");
+    // Added before the spawn so it runs after the spawner's finalizer has stopped the client.
+    let forgetRelayClient: Effect.Effect<void> = Effect.void;
+    yield* Scope.addFinalizer(
+      connectorScope,
+      Effect.suspend(() => forgetRelayClient),
+    );
+    const child = yield* Effect.uninterruptibleMask((restore) =>
+      restore(
+        spawner
+          .spawn(
+            ChildProcess.make(
+              executable.executablePath,
+              [
+                "tunnel",
+                "--no-autoupdate",
+                "--loglevel",
+                "info",
+                "--output",
+                "default",
+                "--metrics",
+                "127.0.0.1:0",
+                ...(http2 ? ["--protocol", "http2"] : []),
+                "run",
+              ],
+              {
+                detached: false,
+                forceKillAfter: RELAY_CLIENT_FORCE_KILL_AFTER,
+                env: {
+                  ...env,
+                  // cloudflared otherwise still offers the edge classical P-256 key agreement. The
+                  // user's own value wins; reading it finds any spelling on Windows, where a second
+                  // spelling of the name would lose to this one.
+                  ...(env.TUNNEL_POST_QUANTUM?.trim() ? {} : { TUNNEL_POST_QUANTUM: "true" }),
+                  TUNNEL_TOKEN: config.connectorToken,
+                },
+                shell: false,
+                stderr: "pipe",
+                stdout: "pipe",
+              },
+            ),
+          )
+          .pipe(
+            Effect.provideService(Scope.Scope, connectorScope),
+            Effect.tap((child) =>
+              Effect.logInfo("Relay client process started; waiting for tunnel connection", {
+                pid: Number(child.pid),
+                source: executable.source,
+                version: executable.version,
+                protocol: http2 ? "http2" : "auto",
+                tunnelId: config.tunnelId,
+                tunnelName: config.tunnelName,
+              }),
+            ),
+            Effect.catch((cause) =>
+              Effect.logWarning("Failed to start relay client", {
+                cause,
+                tunnelId: config.tunnelId,
+                tunnelName: config.tunnelName,
+              }).pipe(
+                Effect.andThen(Scope.close(connectorScope, Exit.void).pipe(Effect.ignore)),
+                Effect.andThen(http2 ? rollBackHttp2("failed to start") : Effect.void),
+                Effect.as({
+                  status: "failed",
+                  providerKind: "cloudflare_tunnel",
+                  failure: "spawn-failed",
+                  reason: String(cause),
+                  ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
+                  ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
+                } satisfies CloudManagedEndpointRuntimeStatus),
+              ),
+            ),
+          ),
+      ).pipe(
+        Effect.onInterrupt(() => Scope.close(connectorScope, Exit.void).pipe(Effect.ignore)),
+        // Same region as the spawn: an interrupt before activeRef owns the connector would
+        // leave its client open or unwatched.
+        Effect.tap((child) =>
+          "status" in child
+            ? Effect.void
+            : Effect.gen(function* () {
+                forgetRelayClient = yield* relayClientLedger.track(Number(child.pid));
+                const connector = {
+                  kind: "cloudflare_tunnel",
+                  child,
+                  executable,
+                  scope: connectorScope,
+                  configKey: nextConfigKey,
+                  config,
+                  startedAtMillis: yield* Clock.currentTimeMillis,
+                  registered: yield* Deferred.make<void>(),
+                  metricsAddress: yield* Deferred.make<string>(),
+                  protocol: yield* Ref.make<string | null>(null),
+                  automaticHttp2: http2,
+                  superseded: yield* Ref.make<ActiveCloudflaredConnector | null>(superseded),
+                } satisfies ActiveCloudflaredConnector;
+                yield* Ref.set(activeRef, connector);
+                if (superseded) {
+                  yield* Scope.addFinalizer(connectorScope, stopSuperseded(connector));
+                  yield* Effect.forkIn(
+                    restore(
+                      Deferred.await(connector.registered).pipe(
+                        Effect.andThen(stopSuperseded(connector)),
+                      ),
+                    ),
+                    connectorScope,
+                  );
+                }
+                yield* Effect.forkIn(restore(observeConnectorOutput(connector)), connectorScope);
+                yield* Effect.forkIn(restore(superviseConnector(connector)), connectorScope);
+                yield* Effect.forkIn(
+                  restore(watchConnectorRegistration(connector)),
+                  connectorScope,
+                );
+                yield* Effect.forkIn(restore(watchConnectorReadiness(connector)), connectorScope);
+              }),
+        ),
+      ),
+    );
+
+    if ("status" in child && child.status === "failed") {
+      return child;
+    }
+
+    if (!("status" in child)) {
+      return {
+        status: "running",
+        providerKind: "cloudflare_tunnel",
+        pid: Number(child.pid),
+        ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
+        ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
+      } satisfies CloudManagedEndpointRuntimeStatus;
+    }
+
+    return {
+      status: "failed",
+      providerKind: "cloudflare_tunnel",
+      failure: "spawn-failed",
+      reason: "Relay client did not start.",
+      ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
+      ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
+    } satisfies CloudManagedEndpointRuntimeStatus;
+  });
 
   const applyConfig = Effect.fn("CloudManagedEndpointRuntime.applyConfig")(
     (requested: RelayManagedEndpointRuntimeConfig | null, origin?: RelayManagedEndpointOrigin) =>

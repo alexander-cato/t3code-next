@@ -2,11 +2,13 @@ import {
   EnvironmentId,
   ThreadId,
   type DeviceServiceState,
+  type IosSimulatorInput,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { page, userEvent } from "vite-plus/test/browser";
 import type { RightPanelSurface } from "~/rightPanelStore";
 
 import { act, render } from "../../../test/render";
@@ -221,6 +223,55 @@ function setup() {
   container.style.height = "800px";
 }
 
+describe("DevicePanel discovery", () => {
+  it("offers Retry for partial iOS discovery even without a detail message", async () => {
+    setup();
+    currentState = {
+      ...deviceState,
+      devices: [],
+      sessions: [],
+      hostStatuses: { local: { status: "ready", iosDiscoveryIncomplete: true } },
+    };
+    await using screen = await render(devicePanel(threadA), { container });
+    expect(container.textContent).toContain("iOS list on This Mac may be incomplete.");
+    expect(container.querySelector('[aria-label="Details for This Mac"]')).toBeNull();
+    mocks.list.mockClear();
+    await click(container.querySelector('[aria-label="Retry device discovery on This Mac"]'));
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    currentState = { ...deviceState, sessions: [] };
+    await screen.rerender(devicePanel(threadA));
+    expect(container.textContent).not.toContain("may be incomplete");
+    expect(startButton()).not.toBeNull();
+  });
+
+  it("identifies temporary copies by metadata and clears the label after Keep", async () => {
+    setup();
+    const owned = {
+      ...phone,
+      id: "12345678-1111-4111-8111-111111111111",
+      name: "CCode Test iPhone-17 A",
+    };
+    const ordinary = {
+      ...phone,
+      id: "87654321-2222-4222-8222-222222222222",
+      name: "CCode Test iPhone-17 B",
+    };
+    currentState = {
+      ...deviceState,
+      sessions: [],
+      devices: [{ ...owned, temporary: true }, ordinary],
+    };
+    await using screen = await render(devicePanel(threadA), { container });
+    expect(container.textContent).toContain("Temporary · 12345678");
+    expect(container.textContent).not.toContain("Temporary · 87654321");
+    currentState = { ...currentState, devices: [owned, ordinary] };
+    await screen.rerender(devicePanel(threadA));
+    expect(container.textContent).not.toContain("Temporary");
+    expect(container.querySelector('[aria-label="Start CCode Test iPhone-17 A"]')).not.toBeNull();
+    expect(mocks.open).not.toHaveBeenCalled();
+  });
+});
+
 describe("DevicePanel thread switches", () => {
   it("keeps the latest pick pending across switches away and back", async () => {
     setup();
@@ -381,6 +432,44 @@ describe("DevicePanel stopping devices", () => {
       expect(mocks.shutdown.mock.calls).toEqual([shutdownOf(runningPhone), shutdownOf(tablet)]),
     );
   });
+});
+
+it("keeps the host Create action available across canceled, dismissed and completed repairs", async () => {
+  setup();
+  currentState = { ...deviceState, devices: [], sessions: [], supportsIosManagement: true };
+  const ids = ["12345678-1111-4111-8111-111111111111", "87654321-2222-4222-8222-222222222222"];
+  const repaired: string[] = [];
+  mocks.simulator.mockImplementation(async ({ input }: { input: IosSimulatorInput }) => {
+    if (input.type === "catalog")
+      return {
+        _tag: "Success",
+        value: [
+          {
+            id: "ios",
+            name: "iOS 27",
+            models: [{ id: "phone", name: "iPhone 17" }],
+            orphanedReservations: ids.filter((id) => !repaired.includes(id)),
+          },
+        ],
+      };
+    if (input.type !== "forgetReservation") throw new Error("Unexpected simulator action");
+    expect(input.hostId).toBe("local");
+    repaired.push(input.reservation);
+    return { _tag: "Success", value: [] };
+  });
+  await using screen = await render(devicePanel(threadA), { container });
+  const create = screen.getByRole("button", { name: "Create iOS simulator · This Mac" });
+  for (const action of ["Cancel", "Escape", "Keep", "Keep"]) {
+    await create.click();
+    const id = ids[repaired.length]!;
+    await page.getByRole("button", { name: "Keep · Temporary · " + id.slice(0, 8) }).click();
+    await expect.element(page.getByText("Temporary · " + id)).toBeVisible();
+    if (action === "Escape") await userEvent.keyboard("{Escape}");
+    else await page.getByRole("button", { name: action, exact: true }).click();
+    await expect.element(create).toBeVisible();
+    if (action !== "Keep") expect(repaired).toEqual([]);
+  }
+  expect(repaired).toEqual(ids);
 });
 
 it("creates a simulator on an empty host and requires confirmation before deleting", async () => {

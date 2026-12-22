@@ -52,7 +52,12 @@ it.effect("names a fork merge request's source project from real glab list outpu
               process: {
                 run: (input) =>
                   Effect.sync(() => {
-                    if (input.args[0] !== "api") return TestSourceControlHost.processOutput(output);
+                    if (input.command === "git")
+                      return TestSourceControlHost.processOutput(
+                        "origin\thttps://gitlab.com/group/upstream.git (fetch)",
+                      );
+                    if (input.args[1]?.includes("/merge_requests?"))
+                      return TestSourceControlHost.processOutput(output);
                     apiCalls.push(input.args);
                     return TestSourceControlHost.processOutput(
                       input.args[1] === "projects/101"
@@ -107,9 +112,8 @@ it.effect("names a fork merge request's source project from real glab list outpu
   }),
 );
 
-// glab resolves `:fullpath` from its own remote preference (upstream before origin), so a fork
-// checked out as origin gets merge requests created in upstream; GitManager must learn that.
-it.effect("reports that a fork as origin does not receive the merge requests glab creates", () =>
+// glab prefers upstream over origin; merge requests go to origin whatever it would pick.
+it.effect("reports that a fork as origin receives its own merge requests", () =>
   Effect.gen(function* () {
     const provider = yield* GitLabSourceControlProvider.make.pipe(
       Effect.provide(
@@ -120,13 +124,8 @@ it.effect("reports that a fork as origin does not receive the merge requests gla
                 run: (input) =>
                   Effect.sync(() =>
                     TestSourceControlHost.processOutput(
-                      input.args[0] === "api" && input.args[1] === "projects/:fullpath"
-                        ? JSON.stringify({
-                            id: 100,
-                            path: "repo",
-                            path_with_namespace: "group/repo",
-                            default_branch: "master",
-                          })
+                      input.command === "git"
+                        ? "origin\thttps://gitlab.com/you/repo.git (fetch)\nupstream\thttps://gitlab.com/group/repo.git (fetch)"
                         : "",
                     ),
                   ),
@@ -155,7 +154,7 @@ it.effect("reports that a fork as origin does not receive the merge requests gla
             },
             repository: "you/repo",
           });
-    expect(targetsFork).toBe(false);
+    expect(targetsFork).toBe(true);
   }),
 );
 

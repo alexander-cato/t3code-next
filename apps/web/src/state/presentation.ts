@@ -53,6 +53,7 @@ export const mcpFailuresByEnvironmentAtom = Atom.make((get) => {
               .map((failure) => ({
                 ...failure,
                 instanceId: provider.instanceId,
+                driver: provider.driver,
                 provider: provider.displayName ?? provider.driver,
               })),
       );

@@ -101,6 +101,19 @@ export function readEnvironmentScope(
   );
 }
 
+/** Whether this session holds every one of `scopes`, which a newer host may name one this client lacks. */
+export function useEnvironmentScopes(
+  environmentId: EnvironmentId | null,
+  scopes: ReadonlyArray<string> = [],
+): boolean {
+  return useAtomValue(
+    environmentId === null
+      ? EMPTY_SESSION_STATE_ATOM
+      : environmentSession.sessionStateAtom(environmentId),
+    (result) => scopes.every((scope) => sessionHasScope(result, scope as AuthEnvironmentScope)),
+  );
+}
+
 /** Unlike `!useEnvironmentScope`, stays false until the host has answered without the scope. */
 export function useEnvironmentScopeDenied(
   environmentId: EnvironmentId | null,

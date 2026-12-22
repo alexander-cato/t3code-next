@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { hasPendingKeys } from "./pendingKeys";
 import { toastManager } from "../ui/toast";
@@ -75,7 +75,12 @@ class PendingDraftWork {
 // Keep claims across composer remounts.
 export const pendingDraftWork = new PendingDraftWork();
 
-export function notifyIfDraftWorkPending(draftKey: string, resolve: MessageResolver): boolean {
+export function notifyIfDraftWorkPending(draftKey: string, resolve?: MessageResolver): boolean {
+  if (!resolve) {
+    if (!hasPendingKeys(draftKey) && !pendingDraftWork.has(draftKey)) return false;
+    void getMessages().then((m) => notifyIfDraftWorkPending(draftKey, m));
+    return true;
+  }
   if (hasPendingKeys(draftKey)) {
     toastManager.add({
       type: "info",

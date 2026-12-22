@@ -178,11 +178,11 @@ export function taskStatus(
     return { state: "needs-you", reason: "guest", nextAction: "Review the guest message." };
   if (shell.interactionMode === "plan" && shell.hasActionableProposedPlan)
     return { state: "needs-you", reason: "plan", nextAction: "Review the proposed plan." };
-  if (shell.status === "queued")
+  if (shell.status === "queued" && shell.activeRunId === null && !shell.activityRunStatus)
     return { state: "queued", nextAction: action ?? "Wait for the queued message." };
   if (shell.blockedOnThreadWait)
     return { state: "waiting", reason: "agents", nextAction: "Wait for the other chat." };
-  if (shell.status === "waiting" || request)
+  if ((shell.activityRunStatus ?? shell.status) === "waiting" || request)
     return { state: "waiting", nextAction: action ?? "Wait for the active turn." };
   if (isAgentBusy(shell))
     return { state: "working", nextAction: action ?? "Wait for the active turn." };
@@ -372,6 +372,7 @@ export function projectTask(
     ownerThreadId: row.ownerThreadId ?? row.threadId,
     ...(row.ownerTitle ? { ownerTitle: row.ownerTitle } : {}),
     ...(row.task ? { task: publicTask(row.task) } : {}),
+    ...(row.agents.length ? { agents: row.agents } : {}),
   };
   if (row.queuedLaunch) {
     if (row.task?.missingDependency)
@@ -404,6 +405,7 @@ export function projectTask(
       ? "snoozed"
       : row.queuedRun &&
           !shell.activeRunId &&
+          !shell.activityRunStatus &&
           !shell.latestRunStopRequested &&
           status.state !== "needs-you"
         ? "queued"

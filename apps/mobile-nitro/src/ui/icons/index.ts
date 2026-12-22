@@ -12,6 +12,11 @@ import glyph_tabler_git_pull_request_draft from "./tabler-git-pull-request-draft
 import glyph_tabler_robot from "./tabler-robot.svg";
 import glyph_tabler_user_exclamation from "./tabler-user-exclamation.svg";
 import glyph_browser_app from "./browser-app.svg";
+import glyph_task_stage_1 from "./task-stage-1.svg";
+import glyph_task_stage_2 from "./task-stage-2.svg";
+import glyph_task_stage_3 from "./task-stage-3.svg";
+import glyph_task_stage_start from "./task-stage-start.svg";
+import glyph_task_stage_full from "./task-stage-full.svg";
 import file_agents from "./files/agents.svg";
 import file_astro from "./files/astro.svg";
 import file_babel from "./files/babel.svg";
@@ -91,6 +96,11 @@ export const glyphIcons: Record<string, ImageLoader> = {
   robot: glyph_tabler_robot,
   "user.exclamation": glyph_tabler_user_exclamation,
   "browser.app": glyph_browser_app,
+  "task.stage.1": glyph_task_stage_1,
+  "task.stage.2": glyph_task_stage_2,
+  "task.stage.3": glyph_task_stage_3,
+  "task.stage.start": glyph_task_stage_start,
+  "task.stage.full": glyph_task_stage_full,
 };
 
 /** Pierre file icons in their own colors, by `resolveMarkdownFileIcon` token. */

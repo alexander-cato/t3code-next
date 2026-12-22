@@ -7,8 +7,9 @@ execution model.
 ## Identity is independent of the route
 
 - An environment keeps its ID across restarts and endpoint changes. Repository identity can
-  correlate clones across environments (preferring `upstream` for PR features, grouping forks by
-  `origin`), but work never silently crosses environments.
+  correlate clones across environments, but work never silently crosses environments. Implicit
+  pull requests use the project's `origin` or its only remote. A saved CLI default cannot authorize
+  a cross-fork write because PR numbers and branch names can exist in both repositories.
 - [Environment ID initialization](../../apps/server/src/environment/ServerEnvironment.ts) publishes
   atomically and retains repair state so concurrent initializers choose the same winner; do not
   sweep that recovery state as temp cleanup.

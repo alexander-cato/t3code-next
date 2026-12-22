@@ -66,6 +66,9 @@ model.
   picks its own modes, so only a caller at the broadest mode a thread may run in here (full access,
   or an administrator's ceiling below it) can start or change runs, change what workflows store, or
   read webhook paths. Narrower callers can still read runs.
+- **Local MCP commands belong to one provider session.** Only its current credential can use its
+  gateway routes. Worktrees of the same project share discovery replies on disk. Keep credentials,
+  command arguments and environment settings out of those files.
 - **A project's worktree layout commands run only as a person approved them.** The commands come
   from the project folder's `t3.json` and run as the server's OS user, so each runs only after a
   client session holding `terminal:operate` approved its exact text for that project.
@@ -133,6 +136,26 @@ model.
   there is and is taken as the person's answer.
   What those files go on to run, such as a package script or a file they source, is not part of
   the digest, so an approval is for the named files and not for everything the push executes.
+- **A person can let one tool call exceed its chat's access.** A call refused only for the chat's
+  modes, whose tool opted in with `allowedOnce` in `McpToolAccess.ts`, asks the same way the push
+  hooks do ([`oneTimeAccess.ts`](../../apps/server/src/mcp/oneTimeAccess.ts)), so a restart or a
+  replaced session ends the approval too. It asks only where the approval is the person's answer in
+  the app, never an MCP client's word, so every provider but Claude and Codex keeps the refusal. The
+  approval is bound to the tool, its input, what the card showed, the target's state and the turn,
+  and the whole call is resolved again after the answer. The call then runs with limits raised for
+  itself alone; the chat's stored modes never change. The adapter closes the request after 30
+  minutes and the call is refused.
+  `Orchestrator` accepts the answer only from a signed-in session holding the request's `scopes`,
+  the ones that person's own client needs for the change. Agents and server code carry no such
+  session (`PersonScopes` is unset), so `t3_pending_request` can decline but never allow.
+  Leave a tool out of `allowedOnce` when one call has lasting reach: it adds credentials or a link,
+  stores work that later runs in broader modes, or gives the caller a broader chat to go on
+  directing, as `delegate_task` and orchestrator tracking do. A launched chat is the same even
+  when the caller cannot direct it, because it acts on its own at the broader mode. A pull
+  request watch and a project script that runs by itself are the same: later turns or file edits
+  would act through the one approval. Plan mode, an administrator's ceiling, outside clients, linked
+  work and scheduled runs, with what those runs delegate, are refused without asking, the last
+  because nobody is expected to be watching.
 - **Managed MCP connectors use environment-owned credentials.** Their OAuth flow is bound to
   the initiating environment session. The broker uses the authenticated thread's provider
   instance and checks the exact tool grant before contacting the connector, so a provider

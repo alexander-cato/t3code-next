@@ -7,6 +7,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import type { OrchestrationV2ConversationMessage } from "./orchestrationV2.ts";
+import { ProviderInstanceId } from "./providerInstance.ts";
 
 const ORCHESTRATOR_THREAD_PREFIX = "orchestrator:";
 const GLOBAL_ORCHESTRATOR_PREFIX = "orchestrator:global:";
@@ -192,10 +193,17 @@ export const ProjectTaskState = Schema.Literals([
 export type ProjectTaskState = typeof ProjectTaskState.Type;
 export const ProjectTaskCursor = Schema.Struct({ updatedAt: IsoDateTime, threadId: ThreadId });
 export type ProjectTaskCursor = typeof ProjectTaskCursor.Type;
+/** Finished is complete, stopped or archived. Open is everything else. */
+export const ProjectTaskGroup = Schema.Literals(["open", "finished"]);
+export type ProjectTaskGroup = typeof ProjectTaskGroup.Type;
+export const projectTaskGroup = (state: ProjectTaskState): ProjectTaskGroup =>
+  state === "complete" || state === "stopped" || state === "archived" ? "finished" : "open";
 export const ProjectTasksInput = Schema.Struct({
   projectId: ProjectId,
   query: OrchestratorHistoryInput.fields.query,
   state: Schema.optionalKey(ProjectTaskState),
+  /** Older servers ignore it and page every task, so clients still check each row. */
+  group: Schema.optionalKey(ProjectTaskGroup),
   cursor: Schema.optionalKey(ProjectTaskCursor),
 });
 export type ProjectTasksInput = typeof ProjectTasksInput.Type;
@@ -210,6 +218,8 @@ export const ProjectTask = Schema.Struct({
   state: ProjectTaskState,
   stage: Schema.optionalKey(Schema.String),
   stageLabel: Schema.optionalKey(Schema.String),
+  /** Agents that ran here, newest first. */
+  agents: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   delivery: Schema.optionalKey(DeliveryStage),
   reason: Schema.optionalKey(
     Schema.Literals([

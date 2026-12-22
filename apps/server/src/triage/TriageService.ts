@@ -6,17 +6,19 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { buildTriageAppPrompt, type TriageSourceClone } from "./triagePrompt.ts";
+import { resolveTriageRepositoryUrl } from "./triageRepository.ts";
 import { triageSourceCacheDir, writeTriageSession } from "./triageSession.ts";
-
-const T3CODE_REPOSITORY_URL = "https://github.com/pingdotgg/t3code";
 
 // No tty: a credential prompt would hang until the timeout, so git must fail
 // instead. An empty GIT_ASKPASS also skips core.askPass and SSH_ASKPASS helpers.
@@ -34,6 +36,8 @@ export class TriageService extends Context.Service<
     readonly prepare: (
       input: ServerPrepareTriageInput,
     ) => Effect.Effect<ServerPrepareTriageResult, ServerPrepareTriageError>;
+    /** Waits for the background removal of earlier builds' clones. */
+    readonly drain: Effect.Effect<void>;
   }
 >()("t3/triage/TriageService") {}
 
@@ -68,6 +72,10 @@ export const pickSourceRef = (lsRemoteOutput: string, version: string) => {
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const git = yield* GitVcsDriver.GitVcsDriver;
+  const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+  const repositoryUrl = resolveTriageRepositoryUrl().pipe(
+    Effect.provideService(RepositoryIdentityResolver.RepositoryIdentityResolver, identities),
+  );
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const sourceDir = triageSourceCacheDir(config.baseDir, path);
@@ -88,18 +96,16 @@ const make = Effect.gen(function* () {
 
   // Fetches the exact commit `ls-remote` resolved, so the folder the session
   // names is the one that appears even when main moves meanwhile.
-  const cloneSource = Effect.fn("TriageService.cloneSource")(function* (commit: string) {
+  const cloneSource = Effect.fn("TriageService.cloneSource")(function* (
+    repository: string,
+    commit: string,
+  ) {
     yield* fs.makeDirectory(stagingDir, { recursive: true });
     const staging = yield* fs.makeTempDirectory({ directory: stagingDir, prefix: "clone-" });
     const directory = path.join(sourceDir, commit);
     yield* Effect.gen(function* () {
       yield* runGit("initSource", staging, ["init", "--quiet"], 10_000);
-      yield* runGit(
-        "addSourceRemote",
-        staging,
-        ["remote", "add", "origin", T3CODE_REPOSITORY_URL],
-        10_000,
-      );
+      yield* runGit("addSourceRemote", staging, ["remote", "add", "origin", repository], 10_000);
       yield* runGit(
         "fetchSource",
         staging,
@@ -124,13 +130,13 @@ const make = Effect.gen(function* () {
   // Release tags never move, so one lookup serves every later session. Builds
   // with no tag track main, which does move, so they look it up each time.
   let releaseSource: { readonly ref: string; readonly commit: string } | undefined;
-  const resolveSource = Effect.fn("TriageService.resolveSource")(function* () {
+  const resolveSource = Effect.fn("TriageService.resolveSource")(function* (repository: string) {
     if (releaseSource !== undefined) return releaseSource;
     const tag = `refs/tags/v${serverVersion}`;
     const listed = yield* runGit(
       "resolveSourceRef",
       sourceDir,
-      ["ls-remote", T3CODE_REPOSITORY_URL, tag, `${tag}^{}`, "refs/heads/main"],
+      ["ls-remote", repository, tag, `${tag}^{}`, "refs/heads/main"],
       // Triage still starts without source; a dead network should not stall it.
       5_000,
     );
@@ -171,14 +177,27 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  const pruneSourceCache = Effect.fn("TriageService.pruneSourceCache")(function* (keep: string) {
+  // The commit the newest session was handed. A prune still running when main
+  // moves must not remove the clone a later session uses, so choosing a commit
+  // and taking a clone out of the cache hold `selecting`.
+  let keep: string | undefined;
+  let prune: Fiber.Fiber<void> | undefined;
+  const selecting = yield* Semaphore.make(1);
+  const pruneSourceCache = Effect.fn("TriageService.pruneSourceCache")(function* () {
     for (const entry of yield* fs.readDirectory(sourceDir)) {
       if (entry === keep || !/^[0-9a-f]{7,40}$/.test(entry)) continue;
       const directory = path.join(sourceDir, entry);
       if (!(yield* fs.exists(path.join(directory, ".git")))) continue;
-      if (yield* isCleanClone(directory, entry)) {
-        yield* fs.remove(directory, { recursive: true });
-      }
+      if (!(yield* isCleanClone(directory, entry))) continue;
+      // A rename, so the slow delete runs after the lock is released.
+      const removed = yield* Effect.gen(function* () {
+        if (entry === keep) return undefined;
+        yield* fs.makeDirectory(stagingDir, { recursive: true });
+        const trash = yield* fs.makeTempDirectory({ directory: stagingDir, prefix: "prune-" });
+        yield* fs.rename(directory, path.join(trash, entry));
+        return trash;
+      }).pipe(selecting.withPermits(1));
+      if (removed !== undefined) yield* fs.remove(removed, { recursive: true });
     }
   });
 
@@ -186,8 +205,10 @@ const make = Effect.gen(function* () {
   // the agent finds and reuses this clone instead of making another. The folder
   // appears only once the clone is complete.
   const startSourceClone = Effect.fn("TriageService.startSourceClone")(function* () {
+    const repository = yield* repositoryUrl;
+    if (repository === null) return undefined;
     yield* fs.makeDirectory(sourceDir, { recursive: true });
-    const source = yield* resolveSource();
+    const source = yield* resolveSource(repository);
     if (source === undefined) {
       return {
         _tag: "failed",
@@ -195,7 +216,21 @@ const make = Effect.gen(function* () {
         reason: "the repository listed neither the release tag nor main.",
       } satisfies TriageSourceClone;
     }
-    yield* pruneSourceCache(source.commit).pipe(Effect.ignoreCause({ log: true }));
+    return yield* selectSource(repository, source).pipe(selecting.withPermits(1));
+  });
+
+  const selectSource = Effect.fn("TriageService.selectSource")(function* (
+    repository: string,
+    source: { readonly ref: string; readonly commit: string },
+  ) {
+    keep = source.commit;
+    // Checking and deleting each old clone takes seconds; the session need not wait.
+    if (prune === undefined || prune.pollUnsafe() !== undefined) {
+      prune = yield* pruneSourceCache().pipe(
+        Effect.ignoreCause({ log: true }),
+        Effect.forkIn(serviceScope),
+      );
+    }
     const directory = path.join(sourceDir, source.commit);
     if (yield* fs.exists(directory)) {
       // Our clones appear only when complete, but an agent may have cloned
@@ -217,7 +252,7 @@ const make = Effect.gen(function* () {
     }
     if (!cloning.has(source.commit)) {
       cloning.add(source.commit);
-      yield* cloneSource(source.commit).pipe(
+      yield* cloneSource(repository, source.commit).pipe(
         Effect.ignoreCause({ log: true }),
         Effect.ensuring(Effect.sync(() => cloning.delete(source.commit))),
         Effect.forkIn(serviceScope),
@@ -246,13 +281,16 @@ const make = Effect.gen(function* () {
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
+        Effect.provideService(RepositoryIdentityResolver.RepositoryIdentityResolver, identities),
         Effect.mapError((cause) => new ServerPrepareTriageError({ cause })),
       );
       return { prompt: buildTriageAppPrompt(session.promptFilePath) };
     },
   );
 
-  return TriageService.of({ prepare });
+  const drain = Effect.suspend(() => (prune === undefined ? Effect.void : Fiber.join(prune)));
+
+  return TriageService.of({ prepare, drain });
 });
 
 export const layer = Layer.effect(TriageService, make);

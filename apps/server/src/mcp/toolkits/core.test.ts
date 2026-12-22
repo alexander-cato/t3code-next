@@ -27,6 +27,7 @@ import {
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as NetService from "@t3tools/shared/Net";
+import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -49,6 +50,7 @@ import {
   OrchestratorDispatchError,
   OrchestratorProjectionError,
   OrchestratorProviderSelectionBusyError,
+  OrchestratorThreadMovedError,
 } from "../../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -276,6 +278,18 @@ it("bounds public command rejections and redacts internal dispatch causes", () =
     threadId,
   });
   expect(dispatchFailure(busy)).toMatchObject({ code: "invalid_request", message: busy.message });
+  for (const state of ["departed", "departing"] as const) {
+    const moved = new OrchestratorThreadMovedError({
+      commandId: command.commandId,
+      threadId,
+      label: "MacBook Pro",
+      state,
+    });
+    expect(dispatchFailure(moved)).toMatchObject({
+      code: "thread_not_sendable",
+      message: moved.message,
+    });
+  }
   for (const cause of [
     undefined,
     "",
@@ -719,6 +733,45 @@ it.effect("forwards a readable thread's file as the target's own copy and refuse
         .map((id) => `${id}.png`)
         .toSorted(),
     );
+
+    // A launch can wait in a queue, so it keeps the source's record and copies nothing yet.
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const stored = yield* fileSystem.readDirectory(attachmentsDir);
+    const forLaunch = (...requested: ReadonlyArray<unknown>) =>
+      Effect.gen(function* () {
+        return yield* AttachmentHandlers.resolveLaunchAttachments({
+          requested: yield* Effect.forEach(requested, (each) => decodeMcpAttachmentInput(each)),
+          threadId: ThreadId.make("launched-thread"),
+          callerThreadId: ThreadId.make("mcp-core-thread"),
+          threads,
+        });
+      });
+    const own = { id: userScreenshot.id };
+    expect(yield* forLaunch(own, own)).toEqual({
+      attachments: [userScreenshot, userScreenshot],
+      sourceThreadIds: ["mcp-core-thread"],
+    });
+    // What could never start is refused now, while the caller can still act on it.
+    const upload = {
+      ...userScreenshot,
+      id: "pending-5905b738-7bbc-4f87-8c3c-a98ca57fcf78",
+    };
+    expect(yield* forLaunch(upload).pipe(Effect.flip)).toMatchObject({
+      code: "orchestration_error",
+      message: expect.stringContaining("attachment not found"),
+    });
+    yield* fileSystem.writeFileString(at(userScreenshot.id), "changed");
+    expect(yield* forLaunch(own).pipe(Effect.flip)).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("the stored file changed"),
+    });
+    // A link of the right size could name any file on this machine.
+    yield* fileSystem.remove(at(userScreenshot.id));
+    yield* fileSystem.symlink(at(workerScreenshot.id), at(userScreenshot.id));
+    expect(yield* forLaunch(own).pipe(Effect.flip)).toMatchObject({ code: "invalid_request" });
+    yield* fileSystem.remove(at(userScreenshot.id));
+    yield* fileSystem.writeFile(at(userScreenshot.id), forwardedPng);
+    expect(yield* fileSystem.readDirectory(attachmentsDir)).toEqual(stored);
 
     // Deleting either thread removes only the ids its own messages hold.
     yield* cleanup.cleanupAttachments([workerScreenshot.id]);
@@ -1448,6 +1501,35 @@ it.effect("replays an attachment send after the client loses the reply", () => {
     expect((yield* send(fresh)).isError).toBe(false);
     const after = yield* threads.getThreadRecords(threadId, ["messages"]);
     expect(after.messages.filter((message) => message.createdBy === "agent")).toHaveLength(5);
+
+    // A send dispatch rejected replays that rejection on a retry with the same key.
+    const quote = `[Assistant quote](${formatAssistantCitationHref({
+      version: 1,
+      environmentId,
+      threadId,
+      messageId: MessageId.make("mcp-core-quoted"),
+      text: "quoted",
+      start: 0,
+      end: 6,
+      prefix: "",
+      suffix: "",
+    })})`;
+    const tooLongPrepared = yield* call("t3_attachment_prepare_upload", { upload });
+    const tooLongId = (tooLongPrepared.structuredContent as { readonly attachmentId: string })
+      .attachmentId;
+    yield* fs.writeFile(path.join(config.attachmentsDir, `${tooLongId}.png`), new Uint8Array(4));
+    const tooLong = {
+      threadId,
+      clientRequestId: "too-long",
+      message: quote + "x".repeat(120_000 - quote.length),
+      attachments: [{ ...upload, id: tooLongId }],
+    };
+    const rejected = declaredFailure(yield* send(tooLong));
+    expect(rejected).toMatchObject({
+      code: "orchestration_error",
+      message: expect.stringContaining("after expanding quotes"),
+    });
+    expect(declaredFailure(yield* send(tooLong))).toEqual(rejected);
   }).pipe(
     Effect.provide(
       McpHttpServer.layerAttachmentToolkit.pipe(

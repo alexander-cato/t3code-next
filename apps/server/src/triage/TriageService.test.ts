@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { GitCommandError } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -11,6 +12,7 @@ import { ChildProcessSpawner } from "effect/process";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TriageService from "./TriageService.ts";
@@ -29,7 +31,18 @@ it("clones the server's release tag, peeling annotated tags to their commit", ()
   );
 });
 
+const FORK = "github.com/someone/app-fork";
+
 const TestLayer = GitVcsDriver.layer.pipe(
+  Layer.provideMerge(
+    Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+      resolve: () =>
+        Effect.succeed({
+          canonicalKey: FORK,
+          locator: { source: "git-remote", remoteName: "origin", remoteUrl: `https://${FORK}.git` },
+        }),
+    }),
+  ),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-triage-service-" })),
   Layer.provideMerge(VcsProcess.layer),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -54,6 +67,7 @@ const makeTriage = (
   Effect.gen(function* () {
     const git = yield* GitVcsDriver.GitVcsDriver;
     const commands: string[] = [];
+    const remotes: string[] = [];
     const triage = yield* Layer.build(TriageService.layer).pipe(
       Effect.map(Context.get(TriageService.TriageService)),
       Effect.provideService(GitVcsDriver.GitVcsDriver, {
@@ -61,6 +75,7 @@ const makeTriage = (
         execute: (input) => {
           const command = input.args[0] ?? "";
           commands.push(command);
+          if (command === "ls-remote") remotes.push(input.args[1] ?? "");
           return answer(command, input).pipe(
             Effect.map((stdout) => ({
               exitCode: ChildProcessSpawner.ExitCode(0),
@@ -73,7 +88,7 @@ const makeTriage = (
         },
       }),
     );
-    return { triage, commands };
+    return { triage, commands, remotes };
   });
 
 const readContext = Effect.gen(function* () {
@@ -91,12 +106,15 @@ it.effect("reuses a finished clone without fetching", () =>
     yield* fs.makeDirectory(`${config.baseDir}/source/${RELEASE_COMMIT}/.git`, {
       recursive: true,
     });
-    const { triage, commands } = yield* makeTriage();
+    const { triage, commands, remotes } = yield* makeTriage();
 
     yield* triage.prepare({ client: {} });
 
     assert.deepEqual(commands, ["ls-remote", "rev-parse"]);
-    assert.include(yield* readContext, "The server cloned the source for its own version");
+    assert.deepEqual(remotes, [`https://${FORK}`]);
+    const context = yield* readContext;
+    assert.include(context, "The server cloned the source for its own version");
+    assert.include(context, `- Repo: https://${FORK}\n`);
   }).pipe(Effect.provide(TestLayer)),
 );
 
@@ -130,8 +148,69 @@ it.effect("removes clean clones of earlier builds from the source cache", () =>
     const { triage } = yield* makeTriage();
 
     yield* triage.prepare({ client: {} });
+    yield* triage.drain;
 
     assert.deepEqual((yield* fs.readDirectory(source)).toSorted(), [RELEASE_COMMIT]);
+  }).pipe(Effect.provide(TestLayer)),
+);
+
+it.effect("opens triage without waiting to check or remove clones of earlier builds", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const config = yield* ServerConfig.ServerConfig;
+    const source = `${config.baseDir}/source`;
+    yield* fs.makeDirectory(`${source}/${RELEASE_COMMIT}/.git`, { recursive: true });
+    yield* fs.makeDirectory(`${source}/24a5119/.git`, { recursive: true });
+    // Held until triage opens: on large clones this check takes seconds.
+    const staleCheckDone = yield* Deferred.make<void>();
+    const { triage } = yield* makeTriage((command) =>
+      command === "status"
+        ? Deferred.await(staleCheckDone).pipe(Effect.as(""))
+        : Effect.succeed(
+            command === "ls-remote"
+              ? `${RELEASE_COMMIT}\trefs/tags/v${packageJson.version}\n`
+              : command === "rev-parse"
+                ? `${RELEASE_COMMIT}\n`
+                : "",
+          ),
+    );
+
+    const { prompt } = yield* triage.prepare({ client: {} });
+    yield* Deferred.succeed(staleCheckDone, undefined);
+
+    assert.include(prompt, "triage-playbook.md");
+  }).pipe(Effect.provide(TestLayer)),
+);
+
+it.effect("keeps a clone a later session reused while the prune was checking it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const config = yield* ServerConfig.ServerConfig;
+    const source = `${config.baseDir}/source`;
+    const [first, second] = ["1111111", "2222222"];
+    yield* fs.makeDirectory(`${source}/${first}/.git`, { recursive: true });
+    yield* fs.makeDirectory(`${source}/${second}/.git`, { recursive: true });
+    const mains = [first, second];
+    const checking = yield* Deferred.make<void>();
+    const reused = yield* Deferred.make<void>();
+    const { triage } = yield* makeTriage((command, input) =>
+      command === "ls-remote"
+        ? Effect.succeed(`${mains.shift()}\trefs/heads/main\n`)
+        : command === "status"
+          ? Deferred.succeed(checking, undefined).pipe(
+              Effect.andThen(Deferred.await(reused)),
+              Effect.as(""),
+            )
+          : Effect.succeed(command === "rev-parse" ? `${input.cwd.split("/").at(-1)}\n` : ""),
+    );
+
+    yield* triage.prepare({ client: {} });
+    yield* Deferred.await(checking);
+    yield* triage.prepare({ client: {} });
+    yield* Deferred.succeed(reused, undefined);
+    yield* triage.drain;
+
+    assert.isTrue(yield* fs.exists(`${source}/${second}`));
   }).pipe(Effect.provide(TestLayer)),
 );
 
@@ -206,6 +285,7 @@ it.effect("keeps clones of earlier builds that hold local work", () =>
     );
 
     yield* triage.prepare({ client: {} });
+    yield* triage.drain;
 
     assert.deepEqual(
       (yield* fs.readDirectory(source)).toSorted(),

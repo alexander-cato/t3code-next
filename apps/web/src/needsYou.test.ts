@@ -1,7 +1,7 @@
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { nextNeedsYou, rankNeedsYou } from "./needsYou";
+import { rankNeedsYou } from "./needsYou";
 
 const environmentId = EnvironmentId.make("env");
 const NOW = "2026-11-29T12:00:00.000Z";
@@ -31,6 +31,8 @@ function thread(id: string, overrides: Partial<Shell> = {}): Shell {
     runtime: null,
     snoozedUntil: null,
     snoozedAt: null,
+    settledOverride: null,
+    settledAt: null,
     lastVisitedAt: NOW,
     updatedAt: "2026-11-29T10:00:00.000Z",
     ...overrides,
@@ -43,6 +45,39 @@ const rank = (threads: Shell[]) =>
   );
 
 describe("rankNeedsYou", () => {
+  it.each(["orchestrator:project", "chat"])(
+    "acknowledges only failures through settlement for %s",
+    (id) => {
+      const latestRun = {
+        runId: RunId.make("old"),
+        status: "failed" as const,
+        assistantMessageId: null,
+        requestedAt: "2026-11-29T11:00:00.000Z",
+        startedAt: null,
+        completedAt: "2026-11-29T11:30:00.000Z",
+      };
+      const failed = thread(id, { latestRun, lastVisitedAt: null });
+      expect(rank([failed])).toEqual([`${id}:failed`]);
+      const settled = thread(id, {
+        ...failed,
+        settledOverride: "settled",
+        settledAt: latestRun.completedAt,
+        updatedAt: NOW,
+      });
+      expect(rank([settled])).toEqual([]);
+      expect(rank([{ ...settled, settledOverride: null }])).toEqual([]);
+      for (const settledAt of [null, "invalid"]) {
+        expect(rank([{ ...settled, settledAt }])).toEqual([`${id}:failed`]);
+      }
+      expect(rank([{ ...settled, settledOverride: "active", settledAt: null }])).toEqual([
+        `${id}:failed`,
+      ]);
+      expect(rank([{ ...settled, hasPendingUserInput: true }])).toEqual([`${id}:input`]);
+      const newFailure = { ...latestRun, runId: RunId.make("new"), completedAt: NOW };
+      expect(rank([{ ...settled, latestRun: newFailure }])).toEqual([`${id}:failed`]);
+    },
+  );
+
   it("ranks approvals, then questions, guests, ready plans and failures", () => {
     expect(
       rank([
@@ -187,27 +222,5 @@ describe("stuck delegated workers", () => {
         }),
       ]),
     ).toEqual([]);
-  });
-});
-
-describe("nextNeedsYou", () => {
-  const queue = rankNeedsYou(
-    [
-      thread("a", { hasPendingApprovals: true, updatedAt: "2026-11-29T09:00:00.000Z" }),
-      thread("b", { hasPendingApprovals: true, updatedAt: "2026-11-29T10:00:00.000Z" }),
-    ],
-    { now: NOW, delegatedUnderParent: new Set() },
-  );
-
-  it("starts at the top, steps past the current thread, and wraps", () => {
-    expect(nextNeedsYou(queue, null)?.title).toBe("a");
-    expect(nextNeedsYou(queue, "env:other")?.title).toBe("a");
-    expect(nextNeedsYou(queue, "env:a")?.title).toBe("b");
-    expect(nextNeedsYou(queue, "env:b")?.title).toBe("a");
-  });
-
-  it("has nowhere to go when only the current thread waits", () => {
-    expect(nextNeedsYou(queue.slice(0, 1), "env:a")).toBeNull();
-    expect(nextNeedsYou([], null)).toBeNull();
   });
 });

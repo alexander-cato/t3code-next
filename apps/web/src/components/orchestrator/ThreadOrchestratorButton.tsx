@@ -33,7 +33,6 @@ export function ThreadOrchestratorButton({
           <Button
             size="xs"
             variant="ghost-muted"
-            className="min-w-0 shrink"
             aria-label={gt`Open orchestrator`}
             onClick={() => void openOrchestrator(projectRef)}
           />
@@ -45,7 +44,7 @@ export function ThreadOrchestratorButton({
         }
       >
         <NetworkIcon aria-hidden />
-        <span className="min-w-0 max-w-32 truncate max-sm:hidden">
+        <span className="max-w-32 truncate max-sm:hidden @max-[36rem]/chat-header:hidden">
           <T>Orchestrator</T>
         </span>
       </SharedTooltipTrigger>
@@ -79,7 +78,6 @@ function ManagedOrchestratorPill({
         <Button
           size="xs"
           variant={needsYouCount > 0 ? "warning-outline" : "outline"}
-          className="min-w-0 shrink"
           aria-label={ariaLabel}
           onClick={onOpen}
         />
@@ -96,7 +94,9 @@ function ManagedOrchestratorPill({
       }
     >
       <NetworkIcon aria-hidden />
-      <span className="min-w-0 max-w-32 truncate max-sm:hidden">{orchestratorName}</span>
+      <span className="max-w-32 truncate max-sm:hidden @max-[36rem]/chat-header:hidden">
+        {orchestratorName}
+      </span>
       {needsYouCount > 0 ? (
         <span className="inline-flex items-center gap-1 tabular-nums">
           <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />

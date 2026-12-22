@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -24,6 +24,12 @@ import { ProviderEventLoggers } from "@t3tools/provider-core/server/ProviderEven
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import { FetchHttpClient } from "effect/http";
+import * as Gateway from "../../mcp/McpGateway.ts";
+import * as McpClientOAuth from "../../mcp/McpClientOAuth.ts";
+import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import { ServerConfig } from "../../config.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
 import {
   ClaudeAgentSdkQueryRunner,
   type ClaudeAgentSdkBindings,
@@ -86,25 +92,8 @@ it.effect("forks a session stored under the instance's own CLAUDE_CONFIG_DIR", (
       });
       const projectDir = yield* writeClaudeSession(configDir);
       const hostConfigDir = (yield* HostProcess.Environment).CLAUDE_CONFIG_DIR;
-      let inProcessForkCalls = 0;
 
-      const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
-        Effect.provide(
-          makeLayerQueryRunner({
-            forkSession: (...args) => {
-              inProcessForkCalls += 1;
-              return Promise.reject(
-                new Error(`Unexpected in-process forkSession call: ${JSON.stringify(args)}`),
-              );
-            },
-          }).pipe(
-            Layer.provide(PortScanner.layerTest),
-            Layer.provide(
-              Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined }),
-            ),
-          ),
-        ),
-      );
+      const runner = yield* ClaudeAgentSdkQueryRunner.pipe(Effect.provide(makeTestQueryRunner()));
       const forked = yield* runner.forkSession({
         sessionId: FORK_SESSION_ID,
         options: { dir: "/repo" },
@@ -127,7 +116,6 @@ it.effect("forks a session stored under the instance's own CLAUDE_CONFIG_DIR", (
       assert.isString(inheritedHead);
       assert.equal(forked.headMessageId, inheritedHead);
       assert.equal((yield* HostProcess.Environment).CLAUDE_CONFIG_DIR, hostConfigDir);
-      assert.equal(inProcessForkCalls, 0);
     }),
   ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
@@ -486,6 +474,140 @@ const openFakeCli = (cli: string) =>
   });
 
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI process", () => {
+  const scopes = HostProcess.Platform.defaultValue() === "linux" ? [false, true] : [false];
+  it.effect.each(scopes)("stops detached MCP helpers (scope missing: %s)", (missingScope) =>
+    Effect.gen(function* () {
+      const cli = fakeClaudeCli("cat >/dev/null");
+      const dir = NodePath.dirname(cli);
+      const fifo = NodePath.join(dir, "alive");
+      // Not `sleep`: macOS hides the environment, and so the CLI's marker, of its own programs.
+      NodeFS.writeFileSync(NodePath.join(dir, "job.cjs"), "setInterval(() => {}, 600_000);");
+      NodeChildProcess.execFileSync("mkfifo", [fifo]);
+      const alive = NodeFS.createReadStream(fifo);
+      const started = new Promise<void>((resolve) => alive.once("open", () => resolve()));
+      const stopped = new Promise<void>((resolve) => alive.once("close", () => resolve()));
+      alive.resume();
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          try {
+            process.kill(Number(NodeFS.readFileSync(NodePath.join(dir, "pid"), "utf8")));
+          } catch {}
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }),
+      );
+      const threadId = ThreadId.make("thread-helper");
+      const config = ServerConfig.layerTest(dir, dir);
+      const gateway = yield* Gateway.McpGateway.pipe(
+        Effect.provide(
+          Gateway.layer.pipe(
+            Layer.provide(McpClientOAuth.layer),
+            Layer.provide(ServerSecretStore.layer),
+            Layer.provide(config),
+            Layer.provide(FetchHttpClient.layer),
+          ),
+        ),
+      );
+      const instance = ProviderInstanceId.make("claude");
+      const endpoint = "http://localhost/mcp";
+      const authorizationHeader = "Bearer test-token";
+      yield* gateway.route({
+        enabled: true,
+        threadId,
+        credentialId: "credential",
+        providerInstanceId: instance,
+        endpoint,
+        authorizationHeader,
+        tools: { servers: [], disabledSkills: [], fingerprint: "test" },
+      });
+      const routes = yield* gateway.stdio(threadId, "credential");
+      assert.isDefined(routes);
+      const env = { HOME: dir, PATH: (yield* HostProcess.Environment).PATH };
+      const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
+        Effect.provide(
+          makeTestQueryRunner({
+            query: ({ options }) => {
+              const child = options!.spawnClaudeCodeProcess!({
+                command: cli,
+                args: [],
+                cwd: dir,
+                env,
+                signal: new AbortController().signal,
+              });
+              return {
+                initializationResult: async () => ({}),
+                setMcpServers: async () => ({ errors: {} }),
+                close: () => child.stdin.end(),
+              } as unknown as ClaudeSdk.Query;
+            },
+          }).pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(Gateway.McpGateway, gateway),
+                // A login session can start Claude in a scope without being able to join it.
+                Layer.succeed(AgentScope, {
+                  ...AgentScope.defaultValue(),
+                  wrap: ({ command, args }) =>
+                    Effect.succeed({
+                      command,
+                      args,
+                      unit: missingScope ? "t3code-missing.scope" : undefined,
+                    }),
+                }),
+                ServerSettingsService.layerTest({ mcpGatewayEnabled: true }),
+                config,
+              ),
+            ),
+          ),
+        ),
+      );
+      const command = "/bin/sh";
+      const args = [
+        "-c",
+        `read -r line
+        perl -e 'setpgrp(0,0); exec @ARGV' sh -c '"$1" job.cjs > alive & echo $! > pid' sh "${process.execPath}"
+        echo '{"id":1,"result":{"capabilities":{}}}'
+        cat >/dev/null`,
+      ];
+      const session = yield* runner.open({
+        threadId,
+        providerSessionId: ProviderSessionId.make("session-helper"),
+        mcpSession: {
+          threadId,
+          environmentId: EnvironmentId.make("env"),
+          providerInstanceId: instance,
+          providerSessionId: "credential",
+          endpoint,
+          authorizationHeader,
+          browserToolsAvailable: false,
+          tools: {
+            servers: [{ name: "files", transport: { type: "stdio", command, args, env: [] } }],
+            disabledSkills: [],
+            fingerprint: "test",
+          },
+        },
+        options: {
+          cwd: dir,
+          pathToClaudeCodeExecutable: cli,
+          env,
+          sessionId: "test",
+          model: "test",
+          tools: [],
+          permissionMode: "default",
+          mcpServers: { files: { command, args } },
+        },
+      });
+      const [route] = routes.values();
+      assert.isDefined(route);
+      yield* route.handle("POST", undefined, Buffer.from('{"method":"initialize","id":1}'));
+      yield* Effect.promise(() => started);
+      yield* session.close;
+      assert.isDefined(session.exited);
+      yield* session.exited;
+      yield* TestClock.adjust("2 seconds");
+      yield* Effect.promise(() => stopped);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   // The leftover child holds a FIFO open; its death produces EOF without polling.
   it.effect("stops what the CLI left running when the session closes", () =>
     Effect.gen(function* () {
@@ -574,11 +696,16 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       const cli = fakeClaudeCli(
         [
           'dir=$(dirname "$0")',
-          `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c 'sleep 600 > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir"`,
+          `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c '"$2" "$1/job.cjs" > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir" "${process.execPath}"`,
           "cat > /dev/null",
         ].join("\n"),
       );
       const dir = NodePath.dirname(cli);
+      // Not `sleep`: macOS hides the environment, and so the CLI's marker, of its own programs.
+      NodeFS.writeFileSync(
+        NodePath.join(dir, "job.cjs"),
+        'process.stdout.write("started"); setInterval(() => {}, 600_000);',
+      );
       NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "alive")]);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
@@ -589,9 +716,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         }),
       );
       const alive = NodeFS.createReadStream(NodePath.join(dir, "alive"));
-      const leftoverStarted = new Promise<void>((resolve) => alive.once("open", () => resolve()));
+      const leftoverStarted = new Promise<void>((resolve) => alive.once("data", () => resolve()));
       const leftoverStopped = new Promise<void>((resolve) => alive.once("close", () => resolve()));
-      alive.resume();
 
       const session = yield* openFakeCli(cli).pipe(Effect.provide(realQueryRunner));
       yield* Effect.promise(() => leftoverStarted);
@@ -638,6 +764,35 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     },
   );
 
+  it.effect("follows a live job's process group on macOS, never one with no known member", () => {
+    const cli = processRow(1000, 10, 0);
+    const live = processRow(1300, 1, 1);
+    const leftovers = (followGroups: boolean) => {
+      const tables = [
+        [cli, processRow(1200, 1000, 1), processRow(1300, 1000, 1)],
+        [
+          live,
+          { ...processRow(1301, 1, 2), pgid: 1300 },
+          // Job 1200 exited and its pid came around again, so its group and 1201's child are not ours.
+          { ...processRow(1201, 1, 2), pgid: 1200 },
+          processRow(1202, 1201, 2),
+        ],
+      ];
+      const tracker = makeClaudeDescendantPoll(
+        Effect.sync(() => tables.shift() ?? []),
+        { followGroups },
+      ).track(1000);
+      return Effect.gen(function* () {
+        yield* tracker.refresh;
+        return (yield* tracker.leftovers).tracked.map((row) => row.pid);
+      });
+    };
+    return Effect.gen(function* () {
+      assert.deepStrictEqual(yield* leftovers(true), [1300, 1301]);
+      assert.deepStrictEqual(yield* leftovers(false), [1300]);
+    });
+  });
+
   it.effect("reads the process table once per poll for every working CLI", () => {
     let reads = 0;
     const descendantPoll = makeClaudeDescendantPoll(
@@ -646,12 +801,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         return [
           processRow(1000, 10, 0),
           processRow(1100, 1000, 1),
+          processRow(1200, 10, 1),
+          processRow(1300, 1200, 2),
           processRow(2000, 10, 0),
           processRow(2100, 2000, 1),
         ];
       }),
     );
     const first = descendantPoll.track(1000);
+    first.commands.add(1200);
     const second = descendantPoll.track(2000);
     return Effect.gen(function* () {
       first.work();
@@ -660,7 +818,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       assert.strictEqual(reads, 1);
       assert.deepStrictEqual(
         [...first.tracked.values()].map((row) => row.pid),
-        [1100],
+        [1300, 1100],
       );
       assert.deepStrictEqual(
         [...second.tracked.values()].map((row) => row.pid),
@@ -711,6 +869,25 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       assert.deepStrictEqual(
         unknown.map((row) => row.pid),
         [6001],
+      );
+
+      // A detached python3 runs from Python.app; one an opened app started has that app's bundle id.
+      const python =
+        "/opt/homebrew/Frameworks/Python.framework/Versions/3.15/Resources/Python.app/Contents/MacOS/Python";
+      const pythons = yield* selectMarkedMacOsDescendants(
+        [processRow(8100, 1, 10), processRow(8200, 1, 10), processRow(8300, 1, 10)],
+        [
+          ` 8100 ${python} server.py ${marker} __CFBundleIdentifier=cli.host`,
+          ` 8200 ${python} idle.py ${marker} __CFBundleIdentifier=org.python.IDLE`,
+          ` 8300 ${python} server.py ${marker}`,
+        ].join("\n"),
+        marker,
+        (pids) => Effect.succeed(pids.map((pid) => ` ${pid} ${python}`).join("\n")),
+        "cli.host",
+      );
+      assert.deepStrictEqual(
+        pythons.map((row) => row.pid),
+        [8100],
       );
     }),
   );

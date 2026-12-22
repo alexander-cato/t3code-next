@@ -60,9 +60,7 @@ const DeviceListTool = Tool.make("device_list", {
   // An empty struct serializes as `anyOf [object, array]`, which some
   // providers reject and then drop every tool on the server with it.
   parameters: Schema.Struct({
-    hostId: Schema.optional(
-      Schema.String.annotate({ description: "Limit to one device host. Defaults to all hosts." }),
-    ),
+    hostId: Schema.optional(Schema.String),
   }),
   success: DeviceToolListResult,
   failure: DeviceToolFailure,
@@ -99,7 +97,7 @@ const DeviceOpenTool = Tool.make("device_open", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 export const DeviceScreenshotTool = Tool.make("device_screenshot", {
-  description: "Capture an open device or VM as PNG. Interact via agent-device or vm_control.",
+  description: "Capture an open device or VM as PNG.",
   parameters: DeviceToolTargetInput,
   success: DeviceToolScreenshotResult,
   failure: DeviceToolFailure,
@@ -114,7 +112,7 @@ export const DeviceScreenshotTool = Tool.make("device_screenshot", {
 
 const DeviceCloseTool = Tool.make("device_close", {
   description:
-    "Close here. shutdown=true stops devices or suspends unshared VMs. For 24h cleanup, finish jobs and name the temporary virtualMachine with shutdown=true.",
+    "Close here. shutdown stops devices or suspends unshared VMs. For 24h cleanup finish jobs and name the temporary deviceId or virtualMachine with shutdown=true.",
   parameters: DeviceToolCloseInput,
   success: Schema.Record(Schema.String, Schema.Never),
   failure: DeviceToolFailure,

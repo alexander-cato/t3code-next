@@ -1,6 +1,7 @@
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { Menu } from "../../components/ui/Menu";
 import { RowPressable } from "../../components/ui/RowPressable";
+import { QuestionAnswer } from "../threads/NextActions";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -10,7 +11,6 @@ import type { ReactNode } from "react";
 import * as Haptics from "expo-haptics";
 import { useNavigateToPullRequest } from "../../native/useOpenPullRequest";
 import { orchestratorRequestRowsAtom } from "../../state/threads";
-import { useQuietThreadShell } from "../../state/entities";
 import {
   orchestratorEnvironment,
   useCanSetOrchestratorAgent,
@@ -25,10 +25,9 @@ import {
   type WorkBranch,
   type WorkWait,
   orchestratorDeliveryLabel,
+  type OrchestratorRequestRow,
   orchestratorRequestRowCopy,
   orchestratorEvidenceLabel,
-  projectTaskDetails,
-  projectWorkStateLabel,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import {
   isAtomCommandInterrupted,
@@ -53,7 +52,7 @@ import { Pressable, View } from "react-native";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
-import { relativeTime } from "../../lib/time";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -76,82 +75,49 @@ export const taskIcons = {
   snoozed: "moon",
 } as const satisfies Record<ProjectTaskState, AppSymbolName>;
 
-export function TaskRow({
-  environmentId,
-  entry,
-  selected,
-  onOpen,
-  projectTitle,
-  connected,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly onOpen?: ((ref: ScopedThreadRef) => void) | undefined;
-  readonly entry: OrchestratorHistoryItem | ProjectTask;
-  readonly selected?: boolean;
-  readonly connected: boolean;
-  readonly projectTitle?: string | undefined;
-}) {
+/** The one change a task's row offers in its menu. */
+export function useTaskAction(
+  environmentId: EnvironmentId,
+  item: ProjectTask | null,
+  shell: EnvironmentThreadShell | null,
+  connected: boolean,
+): Parameters<typeof ActionRow>[0]["action"] {
   const gt = useGT();
-  const m = useMessages();
-  const canUnarchive =
-    useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && connected;
-  const unarchive = useAtomCommand(threadEnvironment.unarchive, { reportFailure: false });
-  const pushThread = useOpenThread();
-  const returnToThread = onOpen ?? pushThread;
-  const item = "state" in entry ? entry : null;
-  const ref = { environmentId, threadId: item?.queuedLaunch ? item.ownerThreadId : entry.threadId };
-  const archived = entry.archived === true || item?.state === "archived";
-  const owner = useOrchestratorOwnershipLabel(
-    item && !item.userStarted && item.ownerThreadId !== item.threadId
-      ? (item.ownerTitle ?? gt`Orchestrator`)
-      : null,
+  const supervisor = useOrchestratorOwner(
+    item && { environmentId, threadId: item.queuedLaunch ? item.ownerThreadId : item.threadId },
   );
-  const shell = useQuietThreadShell(item && !item.queuedLaunch ? ref : null);
-  const supervisor = useOrchestratorOwner(ref);
   const canSet = useCanSetOrchestratorAgent(environmentId);
   const setAgent = useSetOrchestratorAgent();
-  const action =
-    !connected || !canSet || !item || archived
-      ? null
-      : item.queuedLaunch
-        ? {
-            title: gt`Remove from queue`,
-            destructive: true,
-            run: () => void setAgent.cancelLaunch({ environmentId, threadId: item.threadId }),
-          }
-        : supervisor
-          ? {
-              title: gt`Remove from orchestrator`,
-              destructive: true,
-              run: () => void setAgent.remove(ref),
-            }
-          : shell && canBeAgent(shell)
-            ? { title: gt`Add to orchestrator`, run: () => void setAgent.add(ref, item.projectId) }
-            : null;
-  const next = gt({ context: "label before a task's next step" })`Next`;
-  const description = item
-    ? [
-        chatDescription(
-          projectWorkStateLabel(item, m),
-          owner ?? (item.userStarted ? gt`You` : null),
-          relativeTime(item.updatedAt, undefined, m),
-        ),
-        projectTaskDetails(item, m).join(" · "),
-        item.task && item.state !== "stopped" && item.state !== "complete" && !archived
-          ? `${next} · ${item.task.nextAction}`
-          : null,
-      ]
-        .filter(Boolean)
-        .join("\n")
-    : chatDescription(
-        archived ? gt`Archived` : null,
-        projectTitle,
-        orchestratorDeliveryLabel(entry, m),
-        relativeTime(entry.updatedAt, undefined, m),
-      );
-  const restore = async () => {
-    const result = await unarchive({ environmentId, input: { threadId: entry.threadId } });
-    if (result._tag === "Success") returnToThread(ref);
+  if (!connected || !canSet || !item || item.archived === true || item.state === "archived")
+    return null;
+  const ref = { environmentId, threadId: item.threadId };
+  if (item.queuedLaunch)
+    return {
+      title: gt`Remove from queue`,
+      destructive: true,
+      run: () => void setAgent.cancelLaunch(ref),
+    };
+  if (supervisor)
+    return {
+      title: gt`Remove from orchestrator`,
+      destructive: true,
+      run: () => void setAgent.remove(ref),
+    };
+  return shell && canBeAgent(shell)
+    ? { title: gt`Add to orchestrator`, run: () => void setAgent.add(ref, item.projectId) }
+    : null;
+}
+
+/** Asks first, then restores a task's chat. Undefined where this connection can't. */
+export function useUnarchiveTask(environmentId: EnvironmentId, connected: boolean) {
+  const gt = useGT();
+  const m = useMessages();
+  const allowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && connected;
+  const unarchive = useAtomCommand(threadEnvironment.unarchive, { reportFailure: false });
+  if (!allowed) return undefined;
+  const restore = async (threadId: ThreadId, onRestored: () => void) => {
+    const result = await unarchive({ environmentId, input: { threadId } });
+    if (result._tag === "Success") onRestored();
     else if (!isAtomCommandInterrupted(result)) {
       Dialog.alert(
         gt`Could not unarchive thread`,
@@ -160,51 +126,66 @@ export function TaskRow({
     }
   };
   return (
-    <View
-      accessibilityState={{ selected: selected ?? false }}
-      className={selected ? "border-l-2 border-accent" : undefined}
-    >
-      {item?.state === "needs-you" && shell ? (
-        <RequestChatRows
-          onOpen={onOpen}
-          chat={shell}
-          ownerTitle={item.userStarted ? undefined : item.ownerTitle}
-          projectTitle={chatDescription(projectTitle, item.userStarted ? gt`You` : null)}
-          taskStage={
-            chatDescription(projectTaskDetails(item, m).join(" · "), item.task?.nextAction) ?? null
-          }
-          action={action}
-        />
-      ) : (
-        <ActionRow
-          action={action}
-          icon={item ? taskIcons[item.state] : "clock"}
-          label={entry.title}
-          description={description}
-          onPress={
-            archived && !canUnarchive
-              ? undefined
-              : () => {
-                  if (!archived) return returnToThread(ref);
-                  if (canUnarchive)
-                    Dialog.confirm({
-                      title: gt`Unarchive ${{ title: entry.title }}`,
-                      confirmText: gt({ context: "verb, swipe action" })`Unarchive`,
-                      onConfirm: () => void restore(),
-                    });
-                }
-          }
-        />
-      )}
+    { threadId, title }: { readonly threadId: ThreadId; readonly title: string },
+    onRestored: () => void,
+  ) =>
+    Dialog.confirm({
+      title: gt`Unarchive ${{ title }}`,
+      confirmText: gt({ context: "verb, swipe action" })`Unarchive`,
+      onConfirm: () => void restore(threadId, onRestored),
+    });
+}
+
+/** Opens what a request needs: its place in the chat, or the pull request whose checks wait. */
+export function useOpenRequest(onOpen?: (ref: ScopedThreadRef) => void) {
+  const pushThread = useOpenThread();
+  const openPullRequest = useNavigateToPullRequest({ replace: false });
+  return ({ source, status, timelineItemId }: OrchestratorRequestRow) => {
+    void Haptics.selectionAsync();
+    if (status.phase === "ci-approval") {
+      void openPullRequest(status.pr.url, {
+        environmentId: source.environmentId,
+        projectId: source.projectId,
+      });
+      return;
+    }
+    const ref = { environmentId: source.environmentId, threadId: source.id };
+    if (timelineItemId !== null) requestThreadMessageJump(threadKey(ref), timelineItemId);
+    (onOpen ?? pushThread)(ref);
+  };
+}
+
+export function TaskRow({
+  environmentId,
+  entry,
+  projectTitle,
+  connected,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly entry: OrchestratorHistoryItem;
+  readonly connected: boolean;
+  readonly projectTitle?: string | undefined;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const unarchive = useUnarchiveTask(environmentId, connected);
+  const openThread = useOpenThread();
+  const open = () => openThread({ environmentId, threadId: entry.threadId });
+  return (
+    <View>
+      <ActionRow
+        action={null}
+        icon="clock"
+        label={entry.title}
+        description={chatDescription(
+          entry.archived ? gt`Archived` : null,
+          projectTitle,
+          orchestratorDeliveryLabel(entry, m),
+          formatCompactRelativeTime(entry.updatedAt, m),
+        )}
+        onPress={entry.archived ? unarchive && (() => unarchive(entry, open)) : open}
+      />
       {entry.task ? <Evidence task={entry.task} /> : null}
-      {!archived && item && item.state !== "complete" && item.state !== "stopped" ? (
-        <WorkDependencies
-          environmentId={environmentId}
-          threadId={entry.threadId}
-          task={item.task}
-          onOpen={onOpen}
-        />
-      ) : null}
     </View>
   );
 }
@@ -332,7 +313,7 @@ export function Evidence({ task }: { readonly task: OrchestratorTask }) {
               orchestratorEvidenceLabel(evidence.stage, m),
               evidence.target,
               evidence.detail,
-              expanded ? relativeTime(evidence.at, undefined, m) : null,
+              expanded ? formatCompactRelativeTime(evidence.at, m) : null,
             )}
           </Text>
         </View>
@@ -422,14 +403,12 @@ export function ActionRow(props: {
 }
 
 export function RequestChatRows({
-  onOpen,
   chat,
   ownerTitle,
   projectTitle,
   taskStage,
   action,
 }: {
-  readonly onOpen?: ((ref: ScopedThreadRef) => void) | undefined;
   readonly chat: EnvironmentThreadShell;
   readonly ownerTitle: string | undefined;
   readonly projectTitle: string | undefined;
@@ -438,9 +417,8 @@ export function RequestChatRows({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const pushThread = useOpenThread();
-  const returnToThread = onOpen ?? pushThread;
-  const openPullRequest = useNavigateToPullRequest({ replace: false });
+  const openThread = useOpenThread();
+  const openRequest = useOpenRequest();
   const requests = useAtomValue(orchestratorRequestRowsAtom(chat));
 
   if (requests.length === 0) {
@@ -450,7 +428,7 @@ export function RequestChatRows({
         label={chat.title}
         description={chatDescription(projectTitle, taskStage, gt`Open chat`)}
         ownerTitle={ownerTitle}
-        onPress={() => returnToThread({ environmentId: chat.environmentId, threadId: chat.id })}
+        onPress={() => openThread({ environmentId: chat.environmentId, threadId: chat.id })}
         action={action}
       />
     );
@@ -467,42 +445,40 @@ export function RequestChatRows({
         </Text>
       )}
       {requests.map((request, index) => {
-        const { source, status, detail, timelineItemId } = request;
+        const { source, status, detail } = request;
         const ref = { environmentId: source.environmentId, threadId: source.id };
         const copy = orchestratorRequestRowCopy(request, m);
         const sourceIsChat = source.id === chat.id && source.environmentId === chat.environmentId;
         return (
-          <ActionRow
-            key={threadKey(ref)}
-            icon={
-              status.phase === "question" && !request.userOnly
-                ? "questionmark.bubble"
-                : "exclamationmark.circle"
-            }
-            label={source.title}
-            ownerTitle={ownerTitle}
-            description={chatDescription(
-              sourceIsChat ? taskStage : null,
-              copy.kind,
-              copy.count,
-              projectTitle,
-            )}
-            request={{ action: copy.action, detail }}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              if (status.phase === "ci-approval") {
-                void openPullRequest(status.pr.url, {
-                  environmentId: source.environmentId,
-                  projectId: source.projectId,
-                });
-              } else {
-                if (timelineItemId !== null)
-                  requestThreadMessageJump(threadKey(ref), timelineItemId);
-                returnToThread(ref);
+          <View key={threadKey(ref)}>
+            <ActionRow
+              icon={
+                status.phase === "question" && !request.userOnly
+                  ? "questionmark.bubble"
+                  : "exclamationmark.circle"
               }
-            }}
-            action={index === 0 && action !== null ? { ...action, chatTitle: chat.title } : null}
-          />
+              label={source.title}
+              ownerTitle={ownerTitle}
+              description={chatDescription(
+                sourceIsChat ? taskStage : null,
+                copy.kind,
+                copy.count,
+                projectTitle,
+              )}
+              request={{
+                action: copy.action,
+                detail:
+                  status.phase === "question" && !request.userOnly && request.questions.length
+                    ? undefined
+                    : detail,
+              }}
+              onPress={() => openRequest(request)}
+              action={index === 0 && action !== null ? { ...action, chatTitle: chat.title } : null}
+            />
+            {request.questions.map((prompt) => (
+              <QuestionAnswer key={prompt.requestId} threadRef={ref} request={prompt} />
+            ))}
+          </View>
         );
       })}
     </View>

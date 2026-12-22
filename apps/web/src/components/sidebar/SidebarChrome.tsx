@@ -18,6 +18,7 @@ import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-route
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import { isHomeDraftOpen } from "../../homeDraft";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
   navigateHistory,
@@ -50,8 +51,7 @@ import {
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
-import { needsYouRequestCount } from "../../needsYou";
-import { useNeedsYouQueue } from "./SidebarNeedsYou";
+import { useSidebarNeedsYouCount } from "../inbox/useNeedsYouInbox";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
@@ -271,6 +271,7 @@ function SidebarCommandPaletteButton({ onBackdrop }: { onBackdrop: boolean }) {
 
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
+  const router = useRouter();
   return (
     <Link
       aria-label={gt`${{ app: APP_BASE_NAME }} home`}
@@ -278,6 +279,12 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
         "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
       )}
+      onClick={(event) => {
+        // Modified clicks open another tab or window.
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        // Home would replace itself with this same draft, leaving a duplicate Back stop.
+        if (isHomeDraftOpen(router)) event.preventDefault();
+      }}
       to="/"
     >
       <SidebarBrandMark />
@@ -367,6 +374,53 @@ function SidebarRailButton({
   );
 }
 
+/** Its own component, so opening and closing the sidebar does not re-render the rail. */
+function SidebarInboxButton({
+  isActive,
+  tooltipSide,
+  onClick,
+}: {
+  readonly isActive: boolean;
+  readonly tooltipSide: "right" | "bottom";
+  readonly onClick: () => void;
+}) {
+  const gt = useGT();
+  const needsYouCount = useSidebarNeedsYouCount();
+  const inboxLabel = gt({ context: "sidebar link to running, waiting and finished work" })`Inbox`;
+  const inboxTooltip =
+    needsYouCount > 0
+      ? gt`${{ label: inboxLabel }} (${plural(
+          { count: needsYouCount },
+          {
+            one: part`${{ count: needsYouCount }} needs you`,
+            other: part`${{ count: needsYouCount }} need you`,
+          },
+        )})`
+      : inboxLabel;
+
+  return (
+    <SidebarRailButton
+      icon={<InboxIcon />}
+      label={inboxLabel}
+      tooltip={inboxTooltip}
+      isActive={isActive}
+      tooltipSide={tooltipSide}
+      badge={
+        needsYouCount > 0 ? (
+          <span
+            aria-hidden
+            data-testid="sidebar-rail-inbox-badge"
+            className="pointer-events-none absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-warning px-0.5 text-4xs leading-none font-semibold tabular-nums text-foreground dark:text-background"
+          >
+            {needsYouCount > 9 ? "9+" : needsYouCount}
+          </span>
+        ) : null
+      }
+      onClick={onClick}
+    />
+  );
+}
+
 /**
  * Slim left icon rail on desktop (horizontal top icon strip on mobile) carrying app-level
  * destinations at the top and utilities at the bottom.
@@ -384,7 +438,6 @@ export const SidebarDestinationRail = memo(function SidebarDestinationRail({
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
-  const needsYouCount = needsYouRequestCount(useNeedsYouQueue());
   const tooltipSide = isMobile ? "bottom" : "right";
 
   const closeMobileSidebar = () => {
@@ -427,18 +480,6 @@ export const SidebarDestinationRail = memo(function SidebarDestinationRail({
     void navigate({ to: "/settings" });
   };
 
-  const inboxLabel = gt({ context: "sidebar link to running, waiting and finished work" })`Inbox`;
-  const inboxTooltip =
-    needsYouCount > 0
-      ? gt`${{ label: inboxLabel }} (${plural(
-          { count: needsYouCount },
-          {
-            one: part`${{ count: needsYouCount }} needs you`,
-            other: part`${{ count: needsYouCount }} need you`,
-          },
-        )})`
-      : inboxLabel;
-
   const destinationItems = (
     <>
       <SidebarRailButton
@@ -448,23 +489,9 @@ export const SidebarDestinationRail = memo(function SidebarDestinationRail({
         tooltipSide={tooltipSide}
         onClick={handleThreadsClick}
       />
-      <SidebarRailButton
-        icon={<InboxIcon />}
-        label={inboxLabel}
-        tooltip={inboxTooltip}
+      <SidebarInboxButton
         isActive={pathname === "/inbox"}
         tooltipSide={tooltipSide}
-        badge={
-          needsYouCount > 0 ? (
-            <span
-              aria-hidden
-              data-testid="sidebar-rail-inbox-badge"
-              className="pointer-events-none absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-warning px-0.5 text-4xs leading-none font-semibold tabular-nums text-foreground dark:text-background"
-            >
-              {needsYouCount > 9 ? "9+" : needsYouCount}
-            </span>
-          ) : null
-        }
         onClick={handleInboxClick}
       />
       <SidebarRailButton
