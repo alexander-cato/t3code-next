@@ -353,6 +353,47 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
     }).pipe(Effect.provide(layerIsolatedOutbox)),
   );
 
+  it.effect("keeps a cancelled retry's receipt while its failed start has no other record", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      const old = DateTime.formatIso(
+        DateTime.subtractDuration(
+          yield* DateTime.now,
+          Duration.sum(EffectOutbox.SETTLED_EFFECT_RETENTION, Duration.minutes(1)),
+        ),
+      );
+      for (const [index, [run, status, effect]] of (
+        [
+          ["failed", "failed", "cancelled"],
+          ["retried", "failed", "succeeded"],
+          ["stopped", "cancelled", "cancelled"],
+          ["rescued", "failed", "cancelled"],
+        ] as const
+      ).entries()) {
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
+          (run_id, thread_id, ordinal, provider, provider_instance_id, status, requested_at, payload_json)
+          VALUES (${run}, 'thread:receipts', ${index}, 'codex', 'codex', ${status}, ${old}, '{}')`;
+        yield* sql`INSERT INTO orchestration_v2_effect_outbox
+          (effect_id, command_id, thread_id, effect_type, payload_json, status,
+           available_at, created_at, updated_at, completed_at)
+          VALUES (${`effect:restart-continuation:${run}`}, 'retry', 'thread:receipts',
+            'provider-runtime.continue', ${JSON.stringify({ type: "provider-runtime.continue", sourceRunId: run })},
+            ${effect}, ${old}, ${old}, ${old}, ${old})`;
+      }
+      // The rescued start's cancelled retry is redundant once any successor run exists:
+      // the durable run rows already exclude the failed start from cleanup's holds.
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, provider_instance_id, status, requested_at, payload_json)
+        VALUES ('successor', 'thread:receipts', 4, 'codex', 'codex', 'succeeded', ${old},
+          ${JSON.stringify({ restartContinuationOfRunId: "rescued" })})`;
+      assert.equal(yield* outbox.pruneSettled, 3);
+      assert.deepEqual(yield* sql`SELECT effect_id FROM orchestration_v2_effect_outbox`, [
+        { effect_id: "effect:restart-continuation:failed" },
+      ]);
+    }).pipe(Effect.provide(layerIsolatedOutbox)),
+  );
+
   it.effect("wakes claimers when cancellation unblocks same-thread work", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;

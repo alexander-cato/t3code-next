@@ -646,8 +646,9 @@ export function continuationStartRetryDelayMs(
   let failedStarts = 0;
   for (
     let current: OrchestrationV2Run | undefined = run;
-    failedStarts <= CONTINUATION_START_RETRY_DELAYS_MS.length &&
     current !== undefined &&
+    // Past the last delay the answer is settled, which also ends a malformed cyclic history.
+    failedStarts <= CONTINUATION_START_RETRY_DELAYS_MS.length &&
     continuationFailedBeforePrompt(current, projection.providerTurns);
     current = projection.runs.find(
       (candidate) => candidate.id === current?.restartContinuationOfRunId,

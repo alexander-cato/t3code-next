@@ -163,6 +163,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
+import { withBindingWrite } from "../workspace/workspaceLease.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
 import {
@@ -20591,10 +20592,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       yield* ensureLaunchWorktree(command);
     }
-    const dispatch = threadDispatch.withLock(
-      commandThreadId(command),
-      dispatchWithReceiptEffect(command, [], undefined, expectedThreadSequence, undefined, report),
+    const commit = dispatchWithReceiptEffect(
+      command,
+      [],
+      undefined,
+      expectedThreadSequence,
+      undefined,
+      report,
     );
+    const destination =
+      command.type === "thread.metadata.update" || command.type === "thread.create"
+        ? command.worktreePath
+        : null;
+    const checkoutChanged = Effect.failSync(
+      () =>
+        new OrchestratorDispatchError({
+          commandType: command.type,
+          commandId: command.commandId,
+          cause: new Error("The checkout changed while waiting to bind the thread."),
+        }),
+    );
+    const dispatch = destination
+      ? withBindingWrite(fileSystem, path, destination, checkoutChanged, (verify) =>
+          threadDispatch.withLock(commandThreadId(command), verify.pipe(Effect.andThen(commit))),
+        )
+      : threadDispatch.withLock(commandThreadId(command), commit);
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.
       return yield* nativeImportLocks.withLock(
@@ -20616,9 +20638,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         target !== null ||
         (command.sideChat === true && source.lineage.sideChat === true);
       if (skipsSourceLock) return yield* dispatch;
-      const locked = threadDispatch.withLock(command.sourceThreadId, dispatch);
-      // A deleted source keeps its files only for its live forks, so none may be deleted meanwhile.
-      return yield* command.sideChat === true ? locked : threadDispatch.withDeletionLock(locked);
+      // The fork inherits its source's checkout, so reserve that like an explicit binding: before
+      // the thread locks, then confirm under them that the source still has the same one.
+      const inherited = source.worktreePath;
+      const locked = (verify: Effect.Effect<void, OrchestratorDispatchError>) => {
+        const fork = threadDispatch.withLock(
+          command.sourceThreadId,
+          Effect.gen(function* () {
+            yield* verify;
+            const current = yield* findThread(command.sourceThreadId);
+            if ((current?.worktreePath ?? null) !== inherited) return yield* checkoutChanged;
+            return yield* dispatch;
+          }),
+        );
+        // A deleted source keeps its files only for its live forks, so none may be deleted meanwhile.
+        return command.sideChat === true ? fork : threadDispatch.withDeletionLock(fork);
+      };
+      return yield* inherited === null
+        ? locked(Effect.void)
+        : withBindingWrite(fileSystem, path, inherited, checkoutChanged, locked);
     }
     if (
       command.type === "thread.delete" ||

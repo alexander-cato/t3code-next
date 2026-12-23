@@ -8,6 +8,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
+import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 
 const EXCLUSIVE = Number.MAX_SAFE_INTEGER;
@@ -187,7 +188,8 @@ export const withTerminalLease = <A, E, R>(
 // restores call Git work that leases the project root.
 interface Reservation {
   readonly cwd: string;
-  readonly kind: "restore" | "turn-start";
+  waited?: boolean;
+  readonly kind: "restore" | "turn-start" | "terminal" | "bind" | "remove";
 }
 
 const reservations = new Set<Reservation>();
@@ -203,9 +205,17 @@ const contains = (path: Path.Path, parent: string, child: string) => {
   );
 };
 
+export const overlaps = (path: Path.Path, left: string, right: string) =>
+  contains(path, left, right) || contains(path, right, left);
+
 const conflicts = (path: Path.Path, a: Reservation, b: Reservation) =>
-  (a.kind === "restore" || b.kind === "restore") &&
-  (contains(path, a.cwd, b.cwd) || contains(path, b.cwd, a.cwd));
+  ((a.kind === "bind" && b.kind === "bind") ||
+    a.kind === "remove" ||
+    b.kind === "remove" ||
+    (a.kind !== "terminal" &&
+      b.kind !== "terminal" &&
+      (a.kind === "restore" || b.kind === "restore"))) &&
+  overlaps(path, a.cwd, b.cwd);
 
 const reserve = (
   path: Path.Path,
@@ -215,6 +225,7 @@ const reserve = (
   Effect.suspend(() => {
     for (const held of reservations) {
       if (conflicts(path, held, reservation)) {
+        reservation.waited = true;
         return tracker
           .waiting(Deferred.await(reservationReleased))
           .pipe(Effect.andThen(reserve(path, reservation, tracker)));
@@ -235,7 +246,7 @@ const release = (reservation: Reservation) =>
 // A worktree removed by storage cleanup is recreated inside the reserved
 // section, so resolve its nearest existing ancestor: a symlink alias above it
 // must still canonicalize the same on both sides. Walks at most the path depth.
-const canonicalize = (
+export const canonicalize = (
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
   target: string,
@@ -276,3 +287,122 @@ export const withCheckpointRestoreReservation = withReservation("restore");
 
 /** Waits out overlapping restores; turn startups never wait on each other. */
 export const withTurnStartReservation = withReservation("turn-start");
+
+/** Startup in a descendant or alias must also exclude checkout removal. */
+export const withTerminalStartReservation = withReservation("terminal");
+
+// A binding requested during the final inspection wins before any mutation.
+// Once removal starts it serializes the actual binding until the lease ends.
+const pendingBindings = new Set<Reservation>();
+export const bindingRequested = (path: Path.Path, root: string) =>
+  [...pendingBindings].some((entry) => overlaps(path, root, entry.cwd));
+
+const reserveBinding = <A, E, R>(
+  path: Path.Path,
+  cwd: string,
+  use: (request: Reservation) => Effect.Effect<A, E, R>,
+) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const request: Reservation = { kind: "bind", cwd };
+      pendingBindings.add(request);
+      return request;
+    }),
+    (request) =>
+      Quiescence.Quiescence.pipe(
+        Effect.flatMap((tracker) => reserve(path, request, tracker)),
+        // Once admitted, the reservation registry itself conflicts with removal;
+        // pending only covers the race before admission.
+        Effect.andThen(
+          Effect.sync(() => {
+            pendingBindings.delete(request);
+          }),
+        ),
+        Effect.andThen(Effect.suspend(() => use(request))),
+      ),
+    (request) =>
+      Effect.sync(() => {
+        pendingBindings.delete(request);
+      }).pipe(Effect.andThen(release(request))),
+  );
+
+export const withBindingReservation = <A, E, R>(
+  fs: FileSystem.FileSystem,
+  path: Path.Path,
+  target: string,
+  effect: Effect.Effect<A, E, R>,
+) =>
+  canonicalize(fs, path, target).pipe(
+    Effect.flatMap((cwd) => reserveBinding(path, cwd, () => effect)),
+  );
+
+// A missing destination can be a recorded, restorable worktree. It must never
+// be accepted because a removal completed while the binding waited.
+const bindingTarget = Effect.fnUntraced(
+  function* (fs: FileSystem.FileSystem, path: Path.Path, target: string) {
+    const entry = yield* fs
+      .lstat(target)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
+    if (!entry) {
+      let parent = path.dirname(target);
+      while (
+        parent !== path.dirname(parent) &&
+        !(yield* fs
+          .lstat(parent)
+          .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null))))
+      )
+        parent = path.dirname(parent);
+      const base = yield* fs.realPath(parent);
+      return { cwd: path.resolve(base, path.relative(parent, target)), identity: null };
+    }
+    const cwd = yield* fs.realPath(target);
+    const info = yield* fs.stat(cwd);
+    if (info.type !== "Directory" || Option.isNone(info.ino) || info.ino.value === 0n) return null;
+    return {
+      cwd,
+      identity: [info.dev, info.ino.value, Option.getOrNull(info.birthtime)?.getTime()].join(":"),
+    };
+  },
+  Effect.orElseSucceed(() => null),
+);
+
+export const withBindingWrite = Effect.fn("withBindingWrite")(function* <A, E, R, F>(
+  fs: FileSystem.FileSystem,
+  path: Path.Path,
+  target: string,
+  changed: Effect.Effect<never, F>,
+  write: (verify: Effect.Effect<void, F>) => Effect.Effect<A, E, R>,
+) {
+  const before = yield* bindingTarget(fs, path, target);
+  if (!before) return yield* changed;
+  return yield* reserveBinding(path, before.cwd, (request) =>
+    write(
+      Effect.gen(function* () {
+        const after = yield* bindingTarget(fs, path, target);
+        if (
+          !after ||
+          after.cwd !== before.cwd ||
+          after.identity !== before.identity ||
+          (request.waited && !after.identity)
+        )
+          return yield* changed;
+      }),
+    ),
+  );
+});
+
+/** Maintenance yields to existing users instead of queuing behind a long startup. */
+export const withRemovalReservation = <E, R>(
+  path: Path.Path,
+  canonicalRoot: string,
+  busy: Effect.Effect<void>,
+  effect: Effect.Effect<void, E, R>,
+) =>
+  Effect.suspend(() => {
+    const reservation: Reservation = { cwd: canonicalRoot, kind: "remove" };
+    for (const held of reservations) {
+      if (conflicts(path, held, reservation)) return busy;
+    }
+    reservations.add(reservation);
+    return effect.pipe(Effect.ensuring(release(reservation)));
+  });

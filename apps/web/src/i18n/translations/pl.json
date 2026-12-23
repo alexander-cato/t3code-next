@@ -21169,6 +21169,8 @@
   "3d0e295b86d9e213": "Usuwaj worktree po tylu dniach od dokończenia ich wątku. Ustaw 0 dni, aby usuwać je przy następnym czyszczeniu. Gałęzie i historia wątków są zachowywane.",
   "4b1741f3c194a123": "Usuwaj niezmienione worktree",
   "c05ccb338ab7c6a5": "Usuwaj worktree bez commitów poza domyślną gałęzią.",
+  "f7c2bab559baef07": "Worktree Git z edycjami, plikami nieśledzonymi lub ignorowanymi (w tym node_modules) są zawsze zachowywane. „Usuń teraz” może usunąć foldery wątków bez projektu wraz z ich plikami.",
+  "0b3033697b217fdd": "Worktree Git z edycjami, plikami nieśledzonymi lub ignorowanymi (w tym node_modules) są zawsze zachowywane. Foldery wątków bez projektu są zachowywane, jeśli zawierają cokolwiek poza node_modules.",
   "3a8efe91af5691da": "Uwzględnia pliki ignorowane, poza node_modules.",
   "57b6da999c6ba69d": "Usuwa pliki nieśledzone i ignorowane, w tym .env.",
   "1076a32182269155": "Zachowuje edycje i pliki nieśledzone. Usuwa pliki ignorowane, w tym .env.",

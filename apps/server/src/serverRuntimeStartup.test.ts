@@ -394,6 +394,7 @@ const layerStartupDependencies = (options: {
     Layer.succeed(
       ThreadLaunch.ThreadLaunchService,
       ThreadLaunch.ThreadLaunchService.of({
+        reconcileLaunch: () => Effect.succeed(false),
         launch:
           options.launchThread ??
           ((input) =>
