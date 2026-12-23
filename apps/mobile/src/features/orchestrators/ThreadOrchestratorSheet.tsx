@@ -88,6 +88,7 @@ import {
   chatDescription,
   taskIcons,
 } from "./TaskRow";
+import { useFocusedFieldAnchor } from "./useFocusedFieldAnchor";
 import { canBeAgent, useSetOrchestratorAgent } from "./useOrchestratorActions";
 import { useOrchestratorSubscriptions } from "./useOrchestratorSubscriptions";
 
@@ -106,6 +107,7 @@ export function ThreadOrchestratorSheet({
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const fieldAnchor = useFocusedFieldAnchor();
   const read = useEnvironmentScope(route.params.environmentId, AuthOrchestrationReadScope);
   const current = useOrchestrator(route.params);
   const orchestrator = read ? current : null;
@@ -167,6 +169,7 @@ export function ThreadOrchestratorSheet({
           </ProjectWork>
         ) : (
           <ScrollView
+            {...fieldAnchor}
             automaticallyAdjustKeyboardInsets
             nestedScrollEnabled
             keyboardShouldPersistTaps="handled"

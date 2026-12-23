@@ -257,6 +257,8 @@ import { useNavigateToPullRequest } from "../../native/useOpenPullRequest";
 import { ThreadStatusLine, type ThreadStatusLineModel } from "./thread-context-divider";
 import {
   derivePendingUserInputMaxHeight,
+  PENDING_USER_INPUT_RESERVED_HEIGHT,
+  PENDING_USER_INPUT_VERTICAL_GAP,
   ESTIMATED_KEYBOARD_HEIGHT,
   USER_INPUT_TOGGLE_DURATION_MS,
 } from "./pendingUserInputLayout";
@@ -1401,9 +1403,12 @@ function ThreadDetailBody(
       : !keyboardStateSuspect;
   const estimatedOverlayHeight = composerOverlapHeight;
   const contentInsetEndAdjustment = useSharedValue(estimatedOverlayHeight);
+  const userInputCoverageApplies =
+    Platform.OS === "ios" && activeUserInputRequestId !== null && !decisionsReplaceCards;
   const composerOverlayRef = useAnimatedRef<Animated.View>();
   const composerRowRef = useAnimatedRef<Animated.View>();
   const composerRowHeight = useSharedValue(0);
+  const questionSpaceRef = useAnimatedRef<Animated.View>();
   // Android lays the screen out below its opaque header and reports a zero
   // header height, so the window height overstates the room by the header.
   const [screenHeight, setScreenHeight] = useState<number | null>(null);
@@ -1441,8 +1446,12 @@ function ThreadDetailBody(
     const overlay = measure(composerOverlayRef);
     if (overlay === null) return;
     const row = measure(composerRowRef);
+    // The feed inset adds the question's space itself, so a collapse can reveal the feed at once.
+    const questionSpace = userInputCoverageApplies ? measure(questionSpaceRef) : null;
     contentInsetEndAdjustment.set(
-      overlay.height + (row === null ? 0 : composerRowHeight.get() - row.height),
+      overlay.height -
+        (questionSpace?.height ?? 0) +
+        (row === null ? 0 : composerRowHeight.get() - row.height),
     );
   };
   useAnimatedReaction(
@@ -1450,8 +1459,10 @@ function ThreadDetailBody(
     (height, previous) => {
       if (!questionInFlow && previous !== null && height !== previous) measureComposerOverlay();
     },
-    [questionInFlow],
+    [questionInFlow, userInputCoverageApplies],
   );
+  const userInputPanelsTop = useSharedValue(0);
+  const userInputCardTop = useSharedValue(0);
   // The question card reads the keyboard frame on the UI thread, in the same frame the sticky
   // view translates, so it gets the full height while the keyboard is closed and never crosses
   // the header while the keyboard moves.
@@ -1466,19 +1477,45 @@ function ThreadDetailBody(
         (questionInFlow && showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0),
     }),
   );
+  // The iOS card pushes the rows above it up, so it leaves them room below the header.
+  const questionCardMaxHeight = useDerivedValue(() =>
+    Platform.OS === "android"
+      ? pendingUserInputMaxHeight.value
+      : derivePendingUserInputMaxHeight({
+          windowHeight: screenAreaHeight,
+          keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
+          navigationHeaderHeight,
+          composerOverlapHeight:
+            composerBottomInset + userInputPanelsTop.value + userInputCardTop.value,
+        }),
+  );
   // A question pads itself clear of the bottom inset, below the card's own height limit.
   const questionBottomInset = activeUserInputRequestId !== null ? composerBottomInset : 0;
   const composerPanelsHeightStyle = useAnimatedStyle(() => ({
     maxHeight: pendingUserInputMaxHeight.value + questionBottomInset,
     flexGrow: 0,
   }));
-  // Questions overlay the composer on iOS; an approval sits above it, so it gives up its height.
+  // One layout pass keeps the iOS rows and cards below the header, whichever arrives or leaves
+  // first: the question yields its space. A lift animated afterwards trails that pass, and a
+  // permission card that touches the header even briefly keeps the header's blur.
+  const iosPanelsHeightStyle = useAnimatedStyle(() => ({
+    maxHeight: Math.max(
+      0,
+      screenAreaHeight +
+        (keyboardStickyEnabled ? keyboardTranslation.value : 0) -
+        navigationHeaderHeight -
+        PENDING_USER_INPUT_VERTICAL_GAP,
+    ),
+  }));
+  // An approval gives up the height of what sits below it: the composer, or the smallest question card.
   const approvalHeightStyle = useAnimatedStyle(() => ({
     maxHeight: derivePendingUserInputMaxHeight({
       windowHeight: screenAreaHeight,
       keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
       navigationHeaderHeight,
-      composerOverlapHeight,
+      composerOverlapHeight: userInputCoverageApplies
+        ? composerBottomInset + userInputPanelsTop.value + PENDING_USER_INPUT_RESERVED_HEIGHT
+        : composerOverlapHeight,
     }),
     flexGrow: 0,
   }));
@@ -1536,9 +1573,6 @@ function ThreadDetailBody(
     return userInputMotion === "fresh" ? 1 : withTiming(1, USER_INPUT_TOGGLE_TIMING);
   }, [userInputMotion]);
   const userInputCardCoverage = useSharedValue(0);
-  // The control already sits above every panel row, so it lifts only by how far the iOS card rises past the top of the panels.
-  const userInputPanelsTop = useSharedValue(0);
-  const userInputCardTop = useSharedValue(0);
   const composerPopoverHeight = useSharedValue(0);
   const { freeze, scrollMessageToEnd } = useKeyboardScrollToEnd({ listRef });
   const reduceMotion = useReducedMotion();
@@ -1547,8 +1581,6 @@ function ThreadDetailBody(
     () => withTiming(floatingCoverageTarget, { duration: 180, reduceMotion: ReduceMotion.System }),
     [floatingCoverageTarget],
   );
-  const userInputCoverageApplies =
-    Platform.OS === "ios" && activeUserInputRequestId !== null && !decisionsReplaceCards;
   const questionStatusSpace = useAnimatedStyle(() => ({ height: floatingControlCoverage.value }));
   const combinedContentInsetEndAdjustment = useSharedValue(estimatedOverlayHeight);
   useAnimatedReaction(
@@ -1571,18 +1603,6 @@ function ThreadDetailBody(
       !composerSlotHidden && composerPopoverHeight.value > 0 ? composerPopoverHeight.value + 8 : 0,
       { duration: 180, easing: Easing.out(Easing.cubic), reduceMotion: ReduceMotion.System },
     ),
-  );
-  const floatingControlLift = useDerivedValue(
-    () =>
-      Math.max(
-        userInputCoverageApplies
-          ? userInputCardProgress.value * userInputCardCoverage.value -
-              userInputPanelsTop.value -
-              userInputCardTop.value
-          : 0,
-        composerPopoverLift.value,
-      ),
-    [userInputCoverageApplies],
   );
   // A jump this thread never reached lets go when it closes.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the thread scope, clears its timers and ends a pending message jump when the thread changes
@@ -2156,7 +2176,7 @@ function ThreadDetailBody(
                         ? extensionStatus
                         : null
                     }
-                    lift={floatingControlLift}
+                    lift={composerPopoverLift}
                     devicePreview={
                       devicePreviewCount > 0
                         ? { count: devicePreviewCount, onPress: openDevicePreview }
@@ -2208,8 +2228,10 @@ function ThreadDetailBody(
                     }}
                   />
                   <ComposerPanels
-                    className="w-full"
-                    style={Platform.OS === "android" ? composerPanelsHeightStyle : undefined}
+                    className={Platform.OS === "android" ? "w-full" : "w-full justify-end"}
+                    style={
+                      Platform.OS === "android" ? composerPanelsHeightStyle : iosPanelsHeightStyle
+                    }
                     keyboardShouldPersistTaps="handled"
                     nestedScrollEnabled
                   >
@@ -2359,7 +2381,11 @@ function ThreadDetailBody(
                       />
                     ) : props.activePendingApproval || props.activePendingUserInput ? (
                       <Animated.View
-                        className="shrink-0 gap-3 px-4 pb-3"
+                        className={
+                          userInputCoverageApplies
+                            ? "shrink gap-3 px-4 pb-3"
+                            : "shrink-0 gap-3 px-4 pb-3"
+                        }
                         style={
                           activeUserInputRequestId !== null
                             ? { paddingBottom: composerBottomInset }
@@ -2396,7 +2422,10 @@ function ThreadDetailBody(
                             workspaceRoot={props.threadCwd}
                             canOperateThread={props.canOperateThread}
                             pendingUserInput={props.activePendingUserInput}
-                            maxHeight={pendingUserInputMaxHeight}
+                            maxHeight={questionCardMaxHeight}
+                            spaceRef={questionSpaceRef}
+                            // The capped column can keep its height while the rows trade space.
+                            onSpaceLayout={() => scheduleOnUI(measureComposerOverlay)}
                             collapsed={userInputCollapsed}
                             onToggleCollapsed={handleToggleUserInputCollapsed}
                             onStopThread={props.onStopThread}

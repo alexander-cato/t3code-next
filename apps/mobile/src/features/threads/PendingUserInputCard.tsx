@@ -13,11 +13,13 @@ import {
 } from "@t3tools/shared/textDirection";
 import { useNavigation } from "@react-navigation/native";
 import { T, useGT, plural, part } from "gt-react-native";
-import { useRef } from "react";
 import { Platform, Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
 import Animated, {
+  useAnimatedReaction,
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
+  type AnimatedRef,
   type DerivedValue,
   type SharedValue,
 } from "react-native-reanimated";
@@ -59,6 +61,9 @@ export interface PendingUserInputCardProps {
   readonly onStopThread?: () => void;
   readonly cardProgress: SharedValue<number>;
   readonly cardCoverage: SharedValue<number>;
+  /** The room the iOS card takes from the rows above it. */
+  readonly spaceRef: AnimatedRef<Animated.View>;
+  readonly onSpaceLayout: () => void;
   readonly onLayout?: (event: LayoutChangeEvent) => void;
   readonly onInputFocusChange?: (focused: boolean) => void;
   readonly drafts: Record<string, PendingUserInputDraftAnswer>;
@@ -158,22 +163,21 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   );
 
   const { cardCoverage, cardProgress, maxHeight } = props;
-  const barHeightRef = useRef(0);
-  const cardHeightRef = useRef(0);
+  const barHeight = useSharedValue(0);
   const cardHeight = useSharedValue(0);
-  const notifyCoverage = () => {
-    // The card resizes with the keyboard every frame, so easing each sample would leave the
-    // feed inset and floating controls trailing it.
-    cardCoverage.set(Math.max(0, cardHeightRef.current - barHeightRef.current));
-  };
+  // The limit follows the keyboard; the card's own layout reports back frames later.
+  const coverage = useDerivedValue(() =>
+    Math.max(0, Math.min(cardHeight.value, maxHeight.value) - barHeight.value),
+  );
+  useAnimatedReaction(
+    () => coverage.value,
+    (value) => cardCoverage.set(value),
+  );
   const handleBarLayout = (event: LayoutChangeEvent) => {
-    barHeightRef.current = event.nativeEvent.layout.height;
-    notifyCoverage();
+    barHeight.set(event.nativeEvent.layout.height);
   };
   const handleCardLayout = (event: LayoutChangeEvent) => {
-    cardHeightRef.current = event.nativeEvent.layout.height;
     cardHeight.set(event.nativeEvent.layout.height);
-    notifyCoverage();
   };
   const cardAnimatedStyle = useAnimatedStyle(() => {
     const progress = cardProgress.value;
@@ -190,6 +194,9 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   // Android hit-tests inside the parent; its height is also the space the card takes below the feed.
   const androidBoundsStyle = useAnimatedStyle(() => ({
     paddingTop: cardCoverage.value * cardProgress.value,
+  }));
+  const iosSpaceStyle = useAnimatedStyle(() => ({
+    height: coverage.value * cardProgress.value,
   }));
   const overlayHeightStyle = useAnimatedStyle(() => ({ height: maxHeight.value }));
 
@@ -431,10 +438,21 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   );
   return (
     <Animated.View
-      className="relative"
+      // Yields its space before a permission card above it has to shrink.
+      className={Platform.OS === "ios" ? "relative min-h-[44px] shrink-[1000]" : "relative"}
       style={Platform.OS === "android" ? androidBoundsStyle : undefined}
       onLayout={props.onLayout}
     >
+      {Platform.OS === "ios" ? (
+        <Animated.View
+          ref={props.spaceRef}
+          onLayout={props.onSpaceLayout}
+          collapsable={false}
+          pointerEvents="none"
+          className="shrink"
+          style={iosSpaceStyle}
+        />
+      ) : null}
       {bar}
       <Animated.View
         pointerEvents={props.collapsed ? "none" : "box-none"}

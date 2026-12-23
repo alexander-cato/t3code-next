@@ -447,11 +447,12 @@ export function PendingUserInputCard(props: {
   readonly canOperate: boolean;
   readonly onStop: (() => void) | null;
   readonly composerShowsStop: boolean;
+  readonly collapsed: boolean;
+  readonly onCollapsedChange: (collapsed: boolean) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { request } = props;
-  const [collapsed, setCollapsed] = useState(false);
+  const { request, collapsed } = props;
   const state = useAtomValue(questionInbox.answerAtom(questionKey(props.threadRef, request)));
   const action = questionInbox.actions(props.threadRef, request, state);
   const { drafts, answers, direct } = action;
@@ -511,7 +512,7 @@ export function PendingUserInputCard(props: {
             accessibilityTitle={m(
               msg`${plural({ count }, { one: gtPart`Expand user input, ${{ count }} question`, other: gtPart`Expand user input, ${{ count }} questions` })}`,
             )}
-            onPress={() => setCollapsed(false)}
+            onPress={() => props.onCollapsedChange(false)}
           />
         </View>
         {props.composerShowsStop ? null : stop}
@@ -652,7 +653,7 @@ export function PendingUserInputCard(props: {
             items={[]}
             onSelect={NOOP_SELECT}
             accessibilityTitle={m(msg("Collapse user input"))}
-            onPress={() => setCollapsed(true)}
+            onPress={() => props.onCollapsedChange(true)}
           />
         </View>
         <View layout={{ flex: 1 }}>
