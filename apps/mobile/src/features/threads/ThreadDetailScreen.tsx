@@ -1541,19 +1541,16 @@ function ThreadDetailBody(
     }),
     flexGrow: 0,
   }));
-  const decisionsMaxHeight = useDerivedValue(() =>
-    decisionsReplaceCards
-      ? pendingUserInputMaxHeight.value
-      : Math.min(
-          screenAreaHeight * 0.4,
-          derivePendingUserInputMaxHeight({
-            windowHeight: screenAreaHeight,
-            keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
-            navigationHeaderHeight,
-            composerOverlapHeight,
-          }),
-        ),
-  );
+  const decisionsMaxHeight = useDerivedValue(() => {
+    const available = derivePendingUserInputMaxHeight({
+      windowHeight: screenAreaHeight,
+      keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
+      // The work rows below the header grow with the text size.
+      navigationHeaderHeight: navigationHeaderHeight + panelHeight,
+      composerOverlapHeight: decisionsReplaceCards ? composerBottomInset : composerOverlapHeight,
+    });
+    return decisionsReplaceCards ? available : Math.min(screenAreaHeight * 0.4, available);
+  });
   // The usage panel stacks with the composer and any approval card, so it gets
   // whatever room they leave below the header. Measured only while it is open
   // so typing in the composer does not re-render the screen.

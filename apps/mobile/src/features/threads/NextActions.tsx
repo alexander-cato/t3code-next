@@ -18,7 +18,7 @@ import {
 } from "@t3tools/contracts";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { useGT, useMessages } from "gt-react-native";
-import { type ReactNode, useRef, useState } from "react";
+import { type ComponentRef, type ReactNode, useRef, useState } from "react";
 import { Pressable, ScrollView, TextInput, View } from "react-native";
 import Animated, { type DerivedValue, useAnimatedStyle } from "react-native-reanimated";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
@@ -159,6 +159,7 @@ function CatchUpStrip({
 }
 
 const MORE_BELOW_SLOP = 8;
+const MORE_BELOW_FADE = 56;
 
 /** Opens at its start, and fades out at the bottom edge for as long as there is more below. */
 function MoreBelowScrollView({ children }: { readonly children: ReactNode }) {
@@ -170,28 +171,50 @@ function MoreBelowScrollView({ children }: { readonly children: ReactNode }) {
     metrics.current = next;
     setMoreBelow(next.height > 0 && next.content - next.height - next.offset > MORE_BELOW_SLOP);
   };
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const content = useRef<ComponentRef<typeof View>>(null);
+  // The keyboard and a growing reply both change these sizes, and could leave the field covered.
+  const revealFocusedReply = () =>
+    requestAnimationFrame(() => {
+      const list = content.current;
+      if (list === null) return;
+      TextInput.State.currentlyFocusedInput()?.measureLayout(list, (_x, y, _width, height) => {
+        const { height: visible, offset } = metrics.current;
+        const covered = y + height + MORE_BELOW_FADE - visible - offset;
+        if (covered > 0) scroll.current?.scrollTo({ y: offset + covered, animated: false });
+      });
+    });
   const fade = colors["--color-card-alt"];
   return (
     <View className="min-h-0 shrink">
       <ScrollView
+        ref={scroll}
         className="min-h-0"
         style={{ flexGrow: 0, flexShrink: 1 }}
-        contentContainerClassName="gap-4 px-4 pb-4 pt-3"
         nestedScrollEnabled
         keyboardShouldPersistTaps="handled"
         scrollEventThrottle={64}
         onScroll={({ nativeEvent }) => measure({ offset: nativeEvent.contentOffset.y })}
-        onLayout={({ nativeEvent }) => measure({ height: nativeEvent.layout.height })}
-        onContentSizeChange={(_, size) => measure({ content: size })}
+        onLayout={({ nativeEvent }) => {
+          measure({ height: nativeEvent.layout.height });
+          revealFocusedReply();
+        }}
+        onContentSizeChange={(_, size) => {
+          measure({ content: size });
+          revealFocusedReply();
+        }}
       >
-        {children}
+        <View ref={content} collapsable={false} className="gap-4 px-4 pb-4 pt-3">
+          {children}
+        </View>
       </ScrollView>
       {moreBelow ? (
         <View
           pointerEvents="none"
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
-          className="absolute inset-x-0 bottom-0 h-14 items-center justify-end pb-1"
+          className="absolute inset-x-0 bottom-0 items-center justify-end pb-1"
+          style={{ height: MORE_BELOW_FADE }}
         >
           <View className="absolute inset-0">
             <Svg width="100%" height="100%">

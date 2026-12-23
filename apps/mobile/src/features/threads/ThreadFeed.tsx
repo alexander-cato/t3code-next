@@ -5878,9 +5878,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }}
             onLayout={handleMetricsChange}
             onMetricsChange={({ headerSize }) => {
-              if (Number.isFinite(headerSize)) {
-                headerSizeRef.current = headerSize;
-              }
+              if (!Number.isFinite(headerSize)) return;
+              const grew = headerSize > headerSizeRef.current;
+              headerSizeRef.current = headerSize;
+              // The list keeps its end for every size change but this one. The work rows above the
+              // feed come back when the keyboard closes, and pushed the last message out of view.
+              if (!grew || settling || jumpReady || props.sendingWithKeyboard) return;
+              const list = listRef.current;
+              if (list?.getState().isFollowingEnd) void list.scrollToEnd({ animated: false });
             }}
             onItemSizeChanged={handleItemSizeChanged}
             onScroll={(event) => {
