@@ -6280,7 +6280,6 @@
   "145baffff9aafcf6": "Starta en ny chatt för att byta leverantör",
   "7b703205a4518826": "Den här tråden stöder inte byte av leverantör efter att den har startat.",
   "7b4c5b2f6a7cacd3": "Tråden har ändrats. Välj ett meddelande för att spola tillbaka igen.",
-  "b4166372ce095fd6": "Tidsgränsen nåddes i väntan på att tråden skulle spolas tillbaka.",
   "2913733011424704": [["reason"], " Starta en ny tråd för att använda den här modellen."],
   "34fd3a406e968395": ["Granskning: ", ["label"]],
   "696b026b87e24dcc": "Inmatningsfältet är inte redo",
@@ -25620,5 +25619,7 @@
   "dee5e88e16d38c55": "Försök skicka kön igen",
   "70803bde1b4037bd": "Ett nytt försök skickar meddelandena i kön utan att starta om den avbrutna turen.",
   "20c2cbb8c21dd50c": ["Sedan du läste senast: ", ["counts"]],
-  "62bf7238f26e179d": [["merged"], " sammanslagna"]
+  "62bf7238f26e179d": [["merged"], " sammanslagna"],
+  "ad11d6520e0f6ee9": "En annan redigering skickas fortfarande. Vänta tills den är klar.",
+  "01752fac54953446": "Tillbakaspolningen bekräftades inte. Kontrollera tråden innan du försöker igen."
 }

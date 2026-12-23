@@ -15412,8 +15412,9 @@
     ]
   ],
   "7b4c5b2f6a7cacd3": "A thread mudou. Selecione uma mensagem para voltar novamente.",
-  "b4166372ce095fd6": "Tempo esgotado ao aguardar a thread voltar.",
   "62e01b763da8f5ca": "Você pode fechar isto. Sua edição ainda será enviada.",
   "c210b884113163fd": "Você pode fechar isto. Sua edição ainda será enviada.",
-  "ae968abc8611ccad": "Não foi possível salvar sua edição, então ela não foi enviada."
+  "ae968abc8611ccad": "Não foi possível salvar sua edição, então ela não foi enviada.",
+  "01752fac54953446": "A volta da thread não foi confirmada. Verifique a thread antes de tentar novamente.",
+  "ad11d6520e0f6ee9": "Outra edição ainda está sendo enviada. Aguarde a conclusão."
 }

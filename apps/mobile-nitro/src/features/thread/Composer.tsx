@@ -1,3 +1,4 @@
+import { draftHoldsText } from "@t3tools/client-runtime/state/thread-rewind";
 import { orchestratorFollowUp } from "@t3tools/client-runtime/state/thread-workflows";
 import { Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
@@ -588,6 +589,7 @@ export function queueComposerDraft(
 /** Puts text back that could not be sent, after whatever the composer already holds. */
 export function recoverComposerText(ref: ScopedThreadRef, text: string): void {
   const current = readComposerDraft(draftKeyOf(ref)).text;
+  if (draftHoldsText(current, text)) return;
   queueComposerDraft(ref, current ? `${current}\n\n${text}` : text, "append");
 }
 

@@ -1271,6 +1271,10 @@ describe("mobile composer drafts", () => {
     onTestFinished(interrupted.release);
     await flushComposerDrafts();
     expect(await relaunch()).toBe("Separate draft\n\nEdited message");
+
+    // Another try at the same edit that also ends unconfirmed adds the text only once.
+    await hold().restore({ text: "Edited message", attachments: [] });
+    expect(await relaunch()).toBe("Separate draft\n\nEdited message");
   });
 
   it("removes an unreferenced local file and its pending upload", async () => {

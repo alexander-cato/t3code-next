@@ -97,7 +97,7 @@ After a turn completes on Claude, Codex, Cursor, OpenCode, or Antigravity, the e
 
 On web and desktop, click an earlier text prompt to edit it in place when the thread is idle and the provider supports rewind. Press Escape to cancel. Press Enter or choose **Edit and resend** to review the confirmation. Confirming replaces that prompt and removes later messages, keeping your workspace files and current draft.
 
-On mobile, tap the pencil under a sent text prompt, change the text, and tap **Edit and resend**. If the edit cannot be sent, or the app closes first, your text is kept in the composer.
+On mobile, tap the pencil under a sent text prompt, change the text, and tap **Edit and resend**. If the edit is refused, your text stays in the editor, and nothing else changes. If the app closes first, the connection drops or CCode cannot tell whether the edit went through, your text is kept in the composer. Check the thread before sending it again. The pencil needs a host running a recent version of CCode.
 
 For attachments, context, or file restoration, on web and desktop select **Edit from here** under a sent message to rewind the conversation to before that message and return it to the composer:
 

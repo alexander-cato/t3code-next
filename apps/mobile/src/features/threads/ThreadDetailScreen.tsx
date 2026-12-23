@@ -1282,6 +1282,7 @@ function ThreadDetailBody(
     !props.missingWorkspace &&
     props.queuedMessages.length === 0 &&
     props.connectionStateLabel === "connected" &&
+    props.serverConfig?.environment.capabilities.guardedRewind === true &&
     editingProvider !== undefined &&
     editingProvider.supportsConversationRollback !== false
       ? props.selectedThreadDetailRef

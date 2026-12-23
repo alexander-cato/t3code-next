@@ -7118,7 +7118,6 @@
   "145baffff9aafcf6": "Rozpocznij nowy czat, aby zmienić dostawcę",
   "7b703205a4518826": "Ten wątek nie obsługuje zmiany dostawców po uruchomieniu.",
   "7b4c5b2f6a7cacd3": "Wątek się zmienił. Wybierz wiadomość, aby cofnąć ponownie.",
-  "b4166372ce095fd6": "Upłynął limit czasu oczekiwania na cofnięcie wątku.",
   "2913733011424704": [["reason"], " Rozpocznij nowy wątek, aby użyć tego modelu."],
   "34fd3a406e968395": ["Przegląd: ", ["label"]],
   "696b026b87e24dcc": "Kompozytor nie jest gotowy",
@@ -27580,5 +27579,7 @@
   "dee5e88e16d38c55": "Ponów wysyłanie kolejki",
   "70803bde1b4037bd": "Ponowna próba wyśle wiadomości z kolejki bez wznawiania anulowanej tury.",
   "20c2cbb8c21dd50c": ["Od ostatniego odczytu: ", ["counts"]],
-  "62bf7238f26e179d": [["merged"], " scalono"]
+  "62bf7238f26e179d": [["merged"], " scalono"],
+  "ad11d6520e0f6ee9": "Inna edycja jest nadal wysyłana. Poczekaj, aż się zakończy.",
+  "01752fac54953446": "Nie potwierdzono cofnięcia. Sprawdź wątek, zanim spróbujesz ponownie."
 }

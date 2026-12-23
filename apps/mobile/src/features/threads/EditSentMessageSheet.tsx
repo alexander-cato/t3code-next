@@ -6,13 +6,7 @@ import {
   editedMessageError,
   NO_EDITABLE_MESSAGES,
 } from "@t3tools/client-runtime/state/thread-rewind";
-import {
-  CommandId,
-  MessageId,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react-native";
 import { createContext, use, useState } from "react";
@@ -97,17 +91,6 @@ export function EditSentMessageSheet({
         gt`Your unsaved edit was kept in the composer.`,
       );
     };
-    try {
-      await flushComposerDrafts();
-    } catch {
-      const failure = new Error(gt`Could not save your edit, so it was not sent.`);
-      setSending(false);
-      if (navigation.isFocused()) {
-        held.release();
-        setError(failure.message);
-      } else await keepInComposer(failure);
-      return;
-    }
     const result = await editAndResendMessage({
       registry: appAtomRegistry,
       details: environmentThreadDetails,
@@ -118,6 +101,10 @@ export function EditSentMessageSheet({
       runtimeMode: appAtomRegistry.get(composerDraftsAtom)[draftKey]?.runtimeMode,
       newCommandId: CommandId.make(uuidv4()),
       newMessageId: MessageId.make(uuidv4()),
+      save: () =>
+        flushComposerDrafts().catch(() => {
+          throw new Error(gt`Could not save your edit, so it was not sent.`);
+        }),
     }).catch((rewindError: unknown) => ({ rewindError }));
     const open = navigation.isFocused();
     setSending(false);
@@ -176,7 +163,6 @@ export function EditSentMessageSheet({
         editable={!sending}
         accessibilityLabel={gt`Edit message`}
         value={text}
-        maxLength={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
         scrollEnabled={false}
         textAlignVertical="top"
         className="min-h-32 rounded-xl bg-subtle px-4 py-3 text-base"

@@ -6450,7 +6450,6 @@
   "145baffff9aafcf6": "Starte einen neuen Chat, um den Anbieter zu wechseln",
   "7b703205a4518826": "In diesem Thread kann der Anbieter nach dem Start nicht gewechselt werden.",
   "7b4c5b2f6a7cacd3": "Der Thread hat sich geändert. Wähle eine Nachricht, um erneut zurückzuspulen.",
-  "b4166372ce095fd6": "Zeitüberschreitung beim Warten auf das Zurückspulen des Threads.",
   "2913733011424704": [["reason"], " Starte einen neuen Thread, um dieses Modell zu verwenden."],
   "34fd3a406e968395": ["Review: ", ["label"]],
   "696b026b87e24dcc": "Das Eingabefeld ist nicht bereit",
@@ -25857,5 +25856,7 @@
   "dee5e88e16d38c55": "Warteschlange erneut senden",
   "70803bde1b4037bd": "Beim erneuten Versuch werden die Nachrichten in der Warteschlange gesendet, ohne den abgebrochenen Schritt neu zu starten.",
   "20c2cbb8c21dd50c": ["Seit dem letzten Lesen: ", ["counts"]],
-  "62bf7238f26e179d": [["merged"], " zusammengeführt"]
+  "62bf7238f26e179d": [["merged"], " zusammengeführt"],
+  "ad11d6520e0f6ee9": "Eine andere Bearbeitung wird noch gesendet. Warte, bis sie fertig ist.",
+  "01752fac54953446": "Das Zurückspulen wurde nicht bestätigt. Prüfe den Thread, bevor du es erneut versuchst."
 }

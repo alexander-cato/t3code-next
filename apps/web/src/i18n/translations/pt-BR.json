@@ -6390,7 +6390,6 @@
   "145baffff9aafcf6": "Inicie um novo chat para trocar de provedor",
   "7b703205a4518826": "Esta thread não permite trocar de provedor depois de iniciada.",
   "7b4c5b2f6a7cacd3": "A thread mudou. Selecione uma mensagem para voltar novamente.",
-  "b4166372ce095fd6": "Tempo esgotado ao aguardar a thread voltar.",
   "2913733011424704": [["reason"], " Inicie uma nova thread para usar este modelo."],
   "34fd3a406e968395": ["Revisão: ", ["label"]],
   "696b026b87e24dcc": "O editor de mensagens não está pronto",
@@ -25801,5 +25800,7 @@
   "dee5e88e16d38c55": "Tentar enviar a fila de novo",
   "70803bde1b4037bd": "A nova tentativa envia as mensagens da fila sem reiniciar o turno cancelado.",
   "20c2cbb8c21dd50c": ["Desde a última leitura: ", ["counts"]],
-  "62bf7238f26e179d": [["merged"], " mesclados"]
+  "62bf7238f26e179d": [["merged"], " mesclados"],
+  "ad11d6520e0f6ee9": "Outra edição ainda está sendo enviada. Aguarde a conclusão.",
+  "01752fac54953446": "A volta da thread não foi confirmada. Verifique a thread antes de tentar novamente."
 }

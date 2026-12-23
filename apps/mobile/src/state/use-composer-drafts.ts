@@ -1,4 +1,5 @@
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { draftHoldsText } from "@t3tools/client-runtime/state/thread-rewind";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import { useAtomValue } from "@effect/atom-react";
 import { getMessages, msg } from "gt-react-native";
@@ -1285,6 +1286,12 @@ function withRestoredDraft(
   draftKey: string,
   sent: ComposerDraftContent,
 ): Record<string, ComposerDraft> {
+  if (
+    sent.attachments.length === 0 &&
+    sent.context === undefined &&
+    draftHoldsText(drafts[draftKey]?.text ?? "", sent.text)
+  )
+    return drafts;
   const merged = mergeComposerDraftContentState(drafts, draftKey, { ...sent, attachments: [] });
   const draft = normalizeDraft(merged[draftKey]);
   // Uncapped: a capped merge could drop attachments added during the send.

@@ -105,15 +105,7 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
     setSending(true);
     setError(null);
     // The rewind removes the message, so the edit is on disk first in case the app stops before the resend.
-    const release = await saveUnsentMessage(
-      `${threadRef.environmentId}:${threadRef.threadId}`,
-      prompt,
-    );
-    if (release === null) {
-      setSending(false);
-      fail(new Error(m(msg("Could not save your edit, so it was not sent."))));
-      return;
-    }
+    let release = () => {};
     const result = await editAndResendMessage({
       registry: appAtomRegistry,
       details: environmentThreadDetails,
@@ -124,6 +116,15 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
       runtimeMode: appAtomRegistry.get(composerSettingsAtom(threadRef)).runtimeMode,
       newCommandId: CommandId.make(randomUUID()),
       newMessageId: MessageId.make(randomUUID()),
+      save: async () => {
+        const saved = await saveUnsentMessage(
+          `${threadRef.environmentId}:${threadRef.threadId}`,
+          prompt,
+        );
+        if (saved === null)
+          throw new Error(m(msg("Could not save your edit, so it was not sent.")));
+        release = saved;
+      },
     }).catch((rewindError: unknown) => ({ rewindError }));
     setSending(false);
     if ("rewindError" in result) {

@@ -17946,6 +17946,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
 
+      // One rewind at a time, so `rollbackRequestId` names the request whose rewind commits.
+      if (yield* pendingRollback(projection.thread).pipe(mapDispatchError(command))) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The thread is already rewinding. Wait for it to finish.",
+        });
+      }
+      if (command.lastFinishedRunId !== undefined) {
+        const lastFinished = projection.runs.find((run) => run.id === command.lastFinishedRunId);
+        if (
+          lastFinished === undefined ||
+          lastFinished.status === "rolled_back" ||
+          projection.runs.some(
+            (run) =>
+              run.ordinal > lastFinished.ordinal &&
+              // A rewind keeps queued messages, and one cancelled before it started did nothing.
+              run.status !== "queued" &&
+              run.status !== "rolled_back" &&
+              !(run.status === "cancelled" && run.startedAt === null),
+          )
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The thread has changed. Select a message to rewind again.",
+          });
+        }
+      }
+
       const now = yield* DateTime.now;
       yield* emit(
         events,

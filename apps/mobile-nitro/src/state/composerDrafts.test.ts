@@ -154,6 +154,12 @@ it("saves an edit before its message is removed, and reports when it cannot", as
   await flushComposerDrafts();
   expect(savedText()).toBe("Separate draft");
 
+  // Another try at an edit already recovered in the composer adds the text only once.
+  setComposerDraftText(key, "Separate draft\n\nEdited message");
+  (await saveUnsentMessage(key, "Edited message"))?.();
+  expect(savedText()).toBe("Separate draft\n\nEdited message");
+  setComposerDraftText(key, "Separate draft");
+
   writeCacheFile.mockRejectedValueOnce(new Error("disk full"));
   expect(await saveUnsentMessage(key, "Edited message")).toBeNull();
   await flushComposerDrafts();

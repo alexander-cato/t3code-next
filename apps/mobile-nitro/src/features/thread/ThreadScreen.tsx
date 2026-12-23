@@ -591,16 +591,17 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
   return checkingIn && shown;
 }
 
-/** Whether the thread's environment is connected and its provider can rewind a conversation. */
+/** Whether the thread's environment is connected and can safely rewind its provider's conversation. */
 function useCanEditMessages(
   environmentId: EnvironmentId,
   instanceId: ProviderInstanceId | undefined,
 ): boolean {
-  const provider = useAtomValue(serverEnvironment.configValueAtom(environmentId))?.providers.find(
-    (candidate) => candidate.instanceId === instanceId,
-  );
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const phase = useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId));
+  const provider = config?.providers.find((candidate) => candidate.instanceId === instanceId);
   return (
-    useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected" &&
+    phase === "connected" &&
+    config?.environment.capabilities.guardedRewind === true &&
     provider !== undefined &&
     provider.supportsConversationRollback !== false
   );

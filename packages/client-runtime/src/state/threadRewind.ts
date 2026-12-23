@@ -17,10 +17,12 @@ import {
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import type { Atom, AtomRegistry } from "effect/reactivity";
 import { getLocale, msg, mSource, part, plural, type M } from "gt-i18n";
 
 import { translatableError } from "../errors/translatable.ts";
+import { EnvironmentRpcUnavailableError, isLostTransportCause } from "../rpc/client.ts";
 import { resolveUserMessagePresentation } from "../userMessage.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
 import { runAtomCommand, squashAtomCommandFailure, type AtomCommandResult } from "./runtime.ts";
@@ -265,12 +267,31 @@ export function editedMessageError(text: string, resolve: M = mSource): string |
   return promptLengthError(text, resolve);
 }
 
+const isRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
+
+/** Rewinds that may still finish on the server, so the messages they remove may be gone. */
+const unconfirmedRewinds = new WeakSet<object>();
+
+const unconfirmedRewind = () => {
+  const error = translatableError(
+    msg("The rewind was not confirmed. Check the thread before trying again."),
+  );
+  unconfirmedRewinds.add(error);
+  return error;
+};
+
+/**
+ * Resolves once this request's rewind committed. The host runs one rewind at a time, so the
+ * thread's `rollbackRequestId` names the request a rewind belongs to; hosts from before that
+ * replace it, and the request it no longer names must not count the other's rewind as its own.
+ */
 export async function waitForRevertedMessage(
   registry: AtomRegistry.AtomRegistry,
   threadAtom: ThreadStateAtom,
   turnCount: number,
   requestId: CommandId,
-  revert: () => Promise<void>,
+  /** Resolves "unanswered" when the reply was lost and only the projection can tell. */
+  revert: (lastFinishedRunId: RunId) => Promise<void | "unanswered">,
   timeoutMs = 120_000,
 ): Promise<ReadonlyArray<string>> {
   const readProjection = () => Option.getOrNull(registry.get(threadAtom).data);
@@ -297,7 +318,7 @@ export async function waitForRevertedMessage(
   }
   return new Promise<ReadonlyArray<string>>((resolve, reject) => {
     let settled = false;
-    let accepted = false;
+    let reply: "waiting" | "accepted" | "unanswered" = "waiting";
     let unsubscribe = () => {};
     let timeout: ReturnType<typeof globalThis.setTimeout> | undefined;
     const finish = (error?: unknown) => {
@@ -318,7 +339,6 @@ export async function waitForRevertedMessage(
         return;
       }
       if (
-        accepted &&
         thread.providerThreads.some(
           (providerThread) =>
             (providerThread.id === providerThreadId ||
@@ -331,26 +351,30 @@ export async function waitForRevertedMessage(
             providerThread.lastRunOrdinal === (turnCount === 0 ? null : turnCount),
         ) &&
         thread.runs.some((run) => run.id === witness.id && run.status === "rolled_back")
-      )
-        finish();
+      ) {
+        const committed = thread.thread.rollbackRequestId;
+        if (committed === requestId || (committed === undefined && reply === "accepted")) finish();
+        else if (reply !== "waiting") finish(unconfirmedRewind());
+      }
     };
     unsubscribe = registry.subscribe(threadAtom, inspect);
     // oxlint-disable-next-line effecttsgo/global-timers -- Clients await this promise outside an Effect runtime.
     timeout = globalThis.setTimeout(() => {
-      finish(translatableError(msg("Timed out waiting for the thread to rewind.")));
+      finish(unconfirmedRewind());
     }, timeoutMs);
     Promise.resolve()
-      .then(revert)
-      .then(() => {
-        accepted = true;
+      .then(() => revert(witness.id))
+      .then((outcome) => {
+        reply = outcome ?? "accepted";
         inspect();
       }, finish);
   });
 }
 
 /**
- * Rewinds the conversation, then sends `resend` when given. Throws while the thread is unchanged;
- * once it is rewound, a failed send comes back as `resendError` so the caller can keep the text.
+ * Rewinds the conversation, then sends `resend` when given. With `resend`, throws only while the
+ * thread is unchanged: once it is rewound, or may be, the failure comes back as `resendError` so
+ * the caller keeps the text.
  */
 export async function rewindThread(input: {
   readonly registry: AtomRegistry.AtomRegistry;
@@ -366,12 +390,12 @@ export async function rewindThread(input: {
   readonly resend?: (() => Promise<void>) | undefined;
 }): Promise<{ readonly unrestored: ReadonlyArray<string>; readonly resendError?: unknown }> {
   const { checkpoint, commandId, threadRef, turnCount } = input;
-  const unrestored = await waitForRevertedMessage(
+  const rewound = waitForRevertedMessage(
     input.registry,
     input.threadAtom,
     turnCount,
     commandId,
-    async () => {
+    async (lastFinishedRunId) => {
       const result = await input.revert({
         environmentId: threadRef.environmentId,
         input: {
@@ -379,14 +403,26 @@ export async function rewindThread(input: {
           threadId: threadRef.threadId,
           turnCount,
           restoreFiles: input.restoreFiles,
+          lastFinishedRunId,
           ...(checkpoint === undefined
             ? {}
             : { checkpointId: checkpoint.id, scopeId: checkpoint.scopeId }),
         },
       });
-      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+      if (result._tag !== "Failure") return;
+      if (isLostTransportCause(result.cause)) return "unanswered";
+      const error = squashAtomCommandFailure(result);
+      if (isRpcUnavailable(error) && error.outcomeUnknown) return "unanswered";
+      throw error;
     },
   );
+  let unrestored: ReadonlyArray<string>;
+  try {
+    unrestored = await rewound;
+  } catch (error) {
+    if (input.resend === undefined || !unconfirmedRewinds.has(error as object)) throw error;
+    return { unrestored: [], resendError: error };
+  }
   try {
     await input.resend?.();
     return { unrestored };
@@ -395,8 +431,29 @@ export async function rewindThread(input: {
   }
 }
 
-/** Replaces a sent message: rewinds to before it, leaving files alone, and sends the new text. */
-export async function editAndResendMessage(input: {
+const editsInFlight = new Set<string>();
+
+/**
+ * Replaces a sent message: rewinds to before it, leaving files alone, and sends the new text.
+ * `save` stores the text first, since the rewind removes the message. A thread takes one edit at a
+ * time, even after the editor that started it closed.
+ */
+export async function editAndResendMessage(
+  input: Parameters<typeof resendEditedMessage>[0] & { readonly save: () => Promise<void> },
+): ReturnType<typeof resendEditedMessage> {
+  const key = JSON.stringify([input.threadRef.environmentId, input.threadRef.threadId]);
+  if (editsInFlight.has(key))
+    throw translatableError(msg("Another edit is still being sent. Wait for it to finish."));
+  editsInFlight.add(key);
+  try {
+    await input.save();
+    return await resendEditedMessage(input);
+  } finally {
+    editsInFlight.delete(key);
+  }
+}
+
+async function resendEditedMessage(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly details: {
     readonly stateAtom: (ref: ScopedThreadRef) => ThreadStateAtom;
@@ -447,7 +504,16 @@ export async function editAndResendMessage(input: {
         },
         { reportFailure: false },
       );
-      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+      if (result._tag !== "Failure") return;
+      // The reply can be lost after the message arrived.
+      const runs = Option.getOrNull(registry.get(threadAtom).data)?.runs;
+      if (runs?.some((run) => run.userMessageId === input.newMessageId)) return;
+      throw squashAtomCommandFailure(result);
     },
   });
+}
+
+/** Whether a draft already holds this text as its own paragraphs, so recovery adds it only once. */
+export function draftHoldsText(draft: string, text: string): boolean {
+  return `\n\n${draft}\n\n`.includes(`\n\n${text}\n\n`);
 }

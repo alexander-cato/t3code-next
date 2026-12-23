@@ -4393,6 +4393,8 @@ export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("checkpoint.rollback"),
     restoreFiles: Schema.optional(Schema.Boolean),
+    /** The newest finished run the sender saw. The rewind is refused once the thread moved past it. */
+    lastFinishedRunId: Schema.optional(RunId),
     commandId: CommandId,
     threadId: ThreadId,
     scopeId: CheckpointScopeId,

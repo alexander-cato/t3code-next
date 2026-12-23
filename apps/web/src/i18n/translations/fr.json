@@ -6431,7 +6431,6 @@
   "145baffff9aafcf6": "Démarrez une nouvelle discussion pour changer de fournisseur",
   "7b703205a4518826": "Ce fil ne permet pas de changer de fournisseur une fois commencé.",
   "7b4c5b2f6a7cacd3": "Le fil a changé. Sélectionnez un message pour revenir en arrière à nouveau.",
-  "b4166372ce095fd6": "Délai dépassé en attendant le retour en arrière du fil.",
   "2913733011424704": [["reason"], " Démarrez un nouveau fil pour utiliser ce modèle."],
   "34fd3a406e968395": ["Revue : ", ["label"]],
   "696b026b87e24dcc": "La zone de saisie n’est pas prête",
@@ -25914,5 +25913,7 @@
   "dee5e88e16d38c55": "Réessayer l’envoi",
   "70803bde1b4037bd": "Le nouvel essai envoie les messages en attente sans relancer le tour annulé.",
   "20c2cbb8c21dd50c": ["Depuis votre dernière lecture : ", ["counts"]],
-  "62bf7238f26e179d": [["merged"], " fusionnés"]
+  "62bf7238f26e179d": [["merged"], " fusionnés"],
+  "ad11d6520e0f6ee9": "Une autre modification est encore en cours d’envoi. Attendez qu’elle se termine.",
+  "01752fac54953446": "Le retour en arrière n’a pas été confirmé. Vérifiez le fil avant de réessayer."
 }

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { draftHoldsText } from "@t3tools/client-runtime/state/thread-rewind";
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   type ComposerContextRecord,
@@ -495,7 +496,9 @@ function putAhead(
   return {
     ...draft,
     text:
-      text === "" || draft.text === text
+      text === "" ||
+      draft.text === text ||
+      (records.length === 0 && draftHoldsText(draft.text, text))
         ? draft.text
         : draft.text === ""
           ? text
