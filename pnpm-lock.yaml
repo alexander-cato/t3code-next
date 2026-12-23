@@ -1290,8 +1290,8 @@ importers:
         specifier: 3.7.0
         version: 3.7.0
       tar:
-        specifier: 8.1.8
-        version: 8.1.8
+        specifier: 8.1.12
+        version: 8.1.12
       tldts:
         specifier: 'catalog:'
         version: 7.4.2
@@ -15186,6 +15186,10 @@ packages:
   tapable@2.3.3:
     resolution: {integrity: sha512-uxc/zpqFg6x7C8vOE7lh6Lbda8eEL9zmVm/PLeTPBRhh1xCgdWaQ+J1CUieGpIfm2HdtsUpRv+HshiasBMcc6A==}
     engines: {node: '>=6'}
+
+  tar@8.1.12:
+    resolution: {integrity: sha512-4XjYPYgLAbjmPxcXv/3CNUO3aNJ17yVhYGbGLlI7ZUnT9BU8Jy24Vs1+6IhLzx3DGPdTom1SNkuvvXblX4CH2w==}
+    engines: {node: '>=22'}
 
   tar@8.1.8:
     resolution: {integrity: sha512-VXHSeNtzzt82VTI7WeGKcCtH1KiYYYcGk6aghfJpVlIlqxzM6TV9oI7cgJede3gEOkUMDHXBQZ8vnvr7ztvSLw==}
@@ -29479,6 +29483,8 @@ snapshots:
       - react
 
   tapable@2.3.3: {}
+
+  tar@8.1.12: {}
 
   tar@8.1.8: {}
 
