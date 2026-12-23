@@ -10,6 +10,7 @@ import { CommandId, MessageId, type EnvironmentId, type ThreadId } from "@t3tool
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react-native";
 import { createContext, use, useState } from "react";
+import { View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -137,14 +138,21 @@ export function EditSentMessageSheet({
         />
       }
       footer={
-        <Button
-          fullWidth
-          tone="primary"
-          label={gt`Edit and resend`}
-          disabled={prompt.length === 0}
-          loading={sending}
-          onPress={() => void send()}
-        />
+        <View className="gap-3">
+          {error === null ? null : (
+            <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
+              {error}
+            </Text>
+          )}
+          <Button
+            fullWidth
+            tone="primary"
+            label={gt`Edit and resend`}
+            disabled={prompt.length === 0}
+            loading={sending}
+            onPress={() => void send()}
+          />
+        </View>
       }
     >
       <Text className="text-sm text-foreground-muted">
@@ -171,11 +179,6 @@ export function EditSentMessageSheet({
           setError(null);
         }}
       />
-      {error === null ? null : (
-        <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
-          {error}
-        </Text>
-      )}
     </FitSheet>
   );
 }
