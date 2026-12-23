@@ -1604,7 +1604,13 @@ const make = Effect.gen(function* () {
           run !== undefined &&
           run.activeAttemptId === attemptId &&
           (run.status === "preparing" ||
-            (released && (run.status === "starting" || run.status === "running")))
+            // Async setup can outlast the turn it was released with; only a stopped turn drops it.
+            (released &&
+              (run.status === "starting" ||
+                run.status === "running" ||
+                run.status === "waiting" ||
+                run.status === "completed" ||
+                run.status === "failed")))
         );
       }).pipe(Effect.orElseSucceed(() => false));
       const setup =

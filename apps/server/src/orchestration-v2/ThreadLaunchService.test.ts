@@ -723,6 +723,49 @@ it.live("cancels tracked setup before provider work and preserves the claimed ch
   ),
 );
 
+it.live.each([
+  ["waiting", true],
+  ["completed", true],
+  ["failed", true],
+  ["interrupted", false],
+  ["cancelled", false],
+] as const)("async setup may still be written once the first turn is %s: %s", ([status, allowed]) =>
+  withGitRepo("launch-async-setup-", ({ repo }) => {
+    const fixture = makeLaunchFixture({
+      workspaceRoot: repo,
+      runSetup: (input) =>
+        Effect.succeed({
+          status: "started",
+          scriptId: "setup",
+          scriptName: "Setup",
+          scriptCommand: "install",
+          terminalId: "setup",
+          cwd: input.worktreePath,
+          async: true,
+          completion: Effect.never,
+        }),
+    });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const sql = yield* SqlClient.SqlClient;
+      const { threadId } = yield* launches.launch(
+        launchInput({
+          command: "launch:async-setup",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      yield* preparationSettled(threadId);
+      const owns = fixture.setupCalls[0]!.ownsPreparation!;
+      assert.isTrue(yield* owns);
+      yield* sql`UPDATE orchestration_v2_projection_runs
+        SET status = ${status}, payload_json = json_set(payload_json, '$.status', ${status})
+        WHERE thread_id = ${threadId}`;
+      assert.equal(yield* owns, allowed);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
 it.live.each(["cancelled", "failed", "crashed"] as const)(
   "retries a launch %s during checkout on a new path and keeps the old one",
   (stopped) =>
