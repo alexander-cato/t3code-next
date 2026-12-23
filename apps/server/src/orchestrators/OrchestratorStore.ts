@@ -15,6 +15,7 @@ import {
   ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
+  OrchestrationV2ThreadReference,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2ThreadShell,
   type Orchestrator,
@@ -44,6 +45,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerConfig } from "../config.ts";
+import { deletedWorkMark } from "../orchestration-v2/StepRetention.ts";
 import {
   type DispatchModes,
   exceededDispatchModeLimit,
@@ -102,6 +104,7 @@ const QueuedLaunch = Schema.Struct({
   }),
   createdBy: OrchestrationV2Actor,
   creationSource: OrchestrationV2CreationSource,
+  launchedFrom: Schema.optionalKey(OrchestrationV2ThreadReference),
   /** The chats its attachments are copied from, checked again when it starts. */
   sourceThreadIds: Schema.optionalKey(Schema.Array(ThreadId)),
 });
@@ -139,6 +142,7 @@ export const queueableLaunch = (
     initialMessage,
     createdBy,
     creationSource,
+    launchedFrom,
     ...rest
   } = input;
   if (
@@ -173,6 +177,7 @@ export const queueableLaunch = (
       }),
       createdBy,
       creationSource,
+      launchedFrom: launchedFrom && definedOnly(launchedFrom),
       sourceThreadIds: sourceThreadIds.length === 0 ? undefined : sourceThreadIds,
     }),
   );
@@ -652,7 +657,9 @@ export const make = Effect.fnUntraced(function* (
           EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id=page.threadId AND r.status='queued'
             AND json_extract(r.payload_json,'$.queueHeld')=1) AS held,
           EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items i WHERE i.thread_id=page.threadId
-            AND i.type IN ('file_change','command_execution','proposed_plan','todo_list','file_search','web_search','tool_call')) AS hasWork,
+            AND i.type IN ('file_change','command_execution','proposed_plan','todo_list','file_search','web_search','tool_call'))
+            OR EXISTS (SELECT 1 FROM orchestration_v2_projection_metadata m
+              WHERE m.projection_name=${deletedWorkMark("")} || page.threadId) AS hasWork,
           (SELECT json_group_array(id) FROM (SELECT r.provider_instance_id AS id
             FROM orchestration_v2_projection_runs r
             WHERE r.thread_id=page.threadId AND r.provider_instance_id IS NOT NULL AND r.status<>'queued'

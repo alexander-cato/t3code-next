@@ -52,7 +52,8 @@ import {
   mcpServerStartup,
   mcpSignInTargets,
   nativeSourceOn,
-  offersSignIn,
+  offersMcpSignIn,
+  removeMcpServerCopy,
   reportedFrom,
   sameServerSettings,
   type McpServerEntry,
@@ -793,7 +794,7 @@ function SavedLine({
         ? m(mcpServerNoteCopy(note, projectId !== undefined).detail)
         : status?.signIn === "signed-in"
           ? gt({ context: "MCP server status" })`Signed in`
-          : offersSignIn(status)
+          : offersMcpSignIn(status)
             ? gt({ context: "MCP server status" })`Needs sign-in`
             : undefined;
   const gateway = config.transport.type === "http" && config.transport.gateway !== undefined;
@@ -1068,11 +1069,7 @@ function useRemoveMcpServerDialog({
             {source.projectLabel ? (
               <span className="block break-all">{source.projectLabel}</span>
             ) : null}
-            {source.transport.type === "http" ? (
-              <T>CCode signs out unless another configuration uses this sign-in.</T>
-            ) : (
-              <T>Agents stop getting it from CCode.</T>
-            )}
+            {m(removeMcpServerCopy(source))}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

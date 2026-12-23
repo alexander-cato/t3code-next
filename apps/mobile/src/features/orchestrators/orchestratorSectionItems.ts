@@ -1,9 +1,5 @@
 import type { ProjectShelf } from "@t3tools/client-runtime/orchestrator-presentation";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { ThreadId } from "@t3tools/contracts";
 
 import type { ProjectStatus } from "./projectStatus";
@@ -80,16 +76,3 @@ const sameWait = (before: unknown, after: unknown) =>
     after !== null &&
     "wakeAt" in after &&
     before.wakeAt === after.wakeAt);
-
-/** Orchestrators and their open agents are listed under Orchestrators; pinned ones also stay in Pinned. */
-export function isNestedInOrchestrators(
-  thread: Pick<EnvironmentThreadShell, "environmentId" | "id" | "pinnedAt">,
-  nestedThreadKeys: ReadonlySet<string> | undefined,
-): boolean {
-  return (
-    nestedThreadKeys !== undefined &&
-    nestedThreadKeys.size > 0 &&
-    thread.pinnedAt == null &&
-    nestedThreadKeys.has(threadKey({ environmentId: thread.environmentId, threadId: thread.id }))
-  );
-}

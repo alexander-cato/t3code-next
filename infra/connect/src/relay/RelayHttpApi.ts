@@ -301,6 +301,8 @@ export function createRelayWebHandler(deps: RelayApiDeps) {
 
   const layerMetadata = HttpApiBuilder.group(RelayApi, "metadata", (handlers) =>
     handlers
+      // This relay never rotates its mint key, so there is no manifest to follow.
+      .handle("cloudMintKeys", () => Effect.succeed({ manifests: [] }))
       .handle("authorizationServer", () =>
         Effect.succeed({
           issuer: deps.config.publicUrl,
@@ -561,6 +563,15 @@ export function createRelayWebHandler(deps: RelayApiDeps) {
               ),
             catch: mapServerApiError,
           });
+        }),
+      )
+      .handle("mintKeyReadiness", ({ params }) =>
+        Effect.gen(function* () {
+          const principal = yield* RelayEnvironmentPrincipal;
+          if (principal.environmentId !== params.environmentId) {
+            return yield* authInvalidError("not_authorized");
+          }
+          return { manifests: [] };
         }),
       )
       .handle("publishAgentActivity", ({ params, payload }) =>

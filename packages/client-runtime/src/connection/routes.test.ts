@@ -200,6 +200,23 @@ describe("learned routes", () => {
     expect(ids(moved)).toEqual([`learned:${ENVIRONMENT_ID}:http://10.0.0.42:3773`, "relay"]);
   });
 
+  it("keeps a pinned route pinned when the server reports its address on Tailscale", () => {
+    const url = "https://desk.example.com/";
+    const saved = direct("pinned", url);
+    const profile = Option.getOrThrow(saved.profile) as BearerConnectionProfile;
+    const routes = mergeLearnedRoutes({
+      entry: {
+        target: saved.target,
+        profile: Option.some(new BearerConnectionProfile({ ...profile, transport: "pinned_tls" })),
+        enabled: true,
+      },
+      activeRoute: saved,
+      reported: [{ httpBaseUrl: url, kind: "tailnet" }],
+      allowInsecure: true,
+    });
+    expect(profileOf(routes![0]!)).toMatchObject({ network: "tailscale", transport: "pinned_tls" });
+  });
+
   it("leaves user routes alone and does not learn an address already saved", () => {
     const entry: ConnectionCatalogEntry = {
       target: LAN.target,

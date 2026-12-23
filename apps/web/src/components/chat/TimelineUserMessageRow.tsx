@@ -17,18 +17,20 @@ import {
   type EnvironmentMachineKind,
   isThreadMoveMessage,
   type MessageId,
+  type OrchestrationV2LinkedSender,
   type ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
 import {
   messageActivityLabel,
+  resolveUserMessageDelivery,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
 } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
-import { useQuietThreadShellSelector } from "../../state/entities";
+import { useThreadTitle } from "../../state/threadTitles";
 import { useEnvironmentLabel, useEnvironmentMachine } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
@@ -189,9 +191,6 @@ function LoneMessageImage({
 
 // A scroller's own border-radius does not clip its classic scrollbar; an ancestor's clip does.
 const FOLDED_BODY_CLIP_CLASS_NAME = "overflow-hidden rounded-b-2xl";
-
-const selectShellTitle = (shell: { readonly title: string } | null) =>
-  shell === null ? null : shell.title.trim();
 
 const BUBBLE_CHIP_CLASS_NAME =
   "[&_[data-slot=context-chip]]:[--context-chip-message-ink:var(--context-chip-message)]";
@@ -427,8 +426,9 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
       />
     ) : isThreadMoveMessage(row.message) ? (
       <ThreadMovedRow
-        fromEnvironmentId={row.message.linkedSender?.environmentId ?? null}
+        from={row.message.linkedSender ?? null}
         toEnvironmentId={ctx.activeThreadEnvironmentId}
+        onOpenThread={ctx.onOpenThread}
       />
     ) : null;
   return (
@@ -451,22 +451,28 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
  * Drawn as a context handoff is, with the two machines in place of the two models.
  */
 function ThreadMovedRow(props: {
-  readonly fromEnvironmentId: EnvironmentId | null;
+  readonly from: OrchestrationV2LinkedSender | null;
   readonly toEnvironmentId: EnvironmentId;
+  readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
 }) {
   const gt = useGT();
-  const fromLabel = useEnvironmentLabel(props.fromEnvironmentId);
+  const canOpen = use(SideThreadsOpenContext);
+  const { from } = props;
+  const fromEnvironmentId = from?.environmentId ?? null;
+  const fromLabel = useEnvironmentLabel(fromEnvironmentId);
   const toLabel = useEnvironmentLabel(props.toEnvironmentId);
-  const fromMachine = useEnvironmentMachine(props.fromEnvironmentId);
+  const fromMachine = useEnvironmentMachine(fromEnvironmentId);
   const toMachine = useEnvironmentMachine(props.toEnvironmentId);
   const endpoint = (kind: EnvironmentMachineKind, label: string) => (
     <span className="inline-flex min-w-0 items-center gap-1.5">
       <EnvironmentMachineIcon kind={kind} className="size-3 shrink-0" />
-      <span className="truncate font-medium">{label}</span>
+      <span dir="auto" className="truncate font-medium">
+        {label}
+      </span>
     </span>
   );
   const showDestination =
-    toLabel !== null && (fromLabel === null || props.toEnvironmentId !== props.fromEnvironmentId);
+    toLabel !== null && (fromLabel === null || props.toEnvironmentId !== fromEnvironmentId);
   return (
     <TimelineSystemDivider
       icon={MonitorUpIcon}
@@ -474,9 +480,7 @@ function ThreadMovedRow(props: {
       label={fromLabel !== null && !showDestination ? gt`Thread moved from` : gt`Thread moved`}
       detail={
         <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
-          {fromLabel === null || props.fromEnvironmentId === null
-            ? gt`from another machine`
-            : endpoint(fromMachine, fromLabel)}
+          {fromLabel === null ? gt`from another machine` : endpoint(fromMachine, fromLabel)}
           {showDestination ? (
             <>
               <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
@@ -485,6 +489,12 @@ function ThreadMovedRow(props: {
           ) : null}
         </span>
       }
+      {...(from !== null && canOpen
+        ? {
+            actionLabel: gt`Open original thread`,
+            onAction: () => props.onOpenThread(from.threadId, from.environmentId),
+          }
+        : {})}
     />
   );
 }
@@ -509,27 +519,42 @@ export function FoldedMessageHeader(props: {
   summary: string;
   expanded: boolean;
   onToggle: () => void;
+  /** Opens what `label` names, which then is a link beside the toggle instead of part of it. */
+  openLabel?: ReturnType<ReturnType<typeof useSideThreadTrigger>> | undefined;
 }) {
+  const gt = useGT();
   const Icon = props.icon;
   const taskTitle = useScheduledTaskTitle(props.environmentId, props.scheduledTaskId);
-  return (
+  const icon = <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />;
+  const labelClassName = cn(
+    "shrink-0 font-medium text-foreground",
+    props.fitLabel !== true && "max-w-1/2 truncate",
+  );
+  const labelDirection = props.fitLabel === true ? undefined : textDirection(props.label);
+  const toggle = (
     <button
       type="button"
       aria-expanded={props.expanded}
+      // A message of attachments alone has no summary, and its label is then a link beside this.
+      aria-label={props.openLabel && !(taskTitle ?? props.summary) ? props.label : undefined}
       data-scroll-anchor-ignore
       onClick={props.onToggle}
-      className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-1 py-1.5 text-start text-xs text-muted-foreground hover:bg-accent/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      className={cn(
+        "flex min-w-0 items-center gap-1.5 rounded-md py-1.5 text-start text-xs text-muted-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+        // Beside a link, it still takes clicks anywhere else on the row.
+        props.openLabel
+          ? "flex-1 pe-1 before:absolute before:inset-0"
+          : "w-full px-1 hover:bg-accent/50",
+      )}
     >
-      <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
-      <span
-        className={cn(
-          "shrink-0 font-medium text-foreground",
-          props.fitLabel !== true && "max-w-1/2 truncate",
-        )}
-        dir={props.fitLabel === true ? undefined : textDirection(props.label)}
-      >
-        {props.label}
-      </span>
+      {props.openLabel ? null : (
+        <>
+          {icon}
+          <span className={labelClassName} dir={labelDirection}>
+            {props.label}
+          </span>
+        </>
+      )}
       {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
       <span className="min-w-0 truncate" dir={textDirection(taskTitle ?? props.summary)}>
         {(taskTitle ?? props.summary).normalize("NFC")}
@@ -542,22 +567,27 @@ export function FoldedMessageHeader(props: {
       />
     </button>
   );
-}
-
-function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
-  const status = row.projectedItem?.item.status;
-  if (
-    status === undefined ||
-    status === "completed" ||
-    status === "pending" ||
-    status === "waiting"
-  )
-    return null;
+  if (!props.openLabel) return toggle;
   return (
-    <div className="me-1 flex items-center gap-1.5">
-      <span className="rounded-full border border-destructive/25 bg-destructive/8 px-1.5 py-0.5 text-3xs font-medium text-destructive">
-        {status}
-      </span>
+    <div className="relative flex w-full min-w-0 items-center gap-1.5 rounded-md ps-1 text-xs hover:bg-accent/50">
+      {icon}
+      <SharedTooltipTrigger
+        render={
+          <button
+            type="button"
+            {...props.openLabel}
+            className={cn(
+              labelClassName,
+              "relative z-1 cursor-pointer rounded-sm underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring",
+            )}
+            dir={labelDirection}
+          />
+        }
+        label={gt`Open thread ${{ title: props.label }}`}
+      >
+        {props.label}
+      </SharedTooltipTrigger>
+      {toggle}
     </div>
   );
 }
@@ -576,12 +606,9 @@ function UserTimelineRow({
   const m = useMessages();
   const { onImageExpand, onFileOpen } = ctx;
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
-  // A linked environment's agent sent it from a thread there.
+  const sender = messageSenderReference(row.message);
   const senderRef =
-    row.message.linkedSender ??
-    (row.message.senderThreadId === undefined
-      ? null
-      : scopeThreadRef(ctx.activeThreadEnvironmentId, row.message.senderThreadId));
+    sender === null ? null : threadReferenceRef(sender, ctx.activeThreadEnvironmentId);
   const localActions = use(SideThreadsOpenContext);
   const attachmentRenderer = use(TimelineAttachmentContext);
   const attachments = attachmentRenderer === "environment" ? row.message.attachments : [];
@@ -624,25 +651,22 @@ function UserTimelineRow({
   const scheduledTaskId = localActions ? userMessage.scheduledTaskId : undefined;
   const [expanded, setExpanded] = useState(false);
   const revealFoldRef = findRevealRef(() => setExpanded(true));
-  const senderShellTitle = useQuietThreadShellSelector(
-    localActions && folded ? senderRef : null,
-    selectShellTitle,
-  );
-  const senderTitle = senderShellTitle || row.message.linkedSender?.title.trim();
+  const senderTitle =
+    useThreadTitle(localActions && folded ? senderRef : null, ctx.activeThreadEnvironmentId) ||
+    sender?.title?.trim();
   const senderLabel =
     userMessage.attribution === "agent"
       ? senderTitle || gt({ context: "sender of a message from another agent" })`Agent`
       : activityLabel
         ? m(activityLabel)
         : "";
-  // Only an environment this client is connected to can open the sender's thread there.
-  const linkedSenderEnvironmentId = row.message.linkedSender?.environmentId ?? null;
-  const hasLinkedSenderEnvironment = useEnvironmentLabel(linkedSenderEnvironmentId) !== null;
   const trigger = useSideThreadTrigger();
-  const canOpenSender =
-    localActions &&
-    senderRef !== null &&
-    (linkedSenderEnvironmentId === null || hasLinkedSenderEnvironment);
+  const openSender =
+    localActions && folded && senderRef !== null
+      ? trigger((intent) => ctx.onOpenThread(senderRef.threadId, senderRef.environmentId, intent), {
+          panel: senderRef.environmentId === ctx.activeThreadEnvironmentId,
+        })
+      : undefined;
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
   const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
   const annotationImages = new Map(
@@ -1046,14 +1070,9 @@ function UserTimelineRow({
           <T>Open automation</T>
         </Link>
       ) : null}
-      {folded && senderRef && canOpenSender ? (
-        <InlineButton
-          {...trigger(
-            (intent) => ctx.onOpenThread(senderRef.threadId, senderRef.environmentId, intent),
-            { panel: senderRef.environmentId === ctx.activeThreadEnvironmentId },
-          )}
-          tone="muted"
-        >
+      {/* An agent's name is the link itself, in the folded header. */}
+      {openSender && userMessage.attribution !== "agent" ? (
+        <InlineButton {...openSender} tone="muted">
           <T>Open thread</T>
         </InlineButton>
       ) : null}
@@ -1135,26 +1154,21 @@ function UserTimelineRow({
           <GuestMessageName name={userMessage.guestName} />
         </div>
       ) : null}
-      {!folded &&
-      (row.message.inputIntent === "steer" ||
-        row.message.inputIntent === "promoted_queued_to_steer") &&
-      ((!conversation && !row.continuesSteer) || pendingSteer) ? (
-        <div className="flex flex-wrap items-center justify-end gap-1 text-xs">
-          <UserMessageIntentMarker
-            intent={row.message.inputIntent}
-            unread={pendingSteer}
-            conversation={conversation}
-          />
-          {canCorrect && !editing ? (
+      <UserMessageDeliveryMarker
+        row={row}
+        folded={folded}
+        conversation={conversation}
+        action={
+          canCorrect && !editing ? (
             <SharedTooltipTrigger
               label={gt`Edit the text as a follow-up. The original message is already with the provider.`}
               render={<InlineButton onClick={() => setEditing("correction")} />}
             >
               <T>Draft correction</T>
             </SharedTooltipTrigger>
-          ) : null}
-        </div>
-      ) : null}
+          ) : null
+        }
+      />
       {mediaAboveText ? (
         <div className="flex max-w-[80%] justify-end">
           {/* The heading leads the media so screen readers reach it before the images. */}
@@ -1212,6 +1226,7 @@ function UserTimelineRow({
             summary={foldSummary || row.message.attachments?.[0]?.name || ""}
             expanded={expanded}
             onToggle={() => setExpanded((value) => !value)}
+            openLabel={userMessage.attribution === "agent" ? openSender : undefined}
           />
         ) : null}
         {/* Find reads the DOM, so a folded message stays mounted but hidden while find is open. */}
@@ -1422,7 +1437,6 @@ function UserTimelineRow({
           </div>
         ) : null}
       </div>
-      <UserMessageProjectedStatus row={row} />
       {note ? (
         <div className="flex w-full max-w-[80%] min-w-0 flex-wrap-reverse items-center justify-end gap-x-2 pe-1">
           {footerActions}
@@ -1564,44 +1578,82 @@ function InlineMessageEditor({
 const ACTIONS_REVEAL_CLASS_NAME =
   "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100";
 
-function UserMessageIntentMarker({
-  intent,
-  unread,
+function UserMessageDeliveryMarker({
+  row,
+  folded,
   conversation,
+  action,
 }: {
-  readonly intent: "steer" | "promoted_queued_to_steer";
-  readonly unread: boolean;
-  readonly conversation?: boolean;
+  readonly row: Extract<TimelineRow, { kind: "message" }>;
+  /** An automated sender's row, which names a steer only when it was not delivered. */
+  readonly folded: boolean;
+  /** An orchestrator chat, where every message reads as part of one conversation. */
+  readonly conversation: boolean;
+  readonly action: ReactNode;
 }) {
   const gt = useGT();
+  const intent = row.message.inputIntent;
+  const status = row.projectedItem?.item.status;
+  const delivery = resolveUserMessageDelivery({
+    intent,
+    status,
+    continuesSteer: row.continuesSteer === true && status !== "pending",
+  });
+  if (delivery === null) return null;
+  const failed = delivery.state === "failed";
+  const cancelled = delivery.state === "cancelled";
+  const unread = delivery.state === "unread";
+  const problem = failed ? (
+    <span className="text-destructive">{gt`Not sent`}</span>
+  ) : cancelled ? (
+    <span className="text-destructive">{gt({ context: "steer status" })`Cancelled`}</span>
+  ) : null;
+  if (folded && problem === null) return null;
+  const className = cn(
+    "flex items-center gap-1 text-xs leading-none text-muted-foreground",
+    folded ? "ms-1" : "me-1 justify-end",
+  );
   if (conversation) {
-    return unread ? (
-      <span className="me-1 text-xs text-muted-foreground" role="status">
-        {gt`Waiting to be read`}
-      </span>
-    ) : null;
+    if (!unread) return problem ? <div className={className}>{problem}</div> : null;
+    return (
+      <div className="flex flex-wrap items-center justify-end gap-1 text-xs">
+        <span className="me-1 text-xs text-muted-foreground" role="status">
+          {gt`Waiting to be read`}
+        </span>
+        {action}
+      </div>
+    );
   }
-  return (
+  if (!delivery.isSteer) return <div className={className}>{problem}</div>;
+  const marker = (
     <SharedTooltipTrigger
-      render={
-        <div
-          className="me-1 flex items-center justify-end gap-1 text-xs leading-none text-muted-foreground"
-          data-user-message-intent={intent}
-        />
-      }
+      render={<div className={className} data-user-message-intent={intent} />}
       label={
         unread
           ? gt`Waiting for the agent to read this. It reads steers between steps, after a running command finishes.`
-          : intent === "promoted_queued_to_steer"
-            ? gt`Originally queued, then promoted to steer the active turn`
-            : gt`Steered the active turn`
+          : cancelled
+            ? gt`Stopped before the agent confirmed reading this. It may not have been delivered.`
+            : failed
+              ? gt`Not sent`
+              : intent === "promoted_queued_to_steer"
+                ? gt`Originally queued, then promoted to steer the active turn`
+                : gt`Steered the active turn`
       }
     >
       <Redo2Icon aria-hidden="true" className="size-3" />
       {unread
         ? gt`Steer · waiting to be read`
         : gt({ context: "noun, a message that steers the running turn" })`Steer`}
+      {problem ? <span aria-hidden="true">·</span> : null}
+      {problem}
     </SharedTooltipTrigger>
+  );
+  if (!action) return marker;
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-1 text-xs">
+      {marker}
+      {action}
+    </div>
   );
 }
 

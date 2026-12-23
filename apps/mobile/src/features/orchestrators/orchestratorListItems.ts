@@ -12,6 +12,7 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import type { ThreadListItem } from "@t3tools/client-runtime/state/thread-list";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   type EnvironmentId,
@@ -21,7 +22,7 @@ import {
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { sortHomeProjectScopes, type HomeProjectScope } from "../home/homeThreadList";
-import type { ThreadListItem, ThreadListRowItem } from "../threads/threadList";
+import type { ThreadListRowItem } from "../threads/threadList";
 import type { OrchestratorListItem } from "./orchestratorSectionItems";
 import { projectStatus } from "./projectStatus";
 

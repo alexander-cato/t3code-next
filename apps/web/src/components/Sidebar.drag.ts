@@ -285,7 +285,7 @@ export function createSidebarSortingStrategy(input: SidebarSortingInput): Sortin
         active.kind === "thread" &&
         active.group === item.group &&
         active.section === item.section &&
-        target.group !== item.group &&
+        (target.section !== item.section || target.group !== item.group) &&
         !eligible.some(
           (other) =>
             other.kind === "thread" &&

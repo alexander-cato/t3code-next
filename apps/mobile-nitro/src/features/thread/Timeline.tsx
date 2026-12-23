@@ -15,6 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   messageActivityLabel,
+  resolveUserMessageDelivery,
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
@@ -67,6 +68,7 @@ import {
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
@@ -637,6 +639,33 @@ function UserMessageBubbleContent(props: {
   );
 }
 
+/** Says that a message was not delivered, or, in a conversation, that it is still unread. */
+function MessageDeliveryNote(props: {
+  readonly message: Extract<ThreadFeedEntry, { type: "message" }>["message"];
+  readonly showUnread: boolean;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const state = resolveUserMessageDelivery({
+    intent: props.message.inputIntent,
+    status: props.message.projectedItem?.item.status,
+    // Grouping only hides the labels of delivered and unread steers, and each unread one says so.
+    continuesSteer: false,
+  })?.state;
+  if (state === "failed" || state === "cancelled") {
+    return (
+      <Text fontSize={11} fontWeight="medium" color={theme.danger}>
+        {state === "failed" ? m(msg("Not sent")) : m(msg({ context: "steer status" })`Cancelled`)}
+      </Text>
+    );
+  }
+  return state === "unread" && props.showUnread ? (
+    <Text fontSize={11} color={theme.muted}>
+      {m(msg("Waiting to be read"))}
+    </Text>
+  ) : null;
+}
+
 /** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
 const AutomationMessage = memo(function AutomationMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
@@ -680,6 +709,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   return (
     <View>
       <View layout={USER_OUTER_LAYOUT}>
+        <MessageDeliveryNote message={message} showUnread={false} />
         <View
           layout={
             props.expanded ? AUTOMATION_BUBBLE_EXPANDED_LAYOUT : AUTOMATION_BUBBLE_COLLAPSED_LAYOUT
@@ -859,15 +889,12 @@ const UserMessage = memo(function UserMessage(props: {
   return (
     <View>
       <View layout={label ? ACTIVITY_LAYOUT : USER_OUTER_LAYOUT}>
-        {isOrchestratorThreadId(threadRef.threadId) &&
-        message.createdBy === "user" &&
-        !label &&
-        (message.inputIntent === "steer" || message.inputIntent === "promoted_queued_to_steer") &&
-        message.projectedItem?.item.status === "pending" ? (
-          <Text fontSize={11} color={theme.muted}>
-            {m(msg("Waiting to be read"))}
-          </Text>
-        ) : null}
+        <MessageDeliveryNote
+          message={message}
+          showUnread={
+            isOrchestratorThreadId(threadRef.threadId) && message.createdBy === "user" && !label
+          }
+        />
         {activity ? (
           <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             {presentation.scheduledTaskId && message.visibility === "local" ? (
@@ -996,6 +1023,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   );
   const onCite = useCiteSelection(message.id);
   const text = liveText ?? message.text;
+  const shownText = useMemo(() => blankCodexQuestionFences(text), [text]);
   const attachments = message.attachments ?? [];
   const hasText = text.trim().length > 0;
   if (!hasText && attachments.length === 0) return null;
@@ -1005,7 +1033,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
         <MessageMarkdown
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
-          text={text}
+          text={shownText}
           streaming={message.streaming}
           mediaSizes={message.mediaSizes}
           onCite={onCite}

@@ -7,6 +7,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useMemo } from "react";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { useShownValue } from "../../lib/useShownValue";
 import { useAssetUrlState } from "../../state/assets";
 import { isPinnedTlsAddress } from "../../native/pinnedTlsAddress";
 import { readBoundedAssetBytes, withAssetBody } from "../../lib/assetBody";
@@ -94,5 +95,8 @@ export function useFullFileText(input: {
     uri === null ? noFullFileTextAtom : fullFileTextAtom(JSON.stringify([uri, input.revision])),
   );
   // The caller keeps showing the 1 MB preview and its partial-file notice.
-  return AsyncResult.isSuccess(result) ? result.value : null;
+  return useShownValue(
+    JSON.stringify([input.environmentId, resource, input.revision]),
+    AsyncResult.isSuccess(result) ? result.value : null,
+  );
 }

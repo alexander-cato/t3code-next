@@ -41,7 +41,7 @@ function isRootPath(value: string): boolean {
 }
 
 // A loop, as a `[\\/]+$` regex is quadratic on long separator runs.
-export function withoutTrailingSeparators(value: string, separators = "/\\"): string {
+function withoutTrailingSeparators(value: string, separators = "/\\"): string {
   let end = value.length;
   while (end > 0 && separators.includes(value.charAt(end - 1))) end -= 1;
   return value.slice(0, end);
@@ -230,11 +230,6 @@ const QUOTED_PATH_AT_END =
 const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=,])/g;
 // Inside POSIX double quotes a backslash only escapes these; `"\q"` keeps its backslash.
 const DOUBLE_QUOTED_ESCAPE = /\\(["\\$`])/g;
-
-/** Decodes backslash escapes in an unquoted POSIX shell path. */
-export function unescapeShellPath(value: string): string {
-  return value.replace(SHELL_ESCAPE, "$1");
-}
 
 // Folder browsers only navigate `~/` home paths, so a pasted `~\` path is not a replacement.
 function isPastedFolderPath(value: string): boolean {

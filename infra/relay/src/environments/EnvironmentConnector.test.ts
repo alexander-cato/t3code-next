@@ -3,7 +3,9 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 
-import { EnvironmentId, ServerHealth, SERVER_HEALTH_PATH } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+// oxlint-disable-next-line eslint/no-restricted-imports -- The host health schema has no subpath, and tests never load in the Worker.
+import { ServerHealth, SERVER_HEALTH_PATH } from "@t3tools/contracts";
 import { RelayApi, RelayDpopClientAuth, RelayClientPrincipal } from "@t3tools/contracts/relay";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -51,6 +53,7 @@ const settings = RelayConfiguration.RelayConfiguration.of({
     bundleId: "com.t3tools.t3code.dev",
   },
   apnsDeliveryJobSigningSecret: Redacted.make("job-secret"),
+  managedEndpointConnectorTokenKey: Redacted.make("unused"),
   clerkSecretKey: Redacted.make("clerk-secret"),
   clerkPublishableKey: "pk_test_test",
   clerkJwtAudience: "t3-code-relay",
@@ -91,6 +94,7 @@ function makeAllocations(): ManagedEndpointAllocations.ManagedEndpointAllocation
     updatedAt: "2026-05-25T00:00:00.000Z",
     generation: 1,
     tunnelReleasedAt: null,
+    connectorToken: null,
   };
   return {
     getByTunnelName: () => Effect.die("unused getByTunnelName"),
@@ -99,6 +103,7 @@ function makeAllocations(): ManagedEndpointAllocations.ManagedEndpointAllocation
     recordTunnel: () => Effect.die("unused"),
     recordDns: () => Effect.die("unused"),
     markReady: () => Effect.die("unused"),
+    recordConnectorToken: () => Effect.die("unused"),
     enableRecovery: () => Effect.die("unused"),
     listByTunnelNames: () => Effect.die("unused"),
     claimRelease: () => Effect.die("unused"),
