@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   fullTelemetryTargets,
+  hostsNotAt,
   reviewedRaises,
   initialRaiseSelection,
   OFF_CONFIRMATION,
@@ -12,7 +13,8 @@ import {
   type TelemetryHost,
 } from "~/lib/telemetryFleet.logic";
 import type { TelemetryTier } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
+import { ChevronRightIcon } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 
 import { useClientSettingsHydrationStatus } from "~/hooks/useSettings";
@@ -28,6 +30,7 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -55,7 +58,9 @@ function useHostNote() {
       case "offline":
         return gt`Offline`;
       case "unsupported":
-        return gt`Older version`;
+        return host.older?.writable === false
+          ? `${gt`Older version`} · ${gt`Read-only`}`
+          : gt`Older version`;
       case "editable":
         return host.status?.paused ? gt`Paused until its login shell answers` : null;
     }
@@ -76,20 +81,55 @@ export function useTelemetryLockedOffMessage(): string | undefined {
 }
 
 function HostList({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHost> }) {
+  const gt = useGT();
   const m = useMessages();
   const note = useHostNote();
+  const level = (host: TelemetryHost) => {
+    if (host.status !== undefined) return m(TIER_LABELS[host.status.effectiveTier]);
+    if (host.older === undefined) return null;
+    return host.older.sends ? gt({ context: "setting state" })`On` : m(TIER_LABELS.off);
+  };
   return (
     <ul className="w-full text-xs">
       {hosts.map((host) => (
         <li key={host.environmentId} className="flex items-baseline gap-3 py-0.5">
           <span className="min-w-0 flex-1 truncate text-foreground">{host.label}</span>
           <span className="shrink-0 text-muted-foreground">{note(host)}</span>
-          <span className="w-14 shrink-0 text-end text-foreground">
-            {host.status === undefined ? null : m(TIER_LABELS[host.status.effectiveTier])}
-          </span>
+          <span className="w-14 shrink-0 text-end text-foreground">{level(host)}</span>
         </li>
       ))}
     </ul>
+  );
+}
+
+/** One line for every offline computer, with their names behind it. */
+function OfflineHosts({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHost> }) {
+  const gt = useGT();
+  return (
+    <Collapsible className="w-full">
+      <CollapsibleTrigger className="group flex items-center gap-1.5 rounded-sm py-0.5 text-left text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+        <ChevronRightIcon
+          aria-hidden
+          className="size-3.5 shrink-0 transition-transform duration-150 group-data-panel-open:rotate-90 motion-reduce:transition-none"
+        />
+        {gt`${plural(
+          { count: hosts.length },
+          {
+            one: part`${{ count: hosts.length }} offline computer: level unknown`,
+            other: part`${{ count: hosts.length }} offline computers: level unknown`,
+          },
+        )}`}
+      </CollapsibleTrigger>
+      <CollapsiblePanel>
+        <ul className="ps-5 text-xs">
+          {hosts.map((host) => (
+            <li key={host.environmentId} className="truncate py-0.5 text-foreground">
+              {host.label}
+            </li>
+          ))}
+        </ul>
+      </CollapsiblePanel>
+    </Collapsible>
   );
 }
 
@@ -235,13 +275,9 @@ export function TelemetrySettings() {
         .then((result) => setFailed(failedNames(result)));
     }
   };
-  // Only the computers that are not at this device's level need a line.
-  const differing = hosts.filter(
-    (host) =>
-      host.status !== undefined &&
-      // A paused computer sends nothing yet, so it is listed also at this level.
-      (host.status.effectiveTier !== tier || host.status.paused === true),
-  );
+  // Only the computers that are not known to be at this device's level need a line.
+  const differing = hostsNotAt(tier, hosts);
+  const offline = hosts.filter((host) => host.state === "offline");
   // The menu cannot pick the level it shows, so this applies it again: to a computer that still
   // differs, or to this device after a save that failed.
   const canApplyAgain =
@@ -289,7 +325,7 @@ export function TelemetrySettings() {
         </div>
       }
     >
-      {failed.length > 0 || differing.length > 0 || canApplyAgain ? (
+      {failed.length > 0 || differing.length > 0 || offline.length > 0 || canApplyAgain ? (
         <div className="flex flex-col items-start gap-1 pb-2">
           {failed.length > 0 ? (
             <p role="alert" className="text-xs text-destructive">
@@ -297,6 +333,7 @@ export function TelemetrySettings() {
             </p>
           ) : null}
           {differing.length > 0 ? <HostList hosts={differing} /> : null}
+          {offline.length > 0 ? <OfflineHosts hosts={offline} /> : null}
           {canApplyAgain ? (
             <Button variant="outline" size="xs" onClick={() => choose(tier)}>
               <T>Apply everywhere</T>

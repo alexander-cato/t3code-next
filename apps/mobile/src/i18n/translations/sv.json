@@ -1448,7 +1448,7 @@
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
   "5d4bc25be26e6736": "Ta bort gamla verktygsanrop",
-  "770555c758a61386": "Tar permanent bort verktygsanrop och resonemang när en subagent har varit inaktiv i 2 dagar eller en annan tråd i 30 dagar, och lång verktygsindata och utdata från före en komprimering efter 2 dagar. Meddelanden och svar finns kvar. Körs bara när databasen är större än 1 GiB.",
+  "329040c40eee28b5": "Tar permanent bort steg, till exempel verktygsanrop och resonemang, när en subagent har varit inaktiv i 2 dagar eller en annan tråd i 30 dagar, även om tråden inte är klar. Lång verktygsindata och utdata från före en komprimering tas bort efter 2 dagar. Borttagna steg försvinner även från exporter, och det finns ingen säkerhetskopia. Meddelanden och svar finns kvar. Körs bara när databasen är större än 1 GiB.",
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
   "889c35cc22f62748": "MCP-gateway",
   "e16a9dad2a2b646f": "Anslut en miljö för att prova dess betafunktioner.",

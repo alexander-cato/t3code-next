@@ -195,9 +195,8 @@ export const make = Effect.gen(function* () {
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   const listener = yield* PrivateNetworkListener.PrivateNetworkListener;
   const endpointRuntime = yield* ManagedEndpointRuntime.CloudManagedEndpointRuntime;
-  // Only a listener nobody asked for checks once whether it runs in a cloud. Not every provider
-  // serves metadata, so one that T3 Connect opens stays off the LAN of any virtual machine; `--lan`
-  // opens it at home.
+  // Only a listener beside a loopback server checks once whether it runs in a cloud. Not every
+  // provider serves metadata, so it stays off the LAN of any virtual machine.
   const isVirtualMachine =
     config.loopbackByDefault && platform === "linux"
       ? isLinuxVirtualMachine().pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))

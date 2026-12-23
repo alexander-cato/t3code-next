@@ -140,8 +140,17 @@ export function withCreationProvenance(
       } = command;
       return { ...rest, ...provenance };
     }
+    // A client cannot name the thread that acted; agents' commands do not pass through here.
+    case "runtime-request.respond": {
+      const { answeredBy: _answeredBy, ...rest } = command;
+      return { ...rest, ...provenance };
+    }
+    case "run.interrupt":
+    case "thread.stop": {
+      const { stoppedBy: _stoppedBy, ...rest } = command;
+      return rest;
+    }
     case "message.dispatch":
-    case "runtime-request.respond":
     case "thread.fork":
     case "thread.merge_back":
     case "delegated_task.request":

@@ -143,10 +143,7 @@ const needsRestart = (before: Routes, after: Routes) =>
   after.lan !== before.lan || (after.connect && !before.connect);
 
 const CHOICES = {
-  connect: {
-    title: "CCloud",
-    description: "Your signed-in devices, from anywhere. Direct on the same network.",
-  },
+  connect: { title: "CCloud", description: "Creates a tunnel to control your PC." },
   lan: { title: "Local network", description: "Any device on your LAN or tailnet, with a code." },
 } satisfies Record<Route, { readonly title: string; readonly description: string }>;
 
@@ -168,7 +165,7 @@ const resolveHints = Effect.fn("cli.up.resolve_hints")(function* (baseDir: Optio
 });
 type Hints = Effect.Success<ReturnType<typeof resolveHints>>;
 
-const formatSetup = (setup: Setup, hints: Hints) => {
+export const formatSetup = (setup: Setup, hints: Hints) => {
   const { service } = setup;
   // This home's access settings reach no service, so only the service is shown.
   if (service.otherBaseDir !== undefined) {
@@ -207,9 +204,7 @@ const formatSetup = (setup: Setup, hints: Hints) => {
           ? "on · kept from an older install"
           : setup.lan
             ? "on · pairing code only"
-            : setup.connect
-              ? "CCloud devices only"
-              : "off",
+            : "off",
     ],
   ];
   const notes = [

@@ -4,8 +4,9 @@ import {
   type TelemetryTier,
 } from "@t3tools/contracts";
 import { CLIENT_LABS_SETTING_KEYS, isTelemetryTier } from "@t3tools/contracts/settings";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { setClientLabsReader, setClientTelemetryTier } from "~/cloud/publicConfig";
 import {
@@ -113,6 +114,13 @@ export const telemetryFleet = createTelemetryFleet({
   registry: appAtomRegistry,
   hostsAtom,
   writeHost: telemetryHostWriter(appAtomRegistry, serverEnvironment.setTelemetryTier),
+  turnOffOlderHost: (environmentId) =>
+    runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.updateSettings,
+      { environmentId, input: { patch: { telemetryEnabled: false } } },
+      { reportFailure: false },
+    ).then(AsyncResult.isSuccess),
   readLocal: readLocalTelemetryChoice,
   subscribeLocal: subscribeLocalTelemetryChoice,
   saveLocal: ({ tier, updatedAt }) =>

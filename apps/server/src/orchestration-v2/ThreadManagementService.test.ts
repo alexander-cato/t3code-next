@@ -14,6 +14,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  RuntimeRequestId,
   TERMINAL_CHAT_HANDOFF_ID,
   ThreadId,
   TurnItemId,
@@ -166,6 +167,30 @@ it("stamps authoritative provenance on commands that create threads or messages"
   expect(stamped).not.toHaveProperty("delegatedFrom");
   expect(stamped).not.toHaveProperty("initialMessage");
   expect(stamped).not.toHaveProperty("workflowRun");
+
+  const forged = { threadId: ThreadId.make("thread:thread-management:other") };
+  const base = {
+    commandId: CommandId.make("command:thread-management:forged"),
+    threadId: ThreadId.make("thread:thread-management:target"),
+  };
+  const forgeries: ReadonlyArray<OrchestrationV2Command> = [
+    { ...base, type: "thread.stop", stoppedBy: forged },
+    { ...base, type: "run.interrupt", runId: RunId.make("run:target"), stoppedBy: forged },
+    {
+      ...base,
+      type: "runtime-request.respond",
+      requestId: RuntimeRequestId.make("request:target"),
+      answeredBy: forged,
+    },
+  ];
+  for (const forgery of forgeries) {
+    const clean = ThreadManagementService.withCreationProvenance(forgery, {
+      createdBy: "user",
+      creationSource: "web",
+    });
+    expect(clean).not.toHaveProperty("stoppedBy");
+    expect(clean).not.toHaveProperty("answeredBy");
+  }
 });
 
 it.effect(

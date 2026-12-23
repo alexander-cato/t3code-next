@@ -14,7 +14,12 @@ import {
   EVENT_LOG_PRUNED_THROUGH,
 } from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { expiredOutputMark, makeStepRetention, shownThreads } from "./StepRetention.ts";
+import {
+  deletedWorkMark,
+  expiredOutputMark,
+  makeStepRetention,
+  shownThreads,
+} from "./StepRetention.ts";
 
 export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMaintenanceError>()(
   "ProjectionMaintenanceError",
@@ -693,7 +698,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         `;
         yield* sql`
           DELETE FROM orchestration_v2_projection_metadata
-          WHERE projection_name = ${expiredOutputMark(threadId)} AND ${stillDeleted}
+          WHERE projection_name IN (${expiredOutputMark(threadId)}, ${deletedWorkMark(threadId)}) AND ${stillDeleted}
         `;
         // Its v1 events then go with the imported-history prune, and no import refills it.
         yield* sql`
@@ -789,7 +794,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             `;
             yield* sql`
               DELETE FROM orchestration_v2_projection_metadata
-              WHERE projection_name = ${expiredOutputMark(threadId)}
+              WHERE projection_name IN (${expiredOutputMark(threadId)}, ${deletedWorkMark(threadId)})
             `;
             yield* sql`
               UPDATE orchestration_v2_legacy_imports

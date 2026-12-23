@@ -97,6 +97,13 @@ const quiet = { reportFailure: false, reportDefect: false } as const;
 /** Saves the draft. A failure's cause can hold what was typed, so it isn't logged. */
 export function saveMcpServerEditor({ environmentId, mode, draft }: McpServerEditor) {
   return saveServerDraft(mode, draft, {
+    saveServer: (input) =>
+      runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.mcpServerSave,
+        { environmentId, input },
+        quiet,
+      ),
     signOut: (input) =>
       runAtomCommand(
         appAtomRegistry,

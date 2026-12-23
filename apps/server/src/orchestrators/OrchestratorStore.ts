@@ -45,6 +45,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerConfig } from "../config.ts";
+import { deletedWorkMark } from "../orchestration-v2/StepRetention.ts";
 import {
   type DispatchModes,
   exceededDispatchModeLimit,
@@ -656,7 +657,9 @@ export const make = Effect.fnUntraced(function* (
           EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id=page.threadId AND r.status='queued'
             AND json_extract(r.payload_json,'$.queueHeld')=1) AS held,
           EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items i WHERE i.thread_id=page.threadId
-            AND i.type IN ('file_change','command_execution','proposed_plan','todo_list','file_search','web_search','tool_call')) AS hasWork,
+            AND i.type IN ('file_change','command_execution','proposed_plan','todo_list','file_search','web_search','tool_call'))
+            OR EXISTS (SELECT 1 FROM orchestration_v2_projection_metadata m
+              WHERE m.projection_name=${deletedWorkMark("")} || page.threadId) AS hasWork,
           (SELECT json_group_array(id) FROM (SELECT r.provider_instance_id AS id
             FROM orchestration_v2_projection_runs r
             WHERE r.thread_id=page.threadId AND r.provider_instance_id IS NOT NULL AND r.status<>'queued'

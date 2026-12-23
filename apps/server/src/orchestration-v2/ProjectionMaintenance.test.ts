@@ -39,6 +39,7 @@ import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { deletedWorkMark } from "./StepRetention.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import {
   makeDynamicToolItem,
@@ -564,6 +565,25 @@ it.effect("steps of idle threads go and everything a person reads stays", () =>
     assert.deepEqual(yield* remaining, [kept, all, all, all, all, all]);
     yield* TestClock.adjust("28 days");
     yield* pruneSteps;
+    // Tool calls alone are not work, so no thread here needs to be remembered as having done any.
+    const sql = yield* SqlClient.SqlClient;
+    const marks = sql<{ readonly name: string }>`
+      SELECT projection_name AS name FROM orchestration_v2_projection_metadata
+      WHERE projection_name LIKE 'deleted-work:%'`;
+    assert.deepEqual(yield* marks, []);
+    const worked = ThreadId.make("thread:worked");
+    yield* ingest([
+      threadCreatedEvent("event:worked", makeFixtureThread(worked, now)),
+      turnItemUpdatedEvent("event:worked:command", {
+        ...makeDynamicToolItem(worked, TurnItemId.make("worked/command"), now, { ordinal: 1 }),
+        type: "command_execution",
+        input: "make",
+        output: "done",
+      } as OrchestrationV2TurnItem),
+    ]);
+    yield* pruneSteps;
+    assert.deepEqual(yield* itemIds(worked), []);
+    assert.deepEqual(yield* marks, [{ name: deletedWorkMark(worked) }]);
     // A file restore reads a side chat's steps, a running thread is not idle, and a live fork of a
     // deleted fork still shows the first thread's steps.
     assert.deepEqual(yield* remaining, [kept, kept, all, all, all, all]);

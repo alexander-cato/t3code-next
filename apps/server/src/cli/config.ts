@@ -404,8 +404,13 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   const host = Option.getOrElse(explicitHost, () =>
     privateNetworkOnly ? "0.0.0.0" : mode === "desktop" ? "127.0.0.1" : undefined,
   );
+  // CCode opens these listeners only when asked: they are plain HTTP, and clients prefer them over
+  // the encrypted tunnel. Upstream opens them on every linked host.
   const loopbackByDefault =
-    Option.isNone(normalizedFlags.host) && env.host === undefined && !isRemoteReachableHost(host);
+    Option.getOrElse(lan, () => false) &&
+    Option.isNone(normalizedFlags.host) &&
+    env.host === undefined &&
+    !isRemoteReachableHost(host);
   const port = yield* Option.match(
     resolveOptionPrecedence(
       normalizedFlags.port,

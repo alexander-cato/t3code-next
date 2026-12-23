@@ -67,6 +67,8 @@ export interface TelemetryHost {
   readonly choice?: TelemetryChoice | undefined;
   /** What the host runs at, with any lock or pause. A push can bring it after `choice`. */
   readonly status?: ServerTelemetryStatus | undefined;
+  /** An `unsupported` host's on/off switch from before the levels. It obeys Off through that. */
+  readonly older?: { readonly sends: boolean; readonly writable: boolean } | undefined;
 }
 
 function describeTelemetryHost(input: {
@@ -80,7 +82,17 @@ function describeTelemetryHost(input: {
   if (!input.connected || serverConfig === null) return { environmentId, label, state: "offline" };
   const status = serverConfig.observability.telemetry;
   if (status === undefined || serverConfig.environment.capabilities.telemetryTiers !== true) {
-    return { environmentId, label, state: "unsupported" };
+    return {
+      environmentId,
+      label,
+      state: "unsupported",
+      older: {
+        sends:
+          serverConfig.settings.telemetryEnabled &&
+          serverConfig.observability.telemetryBlockedBy === undefined,
+        writable: input.writable,
+      },
+    };
   }
   const { telemetryTier, telemetryTierUpdatedAt } = serverConfig.settings;
   return {
@@ -127,6 +139,19 @@ export const telemetryHostWriter =
       (result) => (AsyncResult.isSuccess(result) ? result.value.configuredTier : undefined),
       () => undefined,
     );
+
+/**
+ * The reachable hosts to list under this device's level: those known to run at another one, and
+ * those whose level is unknown, so that none looks as if it followed. Offline hosts are counted
+ * apart, because their level is always unknown.
+ */
+export const hostsNotAt = (tier: TelemetryTier | null, hosts: ReadonlyArray<TelemetryHost>) =>
+  hosts.filter((host) => {
+    if (host.state === "offline") return false;
+    if (host.status === undefined) return !(tier === "off" && host.older?.sends === false);
+    // A paused computer sends nothing yet, so it is listed also at this level.
+    return host.status.effectiveTier !== tier || host.status.paused === true;
+  });
 
 /** Editable hosts where `tier` collects more than their saved choice. Each needs the user's yes. */
 function hostsRaisedBy(
@@ -192,7 +217,7 @@ export interface TelemetryChangePlan {
 
 /**
  * Plans an explicit choice. Every editable host follows it, except that a host it would raise is
- * written only when the user selected it.
+ * written only when the user selected it. A host from before the levels follows only Off.
  */
 export function planTelemetryChange(
   tier: TelemetryTier,
@@ -202,6 +227,12 @@ export function planTelemetryChange(
   const writes: Array<TelemetryChangePlan["writes"][number]> = [];
   const unchanged: Array<TelemetryChangePlan["unchanged"][number]> = [];
   for (const host of hosts) {
+    if (tier === "off" && host.older !== undefined) {
+      if (!host.older.sends) unchanged.push({ host, reason: "same" });
+      else if (host.older.writable) writes.push({ host, raise: false });
+      else unchanged.push({ host, reason: "unsupported" });
+      continue;
+    }
     if (host.state !== "editable" || host.choice === undefined) {
       unchanged.push({ host, reason: host.state === "editable" ? "unsupported" : host.state });
       continue;
@@ -318,6 +349,8 @@ export interface TelemetryFleetPlatform {
     environmentId: EnvironmentId,
     input: ServerSetTelemetryTierInput,
   ) => Promise<TelemetryTier | undefined>;
+  /** Turns off a host from before the levels. Resolves true once it has. */
+  readonly turnOffOlderHost: (environmentId: EnvironmentId) => Promise<boolean>;
   readonly readLocal: () => LocalTelemetryChoice;
   readonly subscribeLocal: (listener: () => void) => () => void;
   /** Resolves true once the choice is saved on this device. */
@@ -350,10 +383,10 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
   };
 
   const writeHost = (host: TelemetryHost, input: ServerSetTelemetryTierInput) =>
-    platform.writeHost(host.environmentId, input).then(
-      (saved) => saved === input.tier,
-      () => false,
-    );
+    (host.older === undefined
+      ? platform.writeHost(host.environmentId, input).then((saved) => saved === input.tier)
+      : platform.turnOffOlderHost(host.environmentId)
+    ).catch(() => false);
 
   let applying = 0;
   // Counts explicit choices, so a save that an explicit choice made since replaced is known.

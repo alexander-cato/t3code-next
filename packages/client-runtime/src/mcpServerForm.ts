@@ -2,6 +2,7 @@ import {
   McpServerName,
   type AgentMcpServer,
   type McpServerConfig,
+  type McpServerSaveInput,
   type McpServerTransport,
   type McpServerVariable,
 } from "@t3tools/contracts";
@@ -9,6 +10,7 @@ import { isWebUrl } from "@t3tools/shared/url";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
+import { isUnknownRpcFailure } from "./errors/transport.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
 import type { McpServerCommands } from "./toolsSettings.ts";
 
@@ -337,19 +339,23 @@ export function serverFromDraft(
 }
 
 /**
- * Saves a draft that `draftProblem` accepts. T3's sign-in belongs to the server's address: a new one
- * would strand the old grant, out of reach of Sign out and Remove, and moving back would revive it.
- * So it goes first. The result is null, with nothing saved, when the server is removed meanwhile:
- * saving would add it back.
+ * Saves a draft that `draftProblem` accepts. The sign-in belongs to the server's address, so the
+ * environment releases it in the same change. An older environment signs out first, so there a
+ * failed save can lose the sign-in. The result is null, with nothing saved, when the server is
+ * removed meanwhile: saving would add it back.
  */
 export async function saveServerDraft(
   mode: McpServerFormMode,
   draft: McpServerDraft,
   {
+    saveServer,
     signOut,
     save,
     hasServer,
   }: McpServerCommands & {
+    readonly saveServer: (
+      input: Pick<McpServerSaveInput, "name" | "config">,
+    ) => Promise<AtomCommandResult<unknown, unknown>>;
     /** Whether the environment has the server now, not when the form last rendered. */
     readonly hasServer: (name: string) => boolean;
   },
@@ -359,6 +365,11 @@ export async function saveServerDraft(
   readonly result: AtomCommandResult<unknown, unknown> | null;
 }> {
   const { name, config } = serverFromDraft(mode, draft);
+  if (mode.kind === "edit" && !hasServer(name)) return { name, config, result: null };
+  const saved = await saveServer({ name, config });
+  if (saved._tag !== "Failure" || !isUnknownRpcFailure(saved.cause)) {
+    return { name, config, result: saved };
+  }
   const previous = mode.kind === "edit" ? mode.config.transport : undefined;
   if (
     previous?.type === "http" &&

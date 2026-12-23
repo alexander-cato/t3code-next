@@ -1448,7 +1448,7 @@
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Szybki checkout worktree",
   "5d4bc25be26e6736": "Usuwaj stare wywołania narzędzi",
-  "770555c758a61386": "Trwale usuwa wywołania narzędzi i rozumowanie, gdy subagent jest nieaktywny przez 2 dni, a inny wątek przez 30 dni, oraz długie dane wejściowe i wyjściowe narzędzi sprzed kompaktowania po 2 dniach. Wiadomości i odpowiedzi pozostają. Działa tylko wtedy, gdy baza danych przekracza 1 GiB.",
+  "329040c40eee28b5": "Trwale usuwa kroki, takie jak wywołania narzędzi i rozumowanie, gdy subagent jest nieaktywny przez 2 dni, a inny wątek przez 30 dni, nawet jeśli wątek nie jest zakończony. Długie dane wejściowe i wyjściowe narzędzi sprzed kompaktowania są usuwane po 2 dniach. Usunięte kroki znikają też z eksportów i nie ma ich kopii zapasowej. Wiadomości i odpowiedzi pozostają. Działa tylko wtedy, gdy baza danych przekracza 1 GiB.",
   "bfe8496c33b2169d": "Kompaktowanie w tle",
   "889c35cc22f62748": "Brama MCP",
   "e16a9dad2a2b646f": "Connect an environment to try its betas.",

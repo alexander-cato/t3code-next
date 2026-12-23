@@ -29,7 +29,7 @@ and saved connection credentials stay under each app's controls and may require 
 
 ## CCloud (recommended)
 
-CCloud links your host to your other devices without router port-forwarding. When a device can reach the host over your LAN or Tailscale, the desktop and mobile apps connect directly instead, which is faster and allows attachments up to 2 GB. This needs no setup. On Windows, allow CCode when Windows Firewall asks.
+CCloud links your host to your other devices without router port-forwarding. This needs no setup. If you turn on [local network access](./background-service.md#local-network-access), the desktop and mobile apps connect directly when they can reach the host over your LAN or Tailscale, which is faster and allows attachments up to 2 GB. On Windows, allow CCode when Windows Firewall asks.
 
 - **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **CCloud** (note: closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access).
 - **CLI / headless host**: Run `t3 up` (or `t3 connect` / `t3 up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `t3 status [--json]`.
@@ -173,7 +173,7 @@ session management for this tunnel use the running environment's standard one-ti
 
 ### Reach one machine several ways
 
-A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, CCloud). CCode learns LAN and Tailscale routes from any host that has CCloud or network access on. It reconnects over the route that worked last, then moves to a higher-priority route once that one is connected, so switching never interrupts your session. Reorder or add routes in **Settings → Environments** (**Add route**).
+A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, CCloud). CCode learns LAN and Tailscale routes from any host that has network access on. It reconnects over the route that worked last, then moves to a higher-priority route once that one is connected, so switching never interrupts your session. Reorder or add routes in **Settings → Environments** (**Add route**).
 
 Routes CCode finds for a machine you added through CCloud still sign in through CCloud, so they stop working within an hour if CCloud is unreachable. To make one independent, choose **Pair directly** on that route while you are connected through CCloud. The button appears only when the machine runs a CCode version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of CCloud, or switching accounts, removes these routes from the device.
 

@@ -14,6 +14,7 @@ import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
   AuthEnvironmentScope,
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
   AuthSessionId,
@@ -37,6 +38,7 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   RunId,
+  ScheduledTaskUpsertInput,
   WS_METHODS,
   WsRpcGroup,
   WsServerRefreshProvidersRpc,
@@ -138,6 +140,7 @@ import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import { makeMcpTestBaseLayer } from "../testkit/McpToolkitSupport.ts";
+import { makeScheduledTaskServiceLayer } from "../testkit/ScheduledTaskHarness.ts";
 import {
   makeMessage,
   makeProviderSession,
@@ -4638,6 +4641,37 @@ it.effect(
       assert.isTrue(expandCompactServerConfig(changedBootstrap.config).settings.defaultAutoPull);
       yield* server.write(0, { _tag: "Interrupt", requestId: changedId, interruptors: [] });
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
+
+const decodeScheduledTaskUpsertInput = Schema.decodeEffect(ScheduledTaskUpsertInput);
+
+it.effect("a client's task save cannot name the thread that created the task", () =>
+  Effect.gen(function* () {
+    const input = yield* decodeScheduledTaskUpsertInput({
+      title: "Check progress",
+      prompt: "Check progress",
+      enabled: false,
+      schedule: { type: "interval", everyMs: 60_000 },
+      projectId: "project:task-save",
+      workspaceStrategy: { type: "root" },
+      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdFrom: { threadId: "thread:not-the-creator" },
+    });
+    const client = yield* RpcTest.makeClient(pickWsRpcs([WS_METHODS.scheduledTasksUpsert]));
+    const { task } = yield* client[WS_METHODS.scheduledTasksUpsert](input);
+    assert.equal(task.title, input.title);
+    assert.strictEqual(task.createdFrom, undefined);
+  }).pipe(
+    Effect.provide(
+      Ws.layerScheduledTaskSaveWsRpc.pipe(
+        Layer.provide(makeScheduledTaskServiceLayer()),
+        Layer.merge(RpcAuthorization.layer([AuthOrchestrationOperateScope])),
+      ),
+    ),
+    Effect.scoped,
+  ),
 );
 
 const targetedProjectionRpcs = pickWsRpcs([ORCHESTRATION_V2_WS_METHODS.getThreadProjection]);

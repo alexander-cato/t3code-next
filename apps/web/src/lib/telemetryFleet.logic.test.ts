@@ -10,6 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   createTelemetryFleet,
   fullTelemetryTargets,
+  hostsNotAt,
   initialRaiseSelection,
   planTelemetryChange,
   planTelemetrySync,
@@ -43,7 +44,12 @@ const offline: TelemetryHost = {
   label: "laptop",
   state: "offline",
 };
-const legacy: TelemetryHost = { ...offline, label: "old", state: "unsupported" };
+const older = (name: string, sends: boolean, writable = true): TelemetryHost => ({
+  environmentId: EnvironmentId.make(name),
+  label: name,
+  state: "unsupported",
+  older: { sends, writable },
+});
 const locked = host("ci", "off", {
   state: "locked",
   status: { lockedBy: "environment", lockDetail: "DO_NOT_TRACK" },
@@ -59,16 +65,32 @@ describe("planTelemetryChange", () => {
       host("shared", "minimal", { state: "read_only" }),
       host("quiet", "off"),
       offline,
-      legacy,
+      older("old", true),
+      older("old-quiet", false),
+      older("old-shared", true, false),
     ]);
-    expect(names(plan.writes)).toEqual(["studio"]);
+    expect(names(plan.writes)).toEqual(["studio", "old"]);
     expect(plan.unchanged.map(({ host: { label }, reason }) => [label, reason])).toEqual([
       ["ci", "locked"],
       ["shared", "read_only"],
       ["quiet", "same"],
       ["laptop", "offline"],
-      ["old", "unsupported"],
+      ["old-quiet", "same"],
+      ["old-shared", "unsupported"],
     ]);
+    // An on/off switch cannot follow a level, so only Off reaches an older host.
+    expect(planTelemetryChange("minimal", [older("old", true)]).writes).toEqual([]);
+  });
+
+  it("lists every reachable host not known to be at this device's level", () => {
+    const hosts = [
+      host("quiet", "off"),
+      host("studio", "minimal"),
+      offline,
+      older("old", true),
+      older("old-quiet", false),
+    ];
+    expect(hostsNotAt("off", hosts).map(({ label }) => label)).toEqual(["studio", "old"]);
   });
 
   it("raises only the hosts the user selected", () => {
@@ -100,7 +122,9 @@ describe("telemetryChangeStep", () => {
     expect(telemetryChangeStep("off", "off", [host("studio", "minimal"), locked])).toBe(
       "confirm_off",
     );
-    expect(telemetryChangeStep("off", "off", [host("quiet", "off"), locked, offline])).toBe("none");
+    expect(telemetryChangeStep("off", "off", [older("old", true)])).toBe("confirm_off");
+    const settled = [host("quiet", "off"), locked, offline, older("old", false)];
+    expect(telemetryChangeStep("off", "off", settled)).toBe("none");
   });
 
   it("applies Full at once unless a target is Off, and again while a target still differs", () => {
@@ -187,6 +211,8 @@ function fleetOf(initial: { readonly local: TelemetryChoice; readonly hosts: Tel
   const state = {
     saved: (input: ServerSetTelemetryTierInput): TelemetryTier | undefined => input.tier,
     localSaves: true,
+    turnedOff: [] as string[],
+    olderObeys: true,
     /** Refuses the next save that is asked for, once. */
     failNextSave: false,
     effects: [] as Array<TelemetryTier | null>,
@@ -197,6 +223,10 @@ function fleetOf(initial: { readonly local: TelemetryChoice; readonly hosts: Tel
     writeHost: async (environmentId, input) => {
       writes.push([environmentId, input]);
       return state.saved(input);
+    },
+    turnOffOlderHost: async (environmentId) => {
+      state.turnedOff.push(environmentId);
+      return state.olderObeys;
     },
     readLocal: () => local,
     subscribeLocal: (listener) => {
@@ -291,6 +321,16 @@ describe("createTelemetryFleet", () => {
       ["paused", choice],
     ]);
     expect(result.failed).toEqual([]);
+  });
+
+  it("turns off an older host by its own switch, and reports one that refuses", async () => {
+    const hosts = [older("old", true)];
+    const { fleet, writes, state } = fleetOf({ local: { tier: "off" }, hosts });
+    expect((await fleet.apply("off")).failed).toEqual([]);
+    expect(state.turnedOff).toEqual(["old"]);
+    expect(writes).toEqual([]);
+    state.olderObeys = false;
+    expect((await fleet.apply("off")).failed).toEqual(hosts);
   });
 
   it("does not plan from a saved level that a pending save is replacing", async () => {

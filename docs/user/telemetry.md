@@ -4,7 +4,7 @@ CCode has no usage-data receiver of its own. Nothing is sent to CCode's maintain
 
 The level, **Off**, **Minimal** (the default) or **Full**, limits what such a receiver can get.
 
-Change the level in **Settings → General → Privacy & telemetry** in the web and desktop apps. Settings lists a computer only when its level differs from this device. The mobile app has no level: the computer a phone is connected to sends the usage events, at that computer's level. On the phone, **Share usage and diagnostics** switches a connected computer Off, or from Off to Minimal.
+Change the level in **Settings → General → Privacy & telemetry** in the web and desktop apps. Settings lists a computer when its level differs from this device or is unknown. Offline computers share one line, which expands to show their names. The mobile app has no level: the computer a phone is connected to sends the usage events, at that computer's level. On the phone, **Share usage and diagnostics** switches a connected computer Off, or from Off to Minimal.
 
 ## Levels
 
@@ -62,12 +62,13 @@ If this is sensitive, keep Minimal or choose Off.
 
 ## How your choice applies
 
-Your choice is saved on this device. CCode also writes it to each connected host that you can change and that is not locked. Settings lists a host when its level differs from this device.
+Your choice is saved on this device. CCode also writes it to each connected host that you can change and that is not locked. Settings lists a connected host when its level differs from this device or is unknown, and counts the offline ones in one line.
 
 - **Lowering** applies at once to those hosts. Later, a device with the lower choice also lowers a host when it connects, unless the host has a newer choice. This uses the time of each choice, so device clocks can change the result. A tie goes to the more private level.
 - **Choosing Full** applies immediately to this device and to your connected computers that are below Full. If one of them is Off, CCode asks first, and only the computers you select change. A host that connects later keeps its level. To include it, apply Full again.
 - **Raising to Minimal** asks first, and applies only to the hosts you select. Hosts you did not select keep their level. Lowering this device never raises a host that is lower, unless you select it.
-- **Not changed:** read-only connections, offline hosts, hosts locked by an [environment variable or managed policy](#environment-variables-and-managed-policies), and hosts too old for the three levels. When CCode asks you to confirm a change, it lists each with the reason. Change a read-only host on the host itself. Turn telemetry off on an old host with its own switch or an environment variable. A host that keeps its level also keeps what this device told it when it connected (its hashed ID, app version and operating system, and at Full the names of its Labs toggles) until this device connects again.
+- **Not changed:** read-only connections, offline hosts, and hosts locked by an [environment variable or managed policy](#environment-variables-and-managed-policies). When CCode asks you to confirm a change, it lists each with the reason. Change a read-only host on the host itself. A host that keeps its level also keeps what this device told it when it connected (its hashed ID, app version and operating system, and at Full the names of its Labs toggles) until this device connects again.
+- **Older hosts:** a host too old for the three levels has only an on/off switch. Settings lists it as **Older version**. Choosing Off turns it off too, also when this device is already Off: use **Apply everywhere**. No other choice changes it, and it is not turned off by itself when it connects later.
 - **Paused hosts:** a desktop app sends nothing until your login shell answers (see [below](#environment-variables-and-managed-policies)). Settings shows it as paused with its saved choice. Full does not raise it, and a raise to Minimal does not select it by default.
 - **Failed saves:** a host that does not accept the change is listed as not changed. If this device cannot save a lower level, it uses the lower level until you reload or restart the app, and you can apply the level again to retry. If it cannot save a higher level, no host is raised.
 - **Unreadable settings:** if a saved choice exists but cannot be read when CCode starts, CCode uses Off until it can. A server that is running keeps the last level it read.

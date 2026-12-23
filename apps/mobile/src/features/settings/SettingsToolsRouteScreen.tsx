@@ -15,6 +15,7 @@ import {
   mcpFailureSettingPath,
   mcpFailureSource,
   mcpFailuresInScope,
+  mcpServerAddress,
   mcpServerNote,
   mcpServerNoteCopy,
   mcpServerStartup,
@@ -37,7 +38,6 @@ import {
   type AgentMcpServer,
   AuthSettingsWriteScope,
   isManagedSettingPath,
-  mcpServerTransportSummary,
   type McpGatewayServer,
   type McpServerConfig,
   type ProjectId,
@@ -709,7 +709,7 @@ function McpServerRow(props: {
       title={server.name}
       startup={props.startup(server.name, config)}
       dimmed={server.unavailable === "turned-off"}
-      detail={server.summary}
+      detail={config === undefined ? undefined : mcpServerAddress(config.transport)}
       mono
       note={copy === null ? undefined : `${m(copy.label)} · ${m(copy.detail)}`}
       locked={props.lockedReason}
@@ -864,7 +864,7 @@ function AgentMcpServerSection(props: {
             ? server.unsupported === "sse"
               ? gt`SSE transport`
               : undefined
-            : mcpServerTransportSummary(server.transport);
+            : mcpServerAddress(server.transport);
         return (
           <ToolRow
             key={`${server.name}\n${server.sources.map((source) => `${source.file}:${source.project ?? ""}`).join("\n")}`}

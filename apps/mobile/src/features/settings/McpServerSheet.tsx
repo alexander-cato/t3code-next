@@ -52,6 +52,7 @@ export function McpServerSheet(props: {
   // A failure's cause can hold what was typed, so it's shown here and not logged.
   const quiet = { reportFailure: false, reportDefect: false };
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, quiet);
+  const saveServer = useAtomCommand(serverEnvironment.mcpServerSave, quiet);
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, quiet);
   const names = Object.keys(
     useAtomValue(serverEnvironment.settingsValueAtom(environmentId))?.mcpServers ?? {},
@@ -97,6 +98,7 @@ export function McpServerSheet(props: {
     setSaving(true);
     setFailure(null);
     const { name, config, result } = await saveServerDraft(mode, draft, {
+      saveServer: (input) => saveServer({ environmentId, input }),
       signOut: (input) => signOut({ environmentId, input }),
       save: (patch) => updateSettings({ environmentId, input: { patch } }),
       hasServer: (server) =>

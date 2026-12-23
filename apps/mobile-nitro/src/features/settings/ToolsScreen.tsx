@@ -23,6 +23,7 @@ import {
   mcpFailureSettingPath,
   mcpFailureSource,
   mcpFailuresInScope,
+  mcpServerAddress,
   mcpServerNote,
   mcpServerNoteCopy,
   mcpServerStartup,
@@ -42,7 +43,6 @@ import {
   isManagedSettingPath,
   type McpGatewayServer,
   type McpServerConfig,
-  mcpServerTransportSummary,
   type ProjectId,
   type ServerSettingsPatch,
   suggestMcpServerName,
@@ -715,7 +715,7 @@ function McpServerRow(props: {
       title={server.name}
       startup={props.startup(server.name, config)}
       dimmed={server.unavailable === "turned-off"}
-      detail={server.summary}
+      detail={config === undefined ? undefined : mcpServerAddress(config.transport)}
       notes={[
         copy === null ? undefined : `${m(copy.label)} · ${m(copy.detail)}`,
         props.lockedReason,
@@ -841,7 +841,7 @@ function AgentMcpServerSection(props: {
                   ? server.unsupported === "sse"
                     ? m(msg("SSE transport"))
                     : undefined
-                  : mcpServerTransportSummary(server.transport)
+                  : mcpServerAddress(server.transport)
               }
               notes={[formatAgentSourcesCompact(server.sources)]}
               status={

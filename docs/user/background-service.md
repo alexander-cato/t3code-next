@@ -32,9 +32,11 @@ To switch back, stop the service with `t3 service uninstall`, then turn on **Loc
 
 ## Local network access
 
-With CCloud on, your signed-in desktop and mobile apps connect directly over your LAN or Tailscale when they can reach the host there, and through CCloud otherwise. There is nothing to turn on. A Linux virtual machine opens only Tailscale by itself, because its other network can belong to a hosting provider. If it is on your own LAN, run `t3 up --lan`. Direct connections use plain HTTP, so on a network you don't trust, add `T3CODE_HOST=127.0.0.1` to `service.env` to keep every connection inside CCloud. Hosted `app.t3.codes` always uses CCloud.
+New services bind to localhost only, and other devices reach them through CCloud. To let devices connect directly over your LAN or Tailscale, run `t3 up --lan` (sets `T3CODE_LAN=true` in `service.env`), or `t3 up --no-lan` to stop. A service installed before this setting existed keeps listening until you run `t3 up --no-lan`.
 
-To pair devices over your LAN or tailnet without CCloud, run `t3 up --lan` (sets `T3CODE_LAN=true` in `service.env`), or `t3 up --no-lan` to stop. `T3CODE_HOST` overrides `T3CODE_LAN`.
+With it on, your signed-in desktop and mobile apps prefer the direct connection when they can reach the host, and use CCloud otherwise. Direct connections use plain HTTP, so leave it off on a network you don't trust. Anyone on that network can reach the port (gated by pairing). Hosted `app.t3.codes` always uses CCloud.
+
+`T3CODE_HOST` overrides `T3CODE_LAN`.
 
 ## Configure the service environment
 
@@ -108,10 +110,10 @@ For CCloud issues, see [CCloud troubleshooting](./t3-connect-troubleshooting.md)
 CCode automatically prunes old internal history while keeping conversations. To keep large databases small, turn on **Settings → Labs → Delete old tool calls** on each machine. Once its database passes 1 GiB, CCode then permanently deletes tool calls, their output and reasoning that nobody has needed for a while:
 
 - **Subagents:** after 2 days without activity. The parent thread keeps the prompt and the answer.
-- **Other threads:** after 30 days without activity.
+- **Other threads:** after 30 days without activity, even if the thread is unfinished.
 - **Compacted threads:** 2 days after a compaction, long tool input and output from before it goes. The calls stay with the start and end of a long input, and commands keep the last 2,000 characters of their output.
 
-Messages, answers, plans, failed steps, checkpoints, rendered pages, side chats and anything a live fork still shows stay. Turning it off stops the deletion but does not bring anything back. The provider's own session files are separate and are not changed.
+Messages, answers, plans, failed steps, checkpoints, rendered pages, side chats and anything a live fork still shows stay. Deleted steps also disappear from thread exports, and CCode makes no backup of them. Turning it off stops the deletion but does not bring anything back. The provider's own session files are separate and are not changed.
 
 With or without it, very long tool input and output is shortened when it is saved.
 

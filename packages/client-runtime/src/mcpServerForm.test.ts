@@ -109,7 +109,37 @@ describe("MCP server form", () => {
     }
   });
 
-  it("signs out before moving a server, and saves nothing if that fails or the server is gone", async () => {
+  it("leaves the sign-in to an environment that saves a moved server in one change", async () => {
+    const mode = { kind: "edit", name: "tracker", config: saved } as const;
+    const moved = { ...draftOf("tracker", saved.transport), url: "https://new.example/mcp" };
+    const unexpected = async () => {
+      throw new Error("must not sign out or save separately");
+    };
+    const requests: Array<unknown> = [];
+    const commands = { signOut: unexpected, save: unexpected, hasServer: () => true };
+    const { config, result } = await saveServerDraft(mode, moved, {
+      ...commands,
+      saveServer: async (input) => {
+        requests.push(input);
+        return AsyncResult.success(undefined);
+      },
+    });
+    expect(result?._tag).toBe("Success");
+    expect(requests).toEqual([{ name: "tracker", config }]);
+
+    // A save that fails must not fall back to the path that signs out first.
+    for (const cause of [Cause.fail("refused"), Cause.die("disconnected")]) {
+      const failed = await saveServerDraft(mode, moved, {
+        ...commands,
+        saveServer: async () => AsyncResult.failure(cause),
+      });
+      expect(failed.result?._tag).toBe("Failure");
+    }
+  });
+
+  it("signs out before moving a server on an older environment, and saves nothing if that fails or the server is gone", async () => {
+    const saveServer = async () =>
+      AsyncResult.failure(Cause.die("Unknown request tag: tools.mcpServer.save"));
     const mode = { kind: "edit", name: "tracker", config: saved } as const;
     const moved = { ...draftOf("tracker", saved.transport), url: "https://new.example/mcp" };
     const steps: Array<string> = [];
@@ -118,6 +148,7 @@ describe("MCP server form", () => {
       return AsyncResult.success(undefined);
     };
     await saveServerDraft(mode, moved, {
+      saveServer,
       signOut: async ({ server }) => {
         steps.push(`sign out ${server}`);
         return AsyncResult.success(undefined);
@@ -129,6 +160,7 @@ describe("MCP server form", () => {
 
     steps.length = 0;
     const { result } = await saveServerDraft(mode, moved, {
+      saveServer,
       signOut: async () => AsyncResult.failure(Cause.fail("offline")),
       save,
       hasServer: () => true,
@@ -138,6 +170,7 @@ describe("MCP server form", () => {
 
     let exists = true;
     const removed = await saveServerDraft(mode, moved, {
+      saveServer,
       signOut: async () => {
         exists = false;
         return AsyncResult.success(undefined);

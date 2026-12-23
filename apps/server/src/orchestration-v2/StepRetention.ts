@@ -31,6 +31,17 @@ const encodeItem = Schema.encodeSync(Schema.fromJsonString(OrchestrationV2TurnIt
 /** Names the row that holds the newest compaction whose earlier output is already gone. */
 export const expiredOutputMark = (threadId: string) => `expired-output:${threadId}`;
 
+/** The deletable steps that count as a thread having done work, not only talked. */
+const WORK_ITEM_TYPES: ReadonlySet<string> = new Set([
+  "command_execution",
+  "file_change",
+  "file_search",
+  "web_search",
+]);
+
+/** Names the row that says a thread's work steps were deleted, so it still counts as work. */
+export const deletedWorkMark = (threadId: string) => `deleted-work:${threadId}`;
+
 /** CTE of threads whose history a live run fork, or a fork of it, still shows, or a pending merge-back reads. */
 export const shownThreads = (sql: SqlClient.SqlClient) => sql`shown(thread_id) AS (
     SELECT CASE WHEN json_valid(payload_json)
@@ -137,7 +148,11 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
         for (;;) {
           const removed = yield* sql.withTransaction(
             Effect.gen(function* () {
-              const rows = yield* sql<{ readonly id: string; readonly node_id: string | null }>`
+              const rows = yield* sql<{
+                readonly id: string;
+                readonly node_id: string | null;
+                readonly type: string;
+              }>`
                 DELETE FROM orchestration_v2_projection_turn_items
                 WHERE rowid IN (
                   SELECT rowid FROM orchestration_v2_projection_turn_items
@@ -152,9 +167,20 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
                       AND thread.updated_at = ${thread.updated_at}
                       AND NOT ${protectedThread} AND NOT ${working}
                   )
-                RETURNING turn_item_id AS id, node_id
+                RETURNING turn_item_id AS id, node_id, type
               `;
               if (rows.length === 0) return 0;
+              if (rows.some((row) => WORK_ITEM_TYPES.has(row.type))) {
+                yield* sql`
+                  INSERT INTO orchestration_v2_projection_metadata (
+                    projection_name, schema_version, last_sequence, updated_at
+                  ) VALUES (
+                    ${deletedWorkMark(thread.thread_id)},
+                    ${ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION}, 0, ${DateTime.formatIso(now)}
+                  )
+                  ON CONFLICT (projection_name) DO NOTHING
+                `;
+              }
               yield* sql`
                 DELETE FROM orchestration_v2_turn_item_positions
                 WHERE thread_id = ${thread.thread_id}
