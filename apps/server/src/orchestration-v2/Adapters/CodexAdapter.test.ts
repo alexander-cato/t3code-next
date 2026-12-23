@@ -128,6 +128,7 @@ describe("CodexAdapter restart steer receipts", () => {
       input: {
         threadId: ThreadId.make("thread"),
         runId: RunId.make("run"),
+        attemptId: RunAttemptId.make("attempt"),
         message: {
           messageId,
           carriedSteerMessageIds,
@@ -140,6 +141,11 @@ describe("CodexAdapter restart steer receipts", () => {
     } as const;
     assert.deepEqual(recordCodexSteers({ ...turn, subagent: {} }, messageId), []);
     assert.deepEqual(recordCodexSteers(turn, "another-message"), []);
+    assert.deepEqual(recordCodexSteers(turn, "t3-start:another-attempt"), []);
+    assert.deepEqual(
+      recordCodexSteers({ ...turn }, "t3-start:attempt").map((event) => event.messageId),
+      carriedSteerMessageIds,
+    );
     assert.deepEqual(recordCodexSteers(turn, null), []);
     assert.deepEqual(
       recordCodexSteers(turn, messageId).map((event) => [event.messageId, event.status]),

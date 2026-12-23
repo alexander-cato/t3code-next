@@ -1050,7 +1050,7 @@ export const make = Effect.fnUntraced(function* ({
             outcome: "updated",
             recovery: true,
           };
-        } else if (status.state === "complete") {
+        } else if (status.state === "complete" && !news?.key.startsWith("unconfirmed:")) {
           news = {
             ...news,
             key: `delivered:${key}:${event}`,

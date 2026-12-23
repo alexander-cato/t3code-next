@@ -1,5 +1,6 @@
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import {
+  codexStartClientId,
   recordCodexSteers,
   type CodexSteerState,
   type CodexSteerUpdate,
@@ -9471,7 +9472,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               turnInput.beforePrompt && input.length ? restartPromptDigest(input) : undefined;
             const clientUserMessageId =
               turnInput.beforePrompt && pendingTurn.restartPromptDigest
-                ? `t3-start:${turnInput.attemptId}`
+                ? codexStartClientId(turnInput.attemptId)
                 : turnInput.message.carriedSteerMessageIds !== undefined && input.length > 0
                   ? turnInput.message.messageId
                   : undefined;
@@ -10340,7 +10341,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               if (!turn || (turnId !== undefined && turn.id !== turnId)) return "unknown" as const;
               const finished = turn.status === "completed" || turn.status === "failed";
               if (!finished && turn.status !== "interrupted") return "unknown" as const;
-              const clientId = `t3-start:${source.runAttemptId}`;
+              const clientId = codexStartClientId(source.runAttemptId);
               const messages = turn.items.filter((item) => item.type === "userMessage");
               const opening = messages[0];
               if (

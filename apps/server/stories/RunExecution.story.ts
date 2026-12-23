@@ -659,6 +659,8 @@ describe("Regressions: Run Execution", () => {
             p.providerThreads.every((providerThread) => providerThread.status === "idle"),
           );
           assert.equal(p.messages.filter((message) => message.createdBy === "user").length, 1);
+          // The continuation waits for the failed turn's rollback point.
+          if (continues) assert.isNotNull(p.runs[0]?.checkpointId);
         }),
       );
     },
