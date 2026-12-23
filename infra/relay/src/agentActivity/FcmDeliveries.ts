@@ -30,7 +30,14 @@ import {
   attentionTransitionRows,
   terminalTransitionRows,
   shouldAlertForActivity,
+  shouldRingForRun,
 } from "./agentActivityAlerts.ts";
+import {
+  linkAllowsRunAlert,
+  runAlertId,
+  runAlertNotification,
+  RunAlertDelivery,
+} from "./runAlerts.ts";
 
 export const FcmDeliveryJob = Schema.Struct({
   userId: Schema.String,
@@ -39,6 +46,8 @@ export const FcmDeliveryJob = Schema.Struct({
   state: Schema.NullOr(RelayAgentActivityState),
   queuedAt: Schema.Number,
   replay: Schema.optional(Schema.Boolean),
+  /** Set when the job rings for a finished run; such a job has no state. */
+  runAlert: Schema.optional(RunAlertDelivery),
 });
 export type FcmDeliveryJob = typeof FcmDeliveryJob.Type;
 const decodePreferences = Schema.decodeUnknownOption(
@@ -112,6 +121,17 @@ export function androidAlertForAggregate(input: {
   };
 }
 
+function androidAlertForRun(runAlert: RunAlertDelivery) {
+  const notification = runAlertNotification(runAlert);
+  return {
+    alert_id: runAlertId(runAlert),
+    alert_group: JSON.stringify([runAlert.environmentId, runAlert.threadId]),
+    alert_title: notification.title,
+    alert_body: notification.body,
+    alert_path: notification.deepLink,
+  };
+}
+
 // Most Android devices have both alerts and the ongoing card turned off. Processing such a job
 // would only re-read the device and stop, so skip it unless it must clear a card or replay.
 function showsNothing(input: {
@@ -137,6 +157,7 @@ export class FcmDeliveries extends Context.Service<
       readonly target: LiveActivities.TargetRow;
       readonly state: RelayAgentActivityState | null;
       readonly replay?: boolean;
+      readonly runAlert?: RunAlertDelivery;
     }) => Effect.Effect<RelayDeliveryResult | null, FcmDeliveryError>;
     readonly process: (
       job: FcmDeliveryJob,
@@ -167,7 +188,11 @@ const make = Effect.gen(function* () {
   return FcmDeliveries.of({
     enqueue: Effect.fn("relay.fcm.enqueue")(function* (input) {
       if (input.target.platform !== "android" || !input.target.push_token) return null;
-      if (showsNothing(input)) return null;
+      if (input.runAlert) {
+        const preferences = Option.getOrNull(decodePreferences(input.target.preferences_json));
+        const nowMs = (yield* DateTime.now).epochMilliseconds;
+        if (!shouldRingForRun({ alert: input.runAlert.alert, preferences, nowMs })) return null;
+      } else if (showsNothing(input)) return null;
       if (!config.fcmServiceAccount) {
         yield* Effect.logWarning("Android notifications are not configured for this relay");
         return {
@@ -187,6 +212,7 @@ const make = Effect.gen(function* () {
           token: input.target.push_token,
           state: input.state,
           ...(input.replay ? { replay: true } : {}),
+          ...(input.runAlert ? { runAlert: input.runAlert } : {}),
           queuedAt: now.epochMilliseconds,
         })
         .pipe(Effect.mapError((cause) => new FcmDeliveryError({ operation: "enqueue", cause })));
@@ -202,7 +228,7 @@ const make = Effect.gen(function* () {
     }),
     process: Effect.fn("relay.fcm.process")(function* (job) {
       const now = yield* DateTime.now;
-      if (now.epochMilliseconds - job.queuedAt > 5 * 60_000) return;
+      if (!job.runAlert && now.epochMilliseconds - job.queuedAt > 5 * 60_000) return;
       const targets = yield* devices.listTargets({ userId: job.userId });
       const target = targets.find(
         (device) =>
@@ -230,9 +256,26 @@ const make = Effect.gen(function* () {
         : target.last_live_activity_delivery_at && aggregate
           ? { activities: [] }
           : null;
-      let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForAggregate> = null;
+      let alert: ReturnType<
+        typeof androidAlertForState | typeof androidAlertForAggregate | typeof androidAlertForRun
+      > = null;
       // Deletions update the card but must not consume another thread's pending completion alert.
       let acknowledgeAggregate = job.state !== null || job.replay === true || aggregate === null;
+      if (job.runAlert) {
+        const { environmentId, alert: run } = job.runAlert;
+        if (
+          !shouldRingForRun({
+            alert: run,
+            preferences: preferences.value,
+            nowMs: now.epochMilliseconds,
+          }) ||
+          !(yield* linkAllowsRunAlert(links, { userId: job.userId, environmentId }))
+        ) {
+          return;
+        }
+        alert = androidAlertForRun(job.runAlert);
+        acknowledgeAggregate = false;
+      }
       if (job.state && preferences.value.notificationsEnabled) {
         const state = yield* rows.getForUserThread({
           userId: job.userId,

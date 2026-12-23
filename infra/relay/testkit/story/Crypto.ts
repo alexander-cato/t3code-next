@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type {
   RelayAgentActivityState,
+  RelayRunAlert,
   RelayEnvironmentLinkScope,
   RelayManagedEndpointOrigin,
 } from "@t3tools/contracts/relay";
@@ -341,6 +342,7 @@ export const signActivityPublishProof = (input: {
   readonly host: TestHostIdentity;
   readonly threadId: string;
   readonly state: RelayAgentActivityState;
+  readonly alert?: RelayRunAlert;
   readonly nowSeconds: number;
   readonly jti?: string;
 }) =>
@@ -355,6 +357,7 @@ export const signActivityPublishProof = (input: {
       environmentId: input.host.environmentId,
       threadId: input.threadId,
       state: input.state,
+      ...(input.alert === undefined ? {} : { alert: input.alert }),
     },
     { typ: RELAY_ACTIVITY_PUBLISH_TYP },
   );

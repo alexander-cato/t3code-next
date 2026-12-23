@@ -1,7 +1,8 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, RunId } from "@t3tools/contracts";
 import {
   RelayAccessTokenType,
   type RelayAgentActivityState,
+  type RelayRunAlert,
   RelayDpopTokenExchangeGrantType,
   RelayEnvironmentConnectScope,
   RelayEnvironmentStatusScope,
@@ -880,27 +881,46 @@ export const Host = {
     threadId: string,
     options?: Partial<RelayAgentActivityState> & {
       readonly overrideBodyState?: RelayAgentActivityState;
+      readonly overrideBodyAlert?: RelayRunAlert;
       readonly jti?: string;
+      readonly alert?: Pick<RelayRunAlert, "result"> & { runId: string } & Partial<
+          Pick<RelayRunAlert, "title" | "completedAt">
+        >;
     },
   ): Runner.StoryStep =>
     step(
       "host",
-      `${host.id} publishes ${options?.phase ?? "running"} activity on ${threadId}`,
+      `${host.id} publishes ${options?.alert ? `${options.alert.result} alert with ` : ""}${options?.phase ?? "running"} activity on ${threadId}`,
       (state) =>
         Effect.gen(function* () {
           const hostIdentity = state.ensureHost(host);
           const linked = state.getLinkedHost(host);
           const nowMs = yield* Clock.currentTimeMillis;
           const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
-          const { overrideBodyState, jti, ...stateOverrides } = options ?? {};
+          const {
+            overrideBodyState,
+            overrideBodyAlert,
+            jti,
+            alert: alertOptions,
+            ...stateOverrides
+          } = options ?? {};
           const activity = Crypto.makeActivityState(host.id, threadId, {
             updatedAt: nowIso,
             ...stateOverrides,
           });
+          const alert: RelayRunAlert | undefined = alertOptions && {
+            completedAt: nowIso,
+            threadTitle: activity.threadTitle,
+            projectTitle: activity.projectTitle,
+            deepLink: activity.deepLink,
+            ...alertOptions,
+            runId: RunId.make(alertOptions.runId),
+          };
           const proof = yield* Crypto.signActivityPublishProof({
             host: hostIdentity,
             threadId,
             state: activity,
+            ...(alert === undefined ? {} : { alert }),
             nowSeconds: Math.floor(nowMs / 1_000),
             ...(jti === undefined ? {} : { jti }),
           });
@@ -914,6 +934,7 @@ export const Host = {
               },
               body: encodeJson({
                 state: overrideBodyState ?? activity,
+                ...(alert === undefined ? {} : { alert: overrideBodyAlert ?? alert }),
                 proof,
               }),
             },

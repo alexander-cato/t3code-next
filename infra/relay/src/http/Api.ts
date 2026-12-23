@@ -1486,6 +1486,7 @@ export const layerServerApi = HttpApiBuilder.group(
             environmentPublicKey: principal.environmentPublicKey,
             threadId: params.threadId,
             state: payload.state,
+            alert: payload.alert ?? null,
           });
         },
         mapErrorTags({

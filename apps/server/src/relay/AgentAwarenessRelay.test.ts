@@ -16,7 +16,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { RelayAgentActivityState } from "@t3tools/contracts/relay";
+import { RelayAgentActivityState, RelayRunAlert } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -41,6 +41,7 @@ import {
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import type * as ScheduledRunAlerts from "../scheduledTasks/ScheduledRunAlerts.ts";
 import * as AgentAwarenessRelay from "./AgentAwarenessRelay.ts";
 
 const THREAD_ID = ThreadId.make("relay-thread");
@@ -118,7 +119,10 @@ function waitingChild(
   });
 }
 
-const PublishPayload = Schema.Struct({ state: Schema.NullOr(RelayAgentActivityState) });
+const PublishPayload = Schema.Struct({
+  state: Schema.NullOr(RelayAgentActivityState),
+  alert: Schema.optional(RelayRunAlert),
+});
 const decodePublishPayload = Schema.decodeUnknownSync(Schema.fromJsonString(PublishPayload));
 
 describe("startup agent activity", () => {
@@ -164,7 +168,12 @@ describe("startup agent activity", () => {
 
 const makeTestRelay = Effect.fnUntraced(function* (
   options: {
-    readonly respond?: (attempt: number) => Response | Promise<Response>;
+    readonly respond?: (
+      attempt: number,
+      alert: RelayRunAlert | undefined,
+    ) => Response | Promise<Response>;
+    /** Shared between relays like the database they stand for. */
+    readonly runAlerts?: Array<ScheduledRunAlerts.ScheduledRunAlert>;
     readonly linked?: boolean;
     readonly readShell?: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
@@ -229,6 +238,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly url: string;
     readonly authorization: string | null;
     readonly state: RelayAgentActivityState | null;
+    readonly alert: RelayRunAlert | undefined;
   }> = [];
   const fetch: typeof globalThis.fetch = Object.assign(
     (
@@ -246,10 +256,12 @@ const makeTestRelay = Effect.fnUntraced(function* (
         url: String(input),
         authorization: new Headers(init?.headers).get("authorization"),
         state: payload.state,
+        alert: payload.alert,
       });
       try {
         return Promise.resolve(
-          options.respond?.(publications.length) ?? Response.json({ ok: true, deliveries: [] }),
+          options.respond?.(publications.length, payload.alert) ??
+            Response.json({ ok: true, deliveries: [] }),
         );
       } catch (error) {
         return Promise.reject(error);
@@ -273,8 +285,28 @@ const makeTestRelay = Effect.fnUntraced(function* (
     ),
     getById: () => Ref.get(currentProject).pipe(Effect.asSome),
   };
+  const savedAlerts = options.runAlerts ?? [];
+  const runAlerts: ScheduledRunAlerts.ScheduledRunAlerts["Service"] = {
+    forThread: (threadId) =>
+      Effect.sync(() => savedAlerts.filter((alert) => alert.threadId === threadId)),
+    pendingThreadIds: Effect.sync(() =>
+      savedAlerts.flatMap((alert) =>
+        alert.acceptedAt === null && alert.result !== "silent" ? [alert.threadId] : [],
+      ),
+    ),
+    markAccepted: (runId) =>
+      Effect.sync(() => {
+        const index = savedAlerts.findIndex((alert) => alert.runId === runId);
+        savedAlerts[index] = { ...savedAlerts[index]!, acceptedAt: NOW };
+      }),
+    markAllAccepted: Effect.sync(() => {
+      savedAlerts.forEach((alert, index) => {
+        savedAlerts[index] = { ...alert, acceptedAt: alert.acceptedAt ?? NOW };
+      });
+    }),
+  };
   const layerSecrets = Layer.succeed(ServerSecretStore.ServerSecretStore, secrets);
-  const relay = yield* AgentAwarenessRelay.makeWithSource({ threads, projects }).pipe(
+  const relay = yield* AgentAwarenessRelay.makeWithSource({ threads, projects, runAlerts }).pipe(
     Effect.provide(
       Layer.mergeAll(
         EnvironmentKeys.layer,
@@ -1279,3 +1311,251 @@ it.effect("catches up after startup without polling after success", () =>
     assert.equal(publications[1]?.state?.threadId, THREAD_ID);
   }),
 );
+
+describe("scheduled run alerts", () => {
+  const acceptsAlerts = (_attempt: number, alert: RelayRunAlert | undefined) =>
+    Response.json({ ok: true, deliveries: [], acceptedAlertRunId: alert?.runId ?? null });
+  const runAlert = (
+    id: string,
+    result: "notify" | "failed" | "silent",
+    completedAt: DateTime.Utc,
+  ): ScheduledRunAlerts.ScheduledRunAlert => ({
+    runId: RunId.make(id),
+    threadId: THREAD_ID,
+    result,
+    title: result === "failed" ? null : "Two checks failed",
+    completedAt: DateTime.formatIso(completedAt),
+    acceptedAt: null,
+  });
+  const ended = (
+    id: string,
+    at: DateTime.Utc,
+    overrides: Partial<OrchestrationV2ThreadShell> = {},
+  ) =>
+    shell({
+      status: "completed",
+      latestRunId: RunId.make(id),
+      latestRunCompletedAt: at,
+      updatedAt: at,
+      ...overrides,
+    });
+  /** What each request would do to a phone: its run alert, or its state and whether it rings. */
+  const sent = (
+    publications: ReadonlyArray<{
+      readonly state: RelayAgentActivityState | null;
+      readonly alert: RelayRunAlert | undefined;
+    }>,
+  ) =>
+    publications.map(({ state, alert }) =>
+      alert
+        ? `${alert.result} ${alert.runId}`
+        : `${state?.phase ?? "removed"}${state?.suppressAlert ? " quietly" : ""}`,
+    );
+
+  it.effect("sends a run's alert at once, while queued or background work keeps running", () =>
+    Effect.gen(function* () {
+      const runAlerts: Array<ScheduledRunAlerts.ScheduledRunAlert> = [];
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        respond: acceptsAlerts,
+        runAlerts,
+      });
+      yield* relay.publishThread(THREAD_ID);
+      const now = yield* DateTime.now;
+      runAlerts.push(runAlert("run-1", "notify", now), runAlert("run-2", "failed", now));
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.publishThread(THREAD_ID);
+      assert.deepEqual(sent(publications), ["running", "notify run-1", "failed run-2"]);
+      assert.deepInclude(publications[1]?.alert, {
+        title: "Two checks failed",
+        threadTitle: "Thread",
+        projectTitle: "Project",
+      });
+
+      // The child ends without another run, so the thread now shows the run that already rang.
+      yield* Ref.set(currentShell, ended("run-1", now));
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.deepEqual(sent(publications).slice(3), ["completed quietly"]);
+    }),
+  );
+
+  it.effect("keeps a silent run quiet, also when its thread settles during the hold", () =>
+    Effect.gen(function* () {
+      const runAlerts: Array<ScheduledRunAlerts.ScheduledRunAlert> = [];
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        respond: acceptsAlerts,
+        runAlerts,
+      });
+      yield* relay.publishThread(THREAD_ID);
+      const now = yield* DateTime.now;
+      runAlerts.push(runAlert("run-1", "silent", now));
+      yield* Ref.set(currentShell, ended("run-1", now));
+      yield* relay.publishThread(THREAD_ID);
+      yield* Ref.set(currentShell, ended("run-1", now, { settledOverride: "settled" }));
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.deepEqual(sent(publications), [
+        "running",
+        "silent run-1",
+        "completed quietly",
+        "removed",
+      ]);
+    }),
+  );
+
+  it.effect("keeps a silent run quiet when background work outlasts the alert window", () =>
+    Effect.gen(function* () {
+      const runAlerts: Array<ScheduledRunAlerts.ScheduledRunAlert> = [];
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        respond: acceptsAlerts,
+        runAlerts,
+      });
+      yield* relay.publishThread(THREAD_ID);
+      const completedAt = yield* DateTime.now;
+      runAlerts.push(runAlert("run-1", "silent", completedAt));
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("16 minutes");
+      yield* Ref.set(currentShell, ended("run-1", completedAt, { updatedAt: yield* DateTime.now }));
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.deepEqual(
+        sent(publications).filter((entry) => entry !== "running"),
+        ["silent run-1", "completed quietly"],
+      );
+      assert.isUndefined(publications.find(({ alert }) => alert)?.alert?.title);
+    }),
+  );
+
+  it.effect("leaves a relay that predates run alerts ringing on the thread's state", () =>
+    Effect.gen(function* () {
+      const runAlerts: Array<ScheduledRunAlerts.ScheduledRunAlert> = [];
+      const { relay, currentShell, publications } = yield* makeTestRelay({ runAlerts });
+      const finish = Effect.fnUntraced(function* (id: string, result: "notify" | "silent") {
+        yield* Ref.set(currentShell, shell());
+        yield* relay.publishThread(THREAD_ID);
+        const now = yield* DateTime.now;
+        runAlerts.push(runAlert(id, result, now));
+        // Nothing is due yet, and this relay would only take the waiting state again.
+        yield* relay.publishThread(THREAD_ID);
+        yield* Ref.set(currentShell, ended(id, now));
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+      });
+      yield* finish("run-1", "silent");
+      yield* finish("run-2", "notify");
+      assert.deepEqual(
+        publications.map(({ state }) => [state?.phase, state?.suppressAlert]),
+        [
+          ["running", undefined],
+          ["completed", undefined],
+          ["running", undefined],
+          ["completed", undefined],
+        ],
+      );
+
+      // A restart must not send the finished run to that relay again.
+      const after = yield* makeTestRelay({ runAlerts });
+      yield* Ref.set(after.currentShell, yield* Ref.get(currentShell));
+      yield* after.relay.start();
+      yield* TestClock.adjust("1 second");
+      yield* after.relay.drain;
+      yield* TestClock.adjust("5 seconds");
+      yield* after.relay.drain;
+      assert.deepEqual(sent(after.publications), []);
+    }),
+  );
+
+  it.effect("does not send an unlinked link's alert to the next link, only later ones", () =>
+    Effect.gen(function* () {
+      const runAlerts: Array<ScheduledRunAlerts.ScheduledRunAlert> = [];
+      let answer = (_response: Response) => {};
+      let reached = () => {};
+      const held = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      const { relay, secrets, publications } = yield* makeTestRelay({
+        respond: (attempt, alert) => {
+          if (attempt !== 2) return acceptsAlerts(attempt, alert);
+          reached();
+          return new Promise<Response>((resolve) => {
+            answer = resolve;
+          });
+        },
+        runAlerts,
+      });
+      yield* relay.publishThread(THREAD_ID);
+      runAlerts.push(runAlert("run-1", "notify", yield* DateTime.now));
+      const publishing = yield* Effect.forkChild(relay.publishThread(THREAD_ID));
+      yield* Effect.promise(() => held);
+
+      yield* secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+      yield* relay.forgetLink;
+      yield* secrets.set(
+        RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+        new TextEncoder().encode("credential-2"),
+      );
+      // The next link's own run ends while the old link's request is still open.
+      runAlerts.push(runAlert("run-2", "notify", yield* DateTime.now));
+      answer(new Response("unavailable", { status: 503 }));
+      yield* Fiber.join(publishing);
+      yield* relay.start();
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.deepEqual(
+        sent(publications).filter((entry) => entry !== "running"),
+        ["notify run-1", "notify run-2"],
+      );
+    }),
+  );
+
+  it.effect("retries an alert after a lost response and a restart, then stops", () =>
+    Effect.gen(function* () {
+      const runAlerts: Array<ScheduledRunAlerts.ScheduledRunAlert> = [];
+      const completedAt = yield* DateTime.now;
+      runAlerts.push(
+        runAlert("run-1", "notify", completedAt),
+        runAlert("run-0", "failed", DateTime.subtract(completedAt, { minutes: 16 })),
+      );
+      const done = ended("run-1", completedAt);
+      yield* TestClock.adjust("1 second");
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const before = yield* makeTestRelay({
+            respond: () => {
+              throw new Error("connection closed");
+            },
+            runAlerts,
+          });
+          yield* Ref.set(before.currentShell, done);
+          yield* before.relay.publishThread(THREAD_ID);
+          yield* TestClock.adjust("5 seconds");
+          yield* before.relay.drain;
+          assert.deepEqual(sent(before.publications), ["notify run-1"]);
+        }),
+      );
+
+      const after = yield* makeTestRelay({ respond: acceptsAlerts, runAlerts });
+      yield* Ref.set(after.currentShell, done);
+      yield* after.relay.start();
+      yield* TestClock.adjust("1 second");
+      yield* after.relay.drain;
+      yield* TestClock.adjust("5 seconds");
+      yield* after.relay.drain;
+      assert.deepEqual(sent(after.publications), ["notify run-1", "completed quietly"]);
+
+      const again = yield* makeTestRelay({ respond: acceptsAlerts, runAlerts });
+      yield* Ref.set(again.currentShell, done);
+      yield* again.relay.start();
+      yield* TestClock.adjust("1 second");
+      yield* again.relay.drain;
+      yield* TestClock.adjust("5 seconds");
+      yield* again.relay.drain;
+      assert.deepEqual(sent(again.publications), []);
+    }),
+  );
+});

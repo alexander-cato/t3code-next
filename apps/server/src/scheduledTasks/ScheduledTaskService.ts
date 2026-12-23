@@ -3909,12 +3909,15 @@ export const layer = Layer.effect(
           return yield* taskError("This turn was not started by a scheduled task.");
         }
         const reportedAt = iso(yield* localNow);
-        yield* sql`
+        // The user is already owed the alert, so a later silent report cannot take it back.
+        const recorded = yield* sql`
           UPDATE scheduled_task_runs
           SET result_decision = ${input.decision}, result_title = ${input.title},
               result_summary = ${input.summary}, result_stop = ${input.stop ? 1 : 0},
               result_reported_at = ${reportedAt}
           WHERE message_id = ${run.messageId}
+            AND NOT (${input.decision} = 'silent' AND result_decision IS 'notify')
+          RETURNING message_id
         `;
         if (input.stop) {
           const stopped = yield* sql`
@@ -3927,7 +3930,11 @@ export const layer = Layer.effect(
           if (stopped.length > 0) yield* notifyChanged;
         }
         // Settling a long-lived orchestrator also blocks handoffs and reports between wakes.
-        if (input.decision === "silent" && !isOrchestratorThreadId(input.threadId)) {
+        if (
+          recorded.length > 0 &&
+          input.decision === "silent" &&
+          !isOrchestratorThreadId(input.threadId)
+        ) {
           yield* threadManagement
             .settleThread({
               threadId: input.threadId,

@@ -1,0 +1,127 @@
+import { type OrchestrationV2Run, RunId, ThreadId } from "@t3tools/contracts";
+import { RELAY_RUN_ALERT_MAX_AGE_MS } from "@t3tools/contracts/relay";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
+import * as SqlSchema from "effect/sql/SqlSchema";
+
+const ScheduledRunAlert = Schema.Struct({
+  runId: RunId,
+  threadId: ThreadId,
+  result: Schema.Literals(["notify", "failed", "silent"]),
+  title: Schema.NullOr(Schema.String),
+  completedAt: Schema.String,
+  acceptedAt: Schema.NullOr(Schema.String),
+});
+export type ScheduledRunAlert = typeof ScheduledRunAlert.Type;
+
+/**
+ * Statements that save a finished scheduled run's alert, for the transaction that stores the run.
+ * A run without a row keeps the thread's ordinary alerts: one a person joined or stopped, one that
+ * reported no result, and one whose orchestrator receives its result instead of the user.
+ */
+export const recordScheduledRunAlert = (
+  sql: SqlClient.SqlClient,
+  run: Pick<
+    OrchestrationV2Run,
+    "id" | "threadId" | "userMessageId" | "status" | "completedAt" | "requestedAt"
+  >,
+) => {
+  if (run.status !== "completed" && run.status !== "failed") return [];
+  const completedAt = run.completedAt ?? run.requestedAt;
+  return [
+    sql`
+      INSERT INTO scheduled_run_alerts (run_id, thread_id, result, title, completed_at)
+      SELECT ${run.id}, ${run.threadId},
+        ${run.status === "failed" ? sql`'failed'` : sql`task.result_decision`},
+        ${run.status === "failed" ? sql`NULL` : sql`task.result_title`},
+        ${DateTime.formatIso(completedAt)}
+      FROM scheduled_task_runs task
+      WHERE task.message_id = ${run.userMessageId}
+        ${run.status === "failed" ? sql`` : sql`AND task.result_decision IS NOT NULL`}
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages person
+          WHERE person.run_id = ${run.id} AND person.message_id <> task.message_id
+            AND json_extract(person.payload_json, '$.createdBy') = 'user'
+            AND json_extract(person.payload_json, '$.scheduledTaskId') IS NULL
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_turn_items stop
+          WHERE stop.thread_id = ${run.threadId} AND stop.run_id = ${run.id}
+            AND stop.type = 'run_interrupt_request' AND stop.status <> 'cancelled'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestrator_agents
+          WHERE thread_id = ${run.threadId} AND added_by = 'orchestrator'
+        )
+      ON CONFLICT (run_id) DO NOTHING
+    `,
+    sql`
+      DELETE FROM scheduled_run_alerts
+      WHERE completed_at < ${DateTime.formatIso(DateTime.subtract(completedAt, { days: 1 }))}
+    `,
+  ];
+};
+
+export class ScheduledRunAlerts extends Context.Service<
+  ScheduledRunAlerts,
+  {
+    /** The thread's saved alerts, oldest first, with those the relay already accepted. */
+    readonly forThread: (
+      threadId: ThreadId,
+    ) => Effect.Effect<ReadonlyArray<ScheduledRunAlert>, SqlError.SqlError | Schema.SchemaError>;
+    /** Threads with an alert the relay has not accepted and that can still ring. */
+    readonly pendingThreadIds: Effect.Effect<
+      ReadonlyArray<ThreadId>,
+      SqlError.SqlError | Schema.SchemaError
+    >;
+    readonly markAccepted: (runId: RunId) => Effect.Effect<void, SqlError.SqlError>;
+    /** Ends every unsent alert, so none reaches the account this environment links to next. */
+    readonly markAllAccepted: Effect.Effect<void, SqlError.SqlError>;
+  }
+>()("t3/scheduledTasks/ScheduledRunAlerts") {}
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const readThread = SqlSchema.findAll({
+    Request: ThreadId,
+    Result: ScheduledRunAlert,
+    execute: (threadId) => sql`
+      SELECT run_id AS "runId", thread_id AS "threadId", result, title,
+        completed_at AS "completedAt", accepted_at AS "acceptedAt"
+      FROM scheduled_run_alerts WHERE thread_id = ${threadId} ORDER BY completed_at, rowid
+    `,
+  });
+  const readPending = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: Schema.Struct({ threadId: ThreadId }),
+    execute: (oldest) => sql`
+      SELECT DISTINCT thread_id AS "threadId" FROM scheduled_run_alerts
+      WHERE completed_at >= ${oldest} AND accepted_at IS NULL AND result <> 'silent'
+    `,
+  });
+  return ScheduledRunAlerts.of({
+    forThread: readThread,
+    pendingThreadIds: Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const rows = yield* readPending(
+        DateTime.formatIso(DateTime.subtract(now, { milliseconds: RELAY_RUN_ALERT_MAX_AGE_MS })),
+      );
+      return rows.map(({ threadId }) => threadId);
+    }),
+    markAccepted: Effect.fn("ScheduledRunAlerts.markAccepted")(function* (runId) {
+      const acceptedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`UPDATE scheduled_run_alerts SET accepted_at = ${acceptedAt} WHERE run_id = ${runId}`;
+    }),
+    markAllAccepted: Effect.gen(function* () {
+      const acceptedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`UPDATE scheduled_run_alerts SET accepted_at = ${acceptedAt} WHERE accepted_at IS NULL`;
+    }).pipe(Effect.withSpan("ScheduledRunAlerts.markAllAccepted")),
+  });
+});
+
+export const layer = Layer.effect(ScheduledRunAlerts, make);
