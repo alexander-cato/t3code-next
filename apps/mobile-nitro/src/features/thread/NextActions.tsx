@@ -51,7 +51,16 @@ export function NextActions({
   const m = useMessages();
   const theme = useTheme();
   const sources = useAtomValue(questionInbox.sources);
-  const count = useAtomValue(questionInbox.count);
+  const { entries } = useAtomValue(questionInbox.queue);
+  // Kept here, not in the panel, so closing Decisions does not lose the question being answered.
+  const [position, setPosition] = useState<QueuePosition>({ keys: [], current: null });
+  const queue = open
+    ? reconcileQuestionQueue(
+        position,
+        entries.map((entry) => entry.key),
+      )
+    : position;
+  if (queue !== position) setPosition(queue);
   const other = sources.some(
     (source) =>
       source.id !== threadRef.threadId || source.environmentId !== threadRef.environmentId,
@@ -66,12 +75,12 @@ export function NextActions({
         <Button
           compact
           tone="text"
-          label={open ? m(msg("Close")) : `${m(msg("Decisions"))} · ${count}`}
+          label={open ? m(msg("Close")) : `${m(msg("Decisions"))} · ${entries.length}`}
           onPress={() => onOpenChange(!open)}
         />
       ) : null}
       {open ? (
-        <DecisionQueue />
+        <DecisionQueue queue={queue} onMove={setPosition} />
       ) : decisions?.length ? (
         <>
           <Text color={theme.secondary}>{m(msg("Next actions"))}</Text>
@@ -114,21 +123,20 @@ function CatchUp({
   ) : null;
 }
 
-function DecisionQueue() {
+type QueuePosition = ReturnType<typeof reconcileQuestionQueue>;
+
+function DecisionQueue({
+  queue,
+  onMove,
+}: {
+  readonly queue: QueuePosition;
+  readonly onMove: (position: QueuePosition) => void;
+}) {
   const m = useMessages();
   const theme = useTheme();
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const environments = useAtomValue(environmentPresentations.presentationsAtom);
   const { entries, loading } = useAtomValue(questionInbox.queue);
-  const [previous, setPrevious] = useState<{ keys: readonly string[]; current: string | null }>({
-    keys: [],
-    current: null,
-  });
-  const queue = reconcileQuestionQueue(
-    previous,
-    entries.map((entry) => entry.key),
-  );
-  if (queue !== previous) setPrevious(queue);
   const current = entries.find((entry) => entry.key === queue.current);
   if (!current)
     return (
@@ -143,7 +151,7 @@ function DecisionQueue() {
   );
   const index = queue.keys.indexOf(current.key);
   const move = (delta: number) =>
-    setPrevious({
+    onMove({
       keys: queue.keys,
       current: queue.keys[(index + delta + entries.length) % entries.length]!,
     });

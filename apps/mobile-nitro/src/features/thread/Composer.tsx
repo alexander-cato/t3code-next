@@ -701,6 +701,7 @@ export const Composer = memo(function Composer(props: {
   const [handingOff, setHandingOff] = useState(false);
   const [sendInFlight, setSendInFlight] = useState(false);
   const sendInFlightRef = useRef(false);
+  const [collapsedQuestionId, setCollapsedQuestionId] = useState<string | null>(null);
   const { followUpBehavior, composerEnterBehavior, rawAudioEnabled, dictationEnabled } =
     useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
@@ -2011,6 +2012,10 @@ export const Composer = memo(function Composer(props: {
           canOperate={canOperate}
           onStop={onStop}
           composerShowsStop={showStop}
+          collapsed={collapsedQuestionId === props.run.userInput.requestId}
+          onCollapsedChange={(collapsed) =>
+            setCollapsedQuestionId(collapsed ? (props.run?.userInput?.requestId ?? null) : null)
+          }
         />
       ) : null}
       {queuedEdit === null ? null : (
