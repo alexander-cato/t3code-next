@@ -184,6 +184,12 @@ export const probeCloudMetadata = (host = CLOUD_METADATA_ADDRESS, port = 80) =>
     return Effect.sync(() => socket.destroy());
   });
 
+/** Replaced in tests, since a test machine can itself run in a cloud. */
+export const CloudMetadataProbe = Context.Reference<Effect.Effect<boolean>>(
+  "t3/environment/DirectEndpoints/CloudMetadataProbe",
+  { defaultValue: () => probeCloudMetadata() },
+);
+
 /** @public */
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -194,6 +200,7 @@ export const make = Effect.gen(function* () {
   const networkInterfaces = yield* HostProcess.NetworkInterfaces;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   const listener = yield* PrivateNetworkListener.PrivateNetworkListener;
+  const cloudMetadataProbe = yield* CloudMetadataProbe;
   const endpointRuntime = yield* ManagedEndpointRuntime.CloudManagedEndpointRuntime;
   // Only a listener beside a loopback server checks once whether it runs in a cloud. Not every
   // provider serves metadata, so it stays off the LAN of any virtual machine.
@@ -205,7 +212,7 @@ export const make = Effect.gen(function* () {
     config.privateNetworkOnly || config.loopbackByDefault
       ? yield* Effect.cached(
           isVirtualMachine.pipe(
-            Effect.flatMap((virtual) => (virtual ? Effect.succeed(true) : probeCloudMetadata())),
+            Effect.flatMap((virtual) => (virtual ? Effect.succeed(true) : cloudMetadataProbe)),
           ),
         )
       : Effect.succeed(false);
