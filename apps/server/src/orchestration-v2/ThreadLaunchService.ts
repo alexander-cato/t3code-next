@@ -827,13 +827,20 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
+  const releaseCommandId = (commandId: CommandId) => CommandId.make(`${commandId}:release`);
+  // The receipt commits with the release, so a stop that got in first never reads as released.
+  const turnReleased = (commandId: CommandId) =>
+    receipts.getByCommandId(releaseCommandId(commandId)).pipe(
+      Effect.map((receipt) => Option.isSome(receipt) && receipt.value.status === "accepted"),
+      Effect.orElseSucceed(() => false),
+    );
+
   const prepareInBackground = Effect.fn("ThreadLaunchService.prepareInBackground")(function* (
     input: PreparationInput,
     threadId: ThreadId,
     runId: RunId | null,
     releaseWorkspace: Effect.Effect<void>,
     attemptId: OrchestrationV2ThreadProjection["runs"][number]["activeAttemptId"],
-    turn: { released: boolean },
   ) {
     const project = yield* projects.getById(input.projectId).pipe(
       Effect.mapError(mapError(input, "resolve-project", threadId)),
@@ -986,6 +993,7 @@ const make = Effect.gen(function* () {
     let createdWorktreePath: string | null = null;
     let createdTaskFolder: string | null = null;
     let recorded = false;
+    let released = false;
     let abandoned = false;
     let branchRename: Fiber.Fiber<unknown> | null = null;
     let stopBranchName: Effect.Effect<void> = Effect.void;
@@ -1597,10 +1605,13 @@ const make = Effect.gen(function* () {
           thread.worktreePath !== worktreePath
         )
           return false;
-        // Once the turn is released, async setup belongs to the worktree, whatever the turn does.
-        if (runId === null || turn.released) return !abandoned;
+        if (runId === null) return !abandoned;
         const run = current.runs.find((candidate) => candidate.id === runId);
-        return !abandoned && run?.activeAttemptId === attemptId && run.status === "preparing";
+        // Once the turn is released, async setup belongs to the worktree, whatever the turn does.
+        const owned =
+          (run?.activeAttemptId === attemptId && run.status === "preparing") ||
+          (yield* turnReleased(input.commandId));
+        return owned && !abandoned;
       }).pipe(Effect.orElseSucceed(() => false));
       const setup =
         worktreePath === null || (yield* projectCommandsNow) !== "permitted"
@@ -1738,12 +1749,12 @@ const make = Effect.gen(function* () {
       yield* setupTracker.markUncancellable(threadId);
       yield* setupTracker.stageStatus(threadId, "agent", "running");
       yield* Effect.gen(function* () {
-        turn.released = true;
+        released = true;
         if (runId !== null) {
           yield* threads
             .dispatch({
               type: "prepared-run.release",
-              commandId: CommandId.make(`${input.commandId}:release`),
+              commandId: releaseCommandId(input.commandId),
               threadId,
               runId,
             })
@@ -1762,7 +1773,7 @@ const make = Effect.gen(function* () {
           // Only the driver can prove the checkout operation never began.
           if (planned && !allocating && createdWorktreePath === null) {
             yield* finishClaim.pipe(Effect.ignoreCause({ log: true }));
-          } else if (tracked && !turn.released) {
+          } else if (tracked && !released) {
             yield* sql`UPDATE worktree_launch_claims SET failed = 1
               WHERE thread_id = ${threadId} AND ticket = ${ticket}`.pipe(
               Effect.ignoreCause({ log: true }),
@@ -1894,10 +1905,9 @@ const make = Effect.gen(function* () {
     const releaseWorkspace = holdsWorkspace
       ? yield* setupTracker.holdWorkspace(threadId)
       : Effect.void;
-    const turn = { released: false };
     const preparation = Effect.gen(function* () {
       if (input.workspaceStrategy.type === "root" && input.reusedWorktree === undefined)
-        return yield* prepareInBackground(input, threadId, runId, releaseWorkspace, null, turn);
+        return yield* prepareInBackground(input, threadId, runId, releaseWorkspace, null);
       const afterSequence = yield* threads.getThreadEventSequence(threadId);
       const projection = yield* threads.getThreadRecords(threadId, ["runs"], {
         runIds: runId === null ? [] : [runId],
@@ -1911,7 +1921,6 @@ const make = Effect.gen(function* () {
         runId,
         releaseWorkspace,
         run?.activeAttemptId ?? null,
-        turn,
       );
       const interruption = threads
         .streamStoredEventsFrom({
@@ -1926,11 +1935,15 @@ const make = Effect.gen(function* () {
               (event.type === "thread.metadata-updated" &&
                 input.workspaceStrategy.type === "existing_worktree" &&
                 event.payload.worktreePath !== input.workspaceStrategy.worktreePath) ||
-              // Stopping a released turn leaves its worktree's async setup running.
               (event.type === "run.updated" &&
-                !turn.released &&
                 event.payload.id === runId &&
                 (event.payload.status === "interrupted" || event.payload.status === "cancelled")),
+          ),
+          // Stopping a released turn leaves its worktree's async setup running.
+          Stream.filterEffect(({ event }) =>
+            event.type === "run.updated"
+              ? Effect.map(turnReleased(input.commandId), (released) => !released)
+              : Effect.succeed(true),
           ),
           Stream.runHead,
           Effect.flatMap((event) => (Option.isSome(event) ? Effect.interrupt : Effect.never)),
