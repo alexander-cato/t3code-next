@@ -928,8 +928,9 @@ async function writePersistedComposerState(
   try {
     const file = await getComposerDraftsFile();
     operation = "encode";
+    const saved = withSavedInFlightDrafts(drafts, cloudDrafts.signedOut);
     const nonEmptyDrafts = Object.fromEntries(
-      Object.entries(drafts).filter(([, draft]) => !isEmptyDraft(draft)),
+      Object.entries(saved.drafts).filter(([, draft]) => !isEmptyDraft(draft)),
     );
     const document = {
       schemaVersion: COMPOSER_DRAFTS_SCHEMA_VERSION,
@@ -939,14 +940,14 @@ async function writePersistedComposerState(
         ? { modelOptionMemory: appAtomRegistry.get(modelOptionMemoryAtom) }
         : {}),
       ...(cloudDrafts.accountId ? { cloudAccountId: cloudDrafts.accountId } : {}),
-      ...(Object.keys(cloudDrafts.signedOut).length > 0
+      ...(Object.keys(saved.signedOut).length > 0
         ? {
             signedOutDrafts: Object.fromEntries(
-              Object.entries(cloudDrafts.signedOut).map(([id, saved]) => [
+              Object.entries(saved.signedOut).map(([id, account]) => [
                 id,
                 {
-                  drafts: saved.drafts,
-                  queuedMessages: saved.queuedMessages.map(encodeQueuedThreadMessage),
+                  drafts: account.drafts,
+                  queuedMessages: account.queuedMessages.map(encodeQueuedThreadMessage),
                 },
               ]),
             ),
@@ -1270,7 +1271,10 @@ export async function getComposerCloudAccountId(): Promise<string | null> {
 }
 
 interface InFlightDraft {
+  readonly draftKey: string;
   readonly environmentId: EnvironmentId;
+  /** Written with the drafts while the send runs, so a relaunch finds it in the composer. */
+  readonly saved: ComposerDraftContent | undefined;
   /** Where a failed send puts its draft back; null once its environment was removed. */
   owner: "composer" | { readonly signedOutAccountId: string } | null;
 }
@@ -1290,16 +1294,51 @@ function withRestoredDraft(
   };
 }
 
+function withRestoredSignedOutDraft(
+  signedOut: ComposerCloudDraftState["signedOut"],
+  accountId: string,
+  draftKey: string,
+  sent: ComposerDraftContent,
+): ComposerCloudDraftState["signedOut"] {
+  const account = signedOut[accountId];
+  return {
+    ...signedOut,
+    [accountId]: {
+      queuedMessages: account?.queuedMessages ?? [],
+      drafts: withRestoredDraft(account?.drafts ?? {}, draftKey, sent),
+    },
+  };
+}
+
+function withSavedInFlightDrafts(
+  drafts: Record<string, ComposerDraft>,
+  signedOut: ComposerCloudDraftState["signedOut"],
+) {
+  for (const { draftKey, owner, saved } of inFlightDrafts) {
+    if (saved === undefined || owner === null) continue;
+    if (owner === "composer") drafts = withRestoredDraft(drafts, draftKey, saved);
+    else
+      signedOut = withRestoredSignedOutDraft(signedOut, owner.signedOutAccountId, draftKey, saved);
+  }
+  return { drafts, signedOut };
+}
+
 /**
  * Follows a draft cleared at send until the send settles. Like the drafts still in the composer, it
  * moves to the account's archive at sign-out, returns at sign-in, and goes with a removed
- * environment, so `restore` puts it back where those drafts are now.
+ * environment, so `restore` puts it back where those drafts are now. `saved` also goes in the drafts
+ * file until then; flush before relying on it.
  */
-export function holdInFlightDraft(draftKey: string, environmentId: EnvironmentId) {
-  const held: InFlightDraft = { environmentId, owner: "composer" };
+export function holdInFlightDraft(
+  draftKey: string,
+  environmentId: EnvironmentId,
+  saved?: ComposerDraftContent,
+) {
+  const held: InFlightDraft = { draftKey, environmentId, saved, owner: "composer" };
   inFlightDrafts.add(held);
+  if (saved !== undefined) schedulePersistComposerState();
   const release = () => {
-    inFlightDrafts.delete(held);
+    if (inFlightDrafts.delete(held) && saved !== undefined) schedulePersistComposerState();
   };
   return {
     release,
@@ -1314,16 +1353,14 @@ export function holdInFlightDraft(draftKey: string, environmentId: EnvironmentId
         updateComposerDrafts((current) => withRestoredDraft(current, draftKey, sent));
       } else {
         const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
-        const saved = cloud.signedOut[owner.signedOutAccountId];
         appAtomRegistry.set(composerCloudDraftsAtom, {
           ...cloud,
-          signedOut: {
-            ...cloud.signedOut,
-            [owner.signedOutAccountId]: {
-              queuedMessages: saved?.queuedMessages ?? [],
-              drafts: withRestoredDraft(saved?.drafts ?? {}, draftKey, sent),
-            },
-          },
+          signedOut: withRestoredSignedOutDraft(
+            cloud.signedOut,
+            owner.signedOutAccountId,
+            draftKey,
+            sent,
+          ),
         });
         schedulePersistComposerState();
       }

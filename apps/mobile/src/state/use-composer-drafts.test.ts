@@ -1244,6 +1244,35 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot("other:thread-1").text).toBe("/side keep me");
   });
 
+  it("recovers a saved in-flight edit after a relaunch, beside the thread's own draft", async () => {
+    composerDraftFileMocks.setDocument({ schemaVersion: 1, drafts: {} });
+    await waitForComposerDraftsLoaded();
+    const key = "environment-1:interrupted-edit";
+    const relaunch = async () => {
+      appAtomRegistry.set(composerDraftsAtom, {});
+      resetComposerDraftsLoadState();
+      await waitForComposerDraftsLoaded();
+      return getComposerDraftSnapshot(key).text;
+    };
+    const hold = () =>
+      holdInFlightDraft(key, EnvironmentId.make("environment-1"), {
+        text: "Edited message",
+        attachments: [],
+      });
+    setComposerDraftText(key, "Separate draft");
+    const sent = hold();
+    await flushComposerDrafts();
+    expect(getComposerDraftSnapshot(key).text).toBe("Separate draft");
+    sent.release();
+    await flushComposerDrafts();
+    expect(await relaunch()).toBe("Separate draft");
+
+    const interrupted = hold();
+    onTestFinished(interrupted.release);
+    await flushComposerDrafts();
+    expect(await relaunch()).toBe("Separate draft\n\nEdited message");
+  });
+
   it("removes an unreferenced local file and its pending upload", async () => {
     const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
     onTestFinished(() => outboxLoad.mockRestore());

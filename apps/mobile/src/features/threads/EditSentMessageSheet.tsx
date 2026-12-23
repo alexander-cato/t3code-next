@@ -26,7 +26,11 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
-import { composerDraftsAtom, recoverComposerText } from "../../state/use-composer-drafts";
+import {
+  composerDraftsAtom,
+  flushComposerDrafts,
+  holdInFlightDraft,
+} from "../../state/use-composer-drafts";
 
 type ThreadTarget = {
   readonly environmentId: EnvironmentId;
@@ -80,16 +84,30 @@ export function EditSentMessageSheet({
       return;
     }
     const draftKey = scopedThreadKey(environmentId, threadId);
+    const edit = { text: prompt, attachments: [] };
+    setSending(true);
+    setError(null);
+    // The rewind removes the message, so the edit is on disk first in case the app stops before the resend.
+    const held = holdInFlightDraft(draftKey, environmentId, edit);
     // Closing the sheet does not stop a rewind, so a late failure keeps the text in the composer.
-    const keepInComposer = (failure: unknown) => {
-      recoverComposerText(draftKey, prompt);
+    const keepInComposer = async (failure: unknown) => {
+      await held.restore(edit);
       Dialog.alert(
         errorDisplayMessage(failure, m) ?? gt`An error occurred.`,
         gt`Your unsaved edit was kept in the composer.`,
       );
     };
-    setSending(true);
-    setError(null);
+    try {
+      await flushComposerDrafts();
+    } catch {
+      const failure = new Error(gt`Could not save your edit, so it was not sent.`);
+      setSending(false);
+      if (navigation.isFocused()) {
+        held.release();
+        setError(failure.message);
+      } else await keepInComposer(failure);
+      return;
+    }
     const result = await editAndResendMessage({
       registry: appAtomRegistry,
       details: environmentThreadDetails,
@@ -104,12 +122,20 @@ export function EditSentMessageSheet({
     const open = navigation.isFocused();
     setSending(false);
     if ("rewindError" in result) {
-      if (open) setError(errorDisplayMessage(result.rewindError, m) ?? gt`An error occurred.`);
-      else keepInComposer(result.rewindError);
+      if (open) {
+        held.release();
+        setError(errorDisplayMessage(result.rewindError, m) ?? gt`An error occurred.`);
+      } else await keepInComposer(result.rewindError);
       return;
     }
     if (open) close();
-    if (result.resendError !== undefined) keepInComposer(result.resendError);
+    if (result.resendError !== undefined) {
+      await keepInComposer(result.resendError);
+      return;
+    }
+    held.release();
+    // A failed write is tried again with the next save.
+    await flushComposerDrafts().catch(() => undefined);
   };
 
   return (

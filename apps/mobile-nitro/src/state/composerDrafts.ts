@@ -431,6 +431,15 @@ export function keepUnsentMessage(
   };
 }
 
+/** Like `keepUnsentMessage`, but resolves once the text is in the file; null when it could not be. */
+export async function saveUnsentMessage(key: string, text: string): Promise<(() => void) | null> {
+  const release = keepUnsentMessage(key, text, []);
+  await flushComposerDrafts();
+  if (!writeFailed) return release;
+  release();
+  return null;
+}
+
 /** Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. */
 export function moveComposerDraft(from: string, to: string): void {
   const draft = readComposerDraft(from);

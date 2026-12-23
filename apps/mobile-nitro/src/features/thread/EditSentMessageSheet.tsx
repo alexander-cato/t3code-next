@@ -14,6 +14,7 @@ import { useState } from "react";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { flushComposerDrafts, saveUnsentMessage } from "../../state/composerDrafts.ts";
 import {
   composerSettingsAtom,
   environmentThreadDetails,
@@ -96,8 +97,23 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
         m(msg("Your unsaved edit was kept in the composer.")),
       );
     };
+    const fail = (failure: unknown) => {
+      if (isOpen(session))
+        setError(errorDisplayMessage(failure, m) ?? m(msg("An error occurred.")));
+      else keepInComposer(failure);
+    };
     setSending(true);
     setError(null);
+    // The rewind removes the message, so the edit is on disk first in case the app stops before the resend.
+    const release = await saveUnsentMessage(
+      `${threadRef.environmentId}:${threadRef.threadId}`,
+      prompt,
+    );
+    if (release === null) {
+      setSending(false);
+      fail(new Error(m(msg("Could not save your edit, so it was not sent."))));
+      return;
+    }
     const result = await editAndResendMessage({
       registry: appAtomRegistry,
       details: environmentThreadDetails,
@@ -111,13 +127,13 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
     }).catch((rewindError: unknown) => ({ rewindError }));
     setSending(false);
     if ("rewindError" in result) {
-      if (isOpen(session))
-        setError(errorDisplayMessage(result.rewindError, m) ?? m(msg("An error occurred.")));
-      else keepInComposer(result.rewindError);
-      return;
+      fail(result.rewindError);
+    } else {
+      close();
+      if (result.resendError !== undefined) keepInComposer(result.resendError);
     }
-    close();
-    if (result.resendError !== undefined) keepInComposer(result.resendError);
+    release();
+    await flushComposerDrafts();
   };
 
   return (
