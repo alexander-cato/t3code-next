@@ -699,28 +699,29 @@ effectIt.effect(
 );
 
 effectIt.effect("rechecks the socket owner before stopping a Linux server without lsof", () => {
+  // 9005000 is above Linux's highest possible pid, so it cannot be the test's own process.
   let holder = "4242";
   const missing = FileSystem.makeNoop({});
   const layer = layerProbeFailure(
     (input) =>
       isLsofProbe(input)
         ? lsofNotInstalled
-        : Effect.succeed(processOutput("4242 1 4300\n5000 1 5300\n")),
+        : Effect.succeed(processOutput("4242 1 4300\n9005000 1 5300\n")),
     () => Promise.resolve(new Response("app", { headers: { "content-type": "text/html" } })),
     FileSystem.layerNoop({
       readFileString: (path) => {
         if (path === "/proc/net/tcp") {
           return Effect.succeed(PROC_NET_TCP.split("\n").slice(0, 2).join("\n"));
         }
-        if (/^\/proc\/(4242|5000)\/comm$/.test(path)) return Effect.succeed("node\n");
-        if (/^\/proc\/(4242|5000)\/environ$/.test(path)) {
+        if (/^\/proc\/(4242|9005000)\/comm$/.test(path)) return Effect.succeed("node\n");
+        if (/^\/proc\/(4242|9005000)\/environ$/.test(path)) {
           return Effect.succeed(`${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`);
         }
         return missing.readFileString(path);
       },
       readDirectory: (path) => {
-        if (path === "/proc") return Effect.succeed(["4242", "5000"]);
-        if (/^\/proc\/(4242|5000)\/fd$/.test(path)) {
+        if (path === "/proc") return Effect.succeed(["4242", "9005000"]);
+        if (/^\/proc\/(4242|9005000)\/fd$/.test(path)) {
           return Effect.succeed(path === `/proc/${holder}/fd` ? ["3"] : []);
         }
         return missing.readDirectory(path);
@@ -736,14 +737,14 @@ effectIt.effect("rechecks the socket owner before stopping a Linux server withou
     expect(yield* scanner.scan()).toMatchObject([{ pid: 4242, port: 8765 }]);
 
     // The socket outlives its original holder. Its old pid now belongs to another agent job.
-    holder = "5000";
+    holder = "9005000";
     const result = yield* scanner
       .stopServer({ pid: 4242, port: 8765 })
       .pipe(Effect.match({ onFailure: (error) => error.reason, onSuccess: () => null }));
     expect(signal).not.toHaveBeenCalled();
     expect(result).toBe("not-found");
-    expect(yield* scanner.scan()).toMatchObject([{ pid: 5000, port: 8765 }]);
-    yield* scanner.stopServer({ pid: 5000, port: 8765 });
+    expect(yield* scanner.scan()).toMatchObject([{ pid: 9005000, port: 8765 }]);
+    yield* scanner.stopServer({ pid: 9005000, port: 8765 });
     expect(signal).toHaveBeenCalledExactlyOnceWith(5300, "SIGTERM");
   }).pipe(Effect.provide(layer), Effect.provideService(PortScanner.ProcessGroupSignaler, signal));
 });
