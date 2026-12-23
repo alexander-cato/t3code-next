@@ -173,7 +173,8 @@ function MoreBelowScrollView({ children }: { readonly children: ReactNode }) {
   };
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const content = useRef<ComponentRef<typeof View>>(null);
-  // The keyboard and a growing reply both change these sizes, and could leave the field covered.
+  // The keyboard and a growing reply both resize the list, and could leave the field covered. With
+  // a hardware keyboard only the focus event says where typing goes.
   const revealFocusedReply = () =>
     requestAnimationFrame(() => {
       const list = content.current;
@@ -204,7 +205,12 @@ function MoreBelowScrollView({ children }: { readonly children: ReactNode }) {
           revealFocusedReply();
         }}
       >
-        <View ref={content} collapsable={false} className="gap-4 px-4 pb-4 pt-3">
+        <View
+          ref={content}
+          collapsable={false}
+          className="gap-4 px-4 pb-4 pt-3"
+          onFocus={revealFocusedReply}
+        >
           {children}
         </View>
       </ScrollView>
