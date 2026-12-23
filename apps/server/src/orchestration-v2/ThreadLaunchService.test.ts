@@ -724,12 +724,10 @@ it.live("cancels tracked setup before provider work and preserves the claimed ch
 );
 
 it.live.each([
-  ["waiting", true],
   ["completed", true],
-  ["failed", true],
-  ["interrupted", false],
-  ["cancelled", false],
-] as const)("async setup may still be written once the first turn is %s: %s", ([status, allowed]) =>
+  ["stopped", true],
+  ["deleted", false],
+] as const)("async setup may still be written once its thread is %s: %s", ([change, allowed]) =>
   withGitRepo("launch-async-setup-", ({ repo }) => {
     const fixture = makeLaunchFixture({
       workspaceRoot: repo,
@@ -747,6 +745,7 @@ it.live.each([
     });
     return Effect.gen(function* () {
       const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
       const sql = yield* SqlClient.SqlClient;
       const { threadId } = yield* launches.launch(
         launchInput({
@@ -755,12 +754,21 @@ it.live.each([
           workspace: { type: "worktree", baseRef: "main" },
         }),
       );
-      yield* preparationSettled(threadId);
+      const runId = (yield* preparationSettled(threadId)).runs[0]!.id;
       const owns = fixture.setupCalls[0]!.ownsPreparation!;
       assert.isTrue(yield* owns);
-      yield* sql`UPDATE orchestration_v2_projection_runs
-        SET status = ${status}, payload_json = json_set(payload_json, '$.status', ${status})
-        WHERE thread_id = ${threadId}`;
+      const commandId = CommandId.make("async-setup:change");
+      if (change === "stopped") {
+        yield* threads.dispatch({ type: "run.interrupt", commandId, threadId, runId });
+        const { runs } = yield* threads.getThreadProjection(threadId);
+        assert.include(["interrupted", "cancelled"], runs[0]?.status);
+      } else if (change === "deleted") {
+        yield* threads.dispatch({ type: "thread.delete", commandId, threadId });
+      } else {
+        yield* sql`UPDATE orchestration_v2_projection_runs
+          SET status = ${change}, payload_json = json_set(payload_json, '$.status', ${change})
+          WHERE thread_id = ${threadId}`;
+      }
       assert.equal(yield* owns, allowed);
     }).pipe(Effect.provide(fixture.layer));
   }),

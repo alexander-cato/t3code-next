@@ -833,6 +833,7 @@ const make = Effect.gen(function* () {
     runId: RunId | null,
     releaseWorkspace: Effect.Effect<void>,
     attemptId: OrchestrationV2ThreadProjection["runs"][number]["activeAttemptId"],
+    turn: { released: boolean },
   ) {
     const project = yield* projects.getById(input.projectId).pipe(
       Effect.mapError(mapError(input, "resolve-project", threadId)),
@@ -985,7 +986,6 @@ const make = Effect.gen(function* () {
     let createdWorktreePath: string | null = null;
     let createdTaskFolder: string | null = null;
     let recorded = false;
-    let released = false;
     let abandoned = false;
     let branchRename: Fiber.Fiber<unknown> | null = null;
     let stopBranchName: Effect.Effect<void> = Effect.void;
@@ -1597,21 +1597,10 @@ const make = Effect.gen(function* () {
           thread.worktreePath !== worktreePath
         )
           return false;
-        if (runId === null) return !abandoned;
+        // Once the turn is released, async setup belongs to the worktree, whatever the turn does.
+        if (runId === null || turn.released) return !abandoned;
         const run = current.runs.find((candidate) => candidate.id === runId);
-        return (
-          !abandoned &&
-          run !== undefined &&
-          run.activeAttemptId === attemptId &&
-          (run.status === "preparing" ||
-            // Async setup can outlast the turn it was released with; only a stopped turn drops it.
-            (released &&
-              (run.status === "starting" ||
-                run.status === "running" ||
-                run.status === "waiting" ||
-                run.status === "completed" ||
-                run.status === "failed")))
-        );
+        return !abandoned && run?.activeAttemptId === attemptId && run.status === "preparing";
       }).pipe(Effect.orElseSucceed(() => false));
       const setup =
         worktreePath === null || (yield* projectCommandsNow) !== "permitted"
@@ -1749,7 +1738,7 @@ const make = Effect.gen(function* () {
       yield* setupTracker.markUncancellable(threadId);
       yield* setupTracker.stageStatus(threadId, "agent", "running");
       yield* Effect.gen(function* () {
-        released = true;
+        turn.released = true;
         if (runId !== null) {
           yield* threads
             .dispatch({
@@ -1773,7 +1762,7 @@ const make = Effect.gen(function* () {
           // Only the driver can prove the checkout operation never began.
           if (planned && !allocating && createdWorktreePath === null) {
             yield* finishClaim.pipe(Effect.ignoreCause({ log: true }));
-          } else if (tracked && !released) {
+          } else if (tracked && !turn.released) {
             yield* sql`UPDATE worktree_launch_claims SET failed = 1
               WHERE thread_id = ${threadId} AND ticket = ${ticket}`.pipe(
               Effect.ignoreCause({ log: true }),
@@ -1905,9 +1894,10 @@ const make = Effect.gen(function* () {
     const releaseWorkspace = holdsWorkspace
       ? yield* setupTracker.holdWorkspace(threadId)
       : Effect.void;
+    const turn = { released: false };
     const preparation = Effect.gen(function* () {
       if (input.workspaceStrategy.type === "root" && input.reusedWorktree === undefined)
-        return yield* prepareInBackground(input, threadId, runId, releaseWorkspace, null);
+        return yield* prepareInBackground(input, threadId, runId, releaseWorkspace, null, turn);
       const afterSequence = yield* threads.getThreadEventSequence(threadId);
       const projection = yield* threads.getThreadRecords(threadId, ["runs"], {
         runIds: runId === null ? [] : [runId],
@@ -1921,6 +1911,7 @@ const make = Effect.gen(function* () {
         runId,
         releaseWorkspace,
         run?.activeAttemptId ?? null,
+        turn,
       );
       const interruption = threads
         .streamStoredEventsFrom({
@@ -1935,7 +1926,9 @@ const make = Effect.gen(function* () {
               (event.type === "thread.metadata-updated" &&
                 input.workspaceStrategy.type === "existing_worktree" &&
                 event.payload.worktreePath !== input.workspaceStrategy.worktreePath) ||
+              // Stopping a released turn leaves its worktree's async setup running.
               (event.type === "run.updated" &&
+                !turn.released &&
                 event.payload.id === runId &&
                 (event.payload.status === "interrupted" || event.payload.status === "cancelled")),
           ),
