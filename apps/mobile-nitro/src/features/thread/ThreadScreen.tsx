@@ -75,6 +75,8 @@ import {
   isGlobalOrchestratorThreadId,
   isOrchestratorThreadId,
   isProviderNativeSubagentThread,
+  type EnvironmentId,
+  type ProviderInstanceId,
   type RunId,
   type ScopedThreadRef,
   type ThreadGuestMessage,
@@ -161,6 +163,7 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import {
+  dismissKeyboard,
   confirm,
   copyText,
   isListScrolling,
@@ -588,6 +591,21 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
   return checkingIn && shown;
 }
 
+/** Whether the thread's environment is connected and its provider can rewind a conversation. */
+function useCanEditMessages(
+  environmentId: EnvironmentId,
+  instanceId: ProviderInstanceId | undefined,
+): boolean {
+  const provider = useAtomValue(serverEnvironment.configValueAtom(environmentId))?.providers.find(
+    (candidate) => candidate.instanceId === instanceId,
+  );
+  return (
+    useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected" &&
+    provider !== undefined &&
+    provider.supportsConversationRollback !== false
+  );
+}
+
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
   const theme = useTheme();
   const m = useMessages();
@@ -869,6 +887,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const pendingSideChats = sideChats.filter(resolveThreadRequest);
   const backgroundTasks = shell?.pendingBackgroundTasks ?? [];
   const hasComposer = !isProviderSubagent && !handoffClosesComposer;
+  const canEditMessages =
+    useCanEditMessages(environmentId, shell?.modelSelection.instanceId) &&
+    hasComposer &&
+    canOperate &&
+    missingWorkspace === null &&
+    approval === null &&
+    userInput === null;
   // Work waiting on the user always shows its own line; the toggle is for the rest.
   const canShowBackground =
     hasComposer && backgroundTasks.some((task) => task.needsUserAction !== true);
@@ -1419,6 +1444,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     () => requests?.userInputs.filter((request) => request.decisionCard) ?? NO_DECISIONS,
     [requests],
   );
+  const changeDecisionsOpen = useCallback((open: boolean) => {
+    dismissKeyboard();
+    setDecisionsRequested(open);
+  }, []);
   const composerAccessory = useMemo(
     () => (
       <>
@@ -1460,7 +1489,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           decisions={decisions}
           canOperate={canOperate}
           open={decisionsOpen}
-          onOpenChange={approval === null ? setDecisionsRequested : null}
+          onOpenChange={approval === null ? changeDecisionsOpen : null}
         />
         <ThreadInlineWorkflowCards threadRef={threadRef} />
         <ThreadStatusPills
@@ -1485,6 +1514,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       approval,
       backgroundTasks.length,
       canOperate,
+      changeDecisionsOpen,
       decisions,
       decisionsOpen,
       decisionsReplaceCards,
@@ -1596,6 +1626,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           hasSubagents={hasSubagents}
           cwd={cwd}
           canQuoteBase={hasComposer && canOperate}
+          canEditMessages={canEditMessages}
           canOperate={canOperate}
           viewed={viewed}
           onUnreadJumpChange={setUnreadJump}
@@ -1677,6 +1708,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             workspaceMissing={missingWorkspace !== null}
             run={composerRun}
             accessory={composerAccessory}
+            draftHidden={decisionsReplaceCards}
           />
         )}
       </KeyboardInset>
@@ -1697,6 +1729,7 @@ interface ThreadTimelinePaneProps {
   readonly hasSubagents: boolean;
   readonly cwd: string | null;
   readonly canQuoteBase: boolean;
+  readonly canEditMessages: boolean;
   readonly canOperate: boolean;
   /** The thread is on screen in the foreground, so what it shows counts as read. */
   readonly viewed: boolean;
@@ -1726,6 +1759,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     hasSubagents,
     cwd,
     canQuoteBase,
+    canEditMessages,
     canOperate,
     viewed,
     onUnreadJumpChange,
@@ -2454,6 +2488,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       threadRef,
       registerReadCell,
       markMessageUnread: canOperate ? markMessageUnread : null,
+      canEditMessages,
       workspaceRoot: cwd,
       canQuote,
       onQuote: (citation) => insertComposerCitation(threadRef, citation),
@@ -2496,6 +2531,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         }),
     }),
     [
+      canEditMessages,
       canOperate,
       canQuote,
       cwd,

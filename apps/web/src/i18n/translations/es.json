@@ -25206,15 +25206,6 @@
   "80931f81f8cb97f5": ["Esperando #", ["number"]],
   "3f9f972921a304c0": "Esperando CI",
   "c937504c427832eb": "En espera",
-  "3e1fa8fcca857517": [
-    "Desde tu última lectura: ",
-    ["merged"],
-    " fusionadas · ",
-    ["running"],
-    " en curso · ",
-    ["failed"],
-    " fallidas"
-  ],
   "776ecc1d476e0113": "Decisión retirada",
   "bb564fe9cd9a68c6": "Decisión descartada",
   "9306554bf666ffbb": "Decisión respondida",
@@ -25806,5 +25797,7 @@
     " que carguen estos agentes, en cualquier proyecto."
   ],
   "dee5e88e16d38c55": "Reintentar envío",
-  "70803bde1b4037bd": "Se enviarán los mensajes en cola sin reiniciar el turno cancelado."
+  "70803bde1b4037bd": "Se enviarán los mensajes en cola sin reiniciar el turno cancelado.",
+  "20c2cbb8c21dd50c": ["Desde tu última lectura: ", ["counts"]],
+  "62bf7238f26e179d": [["merged"], " fusionadas"]
 }

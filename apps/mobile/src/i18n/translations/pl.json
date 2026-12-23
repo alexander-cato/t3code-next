@@ -16176,20 +16176,9 @@
   "63353298239c0714": ["Oczekujące: ", ["count"]],
   "80931f81f8cb97f5": ["Czeka na #", ["number"]],
   "3f9f972921a304c0": "Czeka na CI",
-  "5837c2b881a7ea69": "Następne działania",
   "2a19390d9a37dec4": [["option"], " (zalecane)"],
-  "3c6f974e1c974ded": "Własna odpowiedź",
   "e72fde0355deef79": "Wyślij odpowiedź",
   "ba4268e3d2a7a9ad": "Nowe od ostatniego odczytu",
-  "3e1fa8fcca857517": [
-    "Od ostatniego odczytu: ",
-    ["merged"],
-    " scalono · ",
-    ["running"],
-    " w toku · ",
-    ["failed"],
-    " niepowodzeń"
-  ],
   "776ecc1d476e0113": "Wycofano prośbę o decyzję",
   "bb564fe9cd9a68c6": "Pominięto decyzję",
   "9306554bf666ffbb": "Udzielono odpowiedzi",
@@ -16248,7 +16237,6 @@
   "1ab76561d7908bd0": "Inne zadanie",
   "a560d74e5ffb3793": "Napisz odpowiedź",
   "e57403cf31560e7d": "Twoja odpowiedź",
-  "44c3a0deeea112b4": "Wyślij",
   "4f0cac7246f3b1cc": "Nie zgłoszono etapu",
   "bcc9c85f0a638814": [["stage"], ". Otwórz ", ["title"]],
   "97fbadc272f3d20d": ["Zarządzane przez ", ["orchestrator"]],
@@ -16562,5 +16550,50 @@
   "da0e7cbfee22caf0": "Brak oczekujących pytań.",
   "293778836801c92a": "Pomiń pytanie",
   "70803bde1b4037bd": "Ponowna próba wyśle wiadomości z kolejki bez wznawiania anulowanej tury.",
-  "dee5e88e16d38c55": "Ponów wysyłanie kolejki"
+  "dee5e88e16d38c55": "Ponów wysyłanie kolejki",
+  "62bf7238f26e179d": [["merged"], " scalono"],
+  "e9b143ff56fcc911": [["failed"], " nieudanych"],
+  "20c2cbb8c21dd50c": ["Od ostatniego odczytu: ", ["counts"]],
+  "804ff86210c69a63": "Ta wiadomość zostanie zastąpiona, a późniejsze wiadomości usunięte z rozmowy. Pliki pozostaną bez zmian.",
+  "bdfb316219f1fdff": "Edytuj wiadomość",
+  "fe30b5b63681a5f9": "Twoja niezapisana edycja została zachowana w kompozytorze.",
+  "0750c42caf30ba38": "Ta wiadomość zostanie zastąpiona, a późniejsze wiadomości usunięte z rozmowy. Pliki pozostaną bez zmian.",
+  "553b48357ec73911": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          "Prompt przekracza limit ",
+          ["limit"],
+          " znaków o ",
+          ["excess"],
+          " znaki. Skróć go lub podziel przed wysłaniem."
+        ],
+        "many": [
+          "Prompt przekracza limit ",
+          ["limit"],
+          " znaków o ",
+          ["excess"],
+          " znaków. Skróć go lub podziel przed wysłaniem."
+        ],
+        "one": [
+          "Prompt przekracza limit ",
+          ["limit"],
+          " znaków o ",
+          ["excess"],
+          " znak. Skróć go lub podziel przed wysłaniem."
+        ],
+        "other": [
+          "Prompt przekracza limit ",
+          ["limit"],
+          " znaków o ",
+          ["excess"],
+          " znaków. Skróć go lub podziel przed wysłaniem."
+        ]
+      }
+    ]
+  ],
+  "7b4c5b2f6a7cacd3": "Wątek się zmienił. Wybierz wiadomość, aby cofnąć ponownie.",
+  "b4166372ce095fd6": "Upłynął limit czasu oczekiwania na cofnięcie wątku."
 }

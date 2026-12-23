@@ -1,11 +1,6 @@
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
-import {
-  isClearComposerCommand,
-  isForkComposerCommand,
-  parseSideChatCommand,
-} from "@t3tools/shared/composerTrigger";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
@@ -72,7 +67,10 @@ import {
 } from "../ui/alert-dialog";
 import { Textarea } from "../ui/textarea";
 import { Button, InlineButton } from "../ui/button";
-import { getComposerPromptLengthValidationMessage } from "./composerSubmission";
+import {
+  editedMessageError,
+  isEditableUserMessage,
+} from "@t3tools/client-runtime/state/thread-rewind";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
@@ -768,10 +766,7 @@ function UserTimelineRow({
   const canResend =
     revertTurnCount !== undefined &&
     ctx.onEditAndResend !== undefined &&
-    userMessage.attribution === null &&
-    !row.message.attachments?.length &&
-    !row.message.context?.records.length &&
-    plainText.trim().length > 0;
+    isEditableUserMessage(row.message);
   const promptLink = promptLinkFor(plainText);
   const foldSummary = folded
     ? composerFileLinksToPlainText(
@@ -1466,15 +1461,7 @@ function InlineMessageEditor({
   const apply = () => {
     if (disabled) return;
     if (resend) {
-      if (
-        isClearComposerCommand(draft) ||
-        isForkComposerCommand(draft) ||
-        parseSideChatCommand(draft)
-      ) {
-        setError(gt`Command unavailable in this request.`);
-        return;
-      }
-      const validationError = getComposerPromptLengthValidationMessage(prompt, m);
+      const validationError = editedMessageError(prompt, m);
       if (validationError) {
         setError(validationError);
         return;

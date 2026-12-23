@@ -81,6 +81,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
 } from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -139,6 +140,7 @@ import {
   ThreadModelSwitchNote,
   ThreadMovedDivider,
 } from "./ThreadHandoffRow.tsx";
+import { openEditSentMessageSheet } from "./EditSentMessageSheet.tsx";
 import { ViewedImages } from "./ViewedImages.tsx";
 import {
   AttachmentFileCard,
@@ -170,6 +172,7 @@ export interface TimelineActions {
   readonly loadEarlier: (gapSeamItemId?: string) => void;
   readonly registerReadCell: (id: string, view: NativeView | null) => void;
   readonly markMessageUnread: ((itemId: TurnItemId) => void) | null;
+  readonly canEditMessages: boolean;
 }
 
 export const TimelineContext = createContext<TimelineActions | null>(null);
@@ -477,8 +480,11 @@ function getTimelineThemeStyles(theme: Theme): TimelineThemeStyles {
 export const CopyButton = memo(function CopyButton(props: {
   readonly text: string;
   readonly size?: number;
+  /** Opens on long press; a tap still copies. */
+  readonly menu?: Pick<ComponentProps<typeof MenuOverlay>, "items" | "onSelect">;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const copied = copiedText === props.text && props.text.length > 0;
   const size = props.size ?? 28;
@@ -493,24 +499,67 @@ export const CopyButton = memo(function CopyButton(props: {
             alignItems: "center" as const,
             justifyContent: "center" as const,
           };
+  const copy = () => {
+    const text = props.text;
+    if (text.length === 0) return;
+    copyText(text);
+    setCopiedText(text);
+    setTimeout(
+      () => setCopiedText((current) => (current === text ? null : current)),
+      COPY_FEEDBACK_MS,
+    );
+  };
+  const icon = (
+    <Icon name={copied ? "checkmark" : "doc.on.doc"} size={13} color={theme.iconSubtle} />
+  );
+  if (props.menu) {
+    return (
+      <View layout={layout}>
+        {icon}
+        <MenuOverlay {...props.menu} onPress={copy} accessibilityTitle={m(msg("Copy message"))} />
+      </View>
+    );
+  }
   return (
-    <Pressable
-      onPress={() => {
-        const text = props.text;
-        if (text.length === 0) return;
-        copyText(text);
-        setCopiedText(text);
-        setTimeout(
-          () => setCopiedText((current) => (current === text ? null : current)),
-          COPY_FEEDBACK_MS,
-        );
-      }}
-      layout={layout}
-    >
-      <Icon name={copied ? "checkmark" : "doc.on.doc"} size={13} color={theme.iconSubtle} />
+    <Pressable onPress={copy} layout={layout}>
+      {icon}
     </Pressable>
   );
 });
+
+/** Copy, plus a pencil and a long-press menu while the message can be replaced. */
+function UserMessageActions(props: {
+  readonly messageId: MessageId;
+  readonly text: string;
+  readonly copied: string;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { threadRef, canEditMessages } = useActions();
+  const editable = useAtomValue(
+    environmentThreadDetails.editableMessagesAtom(threadRef),
+    (turnCounts) => canEditMessages && turnCounts[props.messageId] !== undefined,
+  );
+  if (!editable) return <CopyButton text={props.copied} />;
+  const label = m(msg("Edit message"));
+  const edit = () =>
+    openEditSentMessageSheet({ threadRef, messageId: props.messageId, text: props.text });
+  return (
+    <>
+      <View layout={COPY_LAYOUT_28}>
+        <Icon name="pencil" size={13} color={theme.iconSubtle} />
+        <MenuOverlay items={[]} onSelect={edit} onPress={edit} accessibilityTitle={label} />
+      </View>
+      <CopyButton
+        text={props.copied}
+        menu={{
+          items: [{ id: "edit", title: label, group: "edit", on: false, systemImage: "pencil" }],
+          onSelect: edit,
+        }}
+      />
+    </>
+  );
+}
 
 export function automationRowId(messageId: string): string {
   return `automation:${messageId}`;
@@ -969,7 +1018,9 @@ const UserMessage = memo(function UserMessage(props: {
             <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
               {formatMessageTime(message.createdAt)}
             </Text>
-            {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
+            {copied.trim().length > 0 ? (
+              <UserMessageActions messageId={message.id} text={message.text} copied={copied} />
+            ) : null}
           </View>
         ) : null}
       </View>

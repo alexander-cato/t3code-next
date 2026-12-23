@@ -1590,6 +1590,11 @@ export function appendComposerDraftText(draftKey: string, value: string): void {
   });
 }
 
+/** Puts text back that could not be sent, after whatever the composer already holds. */
+export function recoverComposerText(draftKey: string, text: string): void {
+  appendComposerDraftText(draftKey, (getComposerDraftSnapshot(draftKey).text ? "\n\n" : "") + text);
+}
+
 // Pasted images all share one name, so an image's bytes decide whether it is a repeat.
 function isSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment): boolean {
   if (a.mimeType !== b.mimeType || a.sizeBytes !== b.sizeBytes || a.name !== b.name) return false;

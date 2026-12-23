@@ -25263,15 +25263,6 @@
   "80931f81f8cb97f5": ["Wartet auf #", ["number"]],
   "3f9f972921a304c0": "Wartet auf CI",
   "c937504c427832eb": "Wartet",
-  "3e1fa8fcca857517": [
-    "Seit dem letzten Lesen: ",
-    ["merged"],
-    " zusammengeführt · ",
-    ["running"],
-    " in Arbeit · ",
-    ["failed"],
-    " fehlgeschlagen"
-  ],
   "776ecc1d476e0113": "Entscheidung zurückgezogen",
   "bb564fe9cd9a68c6": "Entscheidung verworfen",
   "9306554bf666ffbb": "Entscheidung beantwortet",
@@ -25864,5 +25855,7 @@
     ", den diese Agenten laden, in jedem Projekt."
   ],
   "dee5e88e16d38c55": "Warteschlange erneut senden",
-  "70803bde1b4037bd": "Beim erneuten Versuch werden die Nachrichten in der Warteschlange gesendet, ohne den abgebrochenen Schritt neu zu starten."
+  "70803bde1b4037bd": "Beim erneuten Versuch werden die Nachrichten in der Warteschlange gesendet, ohne den abgebrochenen Schritt neu zu starten.",
+  "20c2cbb8c21dd50c": ["Seit dem letzten Lesen: ", ["counts"]],
+  "62bf7238f26e179d": [["merged"], " zusammengeführt"]
 }

@@ -24872,15 +24872,6 @@
   "80931f81f8cb97f5": ["Waiting on #", ["number"]],
   "3f9f972921a304c0": "Waiting on CI",
   "c937504c427832eb": "Waiting",
-  "3e1fa8fcca857517": [
-    "Since you last read: ",
-    ["merged"],
-    " merged · ",
-    ["running"],
-    " running · ",
-    ["failed"],
-    " failed"
-  ],
   "776ecc1d476e0113": "Decision withdrawn",
   "bb564fe9cd9a68c6": "Decision dismissed",
   "9306554bf666ffbb": "Decision answered",
@@ -25458,5 +25449,7 @@
   "fa90ef8b42535af9": "Different environment values",
   "36192eff8ea35484": ["Covers every ", ["server"], " these agents load, in any project."],
   "dee5e88e16d38c55": "Retry queue",
-  "70803bde1b4037bd": "Retrying sends queued messages without restarting the cancelled turn."
+  "70803bde1b4037bd": "Retrying sends queued messages without restarting the cancelled turn.",
+  "20c2cbb8c21dd50c": ["Since you last read: ", ["counts"]],
+  "62bf7238f26e179d": [["merged"], " merged"]
 }

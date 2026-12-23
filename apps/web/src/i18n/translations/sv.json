@@ -24801,15 +24801,6 @@
   "80931f81f8cb97f5": ["Väntar på #", ["number"]],
   "3f9f972921a304c0": "Väntar på CI",
   "c937504c427832eb": "Väntar",
-  "3e1fa8fcca857517": [
-    "Sedan du läste senast: ",
-    ["merged"],
-    " sammanslagna · ",
-    ["running"],
-    " pågår · ",
-    ["failed"],
-    " misslyckade"
-  ],
   "776ecc1d476e0113": "Beslut återkallat",
   "bb564fe9cd9a68c6": "Beslut avfärdat",
   "9306554bf666ffbb": "Beslut besvarat",
@@ -25627,5 +25618,7 @@
   "500ee9f256ddaf2f": "Certifikatet är inte betrott",
   "766e388ff9a65b59": "CCode kunde inte verifiera MCP-serverns TLS-certifikat när inloggningsalternativen kontrollerades. Om du använder en privat certifikatutfärdare anger du sökvägen till dess PEM-fil i NODE_EXTRA_CA_CERTS och startar om CCode-servern.",
   "dee5e88e16d38c55": "Försök skicka kön igen",
-  "70803bde1b4037bd": "Ett nytt försök skickar meddelandena i kön utan att starta om den avbrutna turen."
+  "70803bde1b4037bd": "Ett nytt försök skickar meddelandena i kön utan att starta om den avbrutna turen.",
+  "20c2cbb8c21dd50c": ["Sedan du läste senast: ", ["counts"]],
+  "62bf7238f26e179d": [["merged"], " sammanslagna"]
 }

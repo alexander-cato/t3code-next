@@ -15050,20 +15050,9 @@
   "63353298239c0714": [["count"], " en espera"],
   "80931f81f8cb97f5": ["Esperando #", ["number"]],
   "3f9f972921a304c0": "Esperando CI",
-  "5837c2b881a7ea69": "Próximas acciones",
   "2a19390d9a37dec4": [["option"], " (recomendada)"],
-  "3c6f974e1c974ded": "Respuesta personalizada",
   "e72fde0355deef79": "Enviar respuesta",
   "ba4268e3d2a7a9ad": "Nuevo desde tu última lectura",
-  "3e1fa8fcca857517": [
-    "Desde tu última lectura: ",
-    ["merged"],
-    " fusionadas · ",
-    ["running"],
-    " en curso · ",
-    ["failed"],
-    " fallidas"
-  ],
   "776ecc1d476e0113": "Decisión retirada",
   "bb564fe9cd9a68c6": "Decisión descartada",
   "9306554bf666ffbb": "Decisión respondida",
@@ -15120,7 +15109,6 @@
   "1ab76561d7908bd0": "Otra tarea",
   "a560d74e5ffb3793": "Escribir una respuesta",
   "e57403cf31560e7d": "Tu respuesta",
-  "44c3a0deeea112b4": "Enviar",
   "4f0cac7246f3b1cc": "Sin etapa indicada",
   "bcc9c85f0a638814": [["stage"], ". Abrir ", ["title"]],
   "97fbadc272f3d20d": ["Gestionado por ", ["orchestrator"]],
@@ -15417,5 +15405,36 @@
   "da0e7cbfee22caf0": "No hay preguntas pendientes.",
   "293778836801c92a": "Omitir pregunta",
   "70803bde1b4037bd": "Se enviarán los mensajes en cola sin reiniciar el turno cancelado.",
-  "dee5e88e16d38c55": "Reintentar envío"
+  "dee5e88e16d38c55": "Reintentar envío",
+  "62bf7238f26e179d": [["merged"], " fusionadas"],
+  "e9b143ff56fcc911": [["failed"], " fallidas"],
+  "20c2cbb8c21dd50c": ["Desde tu última lectura: ", ["counts"]],
+  "804ff86210c69a63": "Se reemplazará el mensaje y se eliminarán los mensajes posteriores de la conversación. Tus archivos no cambiarán.",
+  "bdfb316219f1fdff": "Editar mensaje",
+  "fe30b5b63681a5f9": "Tu edición sin guardar se conservó en el cuadro de mensaje.",
+  "0750c42caf30ba38": "Se reemplazará el mensaje y se eliminarán los mensajes posteriores de la conversación. Tus archivos no cambiarán.",
+  "553b48357ec73911": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "El prompt supera en ",
+          ["excess"],
+          " carácter el límite de ",
+          ["limit"],
+          " caracteres. Acórtalo o divídelo antes de enviarlo."
+        ],
+        "other": [
+          "El prompt supera en ",
+          ["excess"],
+          " caracteres el límite de ",
+          ["limit"],
+          " caracteres. Acórtalo o divídelo antes de enviarlo."
+        ]
+      }
+    ]
+  ],
+  "7b4c5b2f6a7cacd3": "El hilo ha cambiado. Selecciona un mensaje para volver atrás de nuevo.",
+  "b4166372ce095fd6": "Se agotó el tiempo de espera para volver atrás en el hilo."
 }

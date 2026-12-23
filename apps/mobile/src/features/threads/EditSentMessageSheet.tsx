@@ -1,0 +1,159 @@
+import { useAtomValue } from "@effect/atom-react";
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  editAndResendMessage,
+  editedMessageError,
+  NO_EDITABLE_MESSAGES,
+} from "@t3tools/client-runtime/state/thread-rewind";
+import {
+  CommandId,
+  MessageId,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  type EnvironmentId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
+import { T, useGT, useMessages } from "gt-react-native";
+import { createContext, use, useState } from "react";
+
+import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
+import { FitSheet } from "../../components/ui/FitSheet";
+import { SheetHeader } from "../../components/ui/SheetHeader";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import { uuidv4 } from "../../lib/uuid";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { composerDraftsAtom, recoverComposerText } from "../../state/use-composer-drafts";
+
+type ThreadTarget = {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+};
+
+const noEditableMessages = Atom.make(NO_EDITABLE_MESSAGES);
+
+/** The thread whose sent messages can be edited now, or null while the screen rules it out. */
+export const EditableThreadContext = createContext<ThreadTarget | null>(null);
+
+/** Opens the editor for a sent message, or null when that message cannot be edited. */
+export function useEditSentMessage(
+  message: { readonly id: MessageId; readonly text: string } | null,
+) {
+  const target = use(EditableThreadContext);
+  const navigation = useNavigation();
+  const editable = useAtomValue(
+    target === null || message === null
+      ? noEditableMessages
+      : environmentThreadDetails.editableMessagesAtom(target),
+    (turnCounts) => message !== null && turnCounts[message.id] !== undefined,
+  );
+  if (target === null || message === null || !editable) return null;
+  return () =>
+    navigation.navigate("EditSentMessage", {
+      environmentId: target.environmentId,
+      threadId: target.threadId,
+      messageId: message.id,
+      text: message.text,
+    });
+}
+
+export function EditSentMessageSheet({
+  route,
+}: StaticScreenProps<ThreadTarget & { readonly messageId: MessageId; readonly text: string }>) {
+  const { environmentId, threadId, messageId } = route.params;
+  const navigation = useNavigation();
+  const gt = useGT();
+  const m = useMessages();
+  const [text, setText] = useState(route.params.text);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const prompt = text.trim();
+
+  const send = async () => {
+    const invalid = editedMessageError(prompt, m);
+    if (invalid !== null) {
+      setError(invalid);
+      return;
+    }
+    const draftKey = scopedThreadKey(environmentId, threadId);
+    // Closing the sheet does not stop a rewind, so a late failure keeps the text in the composer.
+    const keepInComposer = (failure: unknown) => {
+      recoverComposerText(draftKey, prompt);
+      Dialog.alert(
+        errorDisplayMessage(failure, m) ?? gt`An error occurred.`,
+        gt`Your unsaved edit was kept in the composer.`,
+      );
+    };
+    setSending(true);
+    setError(null);
+    const result = await editAndResendMessage({
+      registry: appAtomRegistry,
+      details: environmentThreadDetails,
+      commands: threadEnvironment,
+      threadRef: { environmentId, threadId },
+      messageId,
+      text: prompt,
+      runtimeMode: appAtomRegistry.get(composerDraftsAtom)[draftKey]?.runtimeMode,
+      newCommandId: CommandId.make(uuidv4()),
+      newMessageId: MessageId.make(uuidv4()),
+    }).catch((rewindError: unknown) => ({ rewindError }));
+    const open = navigation.isFocused();
+    setSending(false);
+    if ("rewindError" in result) {
+      if (open) setError(errorDisplayMessage(result.rewindError, m) ?? gt`An error occurred.`);
+      else keepInComposer(result.rewindError);
+      return;
+    }
+    if (open) navigation.goBack();
+    if (result.resendError !== undefined) keepInComposer(result.resendError);
+  };
+
+  return (
+    <FitSheet
+      avoidsKeyboard
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      header={<SheetHeader title={gt`Edit message`} onCancel={() => navigation.goBack()} />}
+      footer={
+        <Button
+          fullWidth
+          tone="primary"
+          label={gt`Edit and resend`}
+          disabled={prompt.length === 0}
+          loading={sending}
+          onPress={() => void send()}
+        />
+      }
+    >
+      <Text className="text-sm text-foreground-muted">
+        <T>
+          This replaces the message and removes later messages from the conversation. Your files
+          stay unchanged.
+        </T>
+      </Text>
+      <TextInput
+        multiline
+        autoFocus
+        editable={!sending}
+        accessibilityLabel={gt`Edit message`}
+        value={text}
+        maxLength={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
+        scrollEnabled={false}
+        textAlignVertical="top"
+        className="min-h-32 rounded-xl bg-subtle px-4 py-3 text-base"
+        onChangeText={(value) => {
+          setText(value);
+          setError(null);
+        }}
+      />
+      {error === null ? null : (
+        <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
+          {error}
+        </Text>
+      )}
+    </FitSheet>
+  );
+}

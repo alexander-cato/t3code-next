@@ -25201,15 +25201,6 @@
   "80931f81f8cb97f5": ["Aguardando #", ["number"]],
   "3f9f972921a304c0": "Aguardando CI",
   "c937504c427832eb": "Aguardando",
-  "3e1fa8fcca857517": [
-    "Desde a última leitura: ",
-    ["merged"],
-    " mesclados · ",
-    ["running"],
-    " em andamento · ",
-    ["failed"],
-    " com falha"
-  ],
   "776ecc1d476e0113": "Decisão retirada",
   "bb564fe9cd9a68c6": "Decisão ignorada",
   "9306554bf666ffbb": "Decisão respondida",
@@ -25808,5 +25799,7 @@
     " que esses agentes carregam, em qualquer projeto."
   ],
   "dee5e88e16d38c55": "Tentar enviar a fila de novo",
-  "70803bde1b4037bd": "A nova tentativa envia as mensagens da fila sem reiniciar o turno cancelado."
+  "70803bde1b4037bd": "A nova tentativa envia as mensagens da fila sem reiniciar o turno cancelado.",
+  "20c2cbb8c21dd50c": ["Desde a última leitura: ", ["counts"]],
+  "62bf7238f26e179d": [["merged"], " mesclados"]
 }

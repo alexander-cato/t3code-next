@@ -15022,20 +15022,9 @@
   "63353298239c0714": [["count"], " aguardando"],
   "80931f81f8cb97f5": ["Aguardando #", ["number"]],
   "3f9f972921a304c0": "Aguardando CI",
-  "5837c2b881a7ea69": "Próximas ações",
   "2a19390d9a37dec4": [["option"], " (recomendada)"],
-  "3c6f974e1c974ded": "Resposta personalizada",
   "e72fde0355deef79": "Enviar resposta",
   "ba4268e3d2a7a9ad": "Novidades desde a última leitura",
-  "3e1fa8fcca857517": [
-    "Desde a última leitura: ",
-    ["merged"],
-    " mesclados · ",
-    ["running"],
-    " em andamento · ",
-    ["failed"],
-    " com falha"
-  ],
   "776ecc1d476e0113": "Decisão retirada",
   "bb564fe9cd9a68c6": "Decisão ignorada",
   "9306554bf666ffbb": "Decisão respondida",
@@ -15092,7 +15081,6 @@
   "1ab76561d7908bd0": "Outra tarefa",
   "a560d74e5ffb3793": "Escrever uma resposta",
   "e57403cf31560e7d": "Sua resposta",
-  "44c3a0deeea112b4": "Enviar",
   "4f0cac7246f3b1cc": "Nenhuma etapa informada",
   "bcc9c85f0a638814": [["stage"], ". Abrir ", ["title"]],
   "97fbadc272f3d20d": ["Gerenciado por ", ["orchestrator"]],
@@ -15393,5 +15381,36 @@
   "da0e7cbfee22caf0": "Nenhuma pergunta pendente.",
   "293778836801c92a": "Pular pergunta",
   "70803bde1b4037bd": "A nova tentativa envia as mensagens da fila sem reiniciar o turno cancelado.",
-  "dee5e88e16d38c55": "Tentar enviar a fila de novo"
+  "dee5e88e16d38c55": "Tentar enviar a fila de novo",
+  "62bf7238f26e179d": [["merged"], " mesclados"],
+  "e9b143ff56fcc911": [["failed"], " com falha"],
+  "20c2cbb8c21dd50c": ["Desde a última leitura: ", ["counts"]],
+  "804ff86210c69a63": "Esta mensagem será substituída e as mensagens seguintes serão removidas da conversa. Seus arquivos permanecerão inalterados.",
+  "bdfb316219f1fdff": "Editar mensagem",
+  "fe30b5b63681a5f9": "Sua edição não salva foi mantida no editor de mensagens.",
+  "0750c42caf30ba38": "Esta mensagem será substituída e as mensagens seguintes serão removidas da conversa. Seus arquivos permanecerão inalterados.",
+  "553b48357ec73911": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "O prompt tem ",
+          ["excess"],
+          " caractere acima do limite de ",
+          ["limit"],
+          ". Encurte ou divida antes de enviar."
+        ],
+        "other": [
+          "O prompt tem ",
+          ["excess"],
+          " caracteres acima do limite de ",
+          ["limit"],
+          ". Encurte ou divida antes de enviar."
+        ]
+      }
+    ]
+  ],
+  "7b4c5b2f6a7cacd3": "A thread mudou. Selecione uma mensagem para voltar novamente.",
+  "b4166372ce095fd6": "Tempo esgotado ao aguardar a thread voltar."
 }

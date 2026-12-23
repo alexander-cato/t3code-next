@@ -15073,20 +15073,9 @@
   "63353298239c0714": [["count"], " warten"],
   "80931f81f8cb97f5": ["Wartet auf #", ["number"]],
   "3f9f972921a304c0": "Wartet auf CI",
-  "5837c2b881a7ea69": "Nächste Schritte",
   "2a19390d9a37dec4": [["option"], " (empfohlen)"],
-  "3c6f974e1c974ded": "Eigene Antwort",
   "e72fde0355deef79": "Antwort senden",
   "ba4268e3d2a7a9ad": "Neu seit dem letzten Lesen",
-  "3e1fa8fcca857517": [
-    "Seit dem letzten Lesen: ",
-    ["merged"],
-    " zusammengeführt · ",
-    ["running"],
-    " in Arbeit · ",
-    ["failed"],
-    " fehlgeschlagen"
-  ],
   "776ecc1d476e0113": "Entscheidung zurückgezogen",
   "bb564fe9cd9a68c6": "Entscheidung verworfen",
   "9306554bf666ffbb": "Entscheidung beantwortet",
@@ -15143,7 +15132,6 @@
   "1ab76561d7908bd0": "Andere Aufgabe",
   "a560d74e5ffb3793": "Antwort schreiben",
   "e57403cf31560e7d": "Deine Antwort",
-  "44c3a0deeea112b4": "Senden",
   "4f0cac7246f3b1cc": "Keine Phase gemeldet",
   "bcc9c85f0a638814": [["stage"], ". ", ["title"], " öffnen"],
   "97fbadc272f3d20d": ["Verwaltet von ", ["orchestrator"]],
@@ -15443,5 +15431,36 @@
   "da0e7cbfee22caf0": "Keine offenen Fragen.",
   "293778836801c92a": "Frage überspringen",
   "70803bde1b4037bd": "Beim erneuten Versuch werden die Nachrichten in der Warteschlange gesendet, ohne den abgebrochenen Schritt neu zu starten.",
-  "dee5e88e16d38c55": "Warteschlange erneut senden"
+  "dee5e88e16d38c55": "Warteschlange erneut senden",
+  "62bf7238f26e179d": [["merged"], " zusammengeführt"],
+  "e9b143ff56fcc911": [["failed"], " fehlgeschlagen"],
+  "20c2cbb8c21dd50c": ["Seit dem letzten Lesen: ", ["counts"]],
+  "804ff86210c69a63": "Diese Nachricht wird ersetzt und alle späteren Nachrichten werden aus dem Chat entfernt. Deine Dateien bleiben unverändert.",
+  "bdfb316219f1fdff": "Nachricht bearbeiten",
+  "fe30b5b63681a5f9": "Deine nicht gespeicherte Änderung wurde im Eingabefeld behalten.",
+  "0750c42caf30ba38": "Diese Nachricht wird ersetzt und alle späteren Nachrichten werden aus dem Chat entfernt. Deine Dateien bleiben unverändert.",
+  "553b48357ec73911": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Der Prompt liegt ",
+          ["excess"],
+          " Zeichen über dem Limit von ",
+          ["limit"],
+          " Zeichen. Kürze oder teile ihn vor dem Senden."
+        ],
+        "other": [
+          "Der Prompt liegt ",
+          ["excess"],
+          " Zeichen über dem Limit von ",
+          ["limit"],
+          " Zeichen. Kürze oder teile ihn vor dem Senden."
+        ]
+      }
+    ]
+  ],
+  "7b4c5b2f6a7cacd3": "Der Thread hat sich geändert. Wähle eine Nachricht, um erneut zurückzuspulen.",
+  "b4166372ce095fd6": "Zeitüberschreitung beim Warten auf das Zurückspulen des Threads."
 }

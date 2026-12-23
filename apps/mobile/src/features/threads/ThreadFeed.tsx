@@ -200,6 +200,7 @@ import {
   View,
   type ViewInstance,
 } from "react-native";
+import { useEditSentMessage } from "./EditSentMessageSheet";
 import { Image as ExpoImage } from "expo-image";
 import { useResolveClassNames } from "uniwind";
 import { useReduceMotionEnabled } from "../../lib/appState";
@@ -560,12 +561,17 @@ export interface ThreadFeedProps {
   readonly onAttachPreviewFile?: AttachPreviewFile | undefined;
 }
 
-const USER_MESSAGE_COPY_MENU_ACTIONS = [
-  { id: "copy-prompt-link", title: msg("Copy prompt link"), image: "link" },
-];
+const EDIT_MESSAGE_MENU_ACTION = { id: "edit", title: msg("Edit message"), image: "pencil" };
+const COPY_PROMPT_LINK_MENU_ACTION = {
+  id: "copy-prompt-link",
+  title: msg("Copy prompt link"),
+  image: "link",
+};
 
 function UserMessageCopyButton(props: {
   readonly text: string;
+  /** The sent message, when it may offer editing. */
+  readonly message?: { readonly id: MessageId; readonly text: string };
   readonly onBeforeCopy: () => void;
   readonly onCopy: (() => Promise<void>) | undefined;
   readonly tintColor: ColorValue;
@@ -583,21 +589,22 @@ function UserMessageCopyButton(props: {
       iconSize={13}
     />
   );
+  const edit = useEditSentMessage(props.message ?? null);
   const linkText = replaceComposerContextReferences(props.text, (reference) => reference.label);
-  if (
-    linkText.length > PROMPT_LINK_MAX_PROMPT_LENGTH ||
-    sanitizeLinkedPrompt(linkText).text.length === 0
-  ) {
-    return button;
-  }
-  return (
+  const linkable =
+    linkText.length <= PROMPT_LINK_MAX_PROMPT_LENGTH &&
+    sanitizeLinkedPrompt(linkText).text.length > 0;
+  const actions = [
+    ...(edit ? [EDIT_MESSAGE_MENU_ACTION] : []),
+    ...(linkable ? [COPY_PROMPT_LINK_MENU_ACTION] : []),
+  ];
+  if (actions.length === 0) return button;
+  const menu = (
     <Menu
-      actions={USER_MESSAGE_COPY_MENU_ACTIONS.map((action) => ({
-        ...action,
-        title: m(action.title),
-      }))}
+      actions={actions.map((action) => ({ ...action, title: m(action.title) }))}
       onPressAction={({ nativeEvent }) => {
-        if (nativeEvent.event === "copy-prompt-link") {
+        if (nativeEvent.event === "edit") edit?.();
+        else if (nativeEvent.event === "copy-prompt-link") {
           props.onBeforeCopy();
           void copyPromptLink(linkText);
         }
@@ -606,6 +613,20 @@ function UserMessageCopyButton(props: {
     >
       {button}
     </Menu>
+  );
+  if (!edit) return menu;
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={m(EDIT_MESSAGE_MENU_ACTION.title)}
+        className="size-[44px] items-center justify-center"
+        onPress={edit}
+      >
+        <SymbolView name="pencil" size={14} tintColor={props.tintColor} />
+      </Pressable>
+      {menu}
+    </>
   );
 }
 
@@ -3166,6 +3187,7 @@ function renderFeedEntry(
               {renderedText.trim().length > 0 ? (
                 <UserMessageCopyButton
                   text={renderedText}
+                  message={message}
                   onBeforeCopy={props.onCancelPendingWorkRowCopy}
                   onCopy={
                     message.context && presentation.attribution !== "guest"

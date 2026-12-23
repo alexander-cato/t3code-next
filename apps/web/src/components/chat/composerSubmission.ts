@@ -1,6 +1,5 @@
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts";
-import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-import { mSource, getLocale, msg, plural, part } from "gt-react";
+import { promptLengthError } from "@t3tools/client-runtime/state/thread-rewind";
+import { mSource } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -12,36 +11,12 @@ type ComposerSubmissionInput = {
   submissionTarget: "provider-turn" | "pending-user-input";
 };
 
-export function getComposerPromptLengthValidationMessage(
-  prompt: string,
-  resolve: MessageResolver = mSource,
-  locale: string = getLocale(),
-): string | null {
-  const normalizedPrompt = prompt.trim();
-  const inputLength = Math.max(
-    normalizedPrompt.length,
-    expandAssistantCitationsForProvider(normalizedPrompt).length,
-  );
-  const excessCharacters = inputLength - PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
-  if (excessCharacters <= 0) return null;
-
-  return resolve(
-    msg`${plural(
-      { count: excessCharacters },
-      {
-        one: part`Prompt is ${{ excess: excessCharacters.toLocaleString(locale) }} character over the ${{ limit: PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString(locale) }}-character limit. Shorten or split it before sending.`,
-        other: part`Prompt is ${{ excess: excessCharacters.toLocaleString(locale) }} characters over the ${{ limit: PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString(locale) }}-character limit. Shorten or split it before sending.`,
-      },
-    )}`,
-  );
-}
-
 export function getComposerSubmissionValidationMessage(
   options: ComposerSubmissionInput,
   resolve: MessageResolver = mSource,
 ): string | null {
   return options.submissionTarget === "provider-turn"
-    ? getComposerPromptLengthValidationMessage(options.providerInput ?? options.prompt, resolve)
+    ? promptLengthError(options.providerInput ?? options.prompt, resolve)
     : null;
 }
 

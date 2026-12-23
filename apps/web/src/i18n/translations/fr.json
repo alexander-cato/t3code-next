@@ -25314,15 +25314,6 @@
   "80931f81f8cb97f5": ["En attente de #", ["number"]],
   "3f9f972921a304c0": "En attente de la CI",
   "c937504c427832eb": "En attente",
-  "3e1fa8fcca857517": [
-    "Depuis votre dernière lecture : ",
-    ["merged"],
-    " fusionnés · ",
-    ["running"],
-    " en cours · ",
-    ["failed"],
-    " en échec"
-  ],
   "776ecc1d476e0113": "Décision retirée",
   "bb564fe9cd9a68c6": "Décision ignorée",
   "9306554bf666ffbb": "Décision répondue",
@@ -25921,5 +25912,7 @@
     " que ces agents chargent, dans tous les projets."
   ],
   "dee5e88e16d38c55": "Réessayer l’envoi",
-  "70803bde1b4037bd": "Le nouvel essai envoie les messages en attente sans relancer le tour annulé."
+  "70803bde1b4037bd": "Le nouvel essai envoie les messages en attente sans relancer le tour annulé.",
+  "20c2cbb8c21dd50c": ["Depuis votre dernière lecture : ", ["counts"]],
+  "62bf7238f26e179d": [["merged"], " fusionnés"]
 }

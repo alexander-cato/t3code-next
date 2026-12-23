@@ -181,7 +181,7 @@ it("counts recently merged pull requests once and includes settled work in the c
   const threads = [{ ...host, pullRequests: [merged] }, worker];
   expect(
     orchestratorCatchUpLabel(host, threads, new Map(), "2026-12-08T14:00:00.000Z", mSource),
-  ).toBe("Since you last read: 1 merged · 0 running · 0 failed");
+  ).toBe("Since you last read: 1 merged");
   expect(orchestratorCatchUpLabel(host, threads, new Map(), at, mSource)).toBeNull();
 });
 
@@ -959,7 +959,7 @@ it("tells running work from waits and the user's turn on a project row", () => {
   expect(orchestratorAgentState(agent("awaiting-merge", false), awaitingMerge)).toBe("working");
   expect(isChatRunning(awaitingMerge)).toBe(false);
   expect(orchestratorCatchUpLabel(done, [running, awaitingMerge], new Map(), at, mSource)).toBe(
-    "Since you last read: 0 merged · 1 running · 0 failed",
+    "Since you last read: 1 running",
   );
   // Neither child thread is listed, so its parent stands for the run.
   expect(isChatRunning(delegated)).toBe(true);

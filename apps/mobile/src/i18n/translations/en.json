@@ -14796,20 +14796,9 @@
   ],
   "80931f81f8cb97f5": ["Waiting on #", ["number"]],
   "3f9f972921a304c0": "Waiting on CI",
-  "5837c2b881a7ea69": "Next actions",
   "2a19390d9a37dec4": [["option"], " (recommended)"],
-  "3c6f974e1c974ded": "Custom answer",
   "e72fde0355deef79": "Send answer",
   "ba4268e3d2a7a9ad": "New since you last read",
-  "3e1fa8fcca857517": [
-    "Since you last read: ",
-    ["merged"],
-    " merged · ",
-    ["running"],
-    " running · ",
-    ["failed"],
-    " failed"
-  ],
   "776ecc1d476e0113": "Decision withdrawn",
   "bb564fe9cd9a68c6": "Decision dismissed",
   "9306554bf666ffbb": "Decision answered",
@@ -14866,7 +14855,6 @@
   "1ab76561d7908bd0": "Another task",
   "a560d74e5ffb3793": "Write a reply",
   "e57403cf31560e7d": "Your reply",
-  "44c3a0deeea112b4": "Send",
   "4f0cac7246f3b1cc": "No stage reported",
   "bcc9c85f0a638814": [["stage"], ". Open ", ["title"]],
   "97fbadc272f3d20d": ["Managed by ", ["orchestrator"]],
@@ -15162,5 +15150,36 @@
   "da0e7cbfee22caf0": "No pending questions.",
   "293778836801c92a": "Skip question",
   "70803bde1b4037bd": "Retrying sends queued messages without restarting the cancelled turn.",
-  "dee5e88e16d38c55": "Retry queue"
+  "dee5e88e16d38c55": "Retry queue",
+  "62bf7238f26e179d": [["merged"], " merged"],
+  "e9b143ff56fcc911": [["failed"], " failed"],
+  "20c2cbb8c21dd50c": ["Since you last read: ", ["counts"]],
+  "804ff86210c69a63": "This replaces the message and removes later messages from the conversation. Your files stay unchanged.",
+  "bdfb316219f1fdff": "Edit message",
+  "fe30b5b63681a5f9": "Your unsaved edit was kept in the composer.",
+  "0750c42caf30ba38": "This replaces the message and removes later messages from the conversation. Your files stay unchanged.",
+  "553b48357ec73911": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Prompt is ",
+          ["excess"],
+          " character over the ",
+          ["limit"],
+          "-character limit. Shorten or split it before sending."
+        ],
+        "other": [
+          "Prompt is ",
+          ["excess"],
+          " characters over the ",
+          ["limit"],
+          "-character limit. Shorten or split it before sending."
+        ]
+      }
+    ]
+  ],
+  "7b4c5b2f6a7cacd3": "The thread has changed. Select a message to rewind again.",
+  "b4166372ce095fd6": "Timed out waiting for the thread to rewind."
 }

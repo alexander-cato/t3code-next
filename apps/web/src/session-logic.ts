@@ -1,5 +1,10 @@
 import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import { mSource, msg, plural, part } from "gt-react";
+import {
+  deriveRewindTargets,
+  isRunOpeningIntent,
+  type RewindTimelineRow,
+} from "@t3tools/client-runtime/state/thread-rewind";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
   type AssetResource,
@@ -1151,7 +1156,6 @@ export function deriveTimelineEntriesFromVisibleTurnItemsWithState(
   };
 }
 
-// Run ordinals keep increasing after a rewind; only visible local runs define predecessors.
 export function deriveRevertTurnCountByUserMessageId(input: {
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   readonly checkpoints: ReadonlyArray<ThreadCheckpointSummary>;
@@ -1160,62 +1164,44 @@ export function deriveRevertTurnCountByUserMessageId(input: {
   readonly availableRevertTurnCounts?: ReadonlyMap<RunId | null, number> | undefined;
   readonly unsettledRunId?: RunId | null;
 }): Map<ChatMessage["id"], number> {
-  const turnCountByRunId =
-    input.availableRevertTurnCounts ??
-    new Map(
-      input.checkpoints
-        .filter(isRewindableCheckpoint)
-        .map((checkpoint) => [checkpoint.runId, checkpoint.checkpointTurnCount]),
-    );
-  const targetByRunId = new Map<RunId, number | undefined>();
-  const byUserMessageId = new Map<ChatMessage["id"], number>();
-  const historyGaps = input.historyGaps ?? [];
-  let nextGap = 0;
-  let previousRunId: RunId | null = null;
-  for (const entry of input.timelineEntries) {
-    // Inherited history belongs to the source thread, not our checkpoint scope.
-    if (entry.kind !== "message" && entry.kind !== "work") continue;
-    const projectedItem =
-      entry.kind === "message" ? entry.projectedItem : entry.entry.projectedItem;
-    if (projectedItem?.visibility === "inherited") continue;
-    const ordinal = projectedItem?.item.ordinal;
-    if (
-      ordinal !== undefined &&
-      nextGap < historyGaps.length &&
-      ordinal >= historyGaps[nextGap]!.ordinal
-    ) {
-      while (nextGap < historyGaps.length && ordinal >= historyGaps[nextGap]!.ordinal) nextGap += 1;
-      previousRunId = null;
-      targetByRunId.clear();
+  return deriveRewindTargets({
+    rows: rewindTimelineRows(input.timelineEntries),
+    turnCountByRunId:
+      input.availableRevertTurnCounts ??
+      new Map(
+        input.checkpoints
+          .filter(isRewindableCheckpoint)
+          .map((checkpoint) => [checkpoint.runId, checkpoint.checkpointTurnCount]),
+      ),
+    historyGaps: input.historyGaps,
+    threadStartAvailable:
+      input.threadStartCheckpointAvailable && (input.availableRevertTurnCounts?.has(null) ?? true),
+    unsettledRunId: input.unsettledRunId,
+  });
+}
+
+function* rewindTimelineRows(entries: ReadonlyArray<TimelineEntry>): Generator<RewindTimelineRow> {
+  for (const entry of entries) {
+    if (entry.kind === "message") {
+      const { message, projectedItem } = entry;
+      if (projectedItem?.visibility === "inherited") continue;
+      yield {
+        ordinal: projectedItem?.item.ordinal,
+        runId: message.runId,
+        openingMessageId:
+          message.role === "user" && isRunOpeningIntent(message.inputIntent)
+            ? message.id
+            : undefined,
+      };
+    } else if (entry.kind === "work") {
+      const { itemType, projectedItem, runId } = entry.entry;
+      if (projectedItem?.visibility === "inherited") continue;
+      yield {
+        ordinal: projectedItem?.item.ordinal,
+        runId: itemType === "notification" ? runId : null,
+      };
     }
-    const runId =
-      entry.kind === "message"
-        ? entry.message.runId
-        : entry.entry.itemType === "notification"
-          ? entry.entry.runId
-          : null;
-    if (runId == null) continue;
-    if (!targetByRunId.has(runId)) {
-      targetByRunId.set(
-        runId,
-        previousRunId === null
-          ? nextGap === 0 &&
-            input.threadStartCheckpointAvailable &&
-            (input.availableRevertTurnCounts?.has(null) ?? true)
-            ? 0
-            : undefined
-          : turnCountByRunId.get(previousRunId),
-      );
-      previousRunId = runId;
-    }
-    if (entry.kind !== "message") continue;
-    const { message } = entry;
-    if (message.role !== "user" || message.runId === input.unsettledRunId) continue;
-    if (message.inputIntent !== "turn_start" && message.inputIntent !== "queued_turn") continue;
-    const target = targetByRunId.get(runId);
-    if (target !== undefined) byUserMessageId.set(message.id, target);
   }
-  return byUserMessageId;
 }
 
 // A missing or failed snapshot (no git, a side chat, a capture error) still pins a

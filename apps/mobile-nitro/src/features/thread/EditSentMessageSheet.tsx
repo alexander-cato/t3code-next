@@ -1,0 +1,178 @@
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  editAndResendMessage,
+  editedMessageError,
+} from "@t3tools/client-runtime/state/thread-rewind";
+import { CommandId, MessageId, type ScopedThreadRef } from "@t3tools/contracts";
+import { T3UIKit } from "app-t3uikit";
+import { Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
+import { renderRoot, Text, TextInput, ViewController } from "nitro-ui-renderer";
+import { useState } from "react";
+
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { randomUUID } from "../../platform/native.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import {
+  composerSettingsAtom,
+  environmentThreadDetails,
+  threadEnvironment,
+} from "../../state/threads.ts";
+import { Button } from "../../ui/Button.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { alert } from "../../ui/uikit.ts";
+import { recoverComposerText } from "./Composer.tsx";
+
+interface SheetTarget {
+  readonly session: number;
+  readonly threadRef: ScopedThreadRef;
+  readonly messageId: MessageId;
+  readonly text: string;
+}
+
+const sheetTargetAtom = Atom.make<SheetTarget | null>(null).pipe(Atom.keepAlive);
+let sheet: ViewController | undefined;
+let native: T3UIKit | undefined;
+let sessions = 0;
+const uikit = () => (native ??= new T3UIKit());
+const isOpen = (session: number) => appAtomRegistry.get(sheetTargetAtom)?.session === session;
+
+/** apps/mobile's EditSentMessageSheet: replaces a sent message and what came after it. */
+export function openEditSentMessageSheet(input: Omit<SheetTarget, "session">): void {
+  const target = { ...input, session: ++sessions };
+  appAtomRegistry.set(sheetTargetAtom, target);
+  if (sheet === undefined) {
+    sheet = new ViewController();
+    renderRoot(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <SheetHost />
+      </RegistryContext.Provider>,
+      sheet,
+    );
+  }
+  uikit().presentSheet(
+    sheet,
+    mNow(msg("Edit message")),
+    "",
+    () => {},
+    () => {
+      if (isOpen(target.session)) appAtomRegistry.set(sheetTargetAtom, null);
+    },
+  );
+}
+
+function SheetHost() {
+  const target = useAtomValue(sheetTargetAtom);
+  return target === null ? null : <SheetContent key={target.session} target={target} />;
+}
+
+function SheetContent({ target }: { readonly target: SheetTarget }) {
+  const { messageId, session, threadRef } = target;
+  const theme = useTheme();
+  const m = useMessages();
+  const [text, setText] = useState(target.text);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const prompt = text.trim();
+
+  const close = () => {
+    if (!isOpen(session)) return;
+    appAtomRegistry.set(sheetTargetAtom, null);
+    uikit().dismissSheet();
+  };
+  const send = async () => {
+    const invalid = editedMessageError(prompt, m);
+    if (invalid !== null) {
+      setError(invalid);
+      return;
+    }
+    // Closing the sheet does not stop a rewind, so a late failure keeps the text in the composer.
+    const keepInComposer = (failure: unknown) => {
+      recoverComposerText(threadRef, prompt);
+      alert(
+        errorDisplayMessage(failure, m) ?? m(msg("An error occurred.")),
+        m(msg("Your unsaved edit was kept in the composer.")),
+      );
+    };
+    setSending(true);
+    setError(null);
+    const result = await editAndResendMessage({
+      registry: appAtomRegistry,
+      details: environmentThreadDetails,
+      commands: threadEnvironment,
+      threadRef,
+      messageId,
+      text: prompt,
+      runtimeMode: appAtomRegistry.get(composerSettingsAtom(threadRef)).runtimeMode,
+      newCommandId: CommandId.make(randomUUID()),
+      newMessageId: MessageId.make(randomUUID()),
+    }).catch((rewindError: unknown) => ({ rewindError }));
+    setSending(false);
+    if ("rewindError" in result) {
+      if (isOpen(session))
+        setError(errorDisplayMessage(result.rewindError, m) ?? m(msg("An error occurred.")));
+      else keepInComposer(result.rewindError);
+      return;
+    }
+    close();
+    if (result.resendError !== undefined) keepInComposer(result.resendError);
+  };
+
+  return (
+    <ScrollPage
+      gap={16}
+      paddingTop={16}
+      paddingBottom={24}
+      paddingHorizontal={20}
+      background={theme.sheet}
+    >
+      <Text fontSize={14} lineHeight={20} color={theme.muted}>
+        {m(
+          msg(
+            "This replaces the message and removes later messages from the conversation. Your files stay unchanged.",
+          ),
+        )}
+      </Text>
+      <TextInput
+        multiline
+        defaultValue={target.text}
+        placeholder={m(msg("Edit message"))}
+        onBeforeTextChange={(edit) => (sending ? edit.text : edit.proposedText)}
+        onTextChanged={(change) => {
+          setText(change.text);
+          setError(null);
+        }}
+        layout={{
+          minHeight: 128,
+          height: undefined,
+          paddingTop: 12,
+          paddingBottom: 12,
+          paddingLeft: 14,
+          paddingRight: 14,
+          borderWidth: 1,
+        }}
+        style={{
+          background: theme.inputBackground,
+          cornerRadius: 16,
+          borderColor: theme.inputBorder,
+        }}
+      />
+      {error === null ? null : (
+        <Text fontSize={14} lineHeight={20} color={theme.danger}>
+          {error}
+        </Text>
+      )}
+      <Button
+        label={m(msg("Edit and resend"))}
+        tone="primary"
+        fullWidth
+        loading={sending}
+        disabled={prompt.length === 0}
+        onPress={() => void send()}
+      />
+      <Button label={m(msg("Cancel"))} tone="text" fullWidth onPress={close} />
+    </ScrollPage>
+  );
+}

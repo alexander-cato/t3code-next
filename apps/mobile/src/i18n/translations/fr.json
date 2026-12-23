@@ -15085,20 +15085,9 @@
   "63353298239c0714": [["count"], " en attente"],
   "80931f81f8cb97f5": ["En attente de #", ["number"]],
   "3f9f972921a304c0": "En attente de la CI",
-  "5837c2b881a7ea69": "Prochaines actions",
   "2a19390d9a37dec4": [["option"], " (recommandé)"],
-  "3c6f974e1c974ded": "Réponse personnalisée",
   "e72fde0355deef79": "Envoyer la réponse",
   "ba4268e3d2a7a9ad": "Nouveautés depuis votre dernière lecture",
-  "3e1fa8fcca857517": [
-    "Depuis votre dernière lecture : ",
-    ["merged"],
-    " fusionnés · ",
-    ["running"],
-    " en cours · ",
-    ["failed"],
-    " en échec"
-  ],
   "776ecc1d476e0113": "Décision retirée",
   "bb564fe9cd9a68c6": "Décision ignorée",
   "9306554bf666ffbb": "Décision répondue",
@@ -15155,7 +15144,6 @@
   "1ab76561d7908bd0": "Autre tâche",
   "a560d74e5ffb3793": "Écrire une réponse",
   "e57403cf31560e7d": "Ta réponse",
-  "44c3a0deeea112b4": "Envoyer",
   "4f0cac7246f3b1cc": "Aucune phase indiquée",
   "bcc9c85f0a638814": [["stage"], ". Ouvrir ", ["title"]],
   "97fbadc272f3d20d": ["Géré par ", ["orchestrator"]],
@@ -15456,5 +15444,36 @@
   "da0e7cbfee22caf0": "Aucune question en attente.",
   "293778836801c92a": "Ignorer la question",
   "70803bde1b4037bd": "Le nouvel essai envoie les messages en attente sans relancer le tour annulé.",
-  "dee5e88e16d38c55": "Réessayer l’envoi"
+  "dee5e88e16d38c55": "Réessayer l’envoi",
+  "62bf7238f26e179d": [["merged"], " fusionnés"],
+  "e9b143ff56fcc911": [["failed"], " en échec"],
+  "20c2cbb8c21dd50c": ["Depuis votre dernière lecture : ", ["counts"]],
+  "804ff86210c69a63": "Ce message sera remplacé et les messages suivants seront supprimés de la conversation. Vos fichiers resteront inchangés.",
+  "bdfb316219f1fdff": "Modifier le message",
+  "fe30b5b63681a5f9": "Votre modification non enregistrée a été conservée dans la zone de saisie.",
+  "0750c42caf30ba38": "Ce message sera remplacé et les messages suivants seront supprimés de la conversation. Vos fichiers resteront inchangés.",
+  "553b48357ec73911": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Le prompt dépasse de ",
+          ["excess"],
+          " caractère la limite de ",
+          ["limit"],
+          " caractères. Raccourcissez-le ou divisez-le avant l’envoi."
+        ],
+        "other": [
+          "Le prompt dépasse de ",
+          ["excess"],
+          " caractères la limite de ",
+          ["limit"],
+          " caractères. Raccourcissez-le ou divisez-le avant l’envoi."
+        ]
+      }
+    ]
+  ],
+  "7b4c5b2f6a7cacd3": "Le fil a changé. Sélectionnez un message pour revenir en arrière à nouveau.",
+  "b4166372ce095fd6": "Délai dépassé en attendant le retour en arrière du fil."
 }
