@@ -130,9 +130,11 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
     >
       <Text fontSize={14} lineHeight={20} color={theme.muted}>
         {m(
-          msg(
-            "This replaces the message and removes later messages from the conversation. Your files stay unchanged.",
-          ),
+          sending
+            ? msg("You can close this. Your edit will still be sent.")
+            : msg(
+                "This replaces the message and removes later messages from the conversation. Your files stay unchanged.",
+              ),
         )}
       </Text>
       <TextInput
@@ -172,7 +174,12 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
         disabled={prompt.length === 0}
         onPress={() => void send()}
       />
-      <Button label={m(msg("Cancel"))} tone="text" fullWidth onPress={close} />
+      <Button
+        label={sending ? m(msg("Close")) : m(msg("Cancel"))}
+        tone="text"
+        fullWidth
+        onPress={close}
+      />
     </ScrollPage>
   );
 }

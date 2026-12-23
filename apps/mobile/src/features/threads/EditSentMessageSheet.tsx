@@ -71,6 +71,7 @@ export function EditSentMessageSheet({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const prompt = text.trim();
+  const close = () => navigation.goBack();
 
   const send = async () => {
     const invalid = editedMessageError(prompt, m);
@@ -107,7 +108,7 @@ export function EditSentMessageSheet({
       else keepInComposer(result.rewindError);
       return;
     }
-    if (open) navigation.goBack();
+    if (open) close();
     if (result.resendError !== undefined) keepInComposer(result.resendError);
   };
 
@@ -116,7 +117,12 @@ export function EditSentMessageSheet({
       avoidsKeyboard
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
-      header={<SheetHeader title={gt`Edit message`} onCancel={() => navigation.goBack()} />}
+      header={
+        <SheetHeader
+          title={gt`Edit message`}
+          {...(sending ? { onClose: close } : { onCancel: close })}
+        />
+      }
       footer={
         <Button
           fullWidth
@@ -129,10 +135,14 @@ export function EditSentMessageSheet({
       }
     >
       <Text className="text-sm text-foreground-muted">
-        <T>
-          This replaces the message and removes later messages from the conversation. Your files
-          stay unchanged.
-        </T>
+        {sending ? (
+          <T>You can close this. Your edit will still be sent.</T>
+        ) : (
+          <T>
+            This replaces the message and removes later messages from the conversation. Your files
+            stay unchanged.
+          </T>
+        )}
       </Text>
       <TextInput
         multiline

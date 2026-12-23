@@ -15462,5 +15462,7 @@
     ]
   ],
   "7b4c5b2f6a7cacd3": "Der Thread hat sich geändert. Wähle eine Nachricht, um erneut zurückzuspulen.",
-  "b4166372ce095fd6": "Zeitüberschreitung beim Warten auf das Zurückspulen des Threads."
+  "b4166372ce095fd6": "Zeitüberschreitung beim Warten auf das Zurückspulen des Threads.",
+  "62e01b763da8f5ca": "Du kannst dies schließen. Deine Änderung wird trotzdem gesendet.",
+  "c210b884113163fd": "Du kannst dies schließen. Deine Änderung wird trotzdem gesendet."
 }

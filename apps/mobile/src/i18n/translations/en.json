@@ -15181,5 +15181,7 @@
     ]
   ],
   "7b4c5b2f6a7cacd3": "The thread has changed. Select a message to rewind again.",
-  "b4166372ce095fd6": "Timed out waiting for the thread to rewind."
+  "b4166372ce095fd6": "Timed out waiting for the thread to rewind.",
+  "62e01b763da8f5ca": "You can close this. Your edit will still be sent.",
+  "c210b884113163fd": "You can close this. Your edit will still be sent."
 }
