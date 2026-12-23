@@ -421,7 +421,6 @@ const cleanupFixture = (
     let pendingSettleThreadIds: ReadonlyArray<string> = [];
     let openSessionCwd: string | null = null;
     let sessionLive = true;
-    let sessionLiveChecks = 0;
     let onLiveCheck: Effect.Effect<void> = Effect.void;
     let enumeratedGitlinks = false;
     let rootWalks = 0;
@@ -439,7 +438,6 @@ const cleanupFixture = (
     let scheduledThreadIds: string[] = [];
     let branchPullRequests: Record<string, GitManager.GitBranchPullRequest> = {};
     let duringPullRequestLookup: (cwd: string) => Effect.Effect<unknown> = () => Effect.void;
-    let fullStatusCalls = 0;
     let statusCommands = 0;
     let gitInspections = 0;
     const worktreeListCalls: Array<{
@@ -471,10 +469,6 @@ const cleanupFixture = (
               yield* fs.writeFileString(`${worktree}/tracked.txt`, "late edit\n");
             return yield* git.execute(input);
           }),
-        statusDetailsLocal: (...args) => {
-          fullStatusCalls++;
-          return git.statusDetailsLocal(...args);
-        },
         listWorktreePaths: (cwd, include) => {
           worktreeListCalls.push({ cwd, include });
           return git.listWorktreePaths(cwd, include);
@@ -574,10 +568,7 @@ const cleanupFixture = (
       Effect.provideService(ProviderSessionManager.ProviderSessionManagerV2, {
         liveWorkspacePaths: Effect.succeed(providerLaunchPaths),
         isLive: () =>
-          Effect.sync(() => {
-            sessionLiveChecks++;
-            return sessionLive;
-          }).pipe(Effect.tap(() => Effect.suspend(() => onLiveCheck))),
+          Effect.sync(() => sessionLive).pipe(Effect.tap(() => Effect.suspend(() => onLiveCheck))),
       } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"]),
       Effect.provideService(Orchestrator.OrchestratorV2, {
         streamReactorEvents: () => Stream.suspend(() => events),
@@ -704,10 +695,6 @@ const cleanupFixture = (
       setTaskFolders: (service: typeof taskFolders) => {
         taskFolders = service;
       },
-      setTerminals: (next: TerminalSummary[]) =>
-        Effect.sync(() => {
-          terminals = next;
-        }),
       editBeforeRemoval: () => {
         editBeforeRemoval = true;
       },
@@ -823,10 +810,8 @@ const cleanupFixture = (
         }),
       gitInspections: () => gitInspections,
       worktreeListCalls: () => [...worktreeListCalls],
-      fullStatusCalls: () => fullStatusCalls,
       statusCommands: () => statusCommands,
       snapshotReads: () => snapshotReads,
-      sessionLiveChecks: () => sessionLiveChecks,
       activate: (domainEvents: Stream.Stream<OrchestrationV2DomainEvent>) => {
         events = domainEvents;
         return Deferred.succeed(activated, undefined);
@@ -1153,6 +1138,8 @@ describe("checkpoint ref cleanup", () => {
         // A correlated CO-ROUTINE re-runs the recursive CTE once per deleted thread.
         const candidates = yield* planOf((text) => text.includes("retained_checkpoint_threads"));
         expect(candidates).not.toContain("CO-ROUTINE retained_checkpoint_threads");
+        // A bare SCAN reads every live thread to find the few deleted ones.
+        expect(candidates).not.toMatch(/^SCAN t$/m);
         const batchDelete = yield* planOf((text) =>
           text.includes("DELETE FROM orchestration_v2_projection_checkpoint_scopes"),
         );

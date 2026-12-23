@@ -22,8 +22,8 @@ Claude and Codex, goes by name, and leaves the agent's config as it is. **Add to
 every agent. CCode preserves environment variable references and asks you to re-enter values written
 in the agent's config.
 
-The mobile app's Settings → Tools lists the same servers: sign in or out, turn a server back on, or
-remove it there. Adding or editing a server is on web and desktop.
+The mobile app's Settings → Tools lists the same servers. You can add, edit and remove servers, sign
+in or out, and turn a server back on there too. Moving a server to the gateway is on web and desktop.
 
 ### Move a server to the gateway
 

@@ -1247,7 +1247,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             }
           />
         ) : desktopServerExposureState ? (
-          gt`Limited to this machine.`
+          gt`Only this machine can connect, plus your own devices when CCloud is on.`
         ) : (
           gt`Loading…`
         )

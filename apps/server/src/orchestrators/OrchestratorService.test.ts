@@ -4027,11 +4027,14 @@ it.effect("Global can read and acknowledge a report the thread reader withholds"
     const fixture = yield* setup;
     const { layer, put } = fixture;
     yield* Effect.gen(function* () {
-      const { host, assign, start, item, finish, mailbox } = yield* reportFixture(fixture);
+      const { sql, host, assign, start, item, finish, mailbox } = yield* reportFixture(fixture);
       const { key } = yield* assign("dialog");
       yield* mailbox.report(yield* start("return"), key);
       const secret = "Verified the dialog with computer_screenshot";
       const itemId = yield* item("return", secret, undefined, "final_answer");
+      // Labs cleanup drops the node of a finished answer.
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET node_id='node:dropped'
+        WHERE turn_item_id=${itemId}`;
       yield* finish("return");
       put(lead, finished("return", { runtimeMode: "auto" }));
       const page = (text: string) =>

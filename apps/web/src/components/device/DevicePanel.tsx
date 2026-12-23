@@ -497,6 +497,7 @@ export function DevicePanel(props: {
                                   <TooltipTrigger
                                     render={
                                       <span
+                                        dir="auto"
                                         tabIndex={0}
                                         className="truncate text-sm font-medium text-foreground"
                                       />
@@ -516,7 +517,7 @@ export function DevicePanel(props: {
                                   </span>
                                 ) : null}
                                 <span className="flex min-w-0 gap-1 text-xs text-muted-foreground">
-                                  <span className="truncate">
+                                  <span dir="auto" className="truncate">
                                     {state.hosts.find((host) => host.id === device.hostId)?.label}
                                   </span>
                                   <span className="shrink-0">

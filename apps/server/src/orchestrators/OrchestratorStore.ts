@@ -15,6 +15,7 @@ import {
   ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
+  OrchestrationV2ThreadReference,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2ThreadShell,
   type Orchestrator,
@@ -102,6 +103,7 @@ const QueuedLaunch = Schema.Struct({
   }),
   createdBy: OrchestrationV2Actor,
   creationSource: OrchestrationV2CreationSource,
+  launchedFrom: Schema.optionalKey(OrchestrationV2ThreadReference),
   /** The chats its attachments are copied from, checked again when it starts. */
   sourceThreadIds: Schema.optionalKey(Schema.Array(ThreadId)),
 });
@@ -139,6 +141,7 @@ export const queueableLaunch = (
     initialMessage,
     createdBy,
     creationSource,
+    launchedFrom,
     ...rest
   } = input;
   if (
@@ -173,6 +176,7 @@ export const queueableLaunch = (
       }),
       createdBy,
       creationSource,
+      launchedFrom: launchedFrom && definedOnly(launchedFrom),
       sourceThreadIds: sourceThreadIds.length === 0 ? undefined : sourceThreadIds,
     }),
   );

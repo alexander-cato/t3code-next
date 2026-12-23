@@ -446,6 +446,13 @@ export interface EffectOutboxV2Shape {
   readonly clearCancellation: (effectId: string) => Effect.Effect<void>;
   /** Resolves once the effect is neither pending nor running, or right away when it does not exist. */
   readonly awaitSettled: (effectId: string) => Effect.Effect<void, EffectOutboxError>;
+  /**
+   * Resolves once the thread's interrupted turns have been resumed or declined, or a resume is
+   * still waiting for its recovery setting to become readable.
+   */
+  readonly awaitRestartContinuations: (
+    threadId: ThreadId,
+  ) => Effect.Effect<void, EffectOutboxError>;
   readonly reconcileAfterProcessLoss: Effect.Effect<
     { readonly requeued: number; readonly cancelled: number },
     EffectOutboxError
@@ -653,6 +660,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
     } satisfies Record<EffectLane, Queue.Queue<void>>;
     const cancellationSignals = new Map<string, Deferred.Deferred<void>>();
     const settledSignals = new Map<string, Deferred.Deferred<void>>();
+    const pausedSignals = new Map<string, Deferred.Deferred<void>>();
     const signalSettled = (effectIds: ReadonlyArray<string>) =>
       Effect.forEach(
         effectIds,
@@ -1234,6 +1242,59 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       }).pipe(
         Effect.mapError((cause) => new EffectOutboxError({ operation: "retry-policy", cause })),
       ),
+      awaitRestartContinuations: Effect.fn("EffectOutbox.awaitRestartContinuations")(
+        function* (threadId) {
+          const rows = yield* sql<{ readonly effect_id: string }>`
+            SELECT effect_id
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'provider-runtime.continue'
+              -- A monitor's cleanup reservation is never claimed, so it would never settle.
+              AND CASE WHEN json_valid(payload_json)
+                THEN json_type(payload_json, '$.cleanup') IS NULL ELSE 1 END
+          `.pipe(NodeSqliteClient.readOnly);
+          if (rows.length === 0) return;
+          const effectIds = rows.map(({ effect_id }) => effect_id);
+          yield* Effect.gen(function* () {
+            const waits = effectIds.map((effectId) => {
+              const paused = pausedSignals.get(effectId) ?? Deferred.makeUnsafe<void>();
+              pausedSignals.set(effectId, paused);
+              return { effectId, paused };
+            });
+            // A paused continuation can wait for hours. Try it once more so it keeps its place
+            // before the caller; if it pauses again, the caller goes ahead.
+            const now = DateTime.formatIso(yield* DateTime.now);
+            const resumed = yield* sql<{ readonly effect_id: string }>`
+              UPDATE orchestration_v2_effect_outbox
+              SET available_at = ${now}, updated_at = ${now},
+                payload_json = json_remove(payload_json, '$.policyChanged', '$.policyWaits')
+              WHERE effect_id IN ${sql.in(effectIds)} AND status = 'pending'
+                AND CASE WHEN json_valid(payload_json)
+                  THEN json_extract(payload_json, '$.policyWaits') > 0 ELSE 0 END
+              RETURNING effect_id
+            `;
+            if (resumed.length > 0) yield* notifyAvailable(EFFECT_LANES, resumed.length);
+            yield* Effect.forEach(
+              waits,
+              ({ effectId, paused }) =>
+                Effect.raceFirst(service.awaitSettled(effectId), Deferred.await(paused)),
+              { discard: true },
+            );
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                for (const effectId of effectIds) pausedSignals.delete(effectId);
+              }),
+            ),
+          );
+        },
+        Effect.mapError((cause) =>
+          isEffectOutboxError(cause)
+            ? cause
+            : new EffectOutboxError({ operation: "await-restart-continuations", cause }),
+        ),
+      ),
       reconcileAfterProcessLoss: Effect.gen(function* () {
         const now = DateTime.formatIso(yield* DateTime.now);
         // Older shutdowns could reserve a successor before the admitted start had sent.
@@ -1513,7 +1574,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               : sql`CASE WHEN json_extract(payload_json, '$.policyChanged') = 1
                      THEN json_remove(payload_json,'$.policyChanged','$.policyWaits')
                      ELSE json_set(payload_json, '$.policyWaits', ${policyWaits}) END`;
-          const rows = yield* sql<{ readonly effect_id: string }>`
+          const rows = yield* sql<{ readonly policy_waits: number | null }>`
             UPDATE orchestration_v2_effect_outbox
             SET
               status = 'pending',
@@ -1529,10 +1590,14 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND lease_owner = ${workerId}
               AND attempt_count = COALESCE(${attemptCount ?? null}, attempt_count)
               AND (${claimGeneration ?? null} IS NULL OR json_extract(payload_json,'$.claimGeneration') = ${claimGeneration ?? null})
-            RETURNING effect_id
+            RETURNING json_extract(payload_json, '$.policyWaits') AS policy_waits
           `;
           if (rows.length === 1) {
             cancellationSignals.delete(effectId);
+            const paused = pausedSignals.get(effectId);
+            if (paused !== undefined && (rows[0]?.policy_waits ?? 0) > 0) {
+              yield* Deferred.succeed(paused, undefined);
+            }
             yield* notifyAvailable();
           }
           return rows.length === 1;
