@@ -41,6 +41,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import type * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -72,6 +73,8 @@ export class AgentAwarenessRelay extends Context.Service<
     readonly requestCatchUp: () => Effect.Effect<void>;
     /** Call once the link's credential is gone, before another link is stored. */
     readonly forgetLink: Effect.Effect<void>;
+    /** Saved run alerts belong to no account, so another account's link must not store until this succeeds. */
+    readonly endSavedRunAlerts: Effect.Effect<void, SqlError.SqlError>;
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("t3/relay/AgentAwarenessRelay") {}
@@ -678,7 +681,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   // Everything published or owed belongs to the link, so the next link must not replay it. This
   // never waits on a publish: unlink has to answer within the CLI's deadline. The rate limit is
   // the environment's, so its deadline stays.
-  const forgetPublished = Effect.suspend(() => {
+  const forgetLink = Effect.suspend(() => {
     linkGeneration += 1;
     pendingRemovals.clear();
     pausedThreads.clear();
@@ -696,15 +699,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       ],
       { discard: true },
     );
-  }).pipe(Effect.uninterruptible);
-  const forgetLink = forgetPublished.pipe(
-    Effect.andThen(runAlerts.markAllAccepted),
-    Effect.catch((error) =>
-      Effect.logWarning("failed to clear pending scheduled run alerts", { error }),
-    ),
-    Effect.uninterruptible,
-    Effect.withSpan("AgentAwarenessRelay.forgetLink"),
-  );
+  }).pipe(Effect.uninterruptible, Effect.withSpan("AgentAwarenessRelay.forgetLink"));
 
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
     const publishAgentActivity = yield* readPublishAgentActivityEnabled;
@@ -1148,8 +1143,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       Effect.withSpan("AgentAwarenessRelay.publishThread"),
     );
     // The link was forgotten while this publish ran, so what it recorded belongs to no link.
-    // Saved run alerts stay: any still unsent ended after the link was forgotten.
-    if (generation !== linkGeneration) yield* forgetPublished;
+    if (generation !== linkGeneration) yield* forgetLink;
   });
 
   const worker = yield* makeAgentAwarenessPublishWorker(processThreadPublish);
@@ -1377,6 +1371,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       return Queue.offer(catchUpRequests, undefined).pipe(Effect.asVoid);
     }),
     forgetLink,
+    endSavedRunAlerts: runAlerts.markAllAccepted,
     start,
   });
 });

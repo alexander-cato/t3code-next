@@ -80,7 +80,7 @@ export class ScheduledRunAlerts extends Context.Service<
       SqlError.SqlError | Schema.SchemaError
     >;
     readonly markAccepted: (runId: RunId) => Effect.Effect<void, SqlError.SqlError>;
-    /** Ends every unsent alert, so none reaches the account this environment links to next. */
+    /** Ends every unsent alert, for when the environment links to an account. */
     readonly markAllAccepted: Effect.Effect<void, SqlError.SqlError>;
   }
 >()("t3/scheduledTasks/ScheduledRunAlerts") {}

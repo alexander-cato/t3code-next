@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse, HttpServer, type HttpClientRequest } from "effect/http";
@@ -133,6 +134,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     readonly respondEffect?: Effect.Effect<Response>;
     readonly env?: Readonly<Record<string, string>>;
     readonly forgetAwarenessLink?: Effect.Effect<void>;
+    readonly endSavedRunAlerts?: Effect.Effect<void, SqlError.SqlError>;
   }
 
   const writeLauncherState = (update: ServiceUpdateRecord) =>
@@ -235,6 +237,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
       const layerCloudLink = CloudLink.layerWithAwarenessCatchUp(
         undefined,
         harness.forgetAwarenessLink,
+        harness.endSavedRunAlerts,
       ).pipe(
         Layer.provide(EnvironmentKeys.layer),
         Layer.provide(layerManagedPolicy),
@@ -755,6 +758,56 @@ describe("releaseManagedTunnelOnShutdown", () => {
             environmentCredential: "fresh-credential",
             cloudMintPublicKey,
           }),
+      }),
+    );
+  });
+
+  it.effect.each([
+    { name: "another account after an unlink", linkedUserId: null, ends: true },
+    { name: "the same account again", linkedUserId: "user-456", ends: false },
+  ])("ends saved run alerts before linking $name: $ends", ({ linkedUserId, ends }) => {
+    const { store, values } = makeMemorySecretStore([
+      [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "old-credential"],
+      ...(linkedUserId === null ? [] : [[CLOUD_LINKED_USER_ID, linkedUserId] as const]),
+    ]);
+    const credential = () =>
+      new TextDecoder().decode(values.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET));
+    const credentialsWhenEnding: Array<string> = [];
+    let databaseFails = true;
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const apply = link.applyRelayConfig({
+        relayUrl: "https://relay.example.test",
+        cloudUserId: "user-456",
+        environmentCredential: "fresh-credential",
+        cloudMintPublicKey:
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqZ2u2LjMoAyG2QTHXmITJ9w6RzZtVUAv394XCcPV0zE=\n-----END PUBLIC KEY-----",
+        endpointRuntime: null,
+      });
+      if (ends) {
+        expect(yield* Effect.flip(apply)).toBeInstanceOf(CloudLink.CloudLinkInternalError);
+        expect(credential()).toBe("old-credential");
+        expect(values.has(CLOUD_LINKED_USER_ID)).toBe(false);
+      }
+      databaseFails = false;
+      yield* apply;
+      expect(credential()).toBe("fresh-credential");
+      expect(credentialsWhenEnding).toEqual(ends ? ["old-credential", "old-credential"] : []);
+    }).pipe(
+      provideReleaseHarness({
+        store,
+        applyConfigCalls: [],
+        requests: [],
+        endSavedRunAlerts: Effect.suspend(() => {
+          credentialsWhenEnding.push(credential());
+          return databaseFails
+            ? Effect.fail(
+                new SqlError.SqlError({
+                  reason: new SqlError.UnknownError({ cause: new Error("database is locked") }),
+                }),
+              )
+            : Effect.void;
+        }),
       }),
     );
   });

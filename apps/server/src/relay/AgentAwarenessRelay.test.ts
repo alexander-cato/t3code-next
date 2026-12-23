@@ -1470,7 +1470,7 @@ describe("scheduled run alerts", () => {
     }),
   );
 
-  it.effect("does not send an unlinked link's alert to the next link, only later ones", () =>
+  it.effect("does not send an alert ended before the next link, only later ones", () =>
     Effect.gen(function* () {
       const runAlerts: Array<ScheduledRunAlerts.ScheduledRunAlert> = [];
       let answer = (_response: Response) => {};
@@ -1495,6 +1495,7 @@ describe("scheduled run alerts", () => {
 
       yield* secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
       yield* relay.forgetLink;
+      yield* relay.endSavedRunAlerts;
       yield* secrets.set(
         RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
         new TextEncoder().encode("credential-2"),

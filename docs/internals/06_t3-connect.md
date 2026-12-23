@@ -132,6 +132,10 @@ the host silences that run's state only after the relay acknowledges the alert. 
 `silent` results are sent: without an acknowledgment, the host must assume that the relay rings from
 state alone. Suppressing state before that would lose alerts on an older relay.
 
+A saved alert does not know which account it was for, and a link can be dropped by another process or
+while the database is failing. The check is therefore where a link is stored: without a linked
+account, the credential is written only after the saved alerts are ended, and linking fails otherwise.
+
 ## T3 Chat plan cap link
 
 T3 Chat uses WorkOS rather than Clerk, so accounts link by user consent via a shared secret. T3 Chat
