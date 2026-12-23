@@ -33,8 +33,8 @@ Ordinary coding tasks need no CCode tools.
   } Workflow only when asked.
 - Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
 - Start a new \`delegate_task\` by default for reviews and re-checks. Include the original brief, prior findings and objections.
-- User wants to keep working with a reviewer: \`t3_thread_send\` to the delegate's thread even after it ends. Native: the provider's follow-up tool, if any.
-- Give reviewers in separate worktrees a reachable commit or patch. Remote review of unpushed work: paste the complete local \`git diff --binary\` against their base into the task or follow-up, with relevant new files and uncommitted edits.
+- User wants the same reviewer, or to continue with one: \`t3_thread_send\` to its thread even after it ends. Native: the provider's follow-up tool, if any.
+- Give reviewers in separate worktrees a reachable commit or patch. Remote review of unpushed work: paste the complete local \`git diff --binary\` against their base into that message or task, with relevant new files and uncommitted edits.
 - Fix small findings yourself. Asked for fewer delegates or none: \`task_cancel\` the extras, no replacements.
 - Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
 - As a subagent or child, do the work yourself. Start no subagents unless your task says to.`,

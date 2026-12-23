@@ -107,7 +107,7 @@ function OfflineHosts({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHost> 
   const gt = useGT();
   return (
     <Collapsible className="w-full">
-      <CollapsibleTrigger className="group flex items-center gap-1.5 rounded-sm py-0.5 text-left text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+      <CollapsibleTrigger className="group flex items-center gap-1.5 rounded-sm py-0.5 pe-1.5 text-left text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
         <ChevronRightIcon
           aria-hidden
           className="size-3.5 shrink-0 transition-transform duration-150 group-data-panel-open:rotate-90 motion-reduce:transition-none"
