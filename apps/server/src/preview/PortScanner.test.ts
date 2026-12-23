@@ -1421,9 +1421,15 @@ effectIt.effect("finds an agent's macOS server whose process.title hides its env
   // `nohup next dev &`: the tool shell has exited, and Node's process.title leaves `ps -E` only
   // the title of the process that listens.
   const processes = [
-    { pid: 4300, parent: process.pid, group: 4300, command: "claude", environment: marker },
-    { pid: 4500, parent: 1, group: 4400, command: "node next dev", environment: marker },
-    { pid: 4600, parent: 4500, group: 4400, command: "next-server (v16.4.6)", environment: "" },
+    { pid: 9004300, parent: process.pid, group: 9004300, command: "claude", environment: marker },
+    { pid: 9004500, parent: 1, group: 9004400, command: "node next dev", environment: marker },
+    {
+      pid: 9004600,
+      parent: 9004500,
+      group: 9004400,
+      command: "next-server (v16.4.6)",
+      environment: "",
+    },
   ];
   const layer = layerScanner.pipe(
     Layer.provide(
@@ -1432,7 +1438,7 @@ effectIt.effect("finds an agent's macOS server whose process.title hides its env
         Layer.succeed(ProcessRunner.ProcessRunner, {
           run: (input) => {
             if (isLsofProbe(input)) {
-              return Effect.succeed(processOutput("p4600\ncnode\nn127.0.0.1:47101\n"));
+              return Effect.succeed(processOutput("p9004600\ncnode\nn127.0.0.1:47101\n"));
             }
             const pidsAt = input.args.indexOf("-p");
             const pids = pidsAt === -1 ? null : input.args[pidsAt + 1]!.split(",").map(Number);
@@ -1487,8 +1493,8 @@ effectIt.effect("finds a renamed macOS server that was reparented to launchd", (
             Effect.succeed(
               processOutput(
                 isLsofProbe(input)
-                  ? "p4600\ncnode\nn127.0.0.1:47101\n"
-                  : "4600 1 4400 next-server  \n",
+                  ? "p9004600\ncnode\nn127.0.0.1:47101\n"
+                  : "9004600 1 9004400 next-server  \n",
               ),
             ),
         }),
@@ -1508,7 +1514,7 @@ effectIt.effect("finds a renamed macOS server that was reparented to launchd", (
       DataType: FfiRs.DataType,
       load: ((call: { paramsValue: [Buffer, number, Buffer, Buffer] }) => {
         const [mib, , output, size] = call.paramsValue;
-        if (mib.readInt32LE(8) !== 4600) return -1;
+        if (mib.readInt32LE(8) !== 9004600) return -1;
         size.writeBigUInt64LE(BigInt(kernelArguments.copy(output)));
         return 0;
       }) as unknown as typeof FfiRs.load,
