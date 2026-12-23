@@ -41,7 +41,7 @@ function isRootPath(value: string): boolean {
 }
 
 // A loop, as a `[\\/]+$` regex is quadratic on long separator runs.
-export function withoutTrailingSeparators(value: string, separators = "/\\"): string {
+function withoutTrailingSeparators(value: string, separators = "/\\"): string {
   let end = value.length;
   while (end > 0 && separators.includes(value.charAt(end - 1))) end -= 1;
   return value.slice(0, end);
