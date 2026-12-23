@@ -3937,6 +3937,45 @@ it.effect(
     }).pipe(Effect.provide(layerPlatform)),
 );
 
+it.effect.each(["ended", "stopped"] as const)(
+  "a worker resumed after its first turn %s holds its sibling's return until the lead has its result",
+  (first) =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { layer, put, change, reports } = fixture;
+      yield* Effect.gen(function* () {
+        const { sql, assign, receive, mailbox, start, finish } = yield* reportFixture(fixture);
+        const { key } = yield* assign("both", ann, bob);
+        if (first === "stopped")
+          yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+            (turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json)
+            VALUES ('stop',${bob},${"worker-" + bob},900,'run_interrupt_request','completed','2026-01-01','{}')`;
+        put(bob, working("resumed", { runtimeMode: "auto" }));
+        yield* change(ann, finished("worker-" + ann, { runtimeMode: "auto" }));
+        const { shell } = yield* receive("notice", yield* Queue.take(reports));
+        const [open] = (yield* mailbox.reports(shell, { key })).reports;
+        expect(open).toMatchObject({ workersPending: true });
+        expect(open).not.toHaveProperty("workersUnavailable");
+        yield* finish("notice");
+        put(lead, finished("notice", { runtimeMode: "auto" }));
+        yield* sweepThrough("7 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+
+        yield* change(bob, finished("resumed", { runtimeMode: "auto" }));
+        const result = yield* Queue.take(reports);
+        expect(result.notification?.source).toMatchObject({ childThreadId: bob });
+        yield* receive("result", result);
+        yield* finish("result");
+        put(lead, finished("result", { runtimeMode: "auto" }));
+        yield* sweepThrough("1 minute");
+        const retry = yield* Queue.take(reports);
+        expect(retry.notification).toBeUndefined();
+        const caller = yield* start("combined", retry.messageId);
+        expect(yield* mailbox.report(caller, key)).not.toHaveProperty("workersPending");
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
 it.effect("a finished worker resumed by a restart returns its later result", () =>
   Effect.gen(function* () {
     const fixture = yield* setup;
@@ -4037,7 +4076,7 @@ it.effect("pages only the assigned lead's worker references and rejects a stale 
       expect(tail.reports[0]?.workers).toEqual([{ threadId: ids[5] }]);
       expect(tail.reports[0]?.nextWorkerCursor).toBeUndefined();
       expect((yield* mailbox.reports(host, { key })).reports[0]).not.toHaveProperty("workers");
-      put(ids[4]!, working("other", { runtimeMode: "auto" }));
+      put(ids[4]!, finished("other", { runtimeMode: "auto", latestRunStopRequested: true }));
       yield* Effect.flip(mailbox.reports(caller, { key, cursor }));
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(layerPlatform)),

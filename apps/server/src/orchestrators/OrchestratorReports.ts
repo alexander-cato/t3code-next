@@ -463,10 +463,14 @@ export const make = Effect.fnUntraced(function* (
       )
         continue;
       const origin = yield* trace(link.id, link.starter, true);
-      if (!origin || shell.latestRunId !== origin.id || (link.run && link.run !== origin.id))
+      // Until the lead has its news, a worker resumed by a later message still owes a result.
+      if (
+        link.notice &&
+        (!origin || shell.latestRunId !== origin.id || (link.run && link.run !== origin.id))
+      )
         continue;
       // No notice follows an answered last check, so waiting would hold siblings forever.
-      if (!link.notice && origin.status !== "binding" && link.task) {
+      if (!link.notice && origin?.status !== "binding" && link.task) {
         const task = Option.getOrUndefined(decodeTask(link.task));
         if (
           task &&
@@ -479,6 +483,7 @@ export const make = Effect.fnUntraced(function* (
       // The lead settles workers it has accepted. Their results still belong to the request.
       if (
         !available({ ...shell, settledOverride: null }, now) ||
+        !origin ||
         !["completed", "ended"].includes(origin.status) ||
         shell.activeRunId ||
         !link.notice ||
