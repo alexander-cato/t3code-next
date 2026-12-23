@@ -210,7 +210,7 @@ import {
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
-import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
+import { ComposerCards, PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
 
 // apps/mobile's composer: a 44 pt row in a pill (48 pt on phone, 62 pt / r31 on iPad split).
@@ -1979,53 +1979,58 @@ export const Composer = memo(function Composer(props: {
         onAddSecret={canAddSecret ? addSecret : null}
       />
       {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
-      {props.accessory}
-      {failedDraft && queuedEdit === null ? (
-        <View
-          layout={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 8 }}
-          style={{ background: theme.cardAlt, cornerRadius: 16 }}
-        >
-          <Text fontSize={13} numberOfLines={2} color={theme.foreground} layout={{ flex: 1 }}>
-            {m(
-              msg`Not sent · ${{ message: failedDraft.text || failedDraft.attachments[0]?.name || "" }}`,
-            )}
-          </Text>
-          <Button
-            label={m(msg("Restore draft"))}
-            disabled={
-              !editable || dictating || importsPending || draft !== "" || attachments.length > 0
+      <ComposerCards
+        questionOpen={props.run?.userInput != null}
+        composerHidden={props.draftHidden === true}
+      >
+        {props.accessory}
+        {failedDraft && queuedEdit === null ? (
+          <View
+            layout={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 8 }}
+            style={{ background: theme.cardAlt, cornerRadius: 16 }}
+          >
+            <Text fontSize={13} numberOfLines={2} color={theme.foreground} layout={{ flex: 1 }}>
+              {m(
+                msg`Not sent · ${{ message: failedDraft.text || failedDraft.attachments[0]?.name || "" }}`,
+              )}
+            </Text>
+            <Button
+              label={m(msg("Restore draft"))}
+              disabled={
+                !editable || dictating || importsPending || draft !== "" || attachments.length > 0
+              }
+              onPress={() => {
+                const queue = appAtomRegistry.get(failedDrafts);
+                if (
+                  queue[0] !== failedDraft ||
+                  !attachmentsCurrent() ||
+                  !isCurrentQueuedRunEdit(props.threadRef, null) ||
+                  readComposerDraft(composerKey).text !== "" ||
+                  readDraftAttachments(composerKey).length > 0
+                )
+                  return;
+                restoreDraft(failedDraft);
+                removeFailedDraft(composerKey, failedDraft);
+                setError(null);
+              }}
+            />
+          </View>
+        ) : null}
+        {props.run?.userInput ? (
+          <PendingUserInputCard
+            key={props.run.userInput.requestId}
+            threadRef={props.threadRef}
+            request={props.run.userInput}
+            canOperate={canOperate}
+            onStop={onStop}
+            composerShowsStop={showStop}
+            collapsed={collapsedQuestionId === props.run.userInput.requestId}
+            onCollapsedChange={(collapsed) =>
+              setCollapsedQuestionId(collapsed ? (props.run?.userInput?.requestId ?? null) : null)
             }
-            onPress={() => {
-              const queue = appAtomRegistry.get(failedDrafts);
-              if (
-                queue[0] !== failedDraft ||
-                !attachmentsCurrent() ||
-                !isCurrentQueuedRunEdit(props.threadRef, null) ||
-                readComposerDraft(composerKey).text !== "" ||
-                readDraftAttachments(composerKey).length > 0
-              )
-                return;
-              restoreDraft(failedDraft);
-              removeFailedDraft(composerKey, failedDraft);
-              setError(null);
-            }}
           />
-        </View>
-      ) : null}
-      {props.run?.userInput ? (
-        <PendingUserInputCard
-          key={props.run.userInput.requestId}
-          threadRef={props.threadRef}
-          request={props.run.userInput}
-          canOperate={canOperate}
-          onStop={onStop}
-          composerShowsStop={showStop}
-          collapsed={collapsedQuestionId === props.run.userInput.requestId}
-          onCollapsedChange={(collapsed) =>
-            setCollapsedQuestionId(collapsed ? (props.run?.userInput?.requestId ?? null) : null)
-          }
-        />
-      ) : null}
+        ) : null}
+      </ComposerCards>
       {queuedEdit === null ? null : (
         <View
           layout={{

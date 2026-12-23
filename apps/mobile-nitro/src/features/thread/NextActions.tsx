@@ -23,8 +23,17 @@ import {
   useKeyboardInset,
   View,
 } from "nitro-ui-renderer";
-import type { View as NativeView } from "nitro-ui-renderer/hybrids";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { TextInput as NativeTextInput, View as NativeView } from "nitro-ui-renderer/hybrids";
+import {
+  createContext,
+  type ReactNode,
+  use,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { orchestrators } from "../../state/orchestrators.ts";
@@ -207,6 +216,7 @@ function QuestionPanel(props: {
     <View
       layout={{
         maxHeight: Math.max(MIN_PANEL_HEIGHT, available),
+        flexShrink: 1,
         borderWidth: 1,
         overflow: "hidden",
       }}
@@ -219,6 +229,12 @@ function QuestionPanel(props: {
 
 const MORE_BELOW_SLOP = 8;
 
+/** Lets a reply field tell the scroll view around it that it took the focus. */
+const ReplyFieldContext = createContext<{
+  readonly fields: Set<NativeTextInput>;
+  readonly onFocus: () => void;
+} | null>(null);
+
 /** Opens at its start, and fades out at the bottom edge for as long as there is more below. */
 function MoreBelowScrollView(props: { readonly children: ReactNode }) {
   const theme = useTheme();
@@ -226,13 +242,23 @@ function MoreBelowScrollView(props: { readonly children: ReactNode }) {
   const content = useRef<NativeView | null>(null);
   const offset = useRef(0);
   const [moreBelow, setMoreBelow] = useState(false);
-  const measure = () => {
+  const [fields] = useState(() => new Set<NativeTextInput>());
+  // Scrolling to a focused field stops at its caret, which would leave the fade over the reply.
+  const measure = useCallback(() => {
     if (scroll.current === null || content.current === null) return;
     const height = scroll.current.getFrame().height;
     setMoreBelow(
-      height > 0 && content.current.getFrame().height - height - offset.current > MORE_BELOW_SLOP,
+      height > 0 &&
+        content.current.getFrame().height - height - offset.current > MORE_BELOW_SLOP &&
+        ![...fields].some((field) => field.isFocused),
     );
-  };
+  }, [fields]);
+  const replyFields = useMemo(
+    () => ({ fields, onFocus: () => void requestAnimationFrame(measure) }),
+    [fields, measure],
+  );
+  // Focus reports no event either, so the keyboard coming or going measures again.
+  useKeyboardInset();
   // Views here report no layout events, so read the frames once the commit has been laid out.
   useEffect(() => {
     const frame = requestAnimationFrame(measure);
@@ -258,7 +284,7 @@ function MoreBelowScrollView(props: { readonly children: ReactNode }) {
           }}
           layout={{ gap: 16, paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 16 }}
         >
-          {props.children}
+          <ReplyFieldContext value={replyFields}>{props.children}</ReplyFieldContext>
         </ScrollViewContent>
       </ScrollView>
       {moreBelow ? (
@@ -438,6 +464,7 @@ export function QuestionAnswer({
   const [replying, setReplying] = useState<string | null>(null);
   // The field's ref runs again on later renders, so it takes the focus only once per press.
   const focusReply = useRef<string | null>(null);
+  const replyFields = use(ReplyFieldContext);
   const allowed = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const live = useAtomValue(environmentThreadDetails.statusAtom(threadRef)) === "live";
   const state = useAtomValue(questionInbox.answerAtom(questionKey(threadRef, request)));
@@ -540,10 +567,15 @@ export function QuestionAnswer({
               >
                 <TextInput
                   ref={(input) => {
-                    input?.setText(custom);
-                    if (!input || focusReply.current !== question.id) return;
-                    focusReply.current = null;
-                    input.focus();
+                    if (!input) return;
+                    input.setText(custom);
+                    replyFields?.fields.add(input);
+                    if (focusReply.current === question.id) {
+                      focusReply.current = null;
+                      input.focus();
+                      replyFields?.onFocus();
+                    }
+                    return () => void replyFields?.fields.delete(input);
                   }}
                   onBeforeTextChange={(edit) => (disabled ? edit.text : edit.proposedText)}
                   multiline

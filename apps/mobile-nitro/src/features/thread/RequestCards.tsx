@@ -521,7 +521,7 @@ export function PendingUserInputCard(props: {
   }
 
   return (
-    <ScreenBoundCard>
+    <QuestionCard>
       {canRespond ? null : (
         <Text fontSize={14} lineHeight={20} color={theme.muted}>
           {m(NO_LONGER_AVAILABLE)}
@@ -692,31 +692,49 @@ export function PendingUserInputCard(props: {
           {m(msg("This connection cannot submit answers."))}
         </Text>
       )}
-    </ScreenBoundCard>
+    </QuestionCard>
   );
 }
 
 // The composer pill at its largest, its bottom gutter, and the gaps around the card.
 const COMPOSER_RESERVE = 96;
+const HIDDEN_COMPOSER_RESERVE = 16;
 const MIN_CARD_HEIGHT = 200;
 
 /**
- * A Card that stops below the navigation bar instead of growing under it. Reads the top inset
- * here so the nav bar's per-frame minimize animation re-renders only this wrapper.
+ * The composer's cards. With questions open they stop below the navigation bar instead of growing
+ * under it: the questions give up their height, and what sits above them stays in full. Reads the
+ * insets here, so a moving bar or keyboard re-renders only this wrapper.
  */
-function ScreenBoundCard(props: { readonly children: React.ReactNode }) {
-  const theme = useTheme();
+export function ComposerCards(props: {
+  readonly questionOpen: boolean;
+  /** The Decisions panel is open in place of the composer. */
+  readonly composerHidden: boolean;
+  readonly children: React.ReactNode;
+}) {
   const { height } = useScreenSize();
   const insets = useSafeArea("top");
   const bottomInset = useBottomInset();
   const keyboard = useKeyboardInset();
   const maxHeight = Math.max(
     MIN_CARD_HEIGHT,
-    height - insets.top - bottomInset - keyboard - COMPOSER_RESERVE,
+    height -
+      insets.top -
+      bottomInset -
+      keyboard -
+      (props.composerHidden ? HIDDEN_COMPOSER_RESERVE : COMPOSER_RESERVE),
   );
+  const bounded = props.questionOpen || props.composerHidden;
+  return (
+    <View layout={{ gap: 6, maxHeight: bounded ? maxHeight : undefined }}>{props.children}</View>
+  );
+}
+
+function QuestionCard(props: { readonly children: React.ReactNode }) {
+  const theme = useTheme();
   return (
     <View
-      layout={{ gap: 10, padding: 16, borderWidth: 1, maxHeight }}
+      layout={{ gap: 10, padding: 16, borderWidth: 1, flexShrink: 1 }}
       style={{ background: theme.cardAlt, cornerRadius: 20, borderColor: theme.border }}
     >
       {props.children}
