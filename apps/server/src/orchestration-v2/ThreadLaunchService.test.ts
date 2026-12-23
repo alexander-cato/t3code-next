@@ -7,6 +7,7 @@ import {
   MessageId,
   ProjectId,
   ProviderDriverKind,
+  type RunId,
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -69,6 +70,11 @@ interface LaunchFixtureOptions {
   >["databaseLayer"];
   readonly bindingFault?: { readonly checkout: string; readonly committed: boolean };
   readonly workspaceRoot: string;
+  /** Runs after the launch decides to release its first turn, before that commits. */
+  readonly beforeRelease?: (
+    threads: ThreadManagement.ThreadManagementService["Service"],
+    release: { readonly threadId: ThreadId; readonly runId: RunId },
+  ) => Effect.Effect<void>;
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
@@ -187,7 +193,24 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
         ),
       ).pipe(Layer.provideMerge(overrides))
     : overrides;
-  const layerLaunch = Layer.fresh(ThreadLaunch.layer).pipe(Layer.provideMerge(inject));
+  const beforeRelease = options.beforeRelease;
+  const layerThreads = beforeRelease
+    ? Layer.effect(
+        ThreadManagement.ThreadManagementService,
+        Effect.map(ThreadManagement.ThreadManagementService, (threads) =>
+          ThreadManagement.ThreadManagementService.of({
+            ...threads,
+            dispatch: (command, expected) =>
+              command.type === "prepared-run.release"
+                ? beforeRelease(threads, command).pipe(
+                    Effect.andThen(threads.dispatch(command, expected)),
+                  )
+                : threads.dispatch(command, expected),
+          }),
+        ),
+      ).pipe(Layer.provideMerge(inject))
+    : inject;
+  const layerLaunch = Layer.fresh(ThreadLaunch.layer).pipe(Layer.provideMerge(layerThreads));
   return {
     setupCalls,
     layer: Layer.merge(layerLaunch, EffectOutbox.layer.pipe(Layer.provide(overrides))),
@@ -724,12 +747,10 @@ it.live("cancels tracked setup before provider work and preserves the claimed ch
 );
 
 it.live.each([
-  ["waiting", true],
   ["completed", true],
-  ["failed", true],
-  ["interrupted", false],
-  ["cancelled", false],
-] as const)("async setup may still be written once the first turn is %s: %s", ([status, allowed]) =>
+  ["stopped", true],
+  ["deleted", false],
+] as const)("async setup may still be written once its thread is %s: %s", ([change, allowed]) =>
   withGitRepo("launch-async-setup-", ({ repo }) => {
     const fixture = makeLaunchFixture({
       workspaceRoot: repo,
@@ -747,6 +768,7 @@ it.live.each([
     });
     return Effect.gen(function* () {
       const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
       const sql = yield* SqlClient.SqlClient;
       const { threadId } = yield* launches.launch(
         launchInput({
@@ -755,15 +777,70 @@ it.live.each([
           workspace: { type: "worktree", baseRef: "main" },
         }),
       );
-      yield* preparationSettled(threadId);
+      const runId = (yield* preparationSettled(threadId)).runs[0]!.id;
       const owns = fixture.setupCalls[0]!.ownsPreparation!;
       assert.isTrue(yield* owns);
-      yield* sql`UPDATE orchestration_v2_projection_runs
-        SET status = ${status}, payload_json = json_set(payload_json, '$.status', ${status})
-        WHERE thread_id = ${threadId}`;
+      const commandId = CommandId.make("async-setup:change");
+      if (change === "stopped") {
+        yield* threads.dispatch({ type: "run.interrupt", commandId, threadId, runId });
+        const { runs } = yield* threads.getThreadProjection(threadId);
+        assert.include(["interrupted", "cancelled"], runs[0]?.status);
+      } else if (change === "deleted") {
+        yield* threads.dispatch({ type: "thread.delete", commandId, threadId });
+      } else {
+        yield* sql`UPDATE orchestration_v2_projection_runs
+          SET status = ${change}, payload_json = json_set(payload_json, '$.status', ${change})
+          WHERE thread_id = ${threadId}`;
+      }
       assert.equal(yield* owns, allowed);
     }).pipe(Effect.provide(fixture.layer));
   }),
+);
+
+it.live("async setup is not written when a stop beats the first turn's release", () =>
+  withGitRepo("launch-stop-first-", ({ repo }) =>
+    Effect.gen(function* () {
+      const owned = yield* Deferred.make<boolean>();
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: (input) =>
+          Effect.succeed({
+            status: "started",
+            scriptId: "setup",
+            scriptName: "Setup",
+            scriptCommand: "install",
+            terminalId: "setup",
+            cwd: input.worktreePath,
+            async: true,
+            completion: Effect.never,
+          }),
+        beforeRelease: (threads, { threadId, runId }) =>
+          threads
+            .dispatch({
+              type: "run.interrupt",
+              commandId: CommandId.make("stop-first"),
+              threadId,
+              runId,
+            })
+            .pipe(
+              Effect.andThen(fixture.setupCalls[0]!.ownsPreparation!),
+              Effect.flatMap((owns) => Deferred.succeed(owned, owns)),
+              Effect.orDie,
+            ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        yield* launches.launch(
+          launchInput({
+            command: "launch:stop-first",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        assert.isFalse(yield* Deferred.await(owned));
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
 );
 
 it.live.each(["cancelled", "failed", "crashed"] as const)(

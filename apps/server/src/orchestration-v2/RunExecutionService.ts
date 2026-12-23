@@ -1059,7 +1059,7 @@ export const layer: Layer.Layer<
                 scopeId: input.checkpointScope.id,
               },
             },
-            // Same-time effects run in ID order, so the capture precedes this continuation.
+            // A thread's effects run in the order they are listed, so the capture precedes this continuation.
             ...(input.processLossCount === undefined
               ? []
               : [
