@@ -1048,9 +1048,21 @@ export const layer: Layer.Layer<
           // Stored usage is never older than this run's snapshot, and a report that arrived
           // after the turn settled may only be in the store.
           keepStoredContextUsage: true,
-          effects:
-            input.processLossCount !== undefined
-              ? [
+          effects: [
+            {
+              id: `effect:checkpoint.capture:${input.run.id}`,
+              commandId: checkpointCaptureCommandId,
+              threadId: input.run.threadId,
+              request: {
+                type: "checkpoint.capture" as const,
+                runId: input.run.id,
+                scopeId: input.checkpointScope.id,
+              },
+            },
+            // Same-time effects run in ID order, so the capture precedes this continuation.
+            ...(input.processLossCount === undefined
+              ? []
+              : [
                   {
                     id: `effect:restart-continuation:${input.run.id}`,
                     commandId: CommandId.make(`command:provider-exit-continuation:${input.run.id}`),
@@ -1059,25 +1071,14 @@ export const layer: Layer.Layer<
                     }),
                     threadId: input.run.threadId,
                     request: {
-                      type: "provider-runtime.continue",
+                      type: "provider-runtime.continue" as const,
                       sourceRunId: input.run.id,
-                      cause: "provider_exit",
+                      cause: "provider_exit" as const,
                       processLossCount: input.processLossCount,
                     },
                   },
-                ]
-              : [
-                  {
-                    id: `effect:checkpoint.capture:${input.run.id}`,
-                    commandId: checkpointCaptureCommandId,
-                    threadId: input.run.threadId,
-                    request: {
-                      type: "checkpoint.capture" as const,
-                      runId: input.run.id,
-                      scopeId: input.checkpointScope.id,
-                    },
-                  },
-                ],
+                ]),
+          ],
           events: [
             ...cascadedSubagentEvents,
             ...(yield* interruptLostToolCalls({

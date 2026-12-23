@@ -1175,6 +1175,12 @@ it.effect("unblocks the other project's owner only after confirmation on the int
       );
       expect(news.find((item) => item.threadId === lead)?.text).toContain("combined result");
       expect((yield* store.task(bob))?.dependsOn).toBeUndefined();
+      // Earlier evidence says nothing about a later prompt whose delivery is unknown.
+      yield* change(
+        ann,
+        finished("run:follow-up", { status: "failed", lastErrorCode: RESTART_PROMPT_UNCONFIRMED }),
+      );
+      expect((yield* Queue.take(reports)).text).toContain("could not be confirmed");
       expect((yield* store.task(ann))?.evidence).toHaveLength(2);
       const { waitFor: _, ...unheld } = plan;
       yield* service.updateTask(lead, ann, { plan: unheld });
