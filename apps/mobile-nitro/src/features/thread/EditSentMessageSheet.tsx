@@ -23,7 +23,7 @@ import {
 import { Button } from "../../ui/Button.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { alert } from "../../ui/uikit.ts";
+import { showAlert } from "../../ui/uikit.ts";
 import { recoverComposerText } from "./Composer.tsx";
 
 interface SheetTarget {
@@ -92,7 +92,7 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
     // Closing the sheet does not stop a rewind, so a late failure keeps the text in the composer.
     const keepInComposer = (failure: unknown) => {
       recoverComposerText(threadRef, prompt);
-      alert(
+      return showAlert(
         errorDisplayMessage(failure, m) ?? m(msg("An error occurred.")),
         m(msg("Your unsaved edit was kept in the composer.")),
       );
@@ -100,7 +100,7 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
     const fail = (failure: unknown) => {
       if (isOpen(session))
         setError(errorDisplayMessage(failure, m) ?? m(msg("An error occurred.")));
-      else keepInComposer(failure);
+      else void keepInComposer(failure);
     };
     setSending(true);
     setError(null);
@@ -129,9 +129,11 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
     setSending(false);
     if ("rewindError" in result) {
       fail(result.rewindError);
-    } else {
+    } else if (result.resendError === undefined) {
       close();
-      if (result.resendError !== undefined) keepInComposer(result.resendError);
+    } else {
+      // UIKit drops an alert shown while the sheet closes, so the sheet closes after it.
+      void keepInComposer(result.resendError).then(close);
     }
     release();
     await flushComposerDrafts();
