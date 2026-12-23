@@ -494,6 +494,7 @@ describe("waitForRevertedMessage", () => {
       routeThreadRef: threadRef,
       threadId: threadRef.threadId,
       turnCount: 1,
+      lastFinishedRunId: projection.runs[3]!.id,
       restoreFiles: false,
       checkpoint: undefined,
       draftTarget: threadRef,
@@ -571,6 +572,7 @@ describe("waitForRevertedMessage", () => {
       routeThreadRef: threadRef,
       threadId: threadRef.threadId,
       turnCount: 1,
+      lastFinishedRunId: projection.runs[3]!.id,
       restoreFiles: false,
       checkpoint: undefined,
       draftTarget: threadRef,
@@ -594,7 +596,14 @@ describe("waitForRevertedMessage", () => {
 
   it("rejects with the projected reason when the rollback fails for good", async () => {
     const { state, projection } = projectionAtom();
-    const waiting = waitForRevertedMessage(appAtomRegistry, state, 1, requestId, async () => {});
+    const waiting = waitForRevertedMessage(
+      appAtomRegistry,
+      state,
+      1,
+      requestId,
+      projection.runs[3]!.id,
+      async () => {},
+    );
     await Promise.resolve();
     appAtomRegistry.set(state, {
       data: Option.some({
@@ -661,6 +670,7 @@ describe("waitForRevertedMessage", () => {
         state,
         turnCount,
         requestId,
+        latestRunId,
         async () => {},
       ).then(
         () => {

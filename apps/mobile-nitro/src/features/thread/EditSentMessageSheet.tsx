@@ -3,8 +3,9 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   editAndResendMessage,
   editedMessageError,
+  readLastFinishedRunId,
 } from "@t3tools/client-runtime/state/thread-rewind";
-import { CommandId, MessageId, type ScopedThreadRef } from "@t3tools/contracts";
+import { CommandId, MessageId, type RunId, type ScopedThreadRef } from "@t3tools/contracts";
 import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -31,6 +32,7 @@ interface SheetTarget {
   readonly threadRef: ScopedThreadRef;
   readonly messageId: MessageId;
   readonly text: string;
+  readonly lastFinishedRunId: RunId | null;
 }
 
 const sheetTargetAtom = Atom.make<SheetTarget | null>(null).pipe(Atom.keepAlive);
@@ -41,8 +43,17 @@ const uikit = () => (native ??= new T3UIKit());
 const isOpen = (session: number) => appAtomRegistry.get(sheetTargetAtom)?.session === session;
 
 /** apps/mobile's EditSentMessageSheet: replaces a sent message and what came after it. */
-export function openEditSentMessageSheet(input: Omit<SheetTarget, "session">): void {
-  const target = { ...input, session: ++sessions };
+export function openEditSentMessageSheet(
+  input: Omit<SheetTarget, "session" | "lastFinishedRunId">,
+): void {
+  const target = {
+    ...input,
+    session: ++sessions,
+    lastFinishedRunId: readLastFinishedRunId(
+      appAtomRegistry,
+      environmentThreadDetails.stateAtom(input.threadRef),
+    ),
+  };
   appAtomRegistry.set(sheetTargetAtom, target);
   if (sheet === undefined) {
     sheet = new ViewController();
@@ -112,6 +123,7 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
       commands: threadEnvironment,
       threadRef,
       messageId,
+      lastFinishedRunId: target.lastFinishedRunId,
       text: prompt,
       runtimeMode: appAtomRegistry.get(composerSettingsAtom(threadRef)).runtimeMode,
       newCommandId: CommandId.make(randomUUID()),

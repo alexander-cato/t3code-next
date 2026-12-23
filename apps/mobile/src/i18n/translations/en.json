@@ -15185,5 +15185,6 @@
   "c210b884113163fd": "You can close this. Your edit will still be sent.",
   "ae968abc8611ccad": "Could not save your edit, so it was not sent.",
   "01752fac54953446": "The rewind was not confirmed. Check the thread before trying again.",
-  "ad11d6520e0f6ee9": "Another edit is still being sent. Wait for it to finish."
+  "ad11d6520e0f6ee9": "Another edit is still being sent. Wait for it to finish.",
+  "237612037b929f0e": "The thread is already rewinding. Wait for it to finish."
 }

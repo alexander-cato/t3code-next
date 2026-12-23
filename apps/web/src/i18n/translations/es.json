@@ -25800,5 +25800,6 @@
   "20c2cbb8c21dd50c": ["Desde tu última lectura: ", ["counts"]],
   "62bf7238f26e179d": [["merged"], " fusionadas"],
   "ad11d6520e0f6ee9": "Todavía se está enviando otra edición. Espera a que termine.",
-  "01752fac54953446": "No se confirmó el retroceso. Revisa el hilo antes de volver a intentarlo."
+  "01752fac54953446": "No se confirmó el retroceso. Revisa el hilo antes de volver a intentarlo.",
+  "237612037b929f0e": "El hilo ya está retrocediendo. Espera a que termine."
 }

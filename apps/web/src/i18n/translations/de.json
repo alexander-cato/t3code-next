@@ -25858,5 +25858,6 @@
   "20c2cbb8c21dd50c": ["Seit dem letzten Lesen: ", ["counts"]],
   "62bf7238f26e179d": [["merged"], " zusammengeführt"],
   "ad11d6520e0f6ee9": "Eine andere Bearbeitung wird noch gesendet. Warte, bis sie fertig ist.",
-  "01752fac54953446": "Das Zurückspulen wurde nicht bestätigt. Prüfe den Thread, bevor du es erneut versuchst."
+  "01752fac54953446": "Das Zurückspulen wurde nicht bestätigt. Prüfe den Thread, bevor du es erneut versuchst.",
+  "237612037b929f0e": "Der Thread wird bereits zurückgespult. Warte, bis das abgeschlossen ist."
 }

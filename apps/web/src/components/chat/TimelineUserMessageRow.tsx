@@ -12,6 +12,8 @@ import {
   type EnvironmentMachineKind,
   isThreadMoveMessage,
   type MessageId,
+  type RunId,
+  type ScopedThreadRef,
   type ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -70,7 +72,10 @@ import { Button, InlineButton } from "../ui/button";
 import {
   editedMessageError,
   isEditableUserMessage,
+  readLastFinishedRunId,
 } from "@t3tools/client-runtime/state/thread-rewind";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentThreadDetails } from "../../state/threads";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
@@ -1360,6 +1365,7 @@ function UserTimelineRow({
               {editing ? (
                 <InlineMessageEditor
                   key={row.message.id}
+                  threadRef={ctx.threadRef}
                   text={
                     editing === "resend"
                       ? row.message.text
@@ -1369,7 +1375,13 @@ function UserTimelineRow({
                   onDraft={ctx.onDraftCorrection}
                   onResend={
                     canResend && revertTurnCount !== undefined
-                      ? (text) => ctx.onEditAndResend!(revertTurnCount, row.message.id, text)
+                      ? (text, lastFinishedRunId) =>
+                          ctx.onEditAndResend!(
+                            revertTurnCount,
+                            row.message.id,
+                            text,
+                            lastFinishedRunId,
+                          )
                       : undefined
                   }
                   onClose={() => setEditing(null)}
@@ -1437,15 +1449,17 @@ function focusInlineEditor(editor: HTMLTextAreaElement | null) {
 }
 
 function InlineMessageEditor({
+  threadRef,
   mode,
   onResend,
   text,
   onDraft,
   onClose,
 }: {
+  threadRef: ScopedThreadRef | null;
   text: string;
   mode: "resend" | "correction";
-  onResend: ((text: string) => Promise<void>) | undefined;
+  onResend: ((text: string, lastFinishedRunId: RunId | null) => Promise<void>) | undefined;
   onDraft: ((text: string) => boolean) | undefined;
   onClose: () => void;
 }) {
@@ -1455,6 +1469,12 @@ function InlineMessageEditor({
   const [draft, setDraft] = useState(text);
   const [confirm, setConfirm] = useState(false);
   const [sending, setSending] = useState(false);
+  // What the thread held when this opened; turns that arrive later must not be rewound unseen.
+  const [lastFinishedRunId] = useState(() =>
+    threadRef === null
+      ? null
+      : readLastFinishedRunId(appAtomRegistry, environmentThreadDetails.stateAtom(threadRef)),
+  );
   const resend = mode === "resend";
   const prompt = draft.trim();
   const disabled = sending || !prompt || (resend ? !onResend : !onDraft);
@@ -1537,7 +1557,7 @@ function InlineMessageEditor({
                   if (!onResend || disabled) return;
                   setConfirm(false);
                   setSending(true);
-                  await onResend(prompt).finally(() => setSending(false));
+                  await onResend(prompt, lastFinishedRunId).finally(() => setSending(false));
                 }}
               >{gt`Edit and resend`}</Button>
             </AlertDialogFooter>

@@ -25452,5 +25452,6 @@
   "20c2cbb8c21dd50c": ["Since you last read: ", ["counts"]],
   "62bf7238f26e179d": [["merged"], " merged"],
   "ad11d6520e0f6ee9": "Another edit is still being sent. Wait for it to finish.",
-  "01752fac54953446": "The rewind was not confirmed. Check the thread before trying again."
+  "01752fac54953446": "The rewind was not confirmed. Check the thread before trying again.",
+  "237612037b929f0e": "The thread is already rewinding. Wait for it to finish."
 }

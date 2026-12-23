@@ -3,6 +3,8 @@ import {
   EnvironmentId,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  REWIND_BUSY_MESSAGE,
+  REWIND_THREAD_CHANGED_MESSAGE,
   ThreadId,
 } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
@@ -14,7 +16,12 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { ThreadStructure } from "./models.ts";
-import { draftHoldsText, editAndResendMessage, editedMessageError } from "./threadRewind.ts";
+import {
+  draftHoldsText,
+  editAndResendMessage,
+  editedMessageError,
+  readLastFinishedRunId,
+} from "./threadRewind.ts";
 
 class CommandFailure extends Schema.TaggedError<CommandFailure>()("CommandFailure", {
   message: Schema.String,
@@ -50,8 +57,19 @@ function device(name: string, environment = "host") {
   };
   const revert = vi.fn((_target: unknown): Effect.Effect<void, CommandFailure> => Effect.void);
   const send = vi.fn((_target: unknown): Effect.Effect<void, CommandFailure> => Effect.void);
+  const lastFinished = () => readLastFinishedRunId(registry, state);
   return {
     requestId,
+    lastFinished,
+    runs: () => projection.runs.map((run) => [run.id, run.status]),
+    /** Another device's message, sent and answered. */
+    newerRun: () =>
+      update(({ runs }) => ({
+        runs: [
+          ...runs,
+          { id: "run-3", ordinal: 3, status: "completed", userMessageId: "message-3" },
+        ],
+      })),
     revert,
     send,
     update,
@@ -64,7 +82,7 @@ function device(name: string, environment = "host") {
         providerThreads: providerThreads.map((thread) => ({ ...thread, lastRunOrdinal: 1 })),
         runs: runs.map((run) => (run.ordinal > 1 ? { ...run, status: "rolled_back" } : run)),
       })),
-    edit: (save: () => Promise<void> = async () => {}) =>
+    edit: (save: () => Promise<void> = async () => {}, lastFinishedRunId = lastFinished()) =>
       editAndResendMessage({
         registry,
         details: { stateAtom: () => state, editableMessagesAtom: () => editable },
@@ -77,6 +95,7 @@ function device(name: string, environment = "host") {
         } as never,
         threadRef,
         messageId,
+        lastFinishedRunId,
         text: "Edited",
         newCommandId: requestId,
         newMessageId: MessageId.make(`${name}-message`),
@@ -152,6 +171,41 @@ describe("editAndResendMessage", () => {
       }),
     ).rejects.toThrow("disk full");
     expect(unsaved.revert).not.toHaveBeenCalled();
+  });
+
+  it("never rewinds a turn that finished after the editor opened", async () => {
+    const typing = device("typing");
+    const opened = typing.lastFinished();
+    typing.newerRun();
+    await expect(typing.edit(undefined, opened)).rejects.toThrow("The thread has changed");
+
+    const saving = device("saving");
+    let saved = () => {};
+    const waiting = saving.edit(() => new Promise((resolve) => (saved = resolve)));
+    saving.newerRun();
+    saved();
+    await expect(waiting).rejects.toThrow("The thread has changed");
+
+    for (const editor of [typing, saving]) {
+      expect(editor.revert).not.toHaveBeenCalled();
+      expect(editor.send).not.toHaveBeenCalled();
+      expect(editor.runs()).toContainEqual(["run-3", "completed"]);
+    }
+  });
+
+  it("names the run it saw, and translates the host's refusal, when the newer turn is unknown here", async () => {
+    for (const refusal of [REWIND_THREAD_CHANGED_MESSAGE, REWIND_BUSY_MESSAGE]) {
+      const stale = device("stale");
+      stale.revert.mockReturnValue(Effect.fail(new CommandFailure({ message: refusal })));
+      await expect(stale.edit()).rejects.toMatchObject({
+        message: refusal,
+        i18nMessage: [expect.anything()],
+      });
+      expect(stale.revert).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ input: expect.objectContaining({ lastFinishedRunId: "run-2" }) }),
+      );
+      expect(stale.send).not.toHaveBeenCalled();
+    }
   });
 
   it("follows the thread when the reply is lost, and keeps the text when nothing confirms it", async () => {

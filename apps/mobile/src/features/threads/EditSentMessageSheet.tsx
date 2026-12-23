@@ -5,8 +5,15 @@ import {
   editAndResendMessage,
   editedMessageError,
   NO_EDITABLE_MESSAGES,
+  readLastFinishedRunId,
 } from "@t3tools/client-runtime/state/thread-rewind";
-import { CommandId, MessageId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  type EnvironmentId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react-native";
 import { createContext, use, useState } from "react";
@@ -56,13 +63,23 @@ export function useEditSentMessage(
       threadId: target.threadId,
       messageId: message.id,
       text: message.text,
+      lastFinishedRunId: readLastFinishedRunId(
+        appAtomRegistry,
+        environmentThreadDetails.stateAtom(target),
+      ),
     });
 }
 
 export function EditSentMessageSheet({
   route,
-}: StaticScreenProps<ThreadTarget & { readonly messageId: MessageId; readonly text: string }>) {
-  const { environmentId, threadId, messageId } = route.params;
+}: StaticScreenProps<
+  ThreadTarget & {
+    readonly messageId: MessageId;
+    readonly text: string;
+    readonly lastFinishedRunId: RunId | null;
+  }
+>) {
+  const { environmentId, threadId, messageId, lastFinishedRunId } = route.params;
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
@@ -98,6 +115,7 @@ export function EditSentMessageSheet({
       commands: threadEnvironment,
       threadRef: { environmentId, threadId },
       messageId,
+      lastFinishedRunId,
       text: prompt,
       runtimeMode: appAtomRegistry.get(composerDraftsAtom)[draftKey]?.runtimeMode,
       newCommandId: CommandId.make(uuidv4()),

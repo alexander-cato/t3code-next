@@ -87,6 +87,9 @@ import {
   orchestratorMcpQuestionBlocksSend,
   isIntermediateCheckpointBaseline,
   repositoryRewindCheckpoint,
+  REWIND_BUSY_MESSAGE,
+  REWIND_THREAD_CHANGED_MESSAGE,
+  threadChangedSinceRun,
   parseDebugCommand,
   parseGoalCommand,
   orchestrationV2RunWorkStartedAt,
@@ -17951,29 +17954,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: "The thread is already rewinding. Wait for it to finish.",
+          cause: REWIND_BUSY_MESSAGE,
         });
       }
-      if (command.lastFinishedRunId !== undefined) {
-        const lastFinished = projection.runs.find((run) => run.id === command.lastFinishedRunId);
-        if (
-          lastFinished === undefined ||
-          lastFinished.status === "rolled_back" ||
-          projection.runs.some(
-            (run) =>
-              run.ordinal > lastFinished.ordinal &&
-              // A rewind keeps queued messages, and one cancelled before it started did nothing.
-              run.status !== "queued" &&
-              run.status !== "rolled_back" &&
-              !(run.status === "cancelled" && run.startedAt === null),
-          )
-        ) {
-          return yield* new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: "The thread has changed. Select a message to rewind again.",
-          });
-        }
+      if (
+        command.lastFinishedRunId !== undefined &&
+        threadChangedSinceRun(projection.runs, command.lastFinishedRunId)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: REWIND_THREAD_CHANGED_MESSAGE,
+        });
       }
 
       const now = yield* DateTime.now;

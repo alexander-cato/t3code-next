@@ -2,6 +2,9 @@ import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   findProviderHandoffAtRewindBoundary,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  REWIND_BUSY_MESSAGE,
+  REWIND_THREAD_CHANGED_MESSAGE,
+  threadChangedSinceRun,
   type CommandId,
   type MessageId,
   type OrchestrationV2ProviderTurn,
@@ -280,6 +283,42 @@ const unconfirmedRewind = () => {
   return error;
 };
 
+const threadChanged = () =>
+  translatableError(msg("The thread has changed. Select a message to rewind again."));
+
+/** A refusal the host wrote in English, as an error that can be shown in the person's language. */
+function translatedRefusal(error: unknown): unknown {
+  const text = error instanceof Error ? error.message : undefined;
+  if (text === REWIND_THREAD_CHANGED_MESSAGE) return threadChanged();
+  if (text === REWIND_BUSY_MESSAGE)
+    return translatableError(msg("The thread is already rewinding. Wait for it to finish."));
+  return error;
+}
+
+/**
+ * The newest finished run the thread shows now. Read it when someone starts choosing a rewind and
+ * pass it on with their choice: by the time they confirm, another device may have added turns.
+ */
+export function readLastFinishedRunId(
+  registry: AtomRegistry.AtomRegistry,
+  threadAtom: ThreadStateAtom,
+): RunId | null {
+  const runs = Option.getOrNull(registry.get(threadAtom).data)?.runs ?? [];
+  return (
+    runs.reduce<(typeof runs)[number] | null>(
+      (latest, run) =>
+        (run.status === "completed" ||
+          run.status === "interrupted" ||
+          run.status === "failed" ||
+          run.status === "cancelled") &&
+        (latest === null || run.ordinal > latest.ordinal)
+          ? run
+          : latest,
+      null,
+    )?.id ?? null
+  );
+}
+
 /**
  * Resolves once this request's rewind committed. The host runs one rewind at a time, so the
  * thread's `rollbackRequestId` names the request a rewind belongs to; hosts from before that
@@ -290,8 +329,9 @@ export async function waitForRevertedMessage(
   threadAtom: ThreadStateAtom,
   turnCount: number,
   requestId: CommandId,
+  lastFinishedRunId: RunId | null,
   /** Resolves "unanswered" when the reply was lost and only the projection can tell. */
-  revert: (lastFinishedRunId: RunId) => Promise<void | "unanswered">,
+  revert: () => Promise<void | "unanswered">,
   timeoutMs = 120_000,
 ): Promise<ReadonlyArray<string>> {
   const readProjection = () => Option.getOrNull(registry.get(threadAtom).data);
@@ -302,20 +342,14 @@ export async function waitForRevertedMessage(
   );
   const initialProviderThreadIds = new Set(initial?.providerThreads.map((thread) => thread.id));
   // Paging can omit the source run. Rollback commits the entire settled suffix atomically.
-  const witness = initial?.runs.reduce<(typeof initial.runs)[number] | undefined>((latest, run) => {
-    if (
-      run.ordinal <= turnCount ||
-      (run.status !== "completed" &&
-        run.status !== "interrupted" &&
-        run.status !== "failed" &&
-        run.status !== "cancelled")
-    )
-      return latest;
-    return latest === undefined || run.ordinal > latest.ordinal ? run : latest;
-  }, undefined);
-  if (witness === undefined) {
-    throw translatableError(msg("The thread has changed. Select a message to rewind again."));
-  }
+  const witness = initial?.runs.find((run) => run.id === lastFinishedRunId);
+  if (
+    initial == null ||
+    witness === undefined ||
+    witness.ordinal <= turnCount ||
+    threadChangedSinceRun(initial.runs, witness.id)
+  )
+    throw threadChanged();
   return new Promise<ReadonlyArray<string>>((resolve, reject) => {
     let settled = false;
     let reply: "waiting" | "accepted" | "unanswered" = "waiting";
@@ -363,7 +397,7 @@ export async function waitForRevertedMessage(
       finish(unconfirmedRewind());
     }, timeoutMs);
     Promise.resolve()
-      .then(() => revert(witness.id))
+      .then(revert)
       .then((outcome) => {
         reply = outcome ?? "accepted";
         inspect();
@@ -382,6 +416,8 @@ export async function rewindThread(input: {
   readonly threadRef: ScopedThreadRef;
   readonly commandId: CommandId;
   readonly turnCount: number;
+  /** From `readLastFinishedRunId` when the person started choosing this rewind. */
+  readonly lastFinishedRunId: RunId | null;
   readonly restoreFiles: boolean;
   readonly checkpoint: ReturnType<typeof findRevertCheckpoint>;
   readonly revert: (
@@ -389,13 +425,14 @@ export async function rewindThread(input: {
   ) => Promise<AtomCommandResult<unknown, unknown>>;
   readonly resend?: (() => Promise<void>) | undefined;
 }): Promise<{ readonly unrestored: ReadonlyArray<string>; readonly resendError?: unknown }> {
-  const { checkpoint, commandId, threadRef, turnCount } = input;
+  const { checkpoint, commandId, lastFinishedRunId, threadRef, turnCount } = input;
   const rewound = waitForRevertedMessage(
     input.registry,
     input.threadAtom,
     turnCount,
     commandId,
-    async (lastFinishedRunId) => {
+    lastFinishedRunId,
+    async () => {
       const result = await input.revert({
         environmentId: threadRef.environmentId,
         input: {
@@ -403,7 +440,7 @@ export async function rewindThread(input: {
           threadId: threadRef.threadId,
           turnCount,
           restoreFiles: input.restoreFiles,
-          lastFinishedRunId,
+          ...(lastFinishedRunId === null ? {} : { lastFinishedRunId }),
           ...(checkpoint === undefined
             ? {}
             : { checkpointId: checkpoint.id, scopeId: checkpoint.scopeId }),
@@ -413,7 +450,7 @@ export async function rewindThread(input: {
       if (isLostTransportCause(result.cause)) return "unanswered";
       const error = squashAtomCommandFailure(result);
       if (isRpcUnavailable(error) && error.outcomeUnknown) return "unanswered";
-      throw error;
+      throw translatedRefusal(error);
     },
   );
   let unrestored: ReadonlyArray<string>;
@@ -462,6 +499,8 @@ async function resendEditedMessage(input: {
   readonly commands: Pick<ThreadCommands, "revertCheckpoint" | "startTurn">;
   readonly threadRef: ScopedThreadRef;
   readonly messageId: MessageId;
+  /** From `readLastFinishedRunId` when the editor opened. */
+  readonly lastFinishedRunId: RunId | null;
   readonly text: string;
   readonly runtimeMode?: RuntimeMode | undefined;
   readonly newCommandId: CommandId;
@@ -471,14 +510,14 @@ async function resendEditedMessage(input: {
   const threadAtom = input.details.stateAtom(threadRef);
   const projection = Option.getOrNull(registry.get(threadAtom).data);
   const turnCount = registry.get(input.details.editableMessagesAtom(threadRef))[input.messageId];
-  if (projection === null || turnCount === undefined)
-    throw translatableError(msg("The thread has changed. Select a message to rewind again."));
+  if (projection === null || turnCount === undefined) throw threadChanged();
   return rewindThread({
     registry,
     threadAtom,
     threadRef,
     commandId: input.newCommandId,
     turnCount,
+    lastFinishedRunId: input.lastFinishedRunId,
     restoreFiles: false,
     checkpoint: findRevertCheckpoint(projection, turnCount),
     revert: (value) =>

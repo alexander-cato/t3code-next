@@ -25621,5 +25621,6 @@
   "20c2cbb8c21dd50c": ["Sedan du läste senast: ", ["counts"]],
   "62bf7238f26e179d": [["merged"], " sammanslagna"],
   "ad11d6520e0f6ee9": "En annan redigering skickas fortfarande. Vänta tills den är klar.",
-  "01752fac54953446": "Tillbakaspolningen bekräftades inte. Kontrollera tråden innan du försöker igen."
+  "01752fac54953446": "Tillbakaspolningen bekräftades inte. Kontrollera tråden innan du försöker igen.",
+  "237612037b929f0e": "Tråden spolas redan tillbaka. Vänta tills det är klart."
 }

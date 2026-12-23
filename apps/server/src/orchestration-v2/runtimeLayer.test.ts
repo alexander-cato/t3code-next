@@ -1602,7 +1602,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           Effect.flip,
         );
         assert.match(String(stale.cause), /thread has changed/);
+        assert.deepEqual(
+          yield* outbox.listByCommandId(CommandId.make(`non-git-stale-${staleRunId}`)),
+          [],
+        );
       }
+      const kept = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(kept.runs.find((run) => run.id === newer.run.id)?.status, "completed");
       yield* rewindFrom("non-git-winner", newer.run.id);
       const overlapping = yield* rewindFrom("non-git-loser", newer.run.id).pipe(Effect.flip);
       assert.match(String(overlapping.cause), /already rewinding/);

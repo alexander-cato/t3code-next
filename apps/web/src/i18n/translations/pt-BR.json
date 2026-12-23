@@ -25802,5 +25802,6 @@
   "20c2cbb8c21dd50c": ["Desde a última leitura: ", ["counts"]],
   "62bf7238f26e179d": [["merged"], " mesclados"],
   "ad11d6520e0f6ee9": "Outra edição ainda está sendo enviada. Aguarde a conclusão.",
-  "01752fac54953446": "A volta da thread não foi confirmada. Verifique a thread antes de tentar novamente."
+  "01752fac54953446": "A volta da thread não foi confirmada. Verifique a thread antes de tentar novamente.",
+  "237612037b929f0e": "A thread já está voltando. Aguarde a conclusão."
 }

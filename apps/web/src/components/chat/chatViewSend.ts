@@ -2,6 +2,7 @@ import {
   CommandId,
   type EnvironmentId,
   type ModelSelection,
+  type RunId,
   type ScopedThreadRef,
   type ThreadId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -9,6 +10,7 @@ import {
 import {
   wasBootstrapThreadDeleted,
   wasBootstrapThreadNotCreated,
+  thrownErrorMessage,
 } from "@t3tools/client-runtime/errors";
 import { Atom } from "effect/reactivity";
 import { type M, getMessages, msg, plural, part } from "gt-react";
@@ -187,6 +189,7 @@ export async function rewindToMessage(input: {
   readonly routeThreadRef: ScopedThreadRef;
   readonly threadId: ThreadId;
   readonly turnCount: number;
+  readonly lastFinishedRunId: RunId | null;
   readonly restoreFiles: boolean;
   readonly checkpoint: ReturnType<typeof findRevertCheckpoint>;
   readonly draftTarget: ScopedThreadRef | DraftId;
@@ -230,6 +233,7 @@ export async function rewindToMessage(input: {
       threadRef: { environmentId, threadId: input.threadId },
       commandId: CommandId.make(randomUUID()),
       turnCount: input.turnCount,
+      lastFinishedRunId: input.lastFinishedRunId,
       restoreFiles: input.restoreFiles,
       checkpoint: input.checkpoint,
       revert: input.revertThreadCheckpoint,
@@ -240,7 +244,7 @@ export async function rewindToMessage(input: {
       // The original row is gone, so the edit is recovered in the draft below.
       toastManager.add({
         type: "error",
-        title: resendError instanceof Error ? resendError.message : m(msg("An error occurred.")),
+        title: thrownErrorMessage(resendError, m) ?? m(msg("An error occurred.")),
         description: m(msg("Your unsaved edit was kept in the composer.")),
       });
     }
@@ -368,7 +372,7 @@ export async function rewindToMessage(input: {
     return { error: null, prompt: nextPrompt };
   } catch (error) {
     return {
-      error: error instanceof Error ? error.message : m(msg("Failed to revert thread state.")),
+      error: thrownErrorMessage(error, m) ?? m(msg("Failed to revert thread state.")),
     };
   }
 }

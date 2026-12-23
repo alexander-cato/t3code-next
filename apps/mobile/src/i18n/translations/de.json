@@ -15466,5 +15466,6 @@
   "c210b884113163fd": "Du kannst dies schließen. Deine Änderung wird trotzdem gesendet.",
   "ae968abc8611ccad": "Deine Bearbeitung konnte nicht gespeichert werden und wurde daher nicht gesendet.",
   "01752fac54953446": "Das Zurückspulen wurde nicht bestätigt. Prüfe den Thread, bevor du es erneut versuchst.",
-  "ad11d6520e0f6ee9": "Eine andere Bearbeitung wird noch gesendet. Warte, bis sie fertig ist."
+  "ad11d6520e0f6ee9": "Eine andere Bearbeitung wird noch gesendet. Warte, bis sie fertig ist.",
+  "237612037b929f0e": "Der Thread wird bereits zurückgespult. Warte, bis das abgeschlossen ist."
 }

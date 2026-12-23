@@ -15479,5 +15479,6 @@
   "c210b884113163fd": "Vous pouvez fermer cette fenêtre. Votre modification sera quand même envoyée.",
   "ae968abc8611ccad": "Impossible d'enregistrer votre modification, elle n'a donc pas été envoyée.",
   "01752fac54953446": "Le retour en arrière n’a pas été confirmé. Vérifiez le fil avant de réessayer.",
-  "ad11d6520e0f6ee9": "Une autre modification est encore en cours d’envoi. Attendez qu’elle se termine."
+  "ad11d6520e0f6ee9": "Une autre modification est encore en cours d’envoi. Attendez qu’elle se termine.",
+  "237612037b929f0e": "Un retour en arrière est déjà en cours dans ce fil. Attendez qu’il se termine."
 }
