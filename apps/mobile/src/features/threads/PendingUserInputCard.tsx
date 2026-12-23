@@ -162,7 +162,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
     ]),
   );
 
-  const { cardCoverage, cardProgress, maxHeight } = props;
+  const { cardCoverage, cardProgress, maxHeight, spaceRef } = props;
   const barHeight = useSharedValue(0);
   const cardHeight = useSharedValue(0);
   // The limit follows the keyboard; the card's own layout reports back frames later.
@@ -445,7 +445,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
     >
       {Platform.OS === "ios" ? (
         <Animated.View
-          ref={props.spaceRef}
+          ref={spaceRef}
           onLayout={props.onSpaceLayout}
           collapsable={false}
           pointerEvents="none"
