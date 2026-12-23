@@ -103,6 +103,7 @@ export const layer = HttpApiBuilder.group(
         const { snapshot } = yield* loadSubscriberShellSnapshot({
           sql,
           listShellIndex: threadManagement.listActiveShellIndex(),
+          listOlderUserMessageTimes: threadManagement.listOlderUserMessageTimes,
           readThreads: (threadIds) =>
             threadManagement.readShellSnapshot({
               location: "active",

@@ -16,7 +16,11 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { connectedEnvironmentIdsAtom, environmentPresentations } from "./presentation";
 import { environmentProjects } from "./projects";
 import { environmentSession, sessionHasScope, useEnvironmentScope } from "./session";
-import { environmentThreadShells, orchestratorRequestRowsAtom } from "./threads";
+import {
+  environmentThreadShells,
+  olderSettledThreads,
+  orchestratorRequestRowsAtom,
+} from "./threads";
 
 const sameIds = (left: ReadonlyArray<EnvironmentId>, right: ReadonlyArray<EnvironmentId>) =>
   left.length === right.length && left.every((id, index) => id === right[index]);
@@ -41,6 +45,7 @@ export const orchestratorEnvironment = createOrchestratorEnvironmentAtoms(connec
   environmentIdsAtom: orchestratorEnvironmentIdsAtom,
   threadShellsAtom: environmentThreadShells.quietThreadShellsAtom,
   delegatedUnderParentAtom: environmentThreadShells.delegatedUnderParentAtom,
+  olderSettledAtom: olderSettledThreads.olderSettledAtom,
 });
 
 /** Every open request in a project, with the tasks each is about. */

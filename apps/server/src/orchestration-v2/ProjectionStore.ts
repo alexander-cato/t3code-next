@@ -77,6 +77,7 @@ import type {
   RunAttemptId,
 } from "@t3tools/contracts";
 import {
+  RECENT_PROJECT_USE_MS,
   IDLE_COMPACTION_TEXT,
   idleCompactionOf,
   isProviderNativeSubagentThread,
@@ -969,6 +970,13 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<ActiveShellIndexEntry>,
     ProjectionStoreV2Error
   >;
+  /**
+   * When the user last wrote in each project's threads settled before `settledBefore`, or to its
+   * orchestrator if that is newer. Leaves out times older than `RECENT_PROJECT_USE_MS`.
+   */
+  readonly listOlderUserMessageTimes: (
+    settledBefore: DateTime.Utc,
+  ) => Effect.Effect<ReadonlyMap<ProjectId, string>, ProjectionStoreV2Error>;
   /**
    * Active threads, optionally limited to one project or to candidates for a live status.
    * `archived` lists archived threads instead.
@@ -12764,11 +12772,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND n.kind = 'root_turn' AND n.run_id IS NULL
     `;
 
-    const latestUserMessage = (authored: boolean) => sql`(
+    const latestUserMessage = (authored: boolean, since?: Statement.Fragment) => sql`(
       SELECT message.updated_at
       FROM orchestration_v2_projection_messages message
       WHERE message.thread_id = t.thread_id
         AND message.role = 'user'
+        ${since === undefined ? sql`` : sql`AND message.updated_at >= ${since}`}
         ${
           authored
             ? sql`AND json_extract(message.payload_json, '$.createdBy') = 'user'
@@ -14403,6 +14412,59 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       }));
     }, Effect.mapError(shellSnapshotReadError));
 
+    const listOlderUserMessageTimes = Effect.fn("ProjectionStore.listOlderUserMessageTimes")(
+      function* (settledBefore: DateTime.Utc) {
+        const recentSince = DateTime.formatIso(
+          DateTime.subtract(yield* DateTime.now, { milliseconds: RECENT_PROJECT_USE_MS }),
+        );
+        // A message is never newer than its thread's settle time, so only threads settled after
+        // the bound can beat it. Without the bound, every recently settled worker thread has its
+        // agent messages read to find none by the user.
+        const since = sql`max(${recentSince}, coalesce(leads.written_at, ''))`;
+        const rows = yield* sql<{
+          readonly project_id: string;
+          readonly written_at: string | null;
+        }>`
+          WITH leads AS MATERIALIZED (
+            SELECT t.project_id, max(${latestUserAuthoredMessageAt}) AS written_at
+            FROM orchestration_v2_projection_threads t
+              INDEXED BY orchestration_v2_projection_threads_active_shell_idx
+            WHERE t.deleted_at IS NULL
+              AND t.archived_at IS NULL
+              AND t.thread_id GLOB 'orchestrator:*'
+              AND t.thread_id NOT GLOB 'orchestrator:global:*'
+              AND ${indexedField("$.settledOverride")} IS NOT 'settled'
+            GROUP BY t.project_id
+          )
+          SELECT project_id, max(written_at) AS written_at FROM (
+            SELECT project_id, written_at FROM leads WHERE written_at >= ${recentSince}
+            UNION ALL
+            SELECT t.project_id, ${latestUserMessage(true, since)} AS written_at
+            FROM orchestration_v2_projection_threads t
+              INDEXED BY orchestration_v2_projection_threads_active_shell_idx
+              LEFT JOIN leads ON leads.project_id = t.project_id
+            WHERE t.deleted_at IS NULL
+              AND t.archived_at IS NULL
+              AND ${indexedField("$.settledOverride")} = 'settled'
+              AND ${indexedField("$.settledAt")} >= ${since}
+              AND ${indexedField("$.settledAt")} < ${DateTime.formatIso(settledBefore)}
+              AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
+              AND ${indexedField("$.lineage.sideChat")} IS NOT 1
+              AND ${indexedField("$.delegatedFrom.threadId")} IS NULL
+          )
+          GROUP BY project_id
+        `;
+        return new Map(
+          rows.flatMap((row) =>
+            row.written_at === null
+              ? []
+              : [[ProjectId.make(row.project_id), row.written_at] as const],
+          ),
+        );
+      },
+      Effect.mapError(shellSnapshotReadError),
+    );
+
     const listActiveThreads = Effect.fn("ProjectionStore.listActiveThreads")(function* (
       projectId?: ProjectId,
       liveCandidatesOnly?: boolean,
@@ -14679,6 +14741,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       countThreads: readOnReader(countThreads),
       findWelcomeThreadId: readOnReader(findWelcomeThreadId),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
+      listOlderUserMessageTimes: readOnReader(listOlderUserMessageTimes),
       listActiveThreads: readOnReader(listActiveThreads),
       readShellSnapshot: readOnReader(readShellSnapshot),
       listOlderSettledThreads: readOnReader(listOlderSettledThreads),

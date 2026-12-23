@@ -121,6 +121,7 @@ export function useSidebarOrchestrators(input: {
         nextWakeAt: orchestrator?.nextWakeAt,
       });
     },
+    standings,
     scopedProjectKeys: input.scopedProjectKeys,
     hiddenThreadKeys,
     showAll,
