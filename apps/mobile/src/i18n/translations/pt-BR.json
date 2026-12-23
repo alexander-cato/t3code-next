@@ -15391,5 +15391,7 @@
   "cf08e690c050c0af": "Não foi possível enviar a resposta.",
   "47707c446d5d4f6b": "Pular por enquanto",
   "da0e7cbfee22caf0": "Nenhuma pergunta pendente.",
-  "293778836801c92a": "Pular pergunta"
+  "293778836801c92a": "Pular pergunta",
+  "70803bde1b4037bd": "A nova tentativa envia as mensagens da fila sem reiniciar o turno cancelado.",
+  "dee5e88e16d38c55": "Tentar enviar a fila de novo"
 }

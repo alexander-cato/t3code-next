@@ -19723,6 +19723,8 @@
   "3d0e295b86d9e213": "Worktrees so viele Tage nach dem Erledigen ihres Threads entfernen. Bei 0 Tagen werden sie bei der nächsten Bereinigung entfernt. Branches und Thread-Verlauf bleiben erhalten.",
   "4b1741f3c194a123": "Unveränderte Worktrees löschen",
   "c05ccb338ab7c6a5": "Worktrees ohne Commits über den Standard-Branch hinaus entfernen.",
+  "f7c2bab559baef07": "Git-Worktrees mit Bearbeitungen, nicht versionierten oder ignorierten Dateien (einschließlich node_modules) bleiben immer erhalten. „Jetzt löschen“ kann Ordner von Threads ohne Projekt samt ihren Dateien löschen.",
+  "0b3033697b217fdd": "Git-Worktrees mit Bearbeitungen, nicht versionierten oder ignorierten Dateien (einschließlich node_modules) bleiben immer erhalten. Ordner von Threads ohne Projekt bleiben erhalten, wenn sie etwas anderes als node_modules enthalten.",
   "3a8efe91af5691da": "Einschließlich ignorierter Dateien, außer node_modules.",
   "57b6da999c6ba69d": "Löscht nicht versionierte und ignorierte Dateien, einschließlich .env.",
   "1076a32182269155": "Behält Bearbeitungen und nicht versionierte Dateien. Löscht ignorierte Dateien, einschließlich .env.",
@@ -25860,5 +25862,7 @@
     "Gilt für jeden Server ",
     ["server"],
     ", den diese Agenten laden, in jedem Projekt."
-  ]
+  ],
+  "dee5e88e16d38c55": "Warteschlange erneut senden",
+  "70803bde1b4037bd": "Beim erneuten Versuch werden die Nachrichten in der Warteschlange gesendet, ohne den abgebrochenen Schritt neu zu starten."
 }

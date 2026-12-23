@@ -199,6 +199,7 @@ interface ClaudeHarnessOptions {
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
   readonly promptSuggestions?: boolean;
   readonly backgroundCompaction?: boolean;
+  readonly acknowledgeQueryLoss?: true;
 }
 
 interface ClaudeTurnOptions {
@@ -293,6 +294,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
     runtimePolicy: baseRuntimePolicy,
     promptSuggestions: Effect.succeed(options.promptSuggestions === true),
     backgroundCompaction: Effect.succeed(options.backgroundCompaction === true),
+    ...(options.acknowledgeQueryLoss && { acknowledgeQueryLoss: true }),
   });
   const thread = yield* harness.ensureThread({
     threadId,
@@ -1293,6 +1295,38 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       assert.equal(
         makeProviderFailure({ cause: exit.cause, class: "provider_error" }).message,
         expectedMessage(cwd),
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    {
+      name: "pre-offer failure is marked not offered",
+      failOpen: true,
+      failOffer: false,
+      notOffered: true,
+    },
+    {
+      name: "offer failure stays uncertain",
+      failOpen: false,
+      failOffer: true,
+      notOffered: false,
+    },
+  ] as const)("marks delivery of a start failure: $name", ({ failOpen, failOffer, notOffered }) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        query: {
+          onOpen: () =>
+            failOpen ? Effect.fail(claudeRunnerError("open", "rejected open")) : Effect.void,
+          onOffer: () =>
+            failOffer ? Effect.fail(claudeRunnerError("offer", "rejected offer")) : Effect.void,
+        },
+      });
+      const error = yield* Effect.flip(h.startTurn("Hello"));
+      assert.instanceOf(error, ProviderAdapter.ProviderAdapterTurnStartError);
+      assert.equal(
+        (error as ProviderAdapter.ProviderAdapterTurnStartError).promptNotOffered === true,
+        notOffered,
       );
     }).pipe(Effect.provide(layerAdapterTest)),
   );
@@ -8573,11 +8607,13 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each([{ exitsDuringTurn: false }, { exitsDuringTurn: true }] as const)(
-    "a pending session cron keeps the idle Claude session alive and is listed until its process ends (exitsDuringTurn=$exitsDuringTurn)",
-    ({ exitsDuringTurn }) =>
+  it.effect.each(["interrupt", "exit during turn", "refused idle handoff"] as const)(
+    "a pending session cron keeps the idle Claude session alive and is listed until its process ends (%s)",
+    (ending) =>
       Effect.gen(function* () {
-        const h = yield* makeClaudeHarness();
+        const h = yield* makeClaudeHarness(
+          ending === "refused idle handoff" ? { acknowledgeQueryLoss: true } : {},
+        );
         yield* h.startTurn("Run this at 00:13.");
         const cron: SessionCronSummary = {
           id: "35f28405",
@@ -8609,10 +8645,27 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.lengthOf(h.publishedRoster(), 1);
         assert.isFalse(backgroundWorkHoldsCompletion(h.publishedRoster()));
 
-        if (exitsDuringTurn) {
+        if (ending === "exit during turn") {
           yield* h.startTurn("Anything else?", { providerTurnOrdinal: 2 });
           yield* h.claude.endStream;
           yield* h.awaitTerminal(2);
+        } else if (ending === "refused idle handoff") {
+          yield* h.claude.endStream;
+          const lost = yield* h.harness.awaitEventOf(
+            "background_work.lost",
+            (e) => e.query !== undefined,
+          );
+          assert.deepEqual(lost.query!.endedTaskIds, ["claude-session-cron:35f28405"]);
+          yield* h.runtime.settleQueryLoss!(lost.query!.sequence, {
+            remaining: lost.tasks,
+            accepted: [],
+            retiredNodes: [],
+            retiredItems: [],
+          });
+          // The loss writer clears the stored roster; the session only stops holding the job.
+          yield* TestClock.adjust("1 millis");
+          assert.isFalse(yield* h.hasPendingBackgroundWork);
+          return;
         } else {
           yield* h.runtime.interruptTurn({
             providerThread: h.lastProviderThread(),

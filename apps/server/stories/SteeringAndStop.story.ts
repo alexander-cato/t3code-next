@@ -1058,6 +1058,11 @@ describe("Regressions: Steering & Stop Safety", () => {
       const t1 = Thread.ref("unread-steer-stream-exit");
       const codex = ProviderInstanceId.make("codex");
       const altModel = { instanceId: codex, model: "alt-model" };
+      const story = Story.make({
+        name: "steering-stop-stream-exit",
+        providers: { codex: { prefersMessageReferences: true } },
+        continueThreadsAfterServerUpdate: false,
+      });
       return story(
         Story.runningTurn(t1, "first"),
         Story.when(Thread.queue(t1, "before")),

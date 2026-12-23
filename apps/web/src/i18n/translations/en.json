@@ -19438,6 +19438,8 @@
   "3d0e295b86d9e213": "Remove worktrees this many days after their thread settles. Set 0 days to remove them at the next cleanup. Branches and thread history are kept.",
   "4b1741f3c194a123": "Delete unchanged worktrees",
   "c05ccb338ab7c6a5": "Remove worktrees with no commits beyond the default branch.",
+  "f7c2bab559baef07": "Git worktrees with edits, untracked files or ignored files (including node_modules) are always kept. Delete now can delete folders of threads without a project along with their files.",
+  "0b3033697b217fdd": "Git worktrees with edits, untracked files or ignored files (including node_modules) are always kept. Folders of threads without a project are kept if they hold anything except node_modules.",
   "3a8efe91af5691da": "Includes ignored files, except node_modules.",
   "57b6da999c6ba69d": "Deletes untracked and ignored files, including .env.",
   "1076a32182269155": "Keeps edits and untracked files. Deletes ignored files, including .env.",
@@ -25454,5 +25456,7 @@
   "653d37f12f74b1d1": "One sign-in covers every project",
   "241f1d4988498f9c": "Different headers",
   "fa90ef8b42535af9": "Different environment values",
-  "36192eff8ea35484": ["Covers every ", ["server"], " these agents load, in any project."]
+  "36192eff8ea35484": ["Covers every ", ["server"], " these agents load, in any project."],
+  "dee5e88e16d38c55": "Retry queue",
+  "70803bde1b4037bd": "Retrying sends queued messages without restarting the cancelled turn."
 }

@@ -306,6 +306,7 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
   const layerBaseThreadLaunch = ThreadLaunchService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        ProjectionStore.layer.pipe(Layer.provideMerge(layerDatabase)),
         layerConfig,
         layerProjectService,
         layerManagedFolders,

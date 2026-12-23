@@ -20,6 +20,7 @@ import {
   OrchestrationV2ProviderRetry,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
+  type OrchestrationV2RunAttempt,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
@@ -225,6 +226,17 @@ export const ProviderAdapterEvent = Schema.Union([
   // The query process exited under a live session before this work reported back.
   Schema.Struct({
     type: Schema.Literal("background_work.lost"),
+    query: Schema.optional(
+      Schema.Struct({
+        sequence: PositiveInt,
+        runId: RunId,
+        attemptId: RunAttemptId,
+        nativeThreadId: Schema.String,
+        bufferedTaskIds: Schema.Array(Schema.String),
+        /** Tasks that lived only in the lost process, so a refused handoff cannot hold them. */
+        endedTaskIds: Schema.Array(Schema.String),
+      }),
+    ),
     driver: ProviderDriverKind,
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
@@ -464,6 +476,12 @@ export class ProviderAdapterTurnStartError extends Schema.TaggedError<ProviderAd
     cause: Schema.optional(Schema.Defect()),
     /** The agent received no part of the turn, so context staged for it is still unsent. */
     refusedBeforePrompt: Schema.optional(Schema.Boolean),
+    /**
+     * The failure is provably earlier than the prompt reaching the provider, but it is not a
+     * refusal: the original cause and normal start retries still apply. Unlike
+     * `refusedBeforePrompt` this does not steer session recovery.
+     */
+    promptNotOffered: Schema.optional(Schema.Boolean),
   },
 ) {
   override get message(): string {
@@ -621,6 +639,7 @@ export const ProviderAdapterError = Schema.Union([
 export type ProviderAdapterError = typeof ProviderAdapterError.Type;
 
 export interface ProviderAdapterOpenSessionInput {
+  readonly acknowledgeQueryLoss?: boolean;
   readonly threadId: ThreadId;
   readonly providerSessionId: ProviderSessionId;
   readonly modelSelection: ModelSelection;
@@ -647,6 +666,11 @@ export interface ProviderAdapterEnsureThreadInput {
 }
 
 export interface ProviderAdapterTurnInput {
+  /** Commit exact native input before an unattended request crosses the transport. */
+  readonly beforePrompt?: (
+    nativeThreadId?: string,
+    digest?: string,
+  ) => Effect.Effect<void, ProviderAdapterTurnStartError>;
   readonly agentFeedback?: AgentFeedbackMode;
   readonly appThread: OrchestrationV2AppThread;
   readonly threadId: ThreadId;
@@ -861,7 +885,28 @@ export type ProviderAdapterSubagentOutcome = {
   readonly result: OrchestrationV2Subagent["result"];
 };
 
+export interface QueryLossReceipt {
+  readonly remaining: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
+  readonly accepted: ReadonlyArray<string>;
+  readonly retiredNodes: ReadonlyArray<NodeId>;
+  readonly retiredItems: ReadonlyArray<TurnItemId>;
+}
+
 export interface ProviderAdapterSessionRuntime {
+  /** Resolve a previous query's roster before committing a new recovery start. */
+  readonly awaitQueryLoss?: (
+    nativeThreadId: string,
+  ) => Effect.Effect<void, ProviderAdapterProtocolError>;
+  /** Keep this query fenced until a new attachment can verify a lost writer reply. */
+  readonly deferQueryLoss?: (
+    sequence: number,
+    reconcile: Effect.Effect<boolean>,
+  ) => Effect.Effect<boolean>;
+  /** The event pump acknowledges only after the guarded provider batch commits. */
+  readonly settleQueryLoss?: (
+    sequence: number,
+    result: QueryLossReceipt | undefined,
+  ) => Effect.Effect<void>;
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
   readonly providerSessionId: ProviderSessionId;
@@ -879,6 +924,39 @@ export interface ProviderAdapterSessionRuntime {
   readonly subscribeEvents?: (
     accept?: (event: ProviderAdapterEvent) => boolean,
   ) => Effect.Effect<ProviderAdapterEventSubscription>;
+  readonly verifyRestartPrompt?: (
+    thread: OrchestrationV2ProviderThread,
+    turn: Pick<
+      OrchestrationV2ProviderTurn,
+      "providerThreadId" | "nativeTurnRef" | "restartPromptDigest" | "runAttemptId"
+    >,
+    pendingAttempt?: Pick<
+      OrchestrationV2RunAttempt,
+      "id" | "nativeThreadId" | "providerThreadId" | "promptDelivery" | "restartPromptDigest"
+    >,
+  ) => Effect.Effect<"confirmed" | "finished" | "unknown">;
+  /** A persisting subscriber acknowledges queued writes before runtime cleanup. */
+  readonly subscribeRunEvents?: (
+    threadId: ThreadId,
+    owner?: {
+      readonly attempt: Pick<
+        OrchestrationV2RunAttempt,
+        "id" | "runId" | "providerThreadId" | "nativeThreadId" | "providerInstanceId"
+      >;
+      readonly rememberLoss: (
+        ownsGeneration: () => boolean,
+      ) => Effect.Effect<void, import("effect/Cause").Cause<unknown>>;
+    },
+    accept?: (event: ProviderAdapterEvent) => boolean,
+  ) => Effect.Effect<
+    ProviderAdapterEventSubscription & {
+      readonly queryLossBarrier?: (sequence: number) => Effect.Effect<QueryLossReceipt | undefined>;
+      readonly ingestionFailed?: Effect.Effect<void>;
+      readonly drained: Effect.Effect<void>;
+      readonly awaitCleanup: Effect.Effect<void>;
+    },
+    ProviderAdapterEventStreamError
+  >;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (

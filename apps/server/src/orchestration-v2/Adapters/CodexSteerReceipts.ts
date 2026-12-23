@@ -1,4 +1,4 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind, type RunAttemptId } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 export type CodexSteerUpdate = Extract<
@@ -19,7 +19,12 @@ export interface CodexSteerState {
   carriedSteersRecorded?: true;
 }
 
-type Turn = Pick<ProviderAdapter.ProviderAdapterTurnInput, "threadId" | "runId" | "message">;
+type Turn = Pick<
+  ProviderAdapter.ProviderAdapterTurnInput,
+  "threadId" | "runId" | "attemptId" | "message"
+>;
+
+export const codexStartClientId = (attemptId: RunAttemptId | null) => `t3-start:${attemptId}`;
 
 export function recordCodexSteers(
   context: CodexSteerState & { readonly input: Turn; readonly subagent: unknown },
@@ -33,12 +38,12 @@ export function recordCodexSteers(
     return [{ ...steer.update, status: "completed", atPromptStart: true }];
   }
   // Both item/started and item/completed can report this prompt. A subagent shares its parent's input.
-  const { message, threadId, runId } = context.input;
+  const { message, threadId, runId, attemptId } = context.input;
   if (
     context.subagent !== null ||
     context.carriedSteersRecorded ||
     message.carriedSteerMessageIds === undefined ||
-    clientId !== message.messageId
+    (clientId !== message.messageId && clientId !== codexStartClientId(attemptId))
   )
     return [];
   context.carriedSteersRecorded = true;

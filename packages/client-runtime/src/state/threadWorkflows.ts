@@ -1,6 +1,7 @@
 import {
   type ChatAttachment,
   type ModelSelection,
+  hasBlockingRestartRequest,
   isCompactionCommandMessage,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts";
@@ -54,6 +55,11 @@ export interface ThreadQueueWorkflowState {
   readonly activeRun: Run | null;
   readonly queuedRuns: ReadonlyArray<QueuedThreadRun>;
   readonly isHeld: boolean;
+  readonly queueRetry?: {
+    readonly threadId: Run["threadId"];
+    readonly cancelledStartAttemptId: NonNullable<Run["activeAttemptId"]>;
+    readonly cancelledStartVersion?: string;
+  };
   readonly canPromoteToSteer: boolean;
   /** The active run is a compaction, so promoting a queued message stops it instead of steering. */
   readonly promoteSkipsCompaction: boolean;
@@ -350,19 +356,56 @@ export function deriveThreadQueueWorkflowState(
     };
   });
 
+  const isHeld = projection.runs.some((run) => run.status === "queued" && run.queueHeld === true);
+  const claim = activeRun?.cancelledStartClaim;
+  const attemptId = claim?.attemptId ?? activeRun?.cancelledStartAttemptId;
+  const retry =
+    attemptId !== undefined &&
+    activeRun !== null &&
+    activeRun.activeAttemptId === attemptId &&
+    activeRun.cancelledStartVersion === undefined &&
+    activeRun.restartContinuationOfRunId !== undefined &&
+    (activeRun.status === "starting" || activeRun.status === "running") &&
+    !isHeld &&
+    !runStopRequested(projection, activeRun.id) &&
+    projection.thread.archivedAt == null &&
+    projection.thread.deletedAt == null &&
+    projection.thread.settledOverride !== "settled" &&
+    projection.thread.handoff?.state !== "departing" &&
+    projection.thread.handoff?.state !== "departed" &&
+    queuedRuns.some(
+      ({ message }) => message?.createdBy === "user" && message.scheduledTaskId === undefined,
+    ) &&
+    !projection.providerTurns.some((turn) => turn.runAttemptId === attemptId) &&
+    !hasBlockingRestartRequest(projection.runtimeRequests, activeRun.rootNodeId) &&
+    !projection.turnItems.some(
+      (item) =>
+        item.type === "secret_request" &&
+        item.runId === activeRun.id &&
+        item.secretStatus === "pending",
+    );
+
   return {
     activeRun,
     queuedRuns,
-    isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
+    isHeld,
+    ...(retry && {
+      queueRetry: {
+        threadId: projection.thread.id,
+        cancelledStartAttemptId: attemptId,
+        ...(claim && { cancelledStartVersion: claim.version }),
+      },
+    }),
     canSendNow:
       activeRun === null &&
       projection.thread.archivedAt == null &&
       projection.thread.deletedAt == null,
     canPromoteToSteer:
-      promoteSkipsCompaction ||
-      ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
-        (capabilities === undefined || canSteer)) ||
-      (hasSteerableProviderTurn && canSteer),
+      attemptId === undefined &&
+      (promoteSkipsCompaction ||
+        ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
+          (capabilities === undefined || canSteer)) ||
+        (hasSteerableProviderTurn && canSteer)),
     promoteSkipsCompaction,
   };
 }

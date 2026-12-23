@@ -15253,5 +15253,7 @@
   "cf08e690c050c0af": "Det gick inte att skicka svaret.",
   "47707c446d5d4f6b": "Hoppa över tills vidare",
   "da0e7cbfee22caf0": "Inga väntande frågor.",
-  "293778836801c92a": "Hoppa över frågan"
+  "293778836801c92a": "Hoppa över frågan",
+  "70803bde1b4037bd": "Ett nytt försök skickar meddelandena i kön utan att starta om den avbrutna turen.",
+  "dee5e88e16d38c55": "Försök skicka kön igen"
 }

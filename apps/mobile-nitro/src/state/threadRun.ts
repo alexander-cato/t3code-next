@@ -14,7 +14,10 @@ import {
   deriveThreadStructureRuntime,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  runStopRequested,
+  type ThreadQueueWorkflowState,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
@@ -203,10 +206,10 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
   return result;
 }
 
-export async function resumeQueue(ref: ThreadRef) {
+export async function resumeQueue(ref: ThreadRef, retry?: ThreadQueueWorkflowState["queueRetry"]) {
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.resumeThreadQueue, {
     environmentId: ref.environmentId,
-    input: { threadId: ref.threadId },
+    input: retry ?? { threadId: ref.threadId },
   });
   if (result._tag === "Success") armLiveActivityForThread(ref);
   return result;

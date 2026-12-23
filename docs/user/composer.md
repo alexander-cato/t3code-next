@@ -169,6 +169,8 @@ On web and desktop, a steer marked **Waiting to be read** has already been sent 
 
 If you stop the agent or the server restarts, queued messages pause in order. Click **Resume** in an empty composer (or send a new message) to continue. When the provider supports native continuation, **Resume** continues without sending a new prompt.
 
+If automatic recovery was cancelled before a turn started, choose **Retry queue** to send your waiting messages in order. This won’t restart the cancelled turn. If the connection dropped and **Retry queue** is missing, reopen the thread after reconnecting.
+
 ## Commands and skills
 
 Type `/` for commands or `$` for skills from the selected environment and provider.

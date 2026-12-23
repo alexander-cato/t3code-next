@@ -1,3 +1,20 @@
+import { restartContinuationBlocked } from "./RestartBackgroundNote.ts";
+import {
+  matchesMonitorOwner,
+  monitorCleanup,
+  authorizedMonitorCleanup,
+  scopeMonitorLoss,
+  protectRetainedMonitorWork,
+  parentShellAliases,
+  retireChildLaunches,
+  verifiedClaudeParent,
+  promotedMonitorMatches,
+  latestMonitorRun,
+  sharesMonitorWork,
+  rosterKey,
+  restartStopRequested,
+} from "./RestartContinuation.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -21,6 +38,7 @@ import {
   type ServerSettings as ServerSettingsValue,
   ThreadId,
   type OrchestrationV2TurnItem,
+  type OrchestrationV2StoredEvent,
   type ProviderThreadId,
   type ProviderTurnId,
 } from "@t3tools/contracts";
@@ -31,10 +49,14 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as NodePath from "@effect/platform-node/NodePath";
+import { withTerminalStartReservation } from "../workspace/workspaceLease.ts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -75,12 +97,13 @@ import {
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
-import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
-  cancelledTurnItemWork,
+  verifiedLossWork,
+  isAwaitedWork,
+  nativeChildResumeId,
   latestStartedRun,
   mergeRestartCancelledBackgroundWork,
 } from "./RestartBackgroundNote.ts";
@@ -113,6 +136,10 @@ interface OwnBusyTurns {
   readonly providerThreadIds: ReadonlyArray<ProviderThreadId>;
   readonly throughRunOrdinal: number;
 }
+const isProviderAdapterEventStreamError = Schema.is(
+  ProviderAdapter.ProviderAdapterEventStreamError,
+);
+
 const isOwnBusyTurn = (turnKey: string, own: OwnBusyTurns) =>
   own.providerThreadIds.some((id) => {
     const prefix = busyTurnPrefix(id);
@@ -287,6 +314,7 @@ export interface ProviderSessionManagerV2Shape {
     Option.Option<ProviderAdapter.ProviderAdapterSessionRuntime>,
     ProviderSessionManagerV2Error
   >;
+  readonly liveWorkspacePaths: Effect.Effect<ReadonlyArray<string>>;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
   readonly close: (
     providerSessionId: ProviderSessionId,
@@ -514,6 +542,7 @@ export const layerWithOptions = (
   ProviderSessionManagerV2,
   never,
   | CommandOutputHub.CommandOutputHub
+  | EffectOutbox.EffectOutboxV2
   | EventSink.EventSinkV2
   | FileSystem.FileSystem
   | IdAllocator.IdAllocatorV2
@@ -531,6 +560,7 @@ export const layerWithOptions = (
     Effect.gen(function* () {
       const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
       const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path.pipe(Effect.provide(NodePath.layer));
       const prepareTextCache = yield* DocumentText.makeAttachmentTextPreparer();
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -565,6 +595,7 @@ export const layerWithOptions = (
         return agentTools(expanded.servers, tools.disabledSkills, tools.disabledAgentMcpServers);
       });
       const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
       const promptSuggestionStore = yield* SubscriptionRef.make<
         ReadonlyMap<ThreadId, NonNullable<OrchestrationV2PromptSuggestion>>
@@ -715,6 +746,9 @@ export const layerWithOptions = (
           }),
       );
       const sessions = yield* Ref.make(new Map<string, LiveSessionEntry>());
+      // Removing a routable entry precedes subscriber drain and scope teardown.
+      // An ID can be reused while the previous adapter is still closing.
+      const occupied = new Map<Scope.Closeable, string>();
       // Retry per released entry; reusing ids must not lose cleanup for earlier threads.
       const releaseRecordRetries = yield* FiberSet.make();
       const releaseCleanups = yield* FiberSet.make();
@@ -1035,6 +1069,110 @@ export const layerWithOptions = (
               ),
             );
 
+      // A replacement session can serve other threads while the old owners drain.
+      type RunOwner = Parameters<
+        NonNullable<ProviderAdapter.ProviderAdapterSessionRuntime["subscribeRunEvents"]>
+      >[1];
+      type SourceRelease = {
+        readonly validatedLoss: boolean;
+        readonly sessionId: ProviderSessionId;
+        readonly secured: Deferred.Deferred<void>;
+        readonly drains: Array<Deferred.Deferred<void>>;
+        monitor?: NonNullable<ReturnType<typeof monitorCleanup>> & {
+          readonly original: Pick<
+            ProjectionStore.ProjectionRuntimeRecoveryState,
+            "providerThreads" | "turnItems" | "subagents"
+          >;
+        };
+        owner?: RunOwner;
+        readonly generation: number;
+        readonly ready: Deferred.Deferred<boolean>;
+        committed: boolean;
+      };
+      const releasingSources = new Map<string, SourceRelease>();
+      const releasesByOwner = new WeakMap<LiveSessionEntry, Map<string, SourceRelease>>();
+      const waitForRelease = (input: {
+        threadId: ThreadId;
+        providerSessionId: ProviderSessionId;
+      }) =>
+        Effect.suspend(() => {
+          const release = releasingSources.get(threadAttachmentKey(input));
+          const own = release ? Effect.asVoid(Deferred.await(release.ready)) : Effect.void;
+          // Until each loss has durable evidence, replacing this session id could
+          // obscure the only remaining startup proof. Other sessions are independent.
+          return Effect.andThen(
+            own,
+            Effect.forEach(
+              [...releasingSources.values()].filter(
+                (source) => source.validatedLoss && source.sessionId === input.providerSessionId,
+              ),
+              (source) => Deferred.await(source.secured),
+              { discard: true },
+            ),
+          );
+        });
+      const finishReleases = (entry: LiveSessionEntry, committedOnly = false) =>
+        Effect.forEach(
+          entry.attachedThreadIds,
+          (threadId) =>
+            Effect.gen(function* () {
+              const key = threadAttachmentKey({
+                threadId,
+                providerSessionId: entry.runtime.providerSessionId,
+              });
+              const release = releasesByOwner.get(entry)?.get(key);
+              if (!release || (committedOnly && !release.committed)) return;
+              if (releasingSources.get(key) === release) releasingSources.delete(key);
+              yield* Deferred.succeed(release.secured, undefined);
+              yield* Deferred.succeed(release.ready, release.committed);
+            }),
+          { discard: true },
+        );
+      type ConsumerDrain = {
+        readonly threadId: ThreadId;
+        readonly drained: Deferred.Deferred<void>;
+        readonly owner?: RunOwner;
+        ingestionFailed?: boolean;
+        queryLoss?: {
+          readonly sequence: number;
+          readonly arrived: Deferred.Deferred<void>;
+          readonly result: Deferred.Deferred<ProviderAdapter.QueryLossReceipt | undefined>;
+        };
+        cleanup?: Deferred.Deferred<boolean>;
+      };
+      const runConsumers = new WeakMap<
+        Queue.Queue<ProviderSessionEventSignal, Cause.Done>,
+        ConsumerDrain
+      >();
+      const drainRunConsumers = Effect.fnUntraced(function* (
+        entry: LiveSessionEntry,
+        cause: Cause.Cause<ProviderAdapter.ProviderAdapterError>,
+      ) {
+        const pending = yield* Ref.modify(entry.eventSubscribers, (subscribers) => {
+          const remaining = new Map(subscribers);
+          const drains = [];
+          for (const [id, { queue }] of subscribers) {
+            const consumer = runConsumers.get(queue);
+            if (!consumer) continue;
+            const release = releasingSources.get(
+              threadAttachmentKey({
+                providerSessionId: entry.runtime.providerSessionId,
+                threadId: consumer.threadId,
+              }),
+            );
+            if (release?.generation === entry.openGeneration) {
+              consumer.cleanup = release.ready;
+              release.drains.push(consumer.drained);
+              if (consumer.owner) release.owner = consumer.owner;
+            }
+            remaining.delete(id);
+            drains.push({ queue, consumer });
+          }
+          return [drains, remaining] as const;
+        });
+        for (const { queue } of pending) yield* Queue.offer(queue, { type: "failure", cause });
+        return pending;
+      });
       const subscriberReleaseCleanup = new WeakMap<
         Queue.Queue<ProviderSessionEventSignal, Cause.Done>,
         Effect.Effect<void>
@@ -1205,9 +1343,14 @@ export const layerWithOptions = (
         readonly entry: LiveSessionEntry;
         readonly reason: ProviderSessionReleaseReason;
         readonly detail?: string;
+        readonly runtimeLost?: boolean;
       }) {
+        // Shutdown reconciliation stops the shared session only after every
+        // sibling has had a chance to commit its recovery intent with cleanup.
+        if (input.reason === "server_shutdown") return;
         const now = yield* DateTime.now;
         const {
+          runtimeLost: _runtimeLost,
           startupPhase: _startupPhase,
           startupPhaseThreadId: _startupPhaseThreadId,
           ...providerSession
@@ -1215,6 +1358,7 @@ export const layerWithOptions = (
         const payload: OrchestrationV2ProviderSession = {
           ...providerSession,
           status: releaseStatusFor(input.reason),
+          ...(input.runtimeLost ? { runtimeLost: true } : {}),
           ...(providerSession.extensionStatuses === undefined ? {} : { extensionStatuses: [] }),
           updatedAt: now,
           lastError:
@@ -1385,74 +1529,119 @@ export const layerWithOptions = (
         }
       });
 
-      // Read the session's provider threads as soon as it leaves the live map, before a
-      // replacement reports its own tasks. Keep OpenCode's background work: its background
-      // subagents share a server and can outlive the session.
+      const sameLostItem = (saved: OrchestrationV2TurnItem, item: OrchestrationV2TurnItem) =>
+        saved.id === item.id &&
+        saved.threadId === item.threadId &&
+        saved.type === item.type &&
+        saved.runId === item.runId &&
+        saved.nodeId === item.nodeId &&
+        saved.providerThreadId === item.providerThreadId &&
+        saved.providerTurnId === item.providerTurnId &&
+        (item.type !== "subagent" ||
+          (saved.type === "subagent" &&
+            saved.subagentId === item.subagentId &&
+            saved.origin === item.origin &&
+            saved.childThreadId === item.childThreadId &&
+            saved.providerInstanceId === item.providerInstanceId &&
+            saved.driver === item.driver)) &&
+        Equal.equals(saved.startedAt, item.startedAt) &&
+        Equal.equals(saved.startedAt ?? saved.updatedAt, item.startedAt ?? item.updatedAt) &&
+        Equal.equals(saved.nativeItemRef, item.nativeItemRef);
+
+      // OpenCode background subagents share a server and can outlive the session.
       const readReleasedProviderThreads = Effect.fn(
         "ProviderSessionManager.readReleasedProviderThreads",
-      )(
-        function* (input: {
-          readonly entry: LiveSessionEntry;
-          readonly reason: ProviderSessionReleaseReason;
-          readonly detachedThreadId?: ThreadId;
-        }) {
-          if (
-            input.reason === "server_shutdown" ||
-            input.entry.runtime.backgroundTasksEndWithProcess !== true
-          ) {
-            return [];
-          }
-          const providerSessionId = input.entry.runtime.providerSessionId;
-          const released = [];
-          for (const threadId of releasedThreadIds(input)) {
-            const projection = yield* projectionStore.getThreadRecords(threadId, [
-              "providerThreads",
-            ]);
-            const sessionThreads = projection.providerThreads.filter(
-              (providerThread) => providerThread.providerSessionId === providerSessionId,
-            );
-            // Read before subscribers fail: a run's consumer may end this work first.
-            const openItems =
-              input.reason === "runtime_error" && sessionThreads.length > 0
-                ? (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+      )(function* (input: {
+        readonly entry: LiveSessionEntry;
+        readonly remnants?: ProjectionStore.ProjectionRuntimeRecoveryState;
+        readonly releasedAt: DateTime.Utc;
+        readonly reason: ProviderSessionReleaseReason;
+        readonly detachedThreadId?: ThreadId;
+      }) {
+        if (
+          input.reason === "server_shutdown" ||
+          input.entry.runtime.backgroundTasksEndWithProcess !== true
+        ) {
+          return [];
+        }
+        const providerSessionId = input.entry.runtime.providerSessionId;
+        const released = [];
+        for (const threadId of releasedThreadIds(input)) {
+          const projection =
+            input.remnants ??
+            (yield* projectionStore
+              .getThreadRecords(threadId, ["providerThreads"])
+              .pipe(Effect.retry({ times: 2 })));
+          const sessionThreads = projection.providerThreads.filter(
+            (providerThread) => providerThread.providerSessionId === providerSessionId,
+          );
+          const openItems =
+            input.remnants?.turnItems ??
+            (input.reason === "runtime_error" && sessionThreads.length > 0
+              ? (yield* projectionStore
+                  .getThreadRecords(threadId, ["turnItems"], {
                     turnItemTypes: lostWorkItemTypes,
                     turnItemStatuses: activeTurnItemStatuses,
-                  })).turnItems
-                : [];
-            for (const providerThread of sessionThreads) {
-              const noteLostWork =
-                input.reason === "runtime_error" && providerThread.ownerNodeId === null;
-              released.push({
-                threadId,
-                providerSessionId,
-                providerThreadId: providerThread.id,
-                driver: providerThread.driver,
-                taskIds: new Set(
-                  (providerThread.pendingBackgroundTasks ?? []).map((task) => task.taskId),
+                  })
+                  .pipe(Effect.retry({ times: 2 }))).turnItems
+              : []);
+          const sourceRuns =
+            input.reason === "runtime_error" &&
+            (openItems.length ||
+              sessionThreads.some((thread) => thread.pendingBackgroundTasks?.length))
+              ? (yield* projectionStore
+                  .getThreadRecords(threadId, ["runs"])
+                  .pipe(Effect.retry({ times: 2 }))).runs
+              : [];
+          const sourceTasks =
+            input.remnants?.subagents ??
+            (openItems.some((item) => item.type === "subagent" && item.driver === "codex")
+              ? (yield* projectionStore.getThreadRecords(threadId, ["subagents"])).subagents
+              : []);
+          const physicalIds = new Set(projection.providerThreads.map((thread) => thread.id));
+          const lostThread = (item: OrchestrationV2TurnItem) => {
+            if (
+              item.providerThreadId === null ||
+              (input.remnants &&
+                item.type === "subagent" &&
+                !physicalIds.has(item.providerThreadId))
+            )
+              return awaitingProviderThreadId(item, sourceRuns);
+            return item.providerThreadId;
+          };
+          for (const providerThread of sessionThreads) {
+            const noteLostWork =
+              input.reason === "runtime_error" && providerThread.ownerNodeId === null;
+            released.push({
+              threadId,
+              providerSessionId,
+              providerThreadId: providerThread.id,
+              physical: providerThread,
+              sourceTasks,
+              ...(input.remnants ? { remnants: input.remnants } : {}),
+              driver: providerThread.driver,
+              taskIds: new Set(
+                (providerThread.pendingBackgroundTasks ?? []).map((task) =>
+                  input.remnants ? rosterKey(task) : task.taskId,
                 ),
-                lostTasks: noteLostWork ? (providerThread.pendingBackgroundTasks ?? []) : [],
-                lostItems: noteLostWork
-                  ? openItems.filter(
-                      (item) =>
-                        item.providerThreadId === providerThread.id &&
-                        (item.type !== "subagent" || item.origin === "provider_native"),
-                    )
-                  : [],
-              });
-            }
+              ),
+              sourceRuns,
+              lostTasks: noteLostWork ? (providerThread.pendingBackgroundTasks ?? []) : [],
+              lostItems: openItems.filter(
+                (item) =>
+                  lostWorkItemTypes.includes(item.type) &&
+                  DateTime.isLessThanOrEqualTo(
+                    item.startedAt ?? item.updatedAt,
+                    input.releasedAt,
+                  ) &&
+                  lostThread(item) === providerThread.id &&
+                  (item.type === "subagent" ? item.origin === "provider_native" : noteLostWork),
+              ),
+            });
           }
-          return released;
-        },
-        (effect, input) =>
-          effect.pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("orchestration-v2.provider-session-release-roster-read-failed", {
-                providerSessionId: input.entry.runtime.providerSessionId,
-                cause,
-              }).pipe(Effect.as([])),
-            ),
-          ),
-      );
+        }
+        return released;
+      });
       type ReleasedProviderThread = Effect.Success<
         ReturnType<typeof readReleasedProviderThreads>
       >[number];
@@ -1465,7 +1654,12 @@ export const layerWithOptions = (
         providerSessionId,
         providerThreadId,
         taskIds,
-      }: ReleasedProviderThread) {
+        remnants,
+      }: Pick<
+        ReleasedProviderThread,
+        "threadId" | "providerSessionId" | "providerThreadId" | "taskIds"
+      > &
+        Partial<Pick<ReleasedProviderThread, "remnants">>) {
         if (taskIds.size === 0) return;
         for (let attempt = 0; attempt < 3; attempt++) {
           const projection = yield* projectionStore.getThreadRecords(threadId, ["providerThreads"]);
@@ -1473,10 +1667,16 @@ export const layerWithOptions = (
             (candidate) => candidate.id === providerThreadId,
           );
           const tasks = providerThread?.pendingBackgroundTasks ?? [];
-          const remaining = tasks.filter((task) => !taskIds.has(task.taskId));
-          if (providerThread === undefined || remaining.length === tasks.length) return;
+          const remaining = tasks.filter(
+            (task) => !taskIds.has(remnants ? rosterKey(task) : task.taskId),
+          );
+          if (
+            providerThread?.providerSessionId !== providerSessionId ||
+            remaining.length === tasks.length
+          )
+            return;
           const now = yield* DateTime.now;
-          const { committed } = yield* eventSink.writeIfProviderThreadUnchanged({
+          const { committed, storedEvents } = yield* eventSink.writeIfProviderThreadUnchanged({
             expected: providerThread,
             events: [
               {
@@ -1494,11 +1694,12 @@ export const layerWithOptions = (
               },
             ],
           });
-          if (committed) return;
+          if (committed) return storedEvents[0];
         }
-        yield* Effect.logWarning("orchestration-v2.provider-session-release-roster-conflict", {
+        return yield* new ProviderSessionReleaseError({
           providerSessionId,
-          providerThreadId,
+          reason: "runtime_error",
+          cause: `Cannot clear stale background tasks for ${providerThreadId}.`,
         });
       });
 
@@ -1518,7 +1719,10 @@ export const layerWithOptions = (
             Effect.map((projection) =>
               projection.turnItems.filter(
                 (item) =>
-                  item.providerThreadId === providerThreadId &&
+                  (released.remnants
+                    ? awaitingProviderThreadId(item, released.sourceRuns) === providerThreadId &&
+                      released.lostItems.some((saved) => sameLostItem(saved, item))
+                    : item.providerThreadId === providerThreadId) &&
                   DateTime.isLessThanOrEqualTo(item.startedAt ?? item.updatedAt, releasedAt),
               ),
             ),
@@ -1535,7 +1739,11 @@ export const layerWithOptions = (
             const now = yield* DateTime.now;
             const node = nodes.find((candidate) => candidate.id === item.nodeId);
             const events: Array<OrchestrationV2DomainEvent> = [];
-            if (node !== undefined && isOrchestrationV2WorkActive(node.status)) {
+            if (
+              node !== undefined &&
+              (!released.remnants || item.providerThreadId !== null || node.runId === item.runId) &&
+              isOrchestrationV2WorkActive(node.status)
+            ) {
               events.push({
                 id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
                 type: "node.updated",
@@ -1562,6 +1770,7 @@ export const layerWithOptions = (
           pending = yield* readCutOff;
         }
         if (pending.length === 0) return;
+        if (released.remnants) return yield* Effect.fail("Reserved tool cleanup did not settle.");
         yield* Effect.logWarning("orchestration-v2.provider-session-release-tool-call-conflict", {
           providerSessionId,
           providerThreadId,
@@ -1602,7 +1811,22 @@ export const layerWithOptions = (
             const item = turnItems.find(
               (candidate) => candidate.type === "subagent" && candidate.subagentId === subagent.id,
             );
-            return item === undefined || item.providerThreadId === providerThreadId;
+            if (released.remnants) {
+              if (!released.remnants.subagents.some((saved) => saved.id === subagent.id))
+                return false;
+              if (!item)
+                return (
+                  (subagent.providerThreadId ??
+                    released.sourceRuns.find((run) => run.id === subagent.runId)
+                      ?.providerThreadId) === providerThreadId
+                );
+              return released.lostItems.some((saved) => sameLostItem(saved, item));
+            }
+            return (
+              item === undefined ||
+              (item.providerThreadId ?? awaitingProviderThreadId(item, released.sourceRuns)) ===
+                providerThreadId
+            );
           });
           if (cutOff.length === 0) return { subagents: [], turnItems, nodes: [] };
           const { nodes } = yield* projectionStore.getThreadRecords(threadId, ["nodes"], {
@@ -1620,6 +1844,7 @@ export const layerWithOptions = (
         });
         let pending = yield* readCutOff;
         for (let pass = 0; pass < 3 && pending.subagents.length > 0; pass++) {
+          const launches = released.remnants && parentShellAliases(released.remnants).children;
           for (const subagent of pending.subagents) {
             const now = yield* DateTime.now;
             const allocateEventId = () =>
@@ -1632,7 +1857,14 @@ export const layerWithOptions = (
               emitted: [],
               allocateEventId,
             });
-            if (!subagent.parked && subagent.childThreadId !== null) {
+            const linked = new Set(
+              [...(launches ?? [])].filter((child) => child.thread.id === subagent.childThreadId),
+            );
+            if (!subagent.parked && linked.size) {
+              events.push(
+                ...(yield* retireChildLaunches(linked, "interrupted", now, allocateEventId)),
+              );
+            } else if (!subagent.parked && subagent.childThreadId !== null) {
               const child = yield* projectionStore
                 .getThreadRecords(subagent.childThreadId, ["nodes", "providerTurns", "turnItems"], {
                   turnItemRunIds: [null],
@@ -1648,7 +1880,19 @@ export const layerWithOptions = (
                   ...(yield* endRunlessRootTurns({
                     threadId: subagent.childThreadId,
                     providerInstanceId: subagent.providerInstanceId,
-                    projection: child,
+                    projection:
+                      driver === "claudeAgent"
+                        ? {
+                            ...child,
+                            nodes: child.nodes.filter(
+                              (node) =>
+                                subagent.nativeTaskRef?.strength === "strong" &&
+                                Equal.equals(node.nativeItemRef, subagent.nativeTaskRef) &&
+                                subagent.startedAt &&
+                                Equal.equals(node.startedAt, subagent.startedAt),
+                            ),
+                          }
+                        : child,
                     status: "interrupted",
                     now,
                     emitted: events,
@@ -1663,6 +1907,7 @@ export const layerWithOptions = (
           pending = yield* readCutOff;
         }
         if (pending.subagents.length === 0) return;
+        if (released.remnants) return yield* Effect.fail("Reserved child cleanup did not settle.");
         yield* Effect.logWarning("orchestration-v2.provider-session-release-subagent-conflict", {
           providerSessionId,
           providerThreadId,
@@ -1674,28 +1919,59 @@ export const layerWithOptions = (
       // started it and wakes that run, so the agent restarts awaited work instead of waiting on it.
       const writeReleasedWorkNote = Effect.fn("ProviderSessionManager.writeReleasedWorkNote")(
         function* (
-          released: Pick<
-            ReleasedProviderThread,
-            "threadId" | "providerSessionId" | "providerThreadId" | "lostTasks" | "lostItems"
+          threadId: ThreadId,
+          providerSessionId: ProviderSessionId,
+          released: ReadonlyArray<
+            Pick<
+              ReleasedProviderThread,
+              "physical" | "providerThreadId" | "lostTasks" | "lostItems" | "sourceRuns"
+            > &
+              Partial<Pick<ReleasedProviderThread, "sourceTasks" | "remnants">>
           >,
+          monitor?: ReturnType<typeof monitorCleanup>,
+          extend = false,
         ) {
-          const { threadId, providerSessionId, lostTasks, lostItems } = released;
-          if (lostTasks.length === 0 && lostItems.length === 0) return;
+          if (
+            monitor === undefined &&
+            !released.some(({ lostTasks, lostItems }) => lostTasks.length || lostItems.length)
+          )
+            return;
           const { runs, turnItems } = yield* projectionStore.getThreadRecords(
             threadId,
             ["runs", "turnItems"],
-            { turnItemTypes: lostWorkItemTypes, turnItemStatuses: lostTurnItemStatuses },
+            {
+              turnItemTypes: lostWorkItemTypes,
+              turnItemStatuses: [...activeTurnItemStatuses, ...lostTurnItemStatuses],
+            },
           );
-          // Either this release or the run's consumer ended it; a late completion means it finished.
-          const lostItemIds = new Set(lostItems.map((item) => item.id));
+          // Include work the consumer ended while the runtime was closing. A late completion wins.
+          const physicalByItem = new Map(
+            released.flatMap(({ physical, lostItems }) =>
+              lostItems.map((item) => [item.id, physical] as const),
+            ),
+          );
+          if (
+            monitor &&
+            turnItems.some(
+              (item) => physicalByItem.has(item.id) && activeTurnItemStatuses.includes(item.status),
+            )
+          )
+            return yield* Effect.fail("Reserved work is still active after cleanup.");
+          const aliases = released[0]?.remnants && parentShellAliases(released[0].remnants);
           const lost = [
-            ...lostTasks.map((task) => ({
-              providerThreadId: released.providerThreadId,
-              work: cancelledRosterTaskWork(task),
-            })),
+            ...released.flatMap(({ providerThreadId, lostTasks }) =>
+              lostTasks
+                .filter((task) => !aliases?.tasks.has(task))
+                .map((task) => ({ providerThreadId, work: cancelledRosterTaskWork(task) })),
+            ),
             ...turnItems.flatMap((item) => {
-              const work = lostItemIds.has(item.id) ? cancelledTurnItemWork(item) : undefined;
+              const physical = physicalByItem.get(item.id);
+              if (!physical || aliases?.launches.has(item.id)) return [];
               const providerThreadId = awaitingProviderThreadId(item, runs);
+              const work = verifiedLossWork(
+                item,
+                nativeChildResumeId(item, physical, providerThreadId, released[0]?.sourceTasks),
+              );
               return work === undefined || providerThreadId == null
                 ? []
                 : [{ providerThreadId, work }];
@@ -1703,16 +1979,25 @@ export const layerWithOptions = (
           ];
           const workByRun = new Map<RunId, { run: OrchestrationV2Run; work: Array<Work> }>();
           for (const { providerThreadId, work } of lost) {
-            const run = latestStartedRun(runs, providerThreadId);
+            // Release retries may run after another turn started on the same native thread.
+            const source = latestStartedRun(released[0]?.sourceRuns ?? runs, providerThreadId);
+            const run = runs.find((candidate) => candidate.id === source?.id);
             if (run === undefined) continue;
             const entry = workByRun.get(run.id) ?? { run, work: [] };
             entry.work.push(work);
             workByRun.set(run.id, entry);
           }
+          // Native children have their own provider threads but wake the waiting parent.
+          // Never clear a reserved roster unless the same transaction can promote its run.
+          if (
+            monitor &&
+            workByRun.get(monitor.run.id)?.work.filter(isAwaitedWork).length !==
+              monitor.cleanup.workKeys.length
+          )
+            return yield* Effect.fail("The reserved run has incomplete provider loss records.");
           if (workByRun.size === 0) return;
           const now = yield* DateTime.now;
           const events: Array<OrchestrationV2DomainEvent> = [];
-          const effects: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
           for (const { run, work } of workByRun.values()) {
             events.push({
               id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
@@ -1729,18 +2014,19 @@ export const layerWithOptions = (
                 ),
               },
             });
-            effects.push({
-              id: `effect:restart-continuation:${run.id}`,
-              commandId: CommandId.make(`command:provider-exit-continuation:${run.id}`),
-              threadId,
-              request: {
-                type: "provider-runtime.continue",
-                sourceRunId: run.id,
-                cause: "provider_exit",
-              },
-            });
           }
-          yield* eventSink.writeWithEffects({ events, effects });
+          yield* eventSink.writeWithEffects({
+            events,
+            effects: [],
+            wakeReleasedWork: !extend,
+            ...(monitor === undefined
+              ? extend
+                ? { extendProviderLoss: [...workByRun.keys()][0]! }
+                : {}
+              : extend
+                ? { extendProviderLoss: monitor.run.id }
+                : { releaseCleanup: monitor.run.id }),
+          });
         },
       );
 
@@ -1754,33 +2040,439 @@ export const layerWithOptions = (
             writeReleasedRosterEvents(providerThread).pipe(
               Effect.andThen(writeReleasedToolCallEvents(providerThread, releasedAt)),
               Effect.andThen(writeReleasedSubagentEvents(providerThread, releasedAt)),
-              Effect.andThen(writeReleasedWorkNote(providerThread)),
             ),
           { discard: true },
         );
+
+      const reserveMonitor = Effect.fn("ProviderSessionManager.reserveMonitor")(function* (
+        threadId: ThreadId,
+        source: SourceRelease,
+        releasedAt: DateTime.Utc,
+      ) {
+        return yield* eventSink
+          .withProviderBatch(
+            Effect.gen(function* () {
+              const projection = yield* projectionStore
+                .getRuntimeRecoveryProjection(threadId)
+                .pipe(
+                  Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.undefined }),
+                );
+              if (!projection) return;
+              const available = yield* protectRetainedMonitorWork(
+                projection,
+                outbox,
+                projectionStore.getThreadRecords,
+                source.monitor?.run.id,
+              );
+              const current = monitorCleanup(available.projection, releasedAt);
+              if (!current || current.cleanup.providerSessionId !== source.sessionId) return;
+              // A rollback may happen after reading this roster. A later
+              // reservation must still name the original owner and tasks.
+              source.monitor ??= {
+                ...current,
+                original: {
+                  providerThreads: projection.providerThreads,
+                  turnItems: projection.turnItems,
+                  subagents: projection.subagents,
+                },
+              };
+              const monitor = source.monitor;
+              if (
+                current.run.id !== monitor.run.id ||
+                !sharesMonitorWork(monitor.cleanup, current.cleanup) ||
+                (yield* restartStopRequested(
+                  projectionStore.getThreadRecords,
+                  projection.thread,
+                  monitor.run,
+                ))
+              )
+                return;
+              const sourceRunId = monitor.run.id;
+              yield* eventSink.writeWithEffects({
+                events: [],
+                effects: [
+                  {
+                    threadId,
+                    id: `effect:restart-continuation:${sourceRunId}`,
+                    commandId: CommandId.make(`command:reserve-monitor:${sourceRunId}`),
+                    request: {
+                      type: "provider-runtime.continue",
+                      sourceRunId,
+                      cause: "provider_exit",
+                      cleanup: monitor.cleanup,
+                    },
+                  },
+                ],
+              });
+            }),
+          )
+          .pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.fail(cause),
+            ),
+            Effect.retry({ times: 2, schedule: Schedule.spaced("100 millis") }),
+          );
+      });
+
+      const secureLostSource = Effect.fn("ProviderSessionManager.secureLostSource")(function* (
+        entry: LiveSessionEntry,
+        threadId: ThreadId,
+        releasedAt: DateTime.Utc,
+      ) {
+        const providerSessionId = entry.runtime.providerSessionId;
+        const key = threadAttachmentKey({ providerSessionId, threadId });
+        const source = releasesByOwner.get(entry)?.get(key);
+        if (!source || releasingSources.get(key) !== source || shutdownSignal.received)
+          return false;
+        if (yield* Deferred.isDone(source.secured)) return true;
+        // No provider request permit is held here. A blocked drain or failed
+        // writer leaves the original session and roster intact for restart.
+        const attempt = Effect.gen(function* () {
+          for (const drained of source.drains) yield* Deferred.await(drained);
+          if (source.validatedLoss) {
+            if (source.owner) {
+              yield* source.owner.rememberLoss(
+                () =>
+                  releasingSources.get(key) === source &&
+                  source.generation === entry.openGeneration &&
+                  latestOpenGeneration.get(sessionKey(providerSessionId)) === source.generation,
+              );
+            }
+            if (entry.runtime.backgroundTasksEndWithProcess)
+              yield* reserveMonitor(threadId, source, releasedAt);
+          }
+          yield* Deferred.succeed(source.secured, undefined);
+        });
+        return yield* attempt.pipe(
+          Effect.timeoutOption("1 second"),
+          Effect.map(Option.isSome),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("Failed to persist provider source loss", {
+                  threadId,
+                  cause,
+                }).pipe(Effect.as(false)),
+          ),
+        );
+      });
+
+      // Only awaited work can trigger a wake. A late result or Stop can remove the need
+      // to wake while other tasks from that same dead process still need retirement.
+      const matchingRemnants = (
+        { original, run }: NonNullable<SourceRelease["monitor"]>,
+        current: ProjectionStore.ProjectionRuntimeRecoveryState,
+        releasedAt: DateTime.Utc,
+      ): ProjectionStore.ProjectionRuntimeRecoveryState => {
+        const providerThreads = current.providerThreads.flatMap((thread) => {
+          const previous = original.providerThreads.find((candidate) => candidate.id === thread.id);
+          if (
+            !previous ||
+            previous.driver !== thread.driver ||
+            previous.providerInstanceId !== thread.providerInstanceId ||
+            previous.providerSessionId !== thread.providerSessionId ||
+            previous.appThreadId !== thread.appThreadId ||
+            previous.ownerNodeId !== thread.ownerNodeId ||
+            !Equal.equals(previous.nativeThreadRef, thread.nativeThreadRef)
+          )
+            return [];
+          const saved = new Set(previous.pendingBackgroundTasks?.map(rosterKey));
+          const tasks = (thread.pendingBackgroundTasks ?? []).filter(
+            (task) => thread.id === run.providerThreadId && saved.has(rosterKey(task)),
+          );
+          return [{ ...thread, pendingBackgroundTasks: tasks }];
+        });
+        const subagents = current.subagents.filter((task) =>
+          original.subagents.some(
+            (saved) =>
+              saved.id === task.id &&
+              saved.driver === task.driver &&
+              saved.origin === task.origin &&
+              saved.runId === task.runId &&
+              saved.providerThreadId === task.providerThreadId &&
+              saved.providerInstanceId === task.providerInstanceId &&
+              saved.childThreadId === task.childThreadId &&
+              Equal.equals(saved.startedAt, task.startedAt) &&
+              Equal.equals(saved.nativeTaskRef, task.nativeTaskRef),
+          ),
+        );
+        const turnItems = current.turnItems.filter(
+          (item) =>
+            DateTime.isLessThanOrEqualTo(item.startedAt ?? item.updatedAt, releasedAt) &&
+            (item.providerThreadId === null
+              ? item.runId === run.id &&
+                awaitingProviderThreadId(item, current.runs) === run.providerThreadId
+              : providerThreads.some((thread) => thread.id === item.providerThreadId) ||
+                // A missing child record cannot name a resume target. Its unchanged task and
+                // launching run can still identify the parent that lost it.
+                (item.type === "subagent" &&
+                  item.runId === run.id &&
+                  item.providerInstanceId === run.providerInstanceId &&
+                  !original.providerThreads.some((thread) => thread.id === item.providerThreadId) &&
+                  !current.providerThreads.some(
+                    (thread) => thread.id === item.providerThreadId,
+                  ))) &&
+            (item.type !== "subagent" ||
+              subagents.some(
+                (task) =>
+                  task.id === item.subagentId &&
+                  task.runId === item.runId &&
+                  (task.providerThreadId === item.providerThreadId ||
+                    (task.providerThreadId === null &&
+                      run.providerThreadId !== null &&
+                      verifiedClaudeParent(current, item, run.providerThreadId))) &&
+                  task.driver === item.driver &&
+                  task.providerInstanceId === item.providerInstanceId &&
+                  task.childThreadId === item.childThreadId,
+              )) &&
+            original.turnItems.some((saved) => sameLostItem(saved, item)),
+        );
+        return { ...current, providerThreads, subagents, turnItems };
+      };
+
+      const commitLostSource = Effect.fn("ProviderSessionManager.commitLostSource")(function* (
+        entry: LiveSessionEntry,
+        threadId: ThreadId,
+        releasedAt: DateTime.Utc,
+      ) {
+        const providerSessionId = entry.runtime.providerSessionId;
+        const key = threadAttachmentKey({ providerSessionId, threadId });
+        const source = releasingSources.get(key);
+        if (
+          source?.generation !== entry.openGeneration ||
+          shutdownSignal.received ||
+          !(yield* Deferred.isDone(source.secured))
+        )
+          return [];
+        const capture = eventSink.withProviderBatch(
+          Effect.gen(function* () {
+            // Recapture after rollback. Another thread may already use this session id.
+            if (shutdownSignal.received) return yield* Effect.interrupt;
+            if (releasingSources.get(key) !== source)
+              return yield* Effect.fail("Provider source ownership changed.");
+            const monitor = source.monitor;
+            let live: ReturnType<typeof monitorCleanup>;
+            let remnants: ProjectionStore.ProjectionRuntimeRecoveryState | undefined;
+            let wake = source.validatedLoss;
+            const discard = monitor
+              ? eventSink.writeWithEffects({
+                  events: [],
+                  effects: [],
+                  releaseCleanup: monitor.run.id,
+                })
+              : Effect.void;
+            const stored = yield* projectionStore.getRuntimeRecoveryProjection(threadId);
+            const { projection: current } = yield* protectRetainedMonitorWork(
+              stored,
+              outbox,
+              projectionStore.getThreadRecords,
+              monitor?.run.id,
+            );
+            if (current !== stored) remnants = current;
+            if (monitor) {
+              const id = `effect:restart-continuation:${monitor.run.id}`;
+              const row = Option.getOrUndefined(yield* outbox.get(id));
+              if (
+                !row ||
+                row.id !== id ||
+                row.threadId !== threadId ||
+                row.status !== "pending" ||
+                row.request.type !== "provider-runtime.continue" ||
+                row.request.sourceRunId !== monitor.run.id ||
+                !row.request.cleanup ||
+                row.request.monitorSource
+              )
+                return [];
+              const snapshot = monitorCleanup(current, releasedAt, true);
+              const saved = authorizedMonitorCleanup(
+                current,
+                snapshot,
+                row.request.cleanup,
+                releasedAt,
+              );
+              if (!saved || saved.digest !== monitor.cleanup.digest) {
+                yield* Effect.logWarning("Unverified provider loss retained for inspection", {
+                  threadId,
+                  runId: monitor.run.id,
+                  providerSessionId,
+                });
+                yield* discard;
+                return [];
+              }
+              const scoped = scopeMonitorLoss(current, monitor.run, saved.providerThreadId, saved);
+              remnants = matchingRemnants(monitor, scoped.projection, releasedAt);
+              live = monitorCleanup(remnants, releasedAt, true);
+              if (!live || live.run.id !== monitor.run.id) {
+                yield* discard;
+                return [];
+              }
+              // A replaced sibling neither belongs to this loss nor vetoes another child's wake.
+              wake =
+                wake &&
+                sharesMonitorWork(monitor.cleanup, live.cleanup) &&
+                !(yield* restartStopRequested(
+                  projectionStore.getThreadRecords,
+                  current.thread,
+                  live.run,
+                ));
+            }
+            const attempt = source.owner?.attempt;
+            if (attempt) {
+              const current = yield* projectionStore.getThreadRecords(threadId, [
+                "runs",
+                "providerThreads",
+              ]);
+              const run = latestStartedRun(current.runs, attempt.providerThreadId);
+              if (
+                !run ||
+                run.id !== attempt.runId ||
+                run.activeAttemptId !== attempt.id ||
+                !current.providerThreads.some(
+                  (thread) =>
+                    thread.id === attempt.providerThreadId &&
+                    thread.providerSessionId === providerSessionId &&
+                    thread.providerInstanceId === attempt.providerInstanceId &&
+                    (attempt.nativeThreadId === undefined ||
+                      thread.nativeThreadRef?.nativeId === attempt.nativeThreadId),
+                )
+              ) {
+                yield* discard;
+                return [];
+              }
+              if (
+                yield* restartStopRequested(projectionStore.getThreadRecords, current.thread, run)
+              ) {
+                if (!monitor) return [];
+                wake = false;
+              }
+            }
+            const threads = yield* readReleasedProviderThreads({
+              entry: { ...entry, attachedThreadIds: new Set([threadId]) },
+              ...(remnants ? { remnants } : {}),
+              releasedAt,
+              reason: "runtime_error",
+            });
+            yield* writeReleasedBackgroundWorkEvents(threads, releasedAt);
+            if (wake) yield* writeReleasedWorkNote(threadId, providerSessionId, threads, live);
+            else yield* discard;
+            return threads;
+          }),
+        );
+        const result = yield* capture.pipe(
+          Effect.timeoutOption("2 seconds"),
+          Effect.flatMap(Effect.fromOption),
+          Effect.catchTags({ NoSuchElementError: () => Effect.fail("Cleanup timed out.") }),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.fail(cause),
+          ),
+          Effect.retry({ times: 2, schedule: Schedule.spaced("1 second") }),
+          Effect.exit,
+        );
+        if (Exit.isFailure(result)) {
+          if (Cause.hasInterruptsOnly(result.cause)) return yield* Effect.interrupt;
+          // Keep the unresolved run active for startup. Do not unblock unsafe delivery.
+          yield* Effect.logWarning("orchestration-v2.provider-source-cleanup-failed", {
+            threadId,
+            providerSessionId,
+            cause: result.cause,
+          });
+          return [];
+        }
+        source.committed = releasingSources.get(key) === source;
+        if (source.committed) yield* Deferred.succeed(source.ready, true);
+        return result.value;
+      });
+
+      const repairLostSources = Effect.fn("ProviderSessionManager.repairLostSources")(function* (
+        entry: LiveSessionEntry,
+        releasedAt: DateTime.Utc,
+      ) {
+        const owned = releasesByOwner.get(entry);
+        const outstanding = [...entry.attachedThreadIds].filter((threadId) => {
+          const key = threadAttachmentKey({
+            providerSessionId: entry.runtime.providerSessionId,
+            threadId,
+          });
+          const release = owned?.get(key);
+          return release && !release.committed && releasingSources.get(key) === release;
+        });
+        if (!outstanding.length) return;
+        // Only persistence is retried. Never rerun a prompt, reopen a session,
+        // or replay a sibling's committed cleanup.
+        yield* Effect.forEach(
+          outstanding,
+          (threadId) =>
+            Effect.gen(function* () {
+              const key = threadAttachmentKey({
+                providerSessionId: entry.runtime.providerSessionId,
+                threadId,
+              });
+              const source = owned?.get(key);
+              if (!source) return;
+              // The hold on this thread is invisible without a session error, so say why while
+              // persistence is still retrying. Failing here only keeps the log line it had.
+              const reportHold = Effect.catchCause(
+                writeProviderSessionEvents({
+                  runtime: entry.runtime,
+                  threadIds: [threadId],
+                  type: "provider-session.updated",
+                  payload: {
+                    ...entry.runtime.providerSession,
+                    updatedAt: yield* DateTime.now,
+                    lastError:
+                      "The lost provider session's cleanup is still being recorded. This thread stays paused until it is saved.",
+                  },
+                }),
+                (error) =>
+                  Effect.logWarning("Failed to report the provider loss hold", {
+                    threadId,
+                    error,
+                  }),
+              );
+              while (releasingSources.get(key) === source && !shutdownSignal.received) {
+                yield* Effect.sleep("30 seconds");
+                if (shutdownSignal.received || releasingSources.get(key) !== source) return;
+                if (!(yield* secureLostSource(entry, threadId, releasedAt))) {
+                  yield* reportHold;
+                  continue;
+                }
+                yield* commitLostSource(entry, threadId, releasedAt);
+                if (source.committed) {
+                  yield* finishReleases(entry, true);
+                  return;
+                }
+                yield* reportHold;
+              }
+            }),
+          { concurrency: "unbounded", discard: true },
+        );
+      });
 
       const writeReleaseRecords = (input: {
         readonly entry: LiveSessionEntry;
         readonly reason: ProviderSessionReleaseReason;
         readonly detail?: string;
-        readonly releasedProviderThreads: ReadonlyArray<ReleasedProviderThread>;
+        readonly runtimeLost: boolean;
+        readonly background: ReturnType<typeof writeReleasedBackgroundWorkEvents>;
         readonly releasedAt: DateTime.Utc;
         readonly detachedThreadId?: ThreadId;
       }) =>
-        Effect.all(
-          [
-            Effect.exit(writeReleasedSessionEvents(input)),
-            Effect.exit(
-              writeReleasedRuntimeRequestEvents(input).pipe(
-                input.entry.requestEventPermit.withPermits(1),
-              ),
+        input.background.pipe(
+          Effect.andThen(
+            Effect.all(
+              [
+                Effect.exit(writeReleasedSessionEvents(input)),
+                Effect.exit(
+                  writeReleasedRuntimeRequestEvents(input).pipe(
+                    input.entry.requestEventPermit.withPermits(1),
+                  ),
+                ),
+              ],
+              { concurrency: 1 },
             ),
-            Effect.exit(
-              writeReleasedBackgroundWorkEvents(input.releasedProviderThreads, input.releasedAt),
-            ),
-          ],
-          { concurrency: 1 },
-        ).pipe(Effect.flatMap(Exit.asVoidAll));
+          ),
+          Effect.flatMap(Exit.asVoidAll),
+        );
 
       // Retry after removal from the live map; later releases cannot clear stale ready sessions and approvals.
       const retryReleaseRecords = (input: Parameters<typeof writeReleaseRecords>[0]) => {
@@ -1830,6 +2522,8 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly onlyIfIdleFiber?: Fiber.Fiber<unknown, unknown>;
+          readonly lostGeneration?: number;
+          readonly eventStreamCause?: Cause.Cause<ProviderAdapter.ProviderAdapterError>;
           readonly keepIfBusyOtherThan?: OwnBusyTurns;
           readonly keepIf?: Effect.Effect<boolean>;
         }): Effect.fn.Return<readonly [Option.Option<LiveSessionEntry>, DateTime.Utc]> {
@@ -1838,6 +2532,12 @@ export const layerWithOptions = (
           if (candidate === undefined) {
             return [Option.none<LiveSessionEntry>(), yield* DateTime.now] as const;
           }
+          const error = input.eventStreamCause && Cause.squash(input.eventStreamCause);
+          const validatedLoss =
+            isProviderAdapterEventStreamError(error) &&
+            !error.raisedByT3 &&
+            error.detachedThreadId === undefined &&
+            error.providerSessionId === input.providerSessionId;
           const remove = (keepRequested: boolean) =>
             Effect.zip(
               Ref.modify(sessions, (current) => {
@@ -1868,6 +2568,26 @@ export const layerWithOptions = (
                     ),
                   });
                   return ["kept", kept] as const;
+                }
+                if (input.lostGeneration !== undefined) {
+                  if (existing.openGeneration !== input.lostGeneration)
+                    return ["kept", current] as const;
+                  const owned = new Map<string, SourceRelease>();
+                  for (const threadId of existing.attachedThreadIds) {
+                    const key = threadAttachmentKey({ ...input, threadId });
+                    const claim: SourceRelease = {
+                      generation: existing.openGeneration,
+                      validatedLoss,
+                      sessionId: input.providerSessionId,
+                      secured: Deferred.makeUnsafe<void>(),
+                      drains: [],
+                      ready: Deferred.makeUnsafe<boolean>(),
+                      committed: false,
+                    };
+                    owned.set(key, claim);
+                    releasingSources.set(key, claim);
+                  }
+                  releasesByOwner.set(existing, owned);
                 }
                 const updated = new Map(current);
                 updated.delete(key);
@@ -1934,10 +2654,29 @@ export const layerWithOptions = (
         readonly keepIf?: Effect.Effect<boolean>;
         readonly gracefulSubscribers?: boolean;
         readonly eventStreamCause?: Cause.Cause<ProviderAdapter.ProviderAdapterError>;
+        readonly lostGeneration?: number;
       }) =>
         Effect.acquireUseRelease(
-          removeLiveEntry(input),
-          ([entry, releasedAt]) =>
+          removeLiveEntry(input).pipe(
+            Effect.tap(([entry]) =>
+              Option.isSome(entry) && input.eventStreamCause
+                ? drainRunConsumers(entry.value, input.eventStreamCause)
+                : Effect.void,
+            ),
+            Effect.flatMap(([entry, releasedAt]) =>
+              Effect.cached(
+                Option.isSome(entry)
+                  ? closeScopeWithin(entry.value.scope, {
+                      providerSessionId: input.providerSessionId,
+                      reason: input.reason,
+                    })
+                  : Effect.succeed(Option.none<never>()),
+              ).pipe(
+                Effect.map((close) => [entry, releasedAt, Effect.uninterruptible(close)] as const),
+              ),
+            ),
+          ),
+          ([entry, releasedAt, close]) =>
             Option.match(entry, {
               onNone: () => Effect.void,
               onSome: (entry) =>
@@ -1946,50 +2685,94 @@ export const layerWithOptions = (
                     input.detachedThreadId === undefined
                       ? {}
                       : { detachedThreadId: input.detachedThreadId };
-                  const releasedProviderThreads = yield* readReleasedProviderThreads({
-                    entry,
-                    reason: input.reason,
-                    ...detachedThread,
-                  });
                   if (input.cancelIdleFiber !== false) {
                     yield* cancelIdleFiber(entry.idleFiber);
                   }
-                  const afterDrain = Effect.forEach(
-                    releasedProviderThreads,
-                    (thread) =>
-                      writeReleasedToolCallEvents(thread, releasedAt).pipe(
-                        Effect.andThen(writeReleasedSubagentEvents(thread, releasedAt)),
+                  const release = { entry, reason: input.reason, ...detachedThread };
+                  const delayFailure = input.eventStreamCause !== undefined;
+                  if (input.eventStreamCause) {
+                    yield* Effect.forEach(
+                      entry.attachedThreadIds,
+                      (threadId) => secureLostSource(entry, threadId, releasedAt),
+                      { concurrency: "unbounded", discard: true },
+                    );
+                  }
+                  let released: ReadonlyArray<ReleasedProviderThread> = [];
+                  if (!delayFailure)
+                    released = yield* readReleasedProviderThreads({ ...release, releasedAt }).pipe(
+                      Effect.catchCause((cause) =>
+                        Effect.logWarning("orchestration-v2.provider-release-read-failed", {
+                          cause,
+                        }).pipe(Effect.as([])),
                       ),
-                    { discard: true },
+                    );
+                  // Legacy subscribers can still flush old items, but never replay a snapshot
+                  // of task ids against a replacement roster.
+                  const afterDrain = Effect.suspend(() =>
+                    writeReleasedBackgroundWorkEvents(
+                      delayFailure
+                        ? released.map((thread) => ({ ...thread, taskIds: new Set<string>() }))
+                        : released,
+                      releasedAt,
+                    ),
                   ).pipe(logReleaseFailure(input.providerSessionId));
+                  const signalFailure = failSubscribers(
+                    entry,
+                    input.detail ?? `Provider session released: ${input.reason}.`,
+                    afterDrain,
+                    input.eventStreamCause,
+                    input.detachedThreadId,
+                  );
                   if (input.gracefulSubscribers === true) {
                     yield* endSubscribers(entry, afterDrain);
                   } else if (input.reason === "server_shutdown") {
                     yield* interruptSubscribers(entry);
-                  } else {
-                    yield* failSubscribers(
-                      entry,
-                      input.detail ?? `Provider session released: ${input.reason}.`,
-                      afterDrain,
-                      input.eventStreamCause,
-                      input.detachedThreadId,
-                    );
+                  } else if (!delayFailure) {
+                    yield* signalFailure;
                   }
-                  const closeExit = yield* closeScopeWithin(entry.scope, {
-                    providerSessionId: input.providerSessionId,
-                    reason: input.reason,
-                  });
+                  const closeExit = yield* close;
+                  if (delayFailure) {
+                    const captures = yield* Effect.forEach(
+                      entry.attachedThreadIds,
+                      (threadId) => commitLostSource(entry, threadId, releasedAt),
+                      { concurrency: 4 },
+                    );
+                    released = captures.flat();
+                    yield* signalFailure;
+                  }
+                  const error = input.eventStreamCause && Cause.squash(input.eventStreamCause);
                   const records = {
                     entry,
                     reason: input.reason,
+                    runtimeLost:
+                      isProviderAdapterEventStreamError(error) &&
+                      !error.raisedByT3 &&
+                      error.detachedThreadId === undefined &&
+                      error.providerSessionId === input.providerSessionId,
                     ...(input.detail === undefined ? {} : { detail: input.detail }),
-                    releasedProviderThreads,
+                    background: delayFailure
+                      ? Effect.void
+                      : writeReleasedBackgroundWorkEvents(released, releasedAt),
                     releasedAt,
                     ...detachedThread,
                   };
-                  const recorded = yield* Effect.exit(writeReleaseRecords(records));
+                  // Leave the session eligible for startup if any source could not be persisted.
+                  const incomplete =
+                    delayFailure &&
+                    [...entry.attachedThreadIds].some(
+                      (threadId) =>
+                        !releasingSources.get(threadAttachmentKey({ ...input, threadId }))
+                          ?.committed,
+                    );
+                  const recorded = yield* Effect.exit(
+                    incomplete
+                      ? writeReleasedRuntimeRequestEvents(records).pipe(
+                          entry.requestEventPermit.withPermits(1),
+                        )
+                      : writeReleaseRecords(records),
+                  );
                   if (Exit.isFailure(recorded)) {
-                    yield* retryReleaseRecords(records);
+                    if (!incomplete) yield* retryReleaseRecords(records);
                     return yield* recorded;
                   }
                   if (Option.isSome(closeExit) && Exit.isFailure(closeExit.value)) {
@@ -2006,34 +2789,78 @@ export const layerWithOptions = (
                   }),
                 ),
             }),
-          ([entry]) =>
-            Option.match(entry, {
-              onNone: () => Effect.void,
-              onSome: (entry) =>
-                // Revoke recorded credentials after process death, except those held by live replacements.
-                Ref.get(sessions).pipe(
-                  Effect.flatMap((current) =>
-                    Effect.forEach(
-                      entry.mcpCredentialIdByThread,
-                      ([threadId, mcpCredentialId]) => {
-                        // Only holders of this credential may prevent its revocation; stale credentials must not leak it.
-                        const heldElsewhere =
-                          isMcpCredentialReserved(threadId, mcpCredentialId) ||
-                          Array.from(current.values()).some(
-                            (other) =>
-                              other !== entry &&
-                              (other.attachedThreadIds.has(threadId) ||
-                                other.mcpCredentialIdByThread.get(threadId) === mcpCredentialId),
+          ([entry, releasedAt, close]) =>
+            // Cancellation after removal must still close the old adapter scope.
+            close.pipe(
+              Effect.andThen(
+                Option.match(entry, {
+                  onNone: () => Effect.void,
+                  onSome: (entry) =>
+                    (input.eventStreamCause === undefined
+                      ? Effect.void
+                      : Effect.gen(function* () {
+                          yield* finishReleases(entry, true);
+                          yield* interruptSubscribers(entry);
+                          const sources = releasesByOwner.get(entry);
+                          if (
+                            !sources ||
+                            ![...sources.values()].some((source) => !source.committed)
+                          )
+                            return;
+                          // Transfer only failed sources, including an interruption
+                          // between removal and first capture, to the manager scope.
+                          yield* repairLostSources(entry, releasedAt).pipe(
+                            Effect.andThen(
+                              Effect.suspend(() =>
+                                shutdownSignal.received
+                                  ? Effect.void
+                                  : writeReleasedSessionEvents({
+                                      entry,
+                                      reason: input.reason,
+                                      ...(input.detail === undefined
+                                        ? {}
+                                        : { detail: input.detail }),
+                                      runtimeLost: [...sources.values()].some(
+                                        (source) => source.validatedLoss,
+                                      ),
+                                    }).pipe(logReleaseFailure(input.providerSessionId)),
+                              ),
+                            ),
+                            Effect.ensuring(
+                              Effect.suspend(() => finishReleases(entry, !shutdownSignal.received)),
+                            ),
+                            Effect.interruptible,
+                            FiberSet.run(releaseRecordRetries),
                           );
-                        return heldElsewhere
-                          ? Effect.void
-                          : clearMcpSession(threadId, mcpCredentialId);
-                      },
-                      { discard: true },
+                        })
+                    ).pipe(
+                      Effect.andThen(Ref.get(sessions)),
+                      // Revoke credentials except those held by live replacements.
+                      Effect.flatMap((current) =>
+                        Effect.forEach(
+                          entry.mcpCredentialIdByThread,
+                          ([threadId, mcpCredentialId]) => {
+                            // Only holders of this credential may prevent its revocation; stale credentials must not leak it.
+                            const heldElsewhere =
+                              isMcpCredentialReserved(threadId, mcpCredentialId) ||
+                              Array.from(current.values()).some(
+                                (other) =>
+                                  other !== entry &&
+                                  (other.attachedThreadIds.has(threadId) ||
+                                    other.mcpCredentialIdByThread.get(threadId) ===
+                                      mcpCredentialId),
+                              );
+                            return heldElsewhere
+                              ? Effect.void
+                              : clearMcpSession(threadId, mcpCredentialId);
+                          },
+                          { discard: true },
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-            }),
+                }),
+              ),
+            ),
         ).pipe(
           Effect.catchCause((cause) =>
             Effect.fail(
@@ -2225,6 +3052,7 @@ export const layerWithOptions = (
         );
 
       const attachThread = (input: {
+        readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
       }) =>
@@ -2232,7 +3060,7 @@ export const layerWithOptions = (
           input.providerSessionId,
           Ref.modify(sessions, (current) => {
             const entry = current.get(sessionKey(input.providerSessionId));
-            if (entry === undefined || entry.attachedThreadIds.has(input.threadId)) {
+            if (entry?.runtime !== input.runtime || entry.attachedThreadIds.has(input.threadId)) {
               return [undefined, current] as const;
             }
             const updated = new Map(current);
@@ -2327,6 +3155,7 @@ export const layerWithOptions = (
         });
 
       const ensureThreadAttached = (input: {
+        readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
         readonly providerInstanceId: ProviderInstanceId;
@@ -2344,6 +3173,7 @@ export const layerWithOptions = (
           };
           // Lock attach through rollback so concurrent attaches cannot observe an attachment about to be undone.
           const attach = Effect.gen(function* () {
+            yield* waitForRelease(input);
             const attached = yield* attachThread(input).pipe(
               // Record without interruption so cleanup undoes only this call's attachment.
               Effect.tap((result) =>
@@ -2883,8 +3713,10 @@ export const layerWithOptions = (
         function* (
           subscribers: LiveSessionEntry["eventSubscribers"],
           accept?: SessionSubscriber["accept"],
+          consumer?: ConsumerDrain,
         ): Effect.fn.Return<ProviderAdapter.ProviderAdapterEventSubscription> {
           const queue = yield* Queue.unbounded<ProviderSessionEventSignal, Cause.Done>();
+          if (consumer) runConsumers.set(queue, consumer);
           const subscriberId = yield* Ref.getAndUpdate(nextSubscriberId, (value) => value + 1);
           yield* Ref.update(subscribers, (current) => {
             const updated = new Map(current);
@@ -2966,6 +3798,7 @@ export const layerWithOptions = (
           observeActivity(
             providerSessionId,
             ensureThreadAttached({
+              runtime,
               providerSessionId,
               threadId: input.threadId,
               providerInstanceId: runtime.instanceId,
@@ -3003,6 +3836,7 @@ export const layerWithOptions = (
                             threadId: input.threadId,
                             providerThreadId: input.providerThread.id,
                             runId: input.runId,
+                            refusedBeforePrompt: true,
                             cause: "The provider session was released while the turn started.",
                           }),
                         ),
@@ -3041,6 +3875,53 @@ export const layerWithOptions = (
             return runtime.providerSession;
           },
           subscribeEvents,
+          subscribeRunEvents: Effect.fn("ProviderSessionManager.subscribeRunEvents")(
+            function* (threadId, owner, accept) {
+              const consumer: ConsumerDrain = {
+                threadId,
+                owner,
+                drained: yield* Deferred.make<void>(),
+              };
+              const subscription = yield* makeEventSubscription(eventSubscribers, accept, consumer);
+              if (
+                (yield* Ref.get(sessions)).get(sessionKey(providerSessionId))?.runtime !== runtime
+              ) {
+                yield* subscription.close;
+                yield* Deferred.succeed(consumer.drained, undefined);
+                if (shutdownSignal.received) return yield* Effect.interrupt;
+                return yield* new ProviderAdapter.ProviderAdapterEventStreamError({
+                  providerSessionId,
+                  driver: runtime.driver,
+                  raisedByT3: true,
+                  cause: "Provider session ended before the run could subscribe.",
+                });
+              }
+              const drained = Effect.asVoid(Deferred.succeed(consumer.drained, undefined));
+              return {
+                ...subscription,
+                ingestionFailed: Effect.sync(() => {
+                  consumer.ingestionFailed = true;
+                }),
+                queryLossBarrier: (sequence: number) =>
+                  Effect.suspend(() => {
+                    const barrier = consumer.queryLoss;
+                    if (!barrier || barrier.sequence !== sequence) return Effect.undefined;
+                    return Deferred.succeed(barrier.arrived, undefined).pipe(
+                      Effect.andThen(Deferred.await(barrier.result)),
+                    );
+                  }),
+                drained,
+                close: subscription.close.pipe(Effect.ensuring(drained)),
+                awaitCleanup: Effect.suspend(() =>
+                  consumer.cleanup
+                    ? Deferred.await(consumer.cleanup).pipe(
+                        Effect.flatMap((committed) => (committed ? Effect.void : Effect.interrupt)),
+                      )
+                    : Effect.void,
+                ),
+              };
+            },
+          ),
           events: Stream.unwrap(
             subscribeEvents().pipe(Effect.map((subscription) => subscription.events)),
           ),
@@ -3048,6 +3929,7 @@ export const layerWithOptions = (
             observeActivity(
               providerSessionId,
               ensureThreadAttached({
+                runtime,
                 providerSessionId,
                 threadId: input.threadId,
                 providerInstanceId: runtime.instanceId,
@@ -3083,6 +3965,7 @@ export const layerWithOptions = (
             return observeActivity(
               providerSessionId,
               ensureThreadAttached({
+                runtime,
                 providerSessionId,
                 threadId,
                 providerInstanceId: runtime.instanceId,
@@ -3123,6 +4006,7 @@ export const layerWithOptions = (
             observeActivity(
               providerSessionId,
               ensureThreadAttached({
+                runtime,
                 providerSessionId,
                 threadId: input.targetThreadId,
                 providerInstanceId: runtime.instanceId,
@@ -3493,7 +4377,12 @@ export const layerWithOptions = (
           // Several adapters never end their event stream, and a parked pump retains the whole session.
           Stream.interruptWhen(Deferred.await(sessionClosed)),
           Stream.runForEach((nativeEvent) => {
-            if (shutdownSignal.received) return Effect.void;
+            const query =
+              nativeEvent.type === "background_work.lost" ? nativeEvent.query : undefined;
+            if (shutdownSignal.received)
+              return query && entry.runtime.settleQueryLoss
+                ? entry.runtime.settleQueryLoss(query.sequence, undefined)
+                : Effect.void;
             // Live output bypasses persistence and subscribers so floods cannot delay domain events.
             if (nativeEvent.type === "command_output.delta") {
               return refreshPinnedIdle(entry).pipe(
@@ -3502,18 +4391,515 @@ export const layerWithOptions = (
             }
             // A query process can exit under a live session, after the run's last event.
             if (nativeEvent.type === "background_work.lost") {
-              return writeReleasedWorkNote({
-                threadId: nativeEvent.threadId,
-                providerSessionId: entry.runtime.providerSessionId,
-                providerThreadId: nativeEvent.providerThreadId,
-                lostTasks: nativeEvent.tasks,
-                lostItems: [],
+              // Earlier turn events may still be in a subscriber's commit batch.
+              // Wait outside the writer and release every waiter even on rollback.
+              const waiters: ConsumerDrain[] = [];
+              const { threadId, providerThreadId } = nativeEvent;
+              const providerSessionId = entry.runtime.providerSessionId;
+              let proposed:
+                | { event: OrchestrationV2StoredEvent; receipt: ProviderAdapter.QueryLossReceipt }
+                | undefined;
+              let accepted: ProviderAdapter.QueryLossReceipt | undefined;
+              let original: ReturnType<typeof monitorCleanup>;
+              let cutoff: DateTime.Utc | undefined;
+              const isCurrent = Ref.get(sessions).pipe(
+                Effect.map((current) => {
+                  const owner = current.get(sessionKey(providerSessionId));
+                  return (
+                    !shutdownSignal.received &&
+                    owner?.openGeneration === entry.openGeneration &&
+                    owner.runtime === entry.runtime &&
+                    owner.attachedThreadIds.has(threadId)
+                  );
+                }),
+              );
+              const before = Effect.gen(function* () {
+                if (!query) return;
+                for (const { queue } of (yield* Ref.get(entry.eventSubscribers)).values()) {
+                  const consumer = runConsumers.get(queue);
+                  if (
+                    !consumer?.owner ||
+                    consumer.threadId !== nativeEvent.threadId ||
+                    consumer.owner.attempt.providerThreadId !== nativeEvent.providerThreadId
+                  )
+                    continue;
+                  const arrived = yield* Deferred.make<void>();
+                  consumer.queryLoss = {
+                    sequence: query.sequence,
+                    arrived,
+                    result: yield* Deferred.make<ProviderAdapter.QueryLossReceipt | undefined>(),
+                  };
+                  waiters.push(consumer);
+                  if (yield* Queue.offer(queue, { type: "event", event: nativeEvent }))
+                    yield* Effect.raceFirst(
+                      Deferred.await(arrived),
+                      Deferred.await(consumer.drained),
+                    );
+                }
+              });
+              let settled = false;
+              const settle = Effect.fnUntraced(function* (
+                result?: ProviderAdapter.QueryLossReceipt,
+              ) {
+                if (settled) return;
+                settled = true;
+                for (const consumer of waiters) {
+                  if (!consumer.queryLoss || consumer.queryLoss.sequence !== query?.sequence)
+                    continue;
+                  yield* Deferred.succeed(consumer.queryLoss.result, result);
+                  delete consumer.queryLoss;
+                }
+                if (query && entry.runtime.settleQueryLoss)
+                  yield* entry.runtime.settleQueryLoss(query.sequence, result);
+              });
+              const write = eventSink
+                .withProviderBatch(
+                  Effect.gen(function* () {
+                    const { threadId, providerThreadId, tasks } = nativeEvent;
+                    const providerSessionId = entry.runtime.providerSessionId;
+                    const live = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
+                    if (
+                      live?.runtime !== entry.runtime ||
+                      live.openGeneration !== entry.openGeneration ||
+                      !live.attachedThreadIds.has(threadId) ||
+                      shutdownSignal.received
+                    )
+                      return;
+                    const { providerThreads, runs } = yield* projectionStore.getThreadRecords(
+                      threadId,
+                      ["providerThreads", "runs"],
+                    );
+                    const physical = providerThreads.find(
+                      (thread) =>
+                        thread.id === providerThreadId &&
+                        thread.providerSessionId === providerSessionId,
+                    );
+                    if (!physical) return;
+                    const source = { threadId, providerSessionId, providerThreadId };
+                    if (
+                      nativeEvent.driver === "claudeAgent" &&
+                      (query || tasks.some((task) => task.parentTaskId))
+                    ) {
+                      const decide = Effect.gen(function* () {
+                        const now = yield* DateTime.now;
+                        cutoff ??= now;
+                        const observed =
+                          yield* projectionStore.getRuntimeRecoveryProjection(threadId);
+                        const run = latestMonitorRun(observed);
+                        const remaining = physical.pendingBackgroundTasks ?? [];
+                        const rejected: ProviderAdapter.QueryLossReceipt = {
+                          remaining,
+                          accepted: [],
+                          retiredNodes: [],
+                          retiredItems: [],
+                        };
+                        if (
+                          physical.driver !== nativeEvent.driver ||
+                          physical.status === "closed" ||
+                          physical.status === "archived" ||
+                          physical.appThreadId !== threadId ||
+                          physical.ownerNodeId !== null ||
+                          (query && physical.nativeThreadRef?.nativeId !== query.nativeThreadId)
+                        )
+                          return;
+                        if (
+                          !run ||
+                          run.status === "cancelled" ||
+                          run.providerThreadId !== providerThreadId ||
+                          run.providerInstanceId !== physical.providerInstanceId ||
+                          observed.thread.activeProviderThreadId !== physical.id ||
+                          observed.thread.providerInstanceId !== physical.providerInstanceId ||
+                          shutdownSignal.received ||
+                          (query &&
+                            (run.id !== query.runId || run.activeAttemptId !== query.attemptId)) ||
+                          (yield* restartStopRequested(
+                            projectionStore.getThreadRecords,
+                            observed.thread,
+                            run,
+                          ))
+                        )
+                          return rejected;
+                        if (
+                          query &&
+                          (restartContinuationBlocked(observed, run, now, true) ||
+                            (Option.isSome(serverSettings) &&
+                              !resolveProjectSettings(
+                                yield* serverSettings.value.getSettings,
+                                observed.thread.projectId,
+                              ).settings.continueThreadsAfterServerUpdate))
+                        )
+                          return rejected;
+                        const id = `effect:restart-continuation:${run.id}`;
+                        const prior = Option.getOrUndefined(yield* outbox.get(id));
+                        if (query && tasks.length && !remaining.length) {
+                          // Only a previously committed handoff can confirm an empty repeat.
+                          return prior?.threadId === threadId &&
+                            prior.request.type === "provider-runtime.continue" &&
+                            prior.request.sourceRunId === run.id &&
+                            prior.request.monitorSource &&
+                            promotedMonitorMatches(prior.request.monitorSource, run, physical)
+                            ? rejected
+                            : undefined;
+                        }
+
+                        // Persist buffered outcomes before reducing the roster. A parent outcome
+                        // covers all its launches. A shell outcome protects its connected group.
+                        const buffered = new Set(query?.bufferedTaskIds);
+                        const marked = remaining.map((task) =>
+                          (buffered.has(task.taskId) ||
+                            (task.parentTaskId && buffered.has(task.parentTaskId))) &&
+                          tasks.some(
+                            (lost) =>
+                              rosterKey(
+                                !lost.runId && task.runId ? { ...lost, runId: task.runId } : lost,
+                              ) === rosterKey(task),
+                          )
+                            ? { ...task, outcomePending: true as const }
+                            : task,
+                        );
+                        if (!Equal.equals(marked, remaining)) {
+                          const write = yield* eventSink.writeIfProviderThreadUnchanged({
+                            expected: physical,
+                            events: [
+                              {
+                                id: yield* idAllocator.allocate.event({
+                                  threadId,
+                                  providerSessionId,
+                                }),
+                                type: "provider-thread.updated",
+                                threadId,
+                                driver: physical.driver,
+                                providerInstanceId: physical.providerInstanceId,
+                                occurredAt: now,
+                                payload: {
+                                  ...physical,
+                                  pendingBackgroundTasks: marked,
+                                  updatedAt: now,
+                                },
+                              },
+                            ],
+                          });
+                          if (!write.committed) return rejected;
+                        }
+                        const held = { ...rejected, remaining: marked };
+                        if (
+                          prior &&
+                          !(
+                            prior.status === "pending" &&
+                            prior.attemptCount === 0 &&
+                            prior.threadId === threadId &&
+                            prior.request.type === "provider-runtime.continue" &&
+                            prior.request.sourceRunId === run.id &&
+                            prior.request.cause === "provider_exit" &&
+                            !prior.request.cleanup &&
+                            prior.request.monitorSource &&
+                            promotedMonitorMatches(prior.request.monitorSource, run, physical)
+                          )
+                        )
+                          return held;
+                        const stored = Equal.equals(marked, remaining)
+                          ? observed
+                          : yield* projectionStore.getRuntimeRecoveryProjection(threadId);
+                        const { projection } = yield* protectRetainedMonitorWork(
+                          stored,
+                          outbox,
+                          projectionStore.getThreadRecords,
+                          prior ? run.id : undefined,
+                        );
+                        const snapshot = monitorCleanup(projection, cutoff, true);
+                        if (
+                          !snapshot ||
+                          (original &&
+                            (original.run.id !== run.id ||
+                              original.cleanup.waiting !== snapshot.cleanup.waiting ||
+                              !matchesMonitorOwner(original.cleanup, snapshot.cleanup)))
+                        )
+                          return held;
+                        original ??= snapshot;
+                        // A changed launch holds its connected group, not an independent sibling.
+                        const changed = original.cleanup.digest !== snapshot.cleanup.digest;
+                        const scoped = scopeMonitorLoss(
+                          projection,
+                          run,
+                          providerThreadId,
+                          changed ? original.cleanup : undefined,
+                          changed ? undefined : "ambiguous",
+                          cutoff,
+                          tasks,
+                        ).projection;
+                        const root = scoped.providerThreads.find(
+                          (thread) => thread.id === providerThreadId,
+                        );
+                        const named = root?.pendingBackgroundTasks ?? [];
+                        if (!root || !named.length) return held;
+                        const parents = scoped.turnItems.filter(
+                          (item) =>
+                            verifiedClaudeParent(scoped, item, root.id) &&
+                            named.some(
+                              (task) => task.parentTaskId === item.nativeItemRef?.nativeId,
+                            ),
+                        );
+                        const remnants = {
+                          ...scoped,
+                          providerThreads: [root],
+                          turnItems: parents,
+                          subagents: scoped.subagents.filter((task) =>
+                            parents.some(
+                              (item) => item.type === "subagent" && item.subagentId === task.id,
+                            ),
+                          ),
+                        };
+                        const aliases = parentShellAliases(remnants);
+                        if (named.some((task) => task.parentTaskId && !aliases.tasks.has(task)))
+                          return held;
+                        const monitor = monitorCleanup(remnants, now);
+                        if (monitor && !prior) {
+                          yield* eventSink.writeWithEffects({
+                            events: [],
+                            effects: [
+                              {
+                                threadId,
+                                id,
+                                commandId: CommandId.make(`command:reserve-monitor:${run.id}`),
+                                request: {
+                                  type: "provider-runtime.continue",
+                                  sourceRunId: run.id,
+                                  cause: "provider_exit",
+                                  cleanup: monitor.cleanup,
+                                },
+                              },
+                            ],
+                          });
+                        }
+                        const released = [
+                          {
+                            ...source,
+                            driver: root.driver,
+                            physical: root,
+                            sourceRuns: scoped.runs,
+                            sourceTasks: remnants.subagents,
+                            remnants,
+                            lostItems: parents,
+                            lostTasks: named,
+                            taskIds: new Set(named.map(rosterKey)),
+                          },
+                        ];
+                        const release = released[0]!;
+                        const marker = yield* writeReleasedRosterEvents(release);
+                        if (!marker) return held;
+                        yield* writeReleasedToolCallEvents(release, now);
+                        yield* writeReleasedSubagentEvents(release, now);
+                        yield* writeReleasedWorkNote(
+                          threadId,
+                          providerSessionId,
+                          released,
+                          monitor,
+                          !!prior,
+                        );
+                        const after = yield* projectionStore.getThreadRecords(threadId, [
+                          "providerThreads",
+                          "runs",
+                        ]);
+                        const current = after.providerThreads.find((row) => row.id === root.id);
+                        const next = after.runs.find((row) => row.id === run.id);
+                        if (prior || monitor) {
+                          const saved = Option.getOrUndefined(yield* outbox.get(id));
+                          if (
+                            !next ||
+                            saved?.request.type !== "provider-runtime.continue" ||
+                            !saved.request.monitorSource ||
+                            !promotedMonitorMatches(saved.request.monitorSource, next, current)
+                          )
+                            return yield* Effect.fail(
+                              "Provider loss did not promote the complete note.",
+                            );
+                        }
+                        const launches = [...aliases.children];
+                        const receipt = {
+                          remaining: current?.pendingBackgroundTasks ?? [],
+                          retiredItems: [
+                            ...parents.map((item) => item.id),
+                            ...launches.map(({ item }) => item.id),
+                          ],
+                          retiredNodes: [
+                            ...remnants.subagents.map((task) => task.id),
+                            ...launches.flatMap(({ root, node }) => [root.id, node.id]),
+                          ],
+                          accepted: parents.flatMap((item) =>
+                            item.nativeItemRef?.nativeId ? [item.nativeItemRef.nativeId] : [],
+                          ),
+                        };
+                        proposed = { event: marker, receipt };
+                        return receipt;
+                      });
+                      const decision = yield* decide;
+                      const ended = decision?.remaining.filter((task) =>
+                        query?.endedTaskIds.includes(task.taskId),
+                      );
+                      if (!query || !decision || !ended?.length || shutdownSignal.received)
+                        return decision;
+                      const prior = Option.getOrUndefined(
+                        yield* outbox.get(`effect:restart-continuation:${query.runId}`),
+                      );
+                      // A started continuation must match its saved note exactly, so changing the
+                      // note now would cost the run its turn.
+                      if (
+                        prior?.request.type === "provider-runtime.continue" &&
+                        prior.request.monitorSource &&
+                        (prior.status === "running" ||
+                          (prior.status === "pending" && prior.attemptCount > 0))
+                      )
+                        return decision;
+                      // Nothing continues this run, so its ended jobs still need their record.
+                      yield* writeReleasedRosterEvents({
+                        ...source,
+                        taskIds: new Set(ended.map((task) => task.taskId)),
+                      });
+                      yield* writeReleasedWorkNote(
+                        threadId,
+                        providerSessionId,
+                        [
+                          {
+                            providerThreadId,
+                            physical,
+                            sourceRuns: runs,
+                            lostTasks: ended,
+                            lostItems: [],
+                          },
+                        ],
+                        undefined,
+                        true,
+                      );
+                      return {
+                        ...decision,
+                        remaining: decision.remaining.filter((task) => !ended.includes(task)),
+                      };
+                    }
+                    yield* writeReleasedRosterEvents({
+                      ...source,
+                      taskIds: new Set(tasks.map((task) => task.taskId)),
+                    });
+                    yield* writeReleasedWorkNote(threadId, providerSessionId, [
+                      {
+                        providerThreadId,
+                        physical,
+                        sourceRuns: runs,
+                        lostTasks: tasks,
+                        lostItems: [],
+                      },
+                    ]);
+                  }),
+                )
+                .pipe(entry.requestEventPermit.withPermits(1));
+              const reportHold = Effect.fnUntraced(function* (cause: unknown) {
+                const detail =
+                  "Background recovery is paused. Review the unfinished tasks and resume or stop them.";
+                yield* Effect.logWarning(detail, { threadId, providerThreadId, cause });
+                if (!(yield* isCurrent)) return;
+                yield* writeProviderSessionEvents({
+                  runtime: entry.runtime,
+                  threadIds: [threadId],
+                  type: "provider-session.updated",
+                  payload: {
+                    ...entry.runtime.providerSession,
+                    updatedAt: yield* DateTime.now,
+                    lastError: detail,
+                  },
+                  onlyIf: isCurrent,
+                }).pipe(
+                  Effect.catchCause((error) => Effect.logWarning(detail, { threadId, error })),
+                );
+              });
+              // The roster event identifies the exact transaction, even if publication
+              // failed or interruption won the race with the writer's return.
+              const reconcile = Effect.gen(function* () {
+                const pending = proposed;
+                if (!pending || accepted) return;
+                const { sequence, event } = pending.event;
+                const row = yield* eventSink
+                  .stream({ afterSequence: sequence - 1, throughSequence: sequence })
+                  .pipe(Stream.runHead);
+                // A hole below the durable high-water mark cannot prove rollback.
+                if (Option.isNone(row) && (yield* eventSink.latestSequence()) >= sequence) return;
+                if (
+                  Option.isSome(row) &&
+                  row.value.event.threadId === threadId &&
+                  row.value.event.id === event.id
+                ) {
+                  // Never replay the pre-interruption roster over a subsequent change.
+                  const { providerThreads } = yield* projectionStore.getThreadRecords(threadId, [
+                    "providerThreads",
+                  ]);
+                  const current = providerThreads.find((thread) => thread.id === providerThreadId);
+                  if (
+                    current?.providerSessionId === providerSessionId &&
+                    current.nativeThreadRef?.nativeId === query?.nativeThreadId &&
+                    (yield* isCurrent)
+                  ) {
+                    accepted = {
+                      ...pending.receipt,
+                      remaining: current.pendingBackgroundTasks ?? [],
+                    };
+                  } else {
+                    // A committed handoff cannot be retried on another generation.
+                    return;
+                  }
+                }
+                proposed = undefined;
+              });
+              const repair = Effect.gen(function* () {
+                yield* reconcile;
+                if (accepted || proposed || !(yield* isCurrent)) return;
+                accepted = yield* write;
               }).pipe(
+                Effect.catchCause((cause) =>
+                  proposed
+                    ? reconcile.pipe(
+                        Effect.flatMap(() => (accepted ? Effect.void : Effect.fail(cause))),
+                      )
+                    : Effect.fail(cause),
+                ),
+                Effect.retry({ times: 2, schedule: Schedule.exponential("100 millis") }),
+              );
+              const finish = Effect.gen(function* () {
+                yield* reconcile.pipe(Effect.catchCause(reportHold));
+                if (
+                  proposed &&
+                  !accepted &&
+                  query &&
+                  entry.runtime.deferQueryLoss &&
+                  (yield* isCurrent)
+                ) {
+                  // Only a new attach can trigger another read. Never replay the write on
+                  // this path, even if the original commit can no longer be established.
+                  const lock = yield* Semaphore.make(1);
+                  const check = lock.withPermits(1)(
+                    Effect.gen(function* () {
+                      if (!(yield* isCurrent)) return false;
+                      if (settled) return true;
+                      yield* reconcile;
+                      if (proposed || !(yield* isCurrent)) return false;
+                      yield* settle(accepted).pipe(Effect.uninterruptible);
+                      return true;
+                    }).pipe(Effect.catchCause(() => Effect.succeed(false))),
+                  );
+                  yield* Scope.addFinalizer(entry.scope, settle());
+                  if (yield* entry.runtime.deferQueryLoss(query.sequence, check)) return;
+                }
+                yield* settle(accepted);
+              });
+              const managed = Effect.gen(function* () {
+                const arrived = yield* before.pipe(Effect.timeoutOption("5 seconds"));
+                if (Option.isNone(arrived) || waiters.some((consumer) => consumer.ingestionFailed))
+                  return yield* reportHold("The run's last writes could not be confirmed.");
+                yield* repair.pipe(Effect.catch(reportHold));
+              }).pipe(Effect.ensuring(finish));
+              return (query ? managed : write.pipe(Effect.asVoid)).pipe(
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapter.ProviderAdapterEventStreamError({
                       driver: entry.runtime.driver,
-                      providerSessionId: entry.runtime.providerSessionId,
+                      providerSessionId,
                       raisedByT3: true,
                       cause,
                     }),
@@ -3650,6 +5036,8 @@ export const layerWithOptions = (
                 return;
               }
               // Subscribers read an interrupt as server shutdown, so keep it for that.
+              // A stream that ends or interrupts on its own is a lost runtime,
+              // not a T3 release: lost work must still be secured and recorded.
               const cause =
                 Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
                   ? exit.cause
@@ -3657,7 +5045,7 @@ export const layerWithOptions = (
                       new ProviderAdapter.ProviderAdapterEventStreamError({
                         driver: entry.runtime.driver,
                         providerSessionId: entry.runtime.providerSessionId,
-                        raisedByT3: true,
+                        raisedByT3: false,
                         cause: "Provider event stream ended unexpectedly.",
                       }),
                     );
@@ -3672,6 +5060,7 @@ export const layerWithOptions = (
                 reason: "runtime_error",
                 detail: makeProviderFailure({ cause }).message,
                 eventStreamCause: cause,
+                lostGeneration: entry.openGeneration,
               }).pipe(logReleaseFailure(entry.runtime.providerSessionId));
             }),
           ),
@@ -3711,6 +5100,7 @@ export const layerWithOptions = (
       // Shutdown must fit the launcher's 5 s deadline with up to 15 sessions.
       const sessionScopes = yield* Scope.make("parallel");
       const shutdown = Effect.gen(function* () {
+        onShutdownSignal();
         const activeSessions = [...(yield* Ref.get(sessions)).values()];
         yield* Effect.forEach(
           activeSessions,
@@ -3777,254 +5167,300 @@ export const layerWithOptions = (
             input.providerSessionId,
             Effect.gen(function* () {
               const cwd = input.runtimePolicy.cwd;
-              if (cwd !== null) {
-                const workspaceIsDirectory = yield* fileSystem.stat(cwd).pipe(
-                  Effect.map((stat) => stat.type === "Directory"),
-                  Effect.catch((error) => Effect.succeed(error.reason._tag !== "NotFound")),
-                );
-                if (!workspaceIsDirectory) {
-                  return yield* new ProviderWorkspaceMissingError({
-                    threadId: input.threadId,
-                    cwd,
-                  });
-                }
-              }
-              const key = sessionKey(input.providerSessionId);
-              let existing = (yield* Ref.get(sessions)).get(key);
-              if (existing?.superseded && (yield* Deferred.isDone(existing.superseded))) {
-                // Pins such as a listening dev server must not keep a new turn on a stale catalog.
-                yield* releaseEntry({
-                  providerSessionId: input.providerSessionId,
-                  reason: "manual_shutdown",
-                  detail: `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
-                  keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
-                });
-                existing = (yield* Ref.get(sessions)).get(key);
-              }
-              const target = {
-                providerSessionId: input.providerSessionId,
-                instanceId: input.modelSelection.instanceId,
-                expectedDriver: input.expectedDriver,
-              };
-              if (existing !== undefined) {
-                yield* checkDriver(target, existing.runtime.driver);
-                const attached = existing.attachedThreadIds.has(input.threadId);
-                if (!attached && !existing.supportsMultipleProviderThreads) {
-                  return yield* new ProviderSessionOpenError({
-                    instanceId: input.modelSelection.instanceId,
-                    providerSessionId: input.providerSessionId,
-                    cause: `Provider ${existing.runtime.driver} does not support attaching multiple app threads to one session.`,
-                  });
-                }
-                if (!attached) yield* agentScope.clear(input.threadId);
-                yield* ensureThreadAttached({
-                  providerSessionId: input.providerSessionId,
-                  threadId: input.threadId,
-                  providerInstanceId: existing.runtime.instanceId,
-                });
-                yield* touchActivity(input.providerSessionId);
-                const live = (yield* Ref.get(sessions)).get(key);
-                if (live?.runtime === existing.runtime) return existing.exposedRuntime;
-                // Released before the attach could hold it: open a fresh session instead.
-              }
-
-              const adapter = yield* lookupAdapter(target);
-              yield* checkDriver(target, adapter.driver);
-              const prepared = yield* prepareMcpSession(
-                input.threadId,
-                input.modelSelection.instanceId,
-              );
-              const mcpCredentialId = prepared.mcpCredentialId;
-              let reservationDropped = mcpCredentialId === undefined;
-              const dropReservation = Effect.sync(() => {
-                if (!reservationDropped && mcpCredentialId !== undefined) {
-                  reservationDropped = true;
-                  dropMcpCredentialReservation(input.threadId, mcpCredentialId);
-                }
-              });
-              const sessionScope = yield* Scope.fork(sessionScopes);
-              // Keep port discovery scanning while any provider session is open, including ACP/Muse.
-              if (Option.isSome(portDiscovery)) {
-                const releaseAgent = portDiscovery.value.trackAgent();
-                yield* Scope.addFinalizer(sessionScope, Effect.sync(releaseAgent));
-              }
-              // Added before the adapter's finalizers so it runs after them: the pump drains shutdown events first.
-              const sessionClosed = yield* Deferred.make<void>();
-              yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
-              yield* agentScope.clear(input.threadId);
-              const viewedIdlePolicy = adapter.viewedIdlePolicy?.();
-              const requestIdleRelease =
-                adapter.requiresInstallationWhileRunning || adapter.superseded !== undefined
-                  ? yield* Deferred.make<void>()
-                  : undefined;
-              const superseded =
-                adapter.superseded === undefined ? undefined : yield* Deferred.make<void>();
-              if (requestIdleRelease && adapter.superseded && superseded) {
-                // A model-list edit lets the running turn finish, then reopens on the new catalog.
-                yield* adapter.superseded.pipe(
-                  Effect.andThen(Deferred.succeed(superseded, undefined)),
-                  Effect.andThen(Deferred.succeed(requestIdleRelease, undefined)),
-                  Effect.forkIn(sessionScope),
-                );
-              }
-              const runtime = yield* installationGate
-                .execute(
-                  input.modelSelection.instanceId,
-                  adapter.openSession({
-                    threadId: input.threadId,
-                    providerSessionId: input.providerSessionId,
-                    modelSelection: input.modelSelection,
-                    runtimePolicy: input.runtimePolicy,
-                    initialTurnAllowsPromptSuggestions:
-                      input.initialTurnAllowsPromptSuggestions === true,
-                    promptSuggestions: registry.predictNextPrompt
-                      ? Effect.succeed(false)
-                      : promptSuggestionsEnabled,
-                    backgroundCompaction: backgroundCompactionEnabled,
-                    ...(input.resumeFromSession === undefined
-                      ? {}
-                      : { resumeFromSession: input.resumeFromSession }),
-                    ...(input.initialNativeThreadId === undefined
-                      ? {}
-                      : { initialNativeThreadId: input.initialNativeThreadId }),
-                    ...(input.initialProviderItemIdentityVersion === undefined
-                      ? {}
-                      : {
-                          initialProviderItemIdentityVersion:
-                            input.initialProviderItemIdentityVersion,
-                        }),
-                  }),
-                  requestIdleRelease && adapter.requiresInstallationWhileRunning
-                    ? { scope: sessionScope, requestIdleRelease, closed: sessionClosed }
-                    : undefined,
-                )
-                .pipe(
-                  Effect.provideService(Scope.Scope, sessionScope),
-                  // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.
-                  Effect.onError(() =>
-                    dropReservation.pipe(
-                      Effect.andThen(
-                        prepared.issued
-                          ? clearMcpSession(input.threadId, mcpCredentialId)
-                          : Effect.void,
+              const launchCwd =
+                cwd === null
+                  ? null
+                  : yield* fileSystem.realPath(cwd).pipe(
+                      Effect.mapError((cause) =>
+                        cause.reason._tag === "NotFound"
+                          ? new ProviderWorkspaceMissingError({ threadId: input.threadId, cwd })
+                          : new ProviderSessionOpenError({
+                              instanceId: input.modelSelection.instanceId,
+                              providerSessionId: input.providerSessionId,
+                              cause,
+                            }),
                       ),
-                      Effect.ensuring(
-                        closeScopeWithin(sessionScope, {
-                          providerSessionId: input.providerSessionId,
-                          reason: "open_failed",
+                    );
+              const start = Effect.gen(function* () {
+                if (launchCwd !== null && cwd !== null) {
+                  const workspaceIsDirectory = yield* fileSystem.stat(launchCwd).pipe(
+                    Effect.map((stat) => stat.type === "Directory"),
+                    Effect.catch((error) => Effect.succeed(error.reason._tag !== "NotFound")),
+                  );
+                  if (!workspaceIsDirectory) {
+                    return yield* new ProviderWorkspaceMissingError({
+                      threadId: input.threadId,
+                      cwd,
+                    });
+                  }
+                }
+                const key = sessionKey(input.providerSessionId);
+                let existing = (yield* Ref.get(sessions)).get(key);
+                if (existing?.superseded && (yield* Deferred.isDone(existing.superseded))) {
+                  // Pins such as a listening dev server must not keep a new turn on a stale catalog.
+                  yield* releaseEntry({
+                    providerSessionId: input.providerSessionId,
+                    reason: "manual_shutdown",
+                    detail: `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
+                    keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
+                  });
+                  existing = (yield* Ref.get(sessions)).get(key);
+                }
+                const target = {
+                  providerSessionId: input.providerSessionId,
+                  instanceId: input.modelSelection.instanceId,
+                  expectedDriver: input.expectedDriver,
+                };
+                if (existing !== undefined) {
+                  yield* checkDriver(target, existing.runtime.driver);
+                  const attached = existing.attachedThreadIds.has(input.threadId);
+                  if (!attached && !existing.supportsMultipleProviderThreads) {
+                    return yield* new ProviderSessionOpenError({
+                      instanceId: input.modelSelection.instanceId,
+                      providerSessionId: input.providerSessionId,
+                      cause: `Provider ${existing.runtime.driver} does not support attaching multiple app threads to one session.`,
+                    });
+                  }
+                  if (!attached) yield* agentScope.clear(input.threadId);
+                  yield* ensureThreadAttached({
+                    runtime: existing.runtime,
+                    providerSessionId: input.providerSessionId,
+                    threadId: input.threadId,
+                    providerInstanceId: existing.runtime.instanceId,
+                  });
+                  yield* touchActivity(input.providerSessionId);
+                  const live = (yield* Ref.get(sessions)).get(key);
+                  if (live?.runtime === existing.runtime) return existing.exposedRuntime;
+                  // Released before the attach could hold it: open a fresh session instead.
+                }
+
+                // Check after the live-map read. A release can start during the workspace stat.
+                yield* waitForRelease(input);
+                const adapter = yield* lookupAdapter(target);
+                yield* checkDriver(target, adapter.driver);
+                const prepared = yield* prepareMcpSession(
+                  input.threadId,
+                  input.modelSelection.instanceId,
+                );
+                const mcpCredentialId = prepared.mcpCredentialId;
+                let reservationDropped = mcpCredentialId === undefined;
+                const dropReservation = Effect.sync(() => {
+                  if (!reservationDropped && mcpCredentialId !== undefined) {
+                    reservationDropped = true;
+                    dropMcpCredentialReservation(input.threadId, mcpCredentialId);
+                  }
+                });
+                const sessionScope = yield* Scope.fork(sessionScopes, "sequential");
+                if (launchCwd !== null) {
+                  yield* Effect.uninterruptible(
+                    Effect.gen(function* () {
+                      occupied.set(sessionScope, launchCwd);
+                      // First registered on the sequential child, last to run even after a timeout.
+                      yield* Scope.addFinalizer(
+                        sessionScope,
+                        Effect.sync(() => {
+                          occupied.delete(sessionScope);
                         }),
+                      );
+                    }),
+                  );
+                }
+                // Keep port discovery scanning while any provider session is open, including ACP/Muse.
+                if (Option.isSome(portDiscovery)) {
+                  const releaseAgent = portDiscovery.value.trackAgent();
+                  yield* Scope.addFinalizer(sessionScope, Effect.sync(releaseAgent));
+                }
+                // Added before the adapter's finalizers so it runs after them: the pump drains shutdown events first.
+                const sessionClosed = yield* Deferred.make<void>();
+                yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
+                yield* agentScope.clear(input.threadId);
+                const viewedIdlePolicy = adapter.viewedIdlePolicy?.();
+                const requestIdleRelease =
+                  adapter.requiresInstallationWhileRunning || adapter.superseded !== undefined
+                    ? yield* Deferred.make<void>()
+                    : undefined;
+                const superseded =
+                  adapter.superseded === undefined ? undefined : yield* Deferred.make<void>();
+                if (requestIdleRelease && adapter.superseded && superseded) {
+                  // A model-list edit lets the running turn finish, then reopens on the new catalog.
+                  yield* adapter.superseded.pipe(
+                    Effect.andThen(Deferred.succeed(superseded, undefined)),
+                    Effect.andThen(Deferred.succeed(requestIdleRelease, undefined)),
+                    Effect.forkIn(sessionScope),
+                  );
+                }
+                const runtime = yield* installationGate
+                  .execute(
+                    input.modelSelection.instanceId,
+                    adapter.openSession({
+                      ...(adapter.driver === "claudeAgent" ? { acknowledgeQueryLoss: true } : {}),
+                      threadId: input.threadId,
+                      providerSessionId: input.providerSessionId,
+                      modelSelection: input.modelSelection,
+                      runtimePolicy:
+                        launchCwd === cwd
+                          ? input.runtimePolicy
+                          : {
+                              ...input.runtimePolicy,
+                              cwd: launchCwd,
+                            },
+                      initialTurnAllowsPromptSuggestions:
+                        input.initialTurnAllowsPromptSuggestions === true,
+                      promptSuggestions: registry.predictNextPrompt
+                        ? Effect.succeed(false)
+                        : promptSuggestionsEnabled,
+                      backgroundCompaction: backgroundCompactionEnabled,
+                      ...(input.resumeFromSession === undefined
+                        ? {}
+                        : { resumeFromSession: input.resumeFromSession }),
+                      ...(input.initialNativeThreadId === undefined
+                        ? {}
+                        : { initialNativeThreadId: input.initialNativeThreadId }),
+                      ...(input.initialProviderItemIdentityVersion === undefined
+                        ? {}
+                        : {
+                            initialProviderItemIdentityVersion:
+                              input.initialProviderItemIdentityVersion,
+                          }),
+                    }),
+                    requestIdleRelease && adapter.requiresInstallationWhileRunning
+                      ? { scope: sessionScope, requestIdleRelease, closed: sessionClosed }
+                      : undefined,
+                  )
+                  .pipe(
+                    Effect.provideService(Scope.Scope, sessionScope),
+                    // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.
+                    Effect.onError(() =>
+                      dropReservation.pipe(
+                        Effect.andThen(
+                          prepared.issued
+                            ? clearMcpSession(input.threadId, mcpCredentialId)
+                            : Effect.void,
+                        ),
+                        Effect.ensuring(
+                          closeScopeWithin(sessionScope, {
+                            providerSessionId: input.providerSessionId,
+                            reason: "open_failed",
+                          }),
+                        ),
                       ),
                     ),
-                  ),
-                  Effect.mapError(
-                    (cause) =>
-                      new ProviderSessionOpenError({
-                        instanceId: input.modelSelection.instanceId,
-                        providerSessionId: input.providerSessionId,
-                        cause,
-                      }),
-                  ),
-                  withMetrics({
-                    counter: providerSessionsTotal,
-                    attributes: { provider: adapter.driver, operation: "open" },
-                  }),
+                    Effect.mapError(
+                      (cause) =>
+                        new ProviderSessionOpenError({
+                          instanceId: input.modelSelection.instanceId,
+                          providerSessionId: input.providerSessionId,
+                          cause,
+                        }),
+                    ),
+                    withMetrics({
+                      counter: providerSessionsTotal,
+                      attributes: { provider: adapter.driver, operation: "open" },
+                    }),
+                  );
+                const eventSubscribers = yield* Ref.make<ReadonlyMap<number, SessionSubscriber>>(
+                  new Map(),
                 );
-              const eventSubscribers = yield* Ref.make<ReadonlyMap<number, SessionSubscriber>>(
-                new Map(),
-              );
-              const preparingCompactions = yield* Ref.make(0);
-              const readyCompactions = yield* Ref.make<ReadonlySet<string>>(new Set());
-              const exposedRuntime = decorateRuntime(
-                runtime,
-                eventSubscribers,
-                preparingCompactions,
-                readyCompactions,
-              );
-              const shared =
-                runtime.providerSession.capabilities.sessions
-                  .supportsMultipleProviderThreadsPerSession;
-              const entry: LiveSessionEntry = {
-                attachedThreadIds: new Set([input.threadId]),
-                loadedProviderThreadKeyByThread: new Map(),
-                mcpCredentialIdByThread:
-                  mcpCredentialId === undefined
-                    ? new Map()
-                    : new Map([[input.threadId, mcpCredentialId]]),
-                supportsMultipleProviderThreads: shared,
-                viewedIdlePolicy: shared ? viewedIdlePolicy : undefined,
-                runtime,
-                exposedRuntime,
-                eventSubscribers,
-                preparingCompactions,
-                readyCompactions,
-                requestEventPermit: yield* Semaphore.make(1),
-                scope: sessionScope,
-                openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
-                requestIdleRelease,
-                superseded,
-                busyTurns: new Set(),
-                idleFiber: null,
-                pinnedSinceMs: null,
-                idleThreadUnloads: new Map(),
-              };
-              // Publish the entry and its generation in one step, so an interruption cannot leave a
-              // live replacement whose release still looks stale.
-              yield* Ref.update(sessions, (current) => {
-                const updated = new Map(current);
-                updated.set(key, entry);
-                latestOpenGeneration.set(key, entry.openGeneration);
-                return updated;
-              });
-              yield* dropReservation;
-              // Deletion plans and commits under this lock: it either sees this attachment and
-              // detaches it, or committed first and this open must not outlive the thread.
-              yield* withActivityError(
-                input.providerSessionId,
-                threadCommands.withLock(
-                  input.threadId,
-                  Effect.gen(function* () {
-                    const thread = yield* projectionStore.findThread(input.threadId);
-                    if (thread !== null && thread.deletedAt !== null) {
-                      return yield* new ProviderSessionOpenError({
-                        instanceId: runtime.instanceId,
-                        providerSessionId: input.providerSessionId,
-                        cause: `Thread ${input.threadId} was deleted while its session opened.`,
+                const preparingCompactions = yield* Ref.make(0);
+                const readyCompactions = yield* Ref.make<ReadonlySet<string>>(new Set());
+                const exposedRuntime = decorateRuntime(
+                  runtime,
+                  eventSubscribers,
+                  preparingCompactions,
+                  readyCompactions,
+                );
+                const shared =
+                  runtime.providerSession.capabilities.sessions
+                    .supportsMultipleProviderThreadsPerSession;
+                const entry: LiveSessionEntry = {
+                  attachedThreadIds: new Set([input.threadId]),
+                  loadedProviderThreadKeyByThread: new Map(),
+                  mcpCredentialIdByThread:
+                    mcpCredentialId === undefined
+                      ? new Map()
+                      : new Map([[input.threadId, mcpCredentialId]]),
+                  supportsMultipleProviderThreads: shared,
+                  viewedIdlePolicy: shared ? viewedIdlePolicy : undefined,
+                  runtime,
+                  exposedRuntime,
+                  eventSubscribers,
+                  preparingCompactions,
+                  readyCompactions,
+                  requestEventPermit: yield* Semaphore.make(1),
+                  scope: sessionScope,
+                  openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
+                  requestIdleRelease,
+                  superseded,
+                  busyTurns: new Set(),
+                  idleFiber: null,
+                  pinnedSinceMs: null,
+                  idleThreadUnloads: new Map(),
+                };
+                // Publish the entry and its generation in one step, so an interruption cannot leave a
+                // live replacement whose release still looks stale.
+                yield* Ref.update(sessions, (current) => {
+                  const updated = new Map(current);
+                  updated.set(key, entry);
+                  latestOpenGeneration.set(key, entry.openGeneration);
+                  return updated;
+                });
+                yield* dropReservation;
+                // Deletion plans and commits under this lock: it either sees this attachment and
+                // detaches it, or committed first and this open must not outlive the thread.
+                yield* withActivityError(
+                  input.providerSessionId,
+                  threadCommands.withLock(
+                    input.threadId,
+                    Effect.gen(function* () {
+                      const thread = yield* projectionStore.findThread(input.threadId);
+                      if (thread !== null && thread.deletedAt !== null) {
+                        return yield* new ProviderSessionOpenError({
+                          instanceId: runtime.instanceId,
+                          providerSessionId: input.providerSessionId,
+                          cause: `Thread ${input.threadId} was deleted while its session opened.`,
+                        });
+                      }
+                      yield* writeProviderSessionEvents({
+                        runtime,
+                        threadIds: [input.threadId],
+                        type: "provider-session.attached",
+                        payload: runtime.providerSession,
                       });
-                    }
-                    yield* writeProviderSessionEvents({
-                      runtime,
-                      threadIds: [input.threadId],
-                      type: "provider-session.attached",
-                      payload: runtime.providerSession,
-                    });
-                  }),
-                ),
-              ).pipe(
-                // Release on interruption too; no event pump or idle timer exists to clean up yet.
-                Effect.onError((cause) =>
-                  releaseEntry(
-                    Cause.hasInterruptsOnly(cause)
-                      ? {
-                          providerSessionId: input.providerSessionId,
-                          reason: "manual_shutdown",
-                          detail: "The provider session start was interrupted.",
-                        }
-                      : {
-                          providerSessionId: input.providerSessionId,
-                          reason: "runtime_error",
-                          detail: "Failed to persist the provider-session attachment.",
-                        },
-                  ).pipe(logReleaseFailure(input.providerSessionId)),
-                ),
-              );
-              yield* startEventPump(entry, sessionClosed);
-              if (adapter.retired !== undefined) {
-                yield* releaseWhenRetired(entry, adapter.retired, sessionClosed);
-              }
-              yield* scheduleIdleRelease(input.providerSessionId);
-              return exposedRuntime;
+                    }),
+                  ),
+                ).pipe(
+                  // Release on interruption too; no event pump or idle timer exists to clean up yet.
+                  Effect.onError((cause) =>
+                    releaseEntry(
+                      Cause.hasInterruptsOnly(cause)
+                        ? {
+                            providerSessionId: input.providerSessionId,
+                            reason: "manual_shutdown",
+                            detail: "The provider session start was interrupted.",
+                          }
+                        : {
+                            providerSessionId: input.providerSessionId,
+                            reason: "runtime_error",
+                            detail: "Failed to persist the provider-session attachment.",
+                          },
+                    ).pipe(logReleaseFailure(input.providerSessionId)),
+                  ),
+                );
+                yield* startEventPump(entry, sessionClosed);
+                if (adapter.retired !== undefined) {
+                  yield* releaseWhenRetired(entry, adapter.retired, sessionClosed);
+                }
+                yield* scheduleIdleRelease(input.providerSessionId);
+                return exposedRuntime;
+              });
+              // Excludes removal only: a rollback opens its session while it holds the restore
+              // reservation, and turn starts already wait out restores themselves.
+              return yield* launchCwd === null
+                ? start
+                : withTerminalStartReservation(fileSystem, path, launchCwd, start);
             }),
           ),
+        liveWorkspacePaths: Effect.sync(() => [...occupied.values()]),
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),

@@ -65,6 +65,8 @@ export interface AgentRow {
   /** The last news the orchestrator was told, as `OrchestratorService` keys it. */
   readonly reported: string | null;
   readonly reportDigest?: string | null;
+  /** Private to the delivery ledger. Older assignments retain their existing report keys. */
+  readonly assignmentId?: string | null;
   readonly handoffKey?: string | null;
   readonly retryAt?: number | null;
   readonly awaitingNotice?: number;
@@ -263,7 +265,11 @@ export class OrchestratorStore extends Context.Service<
       readonly nextOffset: OrchestratorHistory["nextOffset"];
     }>;
     readonly task: (threadId: ThreadId) => Effect.Effect<OrchestratorTask | undefined>;
-    readonly saveTask: (threadId: ThreadId, task: OrchestratorTask | null) => Effect.Effect<void>;
+    readonly saveTask: (
+      threadId: ThreadId,
+      task: OrchestratorTask | null,
+      newAssignment?: boolean,
+    ) => Effect.Effect<void>;
     readonly saveQueuedTask: (id: number, task: OrchestratorTask | null) => Effect.Effect<void>;
     readonly hasOrchestratorHistory: (projectId: ProjectId) => Effect.Effect<boolean>;
     /** Their unarchived agents, newest first. One query, since the list is read on every change. */
@@ -559,10 +565,23 @@ export const make = Effect.fnUntraced(function* (
     global,
     globalDirectory,
     task,
-    saveTask: Effect.fn("OrchestratorStore.saveTask")(function* (threadId, task) {
-      yield* sql`UPDATE orchestrator_agents SET task=${task === null ? null : encodeTask(task)} WHERE thread_id=${threadId}`.pipe(
-        Effect.orDie,
-      );
+    saveTask: Effect.fn("OrchestratorStore.saveTask")(function* (
+      threadId,
+      task,
+      newAssignment = false,
+    ) {
+      // The public task codec omits this private key. Preserve it on evidence, holds and charges.
+      const encoded = task === null ? null : encodeTask(task);
+      yield* sql`
+        UPDATE orchestrator_agents SET task = CASE
+          WHEN ${encoded} IS NULL THEN NULL
+          WHEN ${newAssignment ? 1 : 0} OR task IS NULL
+            THEN json_set(${encoded}, '$.assignmentId', lower(hex(randomblob(16))))
+          WHEN json_valid(task) AND json_type(task, '$.assignmentId') = 'text'
+            THEN json_set(${encoded}, '$.assignmentId', json_extract(task, '$.assignmentId'))
+          ELSE ${encoded}
+        END WHERE thread_id = ${threadId}
+      `.pipe(Effect.orDie);
     }),
     saveQueuedTask: Effect.fn("OrchestratorStore.saveQueuedTask")(function* (id, task) {
       yield* sql`UPDATE orchestrator_queue SET task=${task === null ? null : encodeTask(task)} WHERE id=${id}`.pipe(
@@ -624,7 +643,7 @@ export const make = Effect.fnUntraced(function* (
           FROM candidates WHERE (${term}='' OR instr(lower(title),lower(${term}))
             OR instr(lower(ownerTitle),lower(${term})) OR instr(lower(branch),lower(${term}))
             OR instr(lower(pullRequests),lower(${term}))
-            OR instr(lower(json_remove(task,'$.instructions')),lower(${term})))
+            OR instr(lower(json_remove(task,'$.instructions','$.assignmentId')),lower(${term})))
           ${below}
           ORDER BY updatedAt DESC,threadId LIMIT ${limit}
         )
@@ -675,7 +694,7 @@ export const make = Effect.fnUntraced(function* (
           AND json_extract(t.payload_json,'$.lineage.sideChat') IS NOT 1
           AND json_extract(t.payload_json,'$.lineage.workflowStep') IS NOT 1
           AND (${search}='' OR instr(lower(t.title),lower(${search})) OR instr(lower(p.title),lower(${search}))
-            OR instr(lower(json_remove(agent.task,'$.instructions')),lower(${search}))
+            OR instr(lower(json_remove(agent.task,'$.instructions','$.assignmentId')),lower(${search}))
             OR instr(lower(json_extract(t.payload_json,'$.branch')),lower(${search}))
             OR instr(lower(json_extract(t.payload_json,'$.pullRequests')),lower(${search})))
         ORDER BY updatedAt DESC, t.thread_id
@@ -709,6 +728,7 @@ export const make = Effect.fnUntraced(function* (
     agents: sql<Omit<AgentRow, "task"> & { task: string | null }>`
       SELECT a.thread_id AS threadId, a.orchestrator_thread_id AS orchestratorThreadId,
              a.added_by AS addedBy, a.reported, a.report_digest AS reportDigest, a.task,
+             CASE WHEN json_valid(a.task) THEN json_extract(a.task, '$.assignmentId') END AS assignmentId,
              w.handoff_id AS handoffKey, w.retry_at AS retryAt,
              (w.worker_id IS NOT NULL AND w.notice_id IS NULL) AS awaitingNotice
       FROM orchestrator_agents a LEFT JOIN orchestrator_report_workers w
@@ -747,10 +767,13 @@ export const make = Effect.fnUntraced(function* (
       yield* sql`
         INSERT INTO orchestrator_agents
           (thread_id, orchestrator_thread_id, added_by, added_at, reported, task)
-        VALUES (${row.threadId}, ${row.orchestratorThreadId}, ${row.addedBy}, ${now}, ${row.reported}, ${row.task ? encodeTask(row.task) : null})
+        VALUES (${row.threadId}, ${row.orchestratorThreadId}, ${row.addedBy}, ${now}, ${row.reported},
+          json_set(${row.task ? encodeTask(row.task) : null}, '$.assignmentId', lower(hex(randomblob(16)))))
         ON CONFLICT(thread_id) DO UPDATE SET
           orchestrator_thread_id=excluded.orchestrator_thread_id, added_by=excluded.added_by,
-          added_at=excluded.added_at, reported=excluded.reported, report_digest=NULL
+          added_at=excluded.added_at, reported=excluded.reported, report_digest=NULL,
+          task=excluded.task
+        WHERE orchestrator_agents.orchestrator_thread_id <> excluded.orchestrator_thread_id
       `.pipe(Effect.orDie);
     }),
     clearMembership: Effect.fnUntraced(function* (threadId) {

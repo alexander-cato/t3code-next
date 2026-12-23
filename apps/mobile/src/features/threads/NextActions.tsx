@@ -51,7 +51,16 @@ export function NextActions({
   const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
   const decisions = pending?.userInputs.filter((request) => request.decisionCard);
   const sources = useAtomValue(questionInbox.sources);
-  const count = useAtomValue(questionInbox.count);
+  const { entries } = useAtomValue(questionInbox.queue);
+  // Kept here, not in the panel, so closing Decisions does not lose the question being answered.
+  const [position, setPosition] = useState<QueuePosition>({ keys: [], current: null });
+  const queue = open
+    ? reconcileQuestionQueue(
+        position,
+        entries.map((entry) => entry.key),
+      )
+    : position;
+  if (queue !== position) setPosition(queue);
   const other = sources.some(
     (source) =>
       source.id !== threadRef.threadId || source.environmentId !== threadRef.environmentId,
@@ -66,12 +75,12 @@ export function NextActions({
         <Button
           size="compact"
           tone="text"
-          label={open ? gt`Close` : `${gt`Decisions`} · ${count}`}
+          label={open ? gt`Close` : `${gt`Decisions`} · ${entries.length}`}
           onPress={() => onOpenChange(!open)}
         />
       ) : null}
       {open ? (
-        <DecisionQueue onInputFocusChange={onInputFocusChange} />
+        <DecisionQueue queue={queue} onMove={setPosition} onInputFocusChange={onInputFocusChange} />
       ) : decisions?.length ? (
         <>
           <AppText className="text-xs text-foreground-muted">{gt`Next actions`}</AppText>
@@ -113,24 +122,21 @@ function CatchUp({
   return label ? <AppText className="text-foreground-muted text-xs">{label}</AppText> : null;
 }
 
+type QueuePosition = ReturnType<typeof reconcileQuestionQueue>;
+
 function DecisionQueue({
+  queue,
+  onMove,
   onInputFocusChange,
 }: {
+  readonly queue: QueuePosition;
+  readonly onMove: (position: QueuePosition) => void;
   readonly onInputFocusChange?: ((focused: boolean) => void) | undefined;
 }) {
   const gt = useGT();
   const projects = useProjects();
   const { environments } = useEnvironments();
   const { entries, loading } = useAtomValue(questionInbox.queue);
-  const [previous, setPrevious] = useState<{ keys: readonly string[]; current: string | null }>({
-    keys: [],
-    current: null,
-  });
-  const queue = reconcileQuestionQueue(
-    previous,
-    entries.map((entry) => entry.key),
-  );
-  if (queue !== previous) setPrevious(queue);
   const current = entries.find((entry) => entry.key === queue.current);
   if (!current)
     return (
@@ -147,7 +153,7 @@ function DecisionQueue({
   );
   const index = queue.keys.indexOf(current.key);
   const move = (delta: number) =>
-    setPrevious({
+    onMove({
       keys: queue.keys,
       current: queue.keys[(index + delta + entries.length) % entries.length]!,
     });

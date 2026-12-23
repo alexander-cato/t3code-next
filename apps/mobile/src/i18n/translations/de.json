@@ -15441,5 +15441,7 @@
   "cf08e690c050c0af": "Antwort konnte nicht gesendet werden.",
   "47707c446d5d4f6b": "Vorerst überspringen",
   "da0e7cbfee22caf0": "Keine offenen Fragen.",
-  "293778836801c92a": "Frage überspringen"
+  "293778836801c92a": "Frage überspringen",
+  "70803bde1b4037bd": "Beim erneuten Versuch werden die Nachrichten in der Warteschlange gesendet, ohne den abgebrochenen Schritt neu zu starten.",
+  "dee5e88e16d38c55": "Warteschlange erneut senden"
 }

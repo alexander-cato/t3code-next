@@ -6,6 +6,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
+  ServerSettingsError,
   RunId,
   ThreadId,
   TurnItemId,
@@ -84,6 +85,13 @@ function makeExecutorLayer(input: {
     Layer.succeed(
       ProviderTurnStartService.ProviderTurnStartServiceV2,
       ProviderTurnStartService.ProviderTurnStartServiceV2.of({
+        settleCancelledStart: ({ runId }) =>
+          Effect.fail(
+            new ProviderTurnStartService.ProviderTurnStartError({
+              runId,
+              cause: "This executor has no cancelled start.",
+            }),
+          ),
         failStartingRun: () => Effect.void,
         start: () => Effect.void,
       }),
@@ -371,6 +379,60 @@ it.effect("keeps requeueing a failed claim while the database is locked", () =>
       assert.equal(stored.value.status, "pending");
     }
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
+);
+
+it.effect.each(["provider-runtime.continue", "provider-turn.start"] as const)(
+  "retains a %s claim when reading recovery policy fails at the retry limit",
+  (type) =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const id = "effect:policy";
+      yield* outbox.enqueue([
+        {
+          id,
+          commandId: CommandId.make("command:policy"),
+          threadId,
+          request:
+            type === "provider-turn.start"
+              ? {
+                  type,
+                  runId,
+                  recoveryAttemptId: RunAttemptId.make("attempt:policy"),
+                  policyWaits: 7,
+                }
+              : { type, sourceRunId: runId, policyWaits: 7 },
+        },
+      ]);
+      const executor = Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+        execute: (effect) =>
+          Effect.fail(
+            new EffectWorker.OrchestrationEffectExecutionError({
+              effectId: effect.id,
+              effectType: effect.request.type,
+              cause: new ServerSettingsError({
+                settingsPath: "settings.json",
+                operation: "read-file",
+              }),
+            }),
+          ),
+      });
+      yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
+        Effect.flatMap((worker) => worker.runOnce()),
+        Effect.provide(
+          EffectWorker.layerWithOptions({ workerId: "policy-worker", maxAttempts: 1 }).pipe(
+            Layer.provide(executor),
+          ),
+        ),
+      );
+      const row = Option.getOrThrow(yield* outbox.get(id));
+      assert.equal(row.status, "pending");
+      assert.equal(row.attemptCount, 0);
+      assert.equal(
+        row.availableAt,
+        DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 64 })),
+      );
+      assert.deepInclude(row.request, { type, policyWaits: 7 });
+    }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
 );
 
 it.effect("arms cancellation before the durable pre-execution check", () =>

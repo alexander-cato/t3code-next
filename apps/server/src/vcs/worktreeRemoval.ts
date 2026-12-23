@@ -9,6 +9,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
+import { gitConfigEnv } from "./VcsProcess.ts";
+import { WORKTREE_CHANGED } from "./worktreeContentsWorker.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
 const STATUS_CHECK_MAX_BYTES = 64 * 1024;
@@ -17,6 +19,27 @@ const CREATION_LOCK_REASON =
   /^t3-create-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Git's own removal and the checks that mirror it share one bound.
 export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
+
+/**
+ * With `core.fsmonitor`, reading a checkout starts a daemon that writes into its Git directory,
+ * which for an embedded repository is inside the checkout: the inspection would change what it
+ * inspects. The daemon also holds the pipe of a recursive fetch open, so that never ends.
+ */
+export const withoutFsmonitor = Effect.fnUntraced(function* (
+  execute: GitVcsDriver.GitVcsDriver["Service"]["execute"],
+) {
+  const hostEnv = yield* HostProcess.Environment;
+  const platform = yield* HostProcess.Platform;
+  const decorated: typeof execute = (input) =>
+    execute({
+      ...input,
+      env: {
+        ...input.env,
+        ...gitConfigEnv({ ...hostEnv, ...input.env }, "core.fsmonitor", "false", platform),
+      },
+    });
+  return decorated;
+});
 
 /**
  * git-annex replaces a linked worktree's `.git` file with a symlink to its admin
@@ -59,7 +82,10 @@ export const isLinkedWorktree = Effect.fn("WorktreeRemoval.isLinkedWorktree")(fu
  * for minutes. A child process removes the folder instead, or leaves it as it was and returns
  * why (see `removeWorktreeContents`).
  */
-const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktreePath: string) {
+export const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (
+  worktreePath: string,
+  inspectedSince?: string,
+) {
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   // In a bundle import.meta.url is bin.mjs; development and tests use this source module.
@@ -75,6 +101,7 @@ const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktr
         ...((yield* HostProcess.IsExecutable) ? [] : [entry]),
         "__remove-worktree-contents",
         worktreePath,
+        ...(inspectedSince === undefined ? [] : [inspectedSince]),
       ],
       {
         env: { ...(yield* HostProcess.Environment), ELECTRON_RUN_AS_NODE: "1" },
@@ -108,7 +135,9 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly cwd: string;
   readonly worktreePath: string;
   readonly force: boolean;
-  readonly beforeRemoval?: Effect.Effect<boolean> | undefined;
+  readonly beforeRemove?: Effect.Effect<string | null>;
+  /** Made before the caller inspected the worktree; a later change inside keeps all of it. */
+  readonly inspectedSince?: string;
   readonly allowUntracked?: boolean;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
@@ -120,6 +149,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     .realPath(input.worktreePath)
     .pipe(Effect.orElseSucceed(() => input.worktreePath));
   const gitFile = path.join(worktreePath, ".git");
+  const execute = yield* withoutFsmonitor(input.execute);
   // Git's own refusals, worded the way it prints them.
   const refuse = (message: string, cause?: unknown) =>
     new GitCommandError({
@@ -158,7 +188,9 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     Effect.orElseSucceed(() => false),
   );
   if (!linked) {
-    if (input.beforeRemoval) return yield* refuse("worktree registration changed");
+    // Git deletes in place, so a change made after an inspection could not be put back.
+    if (input.beforeRemove !== undefined || input.inspectedSince !== undefined)
+      return yield* refuse(`'${worktreePath}' is not a linked working tree`);
     return yield* input.run(
       [
         // Git's own check honors status.showUntrackedFiles=no and would delete untracked files.
@@ -175,16 +207,14 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   }
 
   const gitOutput = (cwd: string, args: ReadonlyArray<string>, env?: NodeJS.ProcessEnv) =>
-    input
-      .execute({
-        operation: input.operation,
-        cwd,
-        args,
-        maxOutputBytes: INDEX_LIST_MAX_BYTES,
-        timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
-        ...(env === undefined ? {} : { env }),
-      })
-      .pipe(Effect.map((result) => result.stdout));
+    execute({
+      operation: input.operation,
+      cwd,
+      args,
+      maxOutputBytes: INDEX_LIST_MAX_BYTES,
+      timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
+      ...(env === undefined ? {} : { env }),
+    }).pipe(Effect.map((result) => result.stdout));
   // Windows paths ignore case. Elsewhere two repositories' paths can differ only in case,
   // so the files themselves are compared.
   const samePath = (yield* HostProcess.isWindows)
@@ -287,7 +317,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       const submodule = entry.slice(entry.indexOf("\t") + 1);
       if (yield* present(path.join(worktreePath, submodule, ".git"))) return yield* submodules;
     }
-    const status = yield* input.execute({
+    const status = yield* execute({
       operation: input.operation,
       cwd: worktreePath,
       args: [
@@ -305,18 +335,18 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     if (
       status.stdout !== "" ||
       status.stdoutTruncated ||
-      (input.beforeRemoval && (status.stderr || status.stderrTruncated))
+      (input.beforeRemove && (status.stderr || status.stderrTruncated))
     )
       return yield* refuse(
         `'${worktreePath}' contains modified or untracked files, use --force to delete it`,
       );
   }
 
-  if (input.beforeRemoval) {
+  if (input.beforeRemove) {
     const inspectAdmin = fileSystem.stat(adminDir).pipe(Effect.mapError(() => notAWorktree));
     const expected = yield* inspectAdmin;
-    if (!(yield* input.beforeRemoval))
-      return yield* refuse("checkout or cleanup policy changed since inspection");
+    const reason = yield* input.beforeRemove;
+    if (reason !== null) return yield* refuse(reason);
     if ((yield* resolveAdmin) !== adminDir || !(yield* pointsBack)) return yield* notAWorktree;
     const current = yield* inspectAdmin;
     if (
@@ -329,11 +359,12 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     if (yield* locked) return yield* refuse("cannot remove a locked working tree");
   }
   const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
-  const folderFailure = yield* removeFolder(worktreePath).pipe(
+  const folderFailure = yield* removeFolder(worktreePath, input.inspectedSince).pipe(
     Effect.mapError(failedToDelete),
     // Synchronous spawn throws (such as E2BIG) arrive as defects.
     Effect.catchDefect((cause) => Effect.fail(failedToDelete(cause))),
   );
+  if (folderFailure?.includes(WORKTREE_CHANGED)) return yield* refuse(WORKTREE_CHANGED);
   if (folderFailure !== undefined) return yield* failedToDelete(folderFailure);
   // The folder is gone, so Git only drops the worktree's metadata. The caller's `cwd` may
   // have been inside it; the common Git directory survives, and is named explicitly

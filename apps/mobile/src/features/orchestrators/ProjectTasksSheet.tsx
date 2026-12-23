@@ -57,6 +57,7 @@ import {
   type WorkTone,
 } from "./ProjectWorkRows";
 import { ActionRow } from "./TaskRow";
+import { useFocusedFieldAnchor } from "./useFocusedFieldAnchor";
 
 type WorkCursors = Readonly<Record<ProjectTaskGroup, readonly ProjectTaskCursor[]>>;
 const FIRST_PAGES: WorkCursors = { open: [], finished: [] };
@@ -281,6 +282,7 @@ function TaskPages({
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const m = useMessages();
+  const fieldAnchor = useFocusedFieldAnchor();
   const focused = useIsFocused();
   const active = useAppActive();
   const { environmentId, projectId } = projectRef;
@@ -375,6 +377,7 @@ function TaskPages({
 
   return (
     <ScrollView
+      {...fieldAnchor}
       automaticallyAdjustKeyboardInsets
       nestedScrollEnabled
       keyboardShouldPersistTaps="handled"

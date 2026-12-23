@@ -38,6 +38,7 @@ import {
   resolveSpawnCommand,
   resolveWindowsEnvironment,
   runsGitWithoutConsole,
+  SpawnExecutableLookupObserver,
   SpawnExecutableResolution,
   WindowsPathRegistry,
   WindowsShellEnvironment,
@@ -729,7 +730,9 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
         Effect.map((resolved) => resolved.command),
         Effect.provideService(HostProcess.Platform, options.platform ?? "darwin"),
         Effect.provideService(SpawnExecutableResolution, (command) =>
-          command === "git" ? options.gitOnPath : files.has(command) ? command : undefined,
+          Promise.resolve(
+            command === "git" ? options.gitOnPath : files.has(command) ? command : undefined,
+          ),
         ),
         Effect.provideService(XcodeGitLocation, () => {
           host.xcrunCalls += 1;
@@ -748,6 +751,22 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
         expect(yield* resolve).toBe(XCODE_GIT);
         expect(host.xcrunCalls).toBe(1);
       }).pipe(Effect.provideService(CommandResolutionCache, new Map())),
+    );
+
+    it.effect(
+      "observes cold Git lookups and cached revalidation without changing cache identity",
+      () =>
+        Effect.gen(function* () {
+          const { host, resolve } = setup({ gitOnPath: "/usr/bin/git", xcrunGit: XCODE_GIT });
+          const cold = vi.fn();
+          const warm = vi.fn();
+          yield* resolve.pipe(Effect.provideService(SpawnExecutableLookupObserver, cold));
+          yield* resolve.pipe(Effect.provideService(SpawnExecutableLookupObserver, warm));
+          yield* resolve;
+          expect(host.xcrunCalls).toBe(1);
+          expect(cold).toHaveBeenCalledTimes(2);
+          expect(warm).toHaveBeenCalledTimes(1);
+        }).pipe(Effect.provideService(CommandResolutionCache, new Map())),
     );
 
     it.effect("keeps git when PATH has another git or the host is not macOS", () =>

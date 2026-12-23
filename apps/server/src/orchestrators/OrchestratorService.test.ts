@@ -26,6 +26,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  RESTART_PROMPT_UNCONFIRMED,
   RuntimeRequestId,
   type ScheduledTask,
   type ScheduledTaskListResult,
@@ -65,6 +66,9 @@ import {
   WORKSPACE_PREPARATION_INPUT,
 } from "../orchestration-v2/Orchestrator.ts";
 import * as AttachmentClaims from "../orchestration-v2/AttachmentClaims.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts";
@@ -128,6 +132,16 @@ const setup = Effect.gen(function* () {
   const shells = new Map<ThreadId, OrchestrationV2ThreadShell>();
   const revisions = new Map<ThreadId, number>();
   const input = {
+    receipts: undefined as
+      | {
+          sink: EventSink.EventSinkV2["Service"];
+          outbox: EffectOutbox.EffectOutboxV2["Service"];
+          requests: Array<Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0]>;
+          records: CommandId[];
+        }
+      | undefined,
+    restarting: new Set<string>(),
+    observedRestart: yield* Queue.unbounded<RunId>(),
     queued: false,
     steering: false,
     beforeReport: () => {},
@@ -158,11 +172,13 @@ const setup = Effect.gen(function* () {
     shells.set(id, { ...liveThreadShell(id), latestRunId: null, ...idle, ...shell });
   };
   /** Changes a chat the way the engine does: its shell first, then the event. */
-  const change = (id: ThreadId, shell: Shell) =>
+  const change = (
+    id: ThreadId,
+    shell: Shell,
+    type: "run.updated" | "run.background-work-cancelled" = "run.updated",
+  ) =>
     Effect.sync(() => put(id, shell)).pipe(
-      Effect.andThen(
-        Queue.offer(events, { type: "run.updated", threadId: id } as OrchestrationV2DomainEvent),
-      ),
+      Effect.andThen(Queue.offer(events, { type, threadId: id } as OrchestrationV2DomainEvent)),
     );
   put(lead, finished("run:lead"));
 
@@ -274,6 +290,21 @@ const setup = Effect.gen(function* () {
       yield* Effect.context<Effect.Services<ReturnType<typeof ThreadMessageIntake.launchThread>>>();
     return yield* Orchestrators.make({
       threads: {
+        restartContinuationPending: (run) =>
+          input.receipts
+            ? input.receipts.outbox.get(`effect:restart-continuation:${run.id}`).pipe(
+                Effect.map(
+                  (result) =>
+                    Option.isSome(result) &&
+                    (result.value.status === "pending" || result.value.status === "running"),
+                ),
+                Effect.orDie,
+              )
+            : Effect.sync(() => {
+                const pending = input.restarting.has(run.id);
+                if (pending) Queue.offerUnsafe(input.observedRestart, run.id);
+                return pending;
+              }),
         ...threads,
         getMessagesById: (threadId, ids) =>
           queuedLaunch.readable
@@ -282,7 +313,10 @@ const setup = Effect.gen(function* () {
                 new OrchestratorProjectionError({ threadId, cause: "The database is busy" }),
               ),
         streamDomainEvents: Stream.fromQueue(events),
-        getThreadEventSequence: (id) => Effect.sync(() => revisions.get(id) ?? 0),
+        getThreadEventSequence: (id) =>
+          input.receipts
+            ? input.receipts.sink.latestSequence({ threadId: id }).pipe(Effect.orDie)
+            : Effect.sync(() => revisions.get(id) ?? 0),
         getThreadRecords: (id, _records, options) =>
           Effect.sync(() => ({
             ...idleThreadProjection(liveThreadShell(id)),
@@ -398,11 +432,70 @@ const setup = Effect.gen(function* () {
             if (command.type === "message.dispatch") {
               if (command.notification) input.beforeReport();
               if (report?.validate) yield* input.beforeCommit();
+              const receipts = input.receipts;
+              if (command.notification && receipts && report) {
+                const notification = command.notification;
+                const now = yield* DateTime.now;
+                const request: Parameters<typeof receipts.sink.commitCommand>[0] = {
+                  threadId: command.threadId,
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  acceptedAt: now,
+                  ...(expected === undefined ? {} : { expectedThreadSequence: expected }),
+                  report: {
+                    ...report,
+                    record: report.record.pipe(
+                      Effect.tap(() => Effect.sync(() => receipts.records.push(command.commandId))),
+                    ),
+                  },
+                  effects: [],
+                  events: [
+                    {
+                      id: EventId.make(`event:${command.commandId}`),
+                      type: "message.updated",
+                      threadId: command.threadId,
+                      occurredAt: now,
+                      payload: {
+                        id: command.messageId,
+                        threadId: command.threadId,
+                        runId: null,
+                        nodeId: null,
+                        createdBy: "agent",
+                        creationSource: "server",
+                        role: "user",
+                        text: command.text,
+                        notification,
+                        attachments: [],
+                        streaming: false,
+                        createdAt: now,
+                        updatedAt: now,
+                      },
+                    },
+                  ],
+                };
+                receipts.requests.push(request);
+                const result = yield* receipts.sink.commitCommand(request).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new OrchestratorCommandRejectedError({
+                        commandId: command.commandId,
+                        commandType: command.type,
+                        cause,
+                      }),
+                  ),
+                );
+                if (result.committed) yield* Queue.offer(reports, command);
+                return {
+                  sequence: result.receipt.resultSequence,
+                  storedEvents: result.storedEvents,
+                };
+              }
               if (
                 (expected !== undefined && expected !== revisions.get(command.threadId)) ||
                 [...(report?.sources ?? [])].some(
                   ([id, revision]) => revisions.get(id) !== revision,
                 ) ||
+                [...(report?.restartSources ?? [])].some(([, id]) => input.restarting.has(id)) ||
                 (report?.validate && !(yield* report.validate))
               )
                 return yield* new OrchestratorCommandRejectedError({
@@ -623,9 +716,318 @@ it.effect("suppresses repeated reports but preserves a changed result beyond the
   }).pipe(Effect.provide(layerPlatform)),
 );
 
+it.effect.each(["promoted", "reserved during report", "declined"] as const)(
+  "keeps an unassigned completion watched until recovery settles (%s)",
+  (phase) =>
+    Effect.gen(function* () {
+      const { layer, put, change, replies, reports, input } = yield* setup;
+      yield* Effect.gen(function* () {
+        put(ann, working("run:source"));
+        yield* launched(ann);
+        yield* TestClock.adjust("1 minute");
+        replies.set("run:source", "Waiting on the child");
+        replies.set("run:successor", "Child delivered");
+        if (phase === "reserved during report") {
+          input.beforeReport = () => {
+            input.beforeReport = () => {};
+            input.restarting.add("run:source");
+          };
+        } else {
+          input.restarting.add("run:source");
+        }
+        yield* change(ann, finished("run:source"), "run.background-work-cancelled");
+        yield* TestClock.adjust("2 minutes");
+        expect(yield* Queue.take(input.observedRestart)).toBe("run:source");
+        expect(yield* Queue.size(reports)).toBe(0);
+        if (phase !== "declined") yield* change(ann, working("run:successor"));
+        input.restarting.clear();
+        if (phase !== "declined") yield* change(ann, finished("run:successor"));
+        // Declining a wake changes only the outbox, with no worker event.
+        yield* TestClock.adjust("1 minute");
+        expect((yield* Queue.take(reports)).text).toContain(
+          phase === "declined" ? "Waiting on the child" : "Child delivered",
+        );
+        yield* TestClock.adjust("6 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect.each(["reassign", "transfer", "transfer with report", "archived lead"] as const)(
+  "scopes real report receipts to each assignment on one unchanged worker run (%s)",
+  (phase) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const events = yield* EventStore.EventStoreV2;
+      const { layer, input, put, change, reports } = yield* setup;
+      const requests: Array<Parameters<typeof sink.commitCommand>[0]> = [];
+      const records: CommandId[] = [];
+      input.receipts = { sink, outbox, requests, records };
+      const now = yield* DateTime.now;
+      const other = ThreadId.make("orchestrator:other");
+      put(other, finished("run:other"));
+      yield* sink.write({
+        events: [lead, ann, other].map((threadId) => ({
+          id: EventId.make(`event:create:${threadId}`),
+          type: "thread.created" as const,
+          threadId,
+          occurredAt: now,
+          payload: idleThreadProjection(liveThreadShell(threadId)).thread,
+        })),
+      });
+      const sequence = yield* sink.latestSequence({ threadId: ann });
+      const a = { outcome: "verified", nextAction: "Verify A" } as const;
+      const b = { outcome: "implemented", nextAction: "Implement B" } as const;
+      const hold = (threadId: ThreadId, sourceRunId: RunId) =>
+        sink.writeWithEffects({
+          events: [],
+          effects: [
+            {
+              id: `effect:restart-continuation:${sourceRunId}`,
+              commandId: CommandId.make(`hold:${sourceRunId}`),
+              threadId,
+              request: { type: "provider-runtime.continue", sourceRunId, cause: "provider_exit" },
+            },
+          ],
+        });
+      const workerId = "report-lease";
+      const row = Effect.gen(function* () {
+        const store = yield* OrchestratorStore.OrchestratorStore;
+        return (yield* store.agents).find((agent) => agent.threadId === ann)!;
+      });
+      const delivered = Effect.gen(function* () {
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.size(reports)).toBe(1);
+        const command = yield* Queue.take(reports);
+        const saved = yield* row;
+        expect(saved.assignmentId).toBeTruthy();
+        expect(saved.task).not.toHaveProperty("assignmentId");
+        expect(saved.task?.attempts).toBe(1);
+        expect(saved.reported).toMatch(/^recover:/);
+        const request = requests.at(-1)!;
+        expect(request.commandId).toBe(command.commandId);
+        expect(request.report?.assignments?.get(ann)).toBe(saved.assignmentId);
+        expect((yield* sink.commitCommand(request)).committed).toBe(false);
+        expect(yield* row).toEqual(saved);
+        return saved.assignmentId;
+      });
+      if (phase !== "reassign") {
+        const sql = yield* SqlClient.SqlClient;
+        const assignment = { ...a, instructions: "Only for this assignment" };
+        const cleanMembership = (owner: ThreadId) =>
+          Effect.gen(function* () {
+            const store = yield* OrchestratorStore.OrchestratorStore;
+            const saved = yield* row;
+            expect(saved.orchestratorThreadId).toBe(owner);
+            expect(saved.task).toBeUndefined();
+            expect(saved.assignmentId).toBeNull();
+            expect(saved.reportDigest).toBeNull();
+            expect(saved.reported?.startsWith("recover:")).not.toBe(true);
+            expect(yield* store.turnNote(ann)).not.toContain(assignment.instructions);
+            yield* TestClock.adjust("1 minute");
+            expect(yield* Queue.size(reports)).toBe(0);
+          });
+        const first = yield* Effect.gen(function* () {
+          const service = yield* Orchestrators.OrchestratorService;
+          const store = yield* OrchestratorStore.OrchestratorStore;
+          put(ann, working("run:same"));
+          yield* launched(ann);
+          yield* service.updateTask(lead, ann, { plan: assignment });
+          yield* service.updateTask(lead, ann, {
+            evidence: { stage: "implemented", detail: "Partial change" },
+          });
+          yield* change(ann, finished("run:same"));
+          const id = yield* delivered;
+          const charged = yield* row;
+          expect(charged.task?.evidence).toHaveLength(1);
+          expect(yield* store.turnNote(ann)).toContain(assignment.instructions);
+          expect(yield* store.turnNote(ann)).not.toContain(id!);
+          yield* store.setReported(charged, charged.reported, "prior-digest");
+          const before = yield* row;
+          yield* service.setAgent({ threadId: ann, orchestratorThreadId: lead });
+          yield* Effect.flip(
+            service.setAgent({ threadId: ann, orchestratorThreadId: other }, "user", other),
+          );
+          expect(yield* row).toEqual(before);
+          if (phase === "archived lead") {
+            const projectId = liveThreadShell(lead).projectId;
+            yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = ${DateTime.formatIso(now)}
+            WHERE thread_id = ${lead}`;
+            yield* store.adopt(other, projectId);
+            const adopted = yield* row;
+            expect(adopted.orchestratorThreadId).toBe(other);
+            expect(adopted.assignmentId).toBe(id);
+            expect(adopted.task).toEqual(charged.task);
+            expect(adopted.reported).toBe(OrchestratorStore.BASELINE);
+            return id;
+          }
+          yield* service.setAgent({ threadId: ann, orchestratorThreadId: other });
+          yield* cleanMembership(other);
+          if (phase === "transfer with report") {
+            yield* service.updateTask(other, ann, { plan: b });
+            expect(yield* delivered).not.toBe(id);
+            expect(requests.at(-1)?.threadId).toBe(other);
+          }
+          return id;
+        }).pipe(Effect.provide(layer));
+        if (phase === "archived lead") return;
+        yield* Effect.gen(function* () {
+          const service = yield* Orchestrators.OrchestratorService;
+          expect((yield* row).orchestratorThreadId).toBe(other);
+          yield* service.setAgent({ threadId: ann, orchestratorThreadId: lead });
+          yield* cleanMembership(lead);
+          const clean = yield* row;
+          expect((yield* sink.commitCommand(requests[0]!)).committed).toBe(false);
+          expect(yield* row).toEqual(clean);
+          yield* service.updateTask(lead, ann, { plan: assignment });
+          const fresh = yield* delivered;
+          expect(fresh).not.toBe(first);
+          expect((yield* row).task?.evidence).toEqual([]);
+          expect(requests.at(-1)?.threadId).toBe(lead);
+          yield* service.updateTask(lead, ann, { plan: { ...assignment, nextAction: "Reword A" } });
+          yield* TestClock.adjust("6 minutes");
+          expect((yield* row).assignmentId).toBe(fresh);
+          expect((yield* row).task?.attempts).toBe(1);
+          expect(yield* Queue.size(reports)).toBe(0);
+          expect(requests).toHaveLength(phase === "transfer" ? 2 : 3);
+          expect(new Set(requests.map((request) => request.commandId)).size).toBe(requests.length);
+          expect(records).toEqual(requests.map((request) => request.commandId));
+          expect(yield* sink.latestSequence({ threadId: ann })).toBe(sequence);
+        }).pipe(Effect.provide(layer));
+        return;
+      }
+      const ids = yield* Effect.gen(function* () {
+        const service = yield* Orchestrators.OrchestratorService;
+        put(ann, working("run:same"));
+        yield* launched(ann);
+        yield* service.updateTask(lead, ann, { plan: a });
+        yield* change(ann, finished("run:same"));
+        const first = yield* delivered;
+        yield* service.updateTask(lead, ann, { plan: { ...a, nextAction: "Reword A" } });
+        yield* TestClock.adjust("6 minutes");
+        expect((yield* row).assignmentId).toBe(first);
+        expect((yield* row).task?.attempts).toBe(1);
+        expect(yield* Queue.size(reports)).toBe(0);
+        yield* service.updateTask(lead, ann, { plan: b });
+        const second = yield* delivered;
+
+        yield* hold(ann, RunId.make("run:same"));
+        yield* service.updateTask(lead, ann, { plan: { ...a, waitFor: "approval" } });
+        const third = (yield* row).assignmentId;
+        yield* service.updateTask(lead, ann, { plan: { ...a, instructions: "Fresh A" } });
+        yield* TestClock.adjust("1 minute");
+        expect((yield* row).assignmentId).toBe(third);
+        expect((yield* row).task?.attempts).toBe(0);
+        expect(requests).toHaveLength(2);
+        const claimed = Option.getOrThrow(yield* outbox.claimNext({ workerId }));
+        expect(claimed.id).toBe("effect:restart-continuation:run:same");
+        // An accepted receipt still replays under a new hold and a different assignment.
+        expect((yield* sink.commitCommand(requests[0]!)).committed).toBe(false);
+        expect((yield* row).task?.attempts).toBe(0);
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.size(reports)).toBe(0);
+        return [first, second, third];
+      }).pipe(Effect.provide(layer));
+
+      // Recreate the service against the same store. The silent decline emits no worker event.
+      yield* Effect.gen(function* () {
+        const service = yield* Orchestrators.OrchestratorService;
+        expect((yield* row).assignmentId).toBe(ids[2]);
+        yield* outbox.succeed({ effectId: "effect:restart-continuation:run:same", workerId });
+        expect(yield* delivered).toBe(ids[2]);
+        yield* hold(lead, RunId.make("run:lead"));
+        yield* service.updateTask(lead, ann, { plan: null });
+        yield* service.updateTask(lead, ann, { plan: a });
+        const recreated = (yield* row).assignmentId;
+        expect(ids).not.toContain(recreated);
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.size(reports)).toBe(0);
+        const claimed = Option.getOrThrow(yield* outbox.claimNext({ workerId }));
+        expect(claimed.id).toBe("effect:restart-continuation:run:lead");
+        yield* outbox.succeed({ effectId: claimed.id, workerId });
+        expect(yield* delivered).toBe(recreated);
+        yield* service.setAgent({ threadId: ann, orchestratorThreadId: null });
+        yield* service.setAgent({ threadId: ann, orchestratorThreadId: lead });
+        yield* service.updateTask(lead, ann, { plan: a });
+        const adopted = yield* delivered;
+        expect(new Set([...ids, recreated, adopted]).size).toBe(5);
+        yield* TestClock.adjust("6 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+        expect(requests).toHaveLength(5);
+        expect(new Set(requests.map((request) => request.commandId)).size).toBe(5);
+        expect(records).toEqual(requests.map((request) => request.commandId));
+        // A stale batch with a fresh command ID cannot charge the newly adopted assignment.
+        const old = requests[0]!;
+        const stale = yield* sink
+          .commitCommand({
+            ...old,
+            commandId: CommandId.make("stale-assignment"),
+            expectedThreadSequence: yield* sink.latestSequence({ threadId: lead }),
+            events: old.events.map((event) => {
+              if (event.type !== "message.updated") throw new Error("Expected a report message");
+              return {
+                ...event,
+                id: EventId.make("stale-event"),
+                payload: { ...event.payload, id: MessageId.make("stale-message") },
+              };
+            }),
+          })
+          .pipe(Effect.flip);
+        expect(stale.cause).toMatchObject({
+          _tag: "EventSinkWriteError",
+          cause: "The assignment changed before the report committed.",
+        });
+        expect(records).toHaveLength(5);
+        expect((yield* row).assignmentId).toBe(adopted);
+        expect(yield* sink.latestSequence({ threadId: ann })).toBe(sequence);
+        expect(
+          yield* events
+            .read({ threadId: lead, eventType: "message.updated" })
+            .pipe(Stream.runCollect),
+        ).toHaveLength(5);
+
+        // Keep the evidence and clock identical. Only the assignment distinguishes these digests.
+        const proof = { stage: "verified", detail: "Checks passed" } as const;
+        yield* service.updateTask(lead, ann, { evidence: proof });
+        const completed = yield* Queue.take(reports);
+        const previous = yield* row;
+        expect(previous.reportDigest).toBeTruthy();
+        put(lead, working("run:lead"));
+        yield* service.updateTask(lead, ann, { plan: null });
+        yield* service.updateTask(lead, ann, { plan: a });
+        yield* service.updateTask(lead, ann, { evidence: proof });
+        yield* change(lead, finished("run:lead"));
+        const renewed = yield* Queue.take(reports);
+        expect(renewed.commandId).not.toBe(completed.commandId);
+        const current = yield* row;
+        expect(current.task?.evidence).toEqual(previous.task?.evidence);
+        expect(current.reportDigest).not.toBe(previous.reportDigest);
+        expect(current.reported).not.toBe(previous.reported);
+        expect(current.task?.attempts).toBe(0);
+      }).pipe(Effect.provide(layer));
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          NodeServices.layer,
+          EventSink.layer.pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(
+                EffectOutbox.layer,
+                EventStore.layer,
+                ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+              ),
+            ),
+            Layer.provideMerge(Sqlite.layerMemory),
+          ),
+        ),
+      ),
+    ),
+);
+
 it.effect("recovers unfinished work a bounded number of times and respects explicit stops", () =>
   Effect.gen(function* () {
-    const { layer, put, change, reports } = yield* setup;
+    const { layer, put, change, reports, input, replies } = yield* setup;
     yield* Effect.gen(function* () {
       const service = yield* Orchestrators.OrchestratorService;
       const store = yield* OrchestratorStore.OrchestratorStore;
@@ -636,10 +1038,62 @@ it.effect("recovers unfinished work a bounded number of times and respects expli
       yield* change(ann, finished("run:investigate"));
       yield* TestClock.adjust("6 minutes");
       expect(yield* Queue.size(reports)).toBe(0);
+      input.restarting.add("run:cut");
+      yield* change(ann, finished("run:cut", { status: "cancelled" }));
       yield* service.updateTask(lead, ann, { plan });
+      yield* TestClock.adjust("6 minutes");
+      expect((yield* store.task(ann))?.attempts).toBe(0);
+      expect(yield* Queue.size(reports)).toBe(0);
+      expect(yield* Queue.take(input.observedRestart)).toBe("run:cut");
+      input.restarting.delete("run:cut");
+      yield* Queue.clear(input.observedRestart);
+      // The successor wins between the shell read and the pending-effect check.
+      const successorWritten = yield* Queue.unbounded<void>();
+      input.afterRead = (id) =>
+        Effect.sync(() => {
+          if (id !== ann) return;
+          input.afterRead = () => Effect.void;
+          put(ann, working("run:successor"));
+          Queue.offerUnsafe(successorWritten, undefined);
+        });
+      yield* change(ann, finished("run:cut", { status: "cancelled" }));
+      yield* Queue.take(successorWritten);
+      expect(yield* Queue.size(reports)).toBe(0);
+      const stopped = yield* Queue.unbounded<void>();
+      input.beforeReport = () => {
+        input.beforeReport = () => {};
+        put(ann, finished("run:successor", { latestRunStopRequested: true }));
+        Queue.offerUnsafe(stopped, undefined);
+      };
+      yield* change(ann, finished("run:successor", { status: "failed" }));
+      yield* Queue.take(stopped);
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.size(reports)).toBe(0);
+      expect((yield* store.task(ann))?.attempts).toBe(0);
+      const uncertain = finished("run:unconfirmed", {
+        status: "failed",
+        lastErrorCode: RESTART_PROMPT_UNCONFIRMED,
+      });
+      yield* change(ann, uncertain);
+      yield* TestClock.adjust("6 minutes");
+      expect(yield* Queue.size(reports)).toBe(0);
+      yield* change(lead, uncertain);
+      yield* change(ann, finished("run:later", { status: "failed" }));
+      yield* TestClock.adjust("6 minutes");
+      expect((yield* store.task(ann))?.attempts).toBe(0);
+      expect(yield* Queue.size(reports)).toBe(0);
+      input.restarting.add("run:lead");
+      yield* change(lead, finished("run:lead"));
+      expect(yield* Queue.take(input.observedRestart)).toBe("run:lead");
+      yield* TestClock.adjust("6 minutes");
+      expect(yield* Queue.size(reports)).toBe(0);
+      input.restarting.clear();
+      yield* TestClock.adjust("1 minute");
       expect((yield* Queue.take(reports)).text).toContain("Implement the approved fix");
       yield* TestClock.adjust("6 minutes");
       expect(yield* Queue.size(reports)).toBe(0);
+      // A completed reply about the interruption supplies no evidence of delivery.
+      replies.set("run:resumed", "The quota was exhausted before implementation.");
       yield* change(ann, finished("run:resumed"));
       expect((yield* Queue.take(reports)).text).toContain("Recovery check 2 of 2");
       yield* service.updateTask(lead, ann, { plan: { ...plan, nextAction: "Implement this fix" } });
@@ -721,6 +1175,12 @@ it.effect("unblocks the other project's owner only after confirmation on the int
       );
       expect(news.find((item) => item.threadId === lead)?.text).toContain("combined result");
       expect((yield* store.task(bob))?.dependsOn).toBeUndefined();
+      // Earlier evidence says nothing about a later prompt whose delivery is unknown.
+      yield* change(
+        ann,
+        finished("run:follow-up", { status: "failed", lastErrorCode: RESTART_PROMPT_UNCONFIRMED }),
+      );
+      expect((yield* Queue.take(reports)).text).toContain("could not be confirmed");
       expect((yield* store.task(ann))?.evidence).toHaveLength(2);
       const { waitFor: _, ...unheld } = plan;
       yield* service.updateTask(lead, ann, { plan: unheld });
@@ -1218,7 +1678,7 @@ it.effect("a recovery report keeps a merge observed by another agent in the same
       const projectId = liveThreadShell(lead).projectId;
       yield* insertThread(ann, { projectId });
       put(ann, working("run:merge"));
-      put(bob, working("run:verify"));
+      put(bob, finished("run:verify"));
       yield* launched(ann);
       yield* launched(bob);
       yield* service.updateTask(lead, ann, {
@@ -1236,8 +1696,20 @@ it.effect("a recovery report keeps a merge observed by another agent in the same
           input.afterRead = () => Effect.void;
           put(ann, finished("run:merge", { pullRequests: [merged] }));
         });
+      input.restarting.add("run:lead");
       yield* change(ann, finished("run:merge"));
-      expect((yield* Queue.take(reports)).text).toContain("Recovery check 1 of 2");
+      expect(yield* Queue.take(input.observedRestart)).toBe("run:lead");
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.size(reports)).toBe(0);
+      expect((yield* store.task(bob))?.dependsOn).toBeUndefined();
+      input.restarting.clear();
+      // The lead's wake declined without another event.
+      yield* TestClock.adjust("1 minute");
+      const report = yield* Queue.take(reports);
+      expect(report.text).toContain("Verify the change");
+      expect(report.text).toContain("has evidence for merged");
+      expect(report.text).not.toContain("Merge the first change");
+      expect((yield* store.task(ann))?.attempts).toBe(0);
       put(ann, finished("run:merge"));
       yield* service.updateTask(lead, ann, {
         plan: { outcome: "merged", nextAction: "Merge the second change", waitFor: "review" },
@@ -2714,6 +3186,45 @@ it.effect(
     }).pipe(Effect.provide(layerPlatform)),
 );
 
+it.effect("a resuming handoff worker reports once, after it resumes, without holding others", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup;
+    const { layer, change, reports, replies, input } = fixture;
+    yield* Effect.gen(function* () {
+      const { assign } = yield* reportFixture(fixture);
+      yield* assign("upload", bob);
+      yield* assign("export", ann);
+      // A completed run still owes a turn when the restart cut off its background work.
+      input.restarting.add("worker-" + ann);
+      yield* change(
+        ann,
+        finished("worker-" + ann, { runtimeMode: "auto", latestRunCompletedAt: at(0) }),
+      );
+      yield* change(
+        bob,
+        finished("worker-" + bob, { runtimeMode: "auto", latestRunCompletedAt: at(1) }),
+      );
+      yield* sweepThrough("1 minute");
+      expect((yield* Queue.take(reports)).notification?.source).toMatchObject({
+        childThreadId: bob,
+      });
+      yield* sweepThrough("5 minutes");
+      expect(yield* Queue.size(reports)).toBe(0);
+
+      input.restarting.clear();
+      replies.set("resumed", "Export finished after the restart");
+      yield* change(ann, working("resumed", { runtimeMode: "auto" }));
+      yield* change(ann, finished("resumed", { runtimeMode: "auto" }));
+      yield* sweepThrough("1 minute");
+      const news = yield* Queue.take(reports);
+      expect(news.notification?.source).toMatchObject({ childThreadId: ann });
+      expect(news.text).toContain("Export finished after the restart");
+      yield* sweepThrough("15 minutes");
+      expect(yield* Queue.size(reports)).toBe(0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
 it.effect("an abandoned legacy handoff and a held linked worker leave local batches flowing", () =>
   Effect.gen(function* () {
     const fixture = yield* setup;
@@ -3432,6 +3943,45 @@ it.effect(
     }).pipe(Effect.provide(layerPlatform)),
 );
 
+it.effect.each(["ended", "stopped"] as const)(
+  "a worker resumed after its first turn %s holds its sibling's return until the lead has its result",
+  (first) =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { layer, put, change, reports } = fixture;
+      yield* Effect.gen(function* () {
+        const { sql, assign, receive, mailbox, start, finish } = yield* reportFixture(fixture);
+        const { key } = yield* assign("both", ann, bob);
+        if (first === "stopped")
+          yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+            (turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json)
+            VALUES ('stop',${bob},${"worker-" + bob},900,'run_interrupt_request','completed','2026-01-01','{}')`;
+        put(bob, working("resumed", { runtimeMode: "auto" }));
+        yield* change(ann, finished("worker-" + ann, { runtimeMode: "auto" }));
+        const { shell } = yield* receive("notice", yield* Queue.take(reports));
+        const [open] = (yield* mailbox.reports(shell, { key })).reports;
+        expect(open).toMatchObject({ workersPending: true });
+        expect(open).not.toHaveProperty("workersUnavailable");
+        yield* finish("notice");
+        put(lead, finished("notice", { runtimeMode: "auto" }));
+        yield* sweepThrough("7 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+
+        yield* change(bob, finished("resumed", { runtimeMode: "auto" }));
+        const result = yield* Queue.take(reports);
+        expect(result.notification?.source).toMatchObject({ childThreadId: bob });
+        yield* receive("result", result);
+        yield* finish("result");
+        put(lead, finished("result", { runtimeMode: "auto" }));
+        yield* sweepThrough("1 minute");
+        const retry = yield* Queue.take(reports);
+        expect(retry.notification).toBeUndefined();
+        const caller = yield* start("combined", retry.messageId);
+        expect(yield* mailbox.report(caller, key)).not.toHaveProperty("workersPending");
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
 it.effect("a finished worker resumed by a restart returns its later result", () =>
   Effect.gen(function* () {
     const fixture = yield* setup;
@@ -3532,7 +4082,7 @@ it.effect("pages only the assigned lead's worker references and rejects a stale 
       expect(tail.reports[0]?.workers).toEqual([{ threadId: ids[5] }]);
       expect(tail.reports[0]?.nextWorkerCursor).toBeUndefined();
       expect((yield* mailbox.reports(host, { key })).reports[0]).not.toHaveProperty("workers");
-      put(ids[4]!, working("other", { runtimeMode: "auto" }));
+      put(ids[4]!, finished("other", { runtimeMode: "auto", latestRunStopRequested: true }));
       yield* Effect.flip(mailbox.reports(caller, { key, cursor }));
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(layerPlatform)),

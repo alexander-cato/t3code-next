@@ -347,13 +347,18 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       contentContainerClassName="pb-6"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
-      {workflow?.isHeld && queuedRuns.length > 0 ? (
+      {(workflow?.isHeld || (workflow?.queueRetry && canOperate)) && queuedRuns.length > 0 ? (
         <View className="gap-2 px-5 py-3">
           <Text className="text-sm text-foreground-muted">
-            <T>Queue paused</T>
+            {workflow.queueRetry ? (
+              gt`Retrying sends queued messages without restarting the cancelled turn.`
+            ) : (
+              <T>Queue paused</T>
+            )}
           </Text>
           <Button
-            label={gt`Resume queue`}
+            key={workflow.queueRetry?.cancelledStartAttemptId ?? "held"}
+            label={workflow.queueRetry ? gt`Retry queue` : gt`Resume queue`}
             disabled={!canOperate || workspaceMissing || resuming || busyRunId !== null}
             onPress={async () => {
               if (!mayMutate() || workspaceMissing || busyRef.current) return;
@@ -361,7 +366,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
               setResuming(true);
               const result = await resumeHeldQueue({
                 ...target,
-                input: { threadId: target.threadId },
+                input: workflow.queueRetry ?? { threadId: target.threadId },
               });
               busyRef.current = false;
               setResuming(false);

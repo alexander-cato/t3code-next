@@ -15454,5 +15454,7 @@
   "cf08e690c050c0af": "Impossible d’envoyer la réponse.",
   "47707c446d5d4f6b": "Passer pour le moment",
   "da0e7cbfee22caf0": "Aucune question en attente.",
-  "293778836801c92a": "Ignorer la question"
+  "293778836801c92a": "Ignorer la question",
+  "70803bde1b4037bd": "Le nouvel essai envoie les messages en attente sans relancer le tour annulé.",
+  "dee5e88e16d38c55": "Réessayer l’envoi"
 }

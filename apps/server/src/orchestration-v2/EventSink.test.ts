@@ -87,12 +87,13 @@ import {
 
 const layer = EventSink.layer.pipe(
   Layer.provideMerge(
-    Layer.merge(
+    Layer.mergeAll(
+      EffectOutbox.layer,
       EventStore.layer,
       ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
     ),
   ),
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
 );
 
 it.effect("fences stale guarded commands and forks after the source changes", () =>
@@ -229,11 +230,58 @@ it.effect("fences stale guarded commands and forks after the source changes", ()
     };
     assert.isTrue(yield* sink.commitCommand(stale).pipe(Effect.isFailure));
     const nextSequence = yield* sink.latestSequence({ threadId: sourceId });
-    assert.equal(
-      (yield* sink.commitCommand({ ...stale, expectedThreadSequence: nextSequence })).committed,
-      true,
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TEMP TABLE charges (worker TEXT)`;
+    const report = (revision: number, interrupted: boolean) => ({
+      ...stale,
+      expectedThreadSequence: nextSequence,
+      report: {
+        sources: new Map([[sourceId, revision]]),
+        restartSources: new Map([[sourceId, RunId.make("source-run")]]),
+        record: Effect.gen(function* () {
+          yield* sql`INSERT INTO charges VALUES ('first')`;
+          if (interrupted) return yield* Effect.die("lost after the first charge");
+          yield* sql`INSERT INTO charges VALUES ('second')`;
+        }).pipe(Effect.orDie),
+      },
+    });
+    assert.isTrue(
+      yield* sink.commitCommand(report(observedSequence, false)).pipe(Effect.isFailure),
     );
-    const replay = yield* sink.commitCommand(stale);
+    const sourceRunId = RunId.make("source-run");
+    const effectId = `effect:restart-continuation:${sourceRunId}`;
+    yield* sink.writeWithEffects({
+      events: [],
+      effects: [
+        {
+          id: effectId,
+          commandId: CommandId.make("reserve-source"),
+          threadId: sourceId,
+          request: { type: "provider-runtime.continue", sourceRunId, cause: "provider_exit" },
+        },
+      ],
+    });
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const workerId = "report-race";
+    for (const status of ["pending", "running"]) {
+      if (status === "running") {
+        const claimed = yield* outbox.claimNext({ workerId });
+        assert.isTrue(claimed._tag === "Some" && claimed.value.id === effectId);
+      }
+      assert.isTrue(yield* sink.commitCommand(report(nextSequence, false)).pipe(Effect.isFailure));
+      assert.deepEqual(yield* sql`SELECT * FROM charges`, []);
+      assert.equal(yield* sink.latestSequence({ threadId: sourceId }), nextSequence);
+    }
+    yield* outbox.succeed({ effectId, workerId });
+    yield* sink.commitCommand(report(nextSequence, true)).pipe(Effect.exit);
+    assert.deepEqual(yield* sql`SELECT * FROM charges`, []);
+    assert.equal(yield* sink.latestSequence({ threadId: sourceId }), nextSequence);
+    assert.isTrue((yield* sink.commitCommand(report(nextSequence, false))).committed);
+    const replay = yield* sink.commitCommand(report(nextSequence, false));
+    assert.deepEqual(yield* sql`SELECT * FROM charges ORDER BY worker`, [
+      { worker: "first" },
+      { worker: "second" },
+    ]);
     assert.equal(replay.committed, false);
     assert.equal(replay.storedEvents.length, 1);
     const rejected = yield* sink.commitCommand(plannedFork);

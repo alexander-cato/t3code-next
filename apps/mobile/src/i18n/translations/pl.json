@@ -16560,5 +16560,7 @@
   "cf08e690c050c0af": "Nie udało się wysłać odpowiedzi.",
   "47707c446d5d4f6b": "Pomiń na razie",
   "da0e7cbfee22caf0": "Brak oczekujących pytań.",
-  "293778836801c92a": "Pomiń pytanie"
+  "293778836801c92a": "Pomiń pytanie",
+  "70803bde1b4037bd": "Ponowna próba wyśle wiadomości z kolejki bez wznawiania anulowanej tury.",
+  "dee5e88e16d38c55": "Ponów wysyłanie kolejki"
 }

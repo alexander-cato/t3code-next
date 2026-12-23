@@ -983,6 +983,50 @@ export const ProviderEvents = {
       }),
     ),
 
+  /** The query process ended between turns, taking its session-only tasks with it. */
+  queryLost: (
+    threadId: ThreadId,
+    tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+    endedTaskIds: ReadonlyArray<string>,
+  ) =>
+    builder(
+      threadId,
+      `query lost with [${tasks.map((task) => task.taskId).join(", ")}]`,
+      Effect.fn("Story.Provider.queryLost")(function* (turn, ctx) {
+        const { providerThreads, runs } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const native = providerThreads.find((pt) => pt.id === turn.providerThreadId);
+        const run = runs.find((candidate) => candidate.id === turn.runId);
+        if (native?.nativeThreadRef?.nativeId == null || run?.activeAttemptId == null) {
+          return yield* new StepFailed({ message: "Provider.queryLost: no settled native turn" });
+        }
+        return {
+          events: [
+            {
+              type: "background_work.lost",
+              driver: turn.driver,
+              threadId: turn.threadId,
+              providerThreadId: turn.providerThreadId,
+              tasks,
+              query: {
+                sequence: 1,
+                runId: run.id,
+                attemptId: run.activeAttemptId,
+                nativeThreadId: native.nativeThreadRef.nativeId,
+                bufferedTaskIds: [],
+                endedTaskIds,
+              },
+            },
+          ],
+          ingested: (event) =>
+            event.type === "provider-thread.updated" &&
+            event.payload.id === turn.providerThreadId &&
+            (event.payload.pendingBackgroundTasks ?? []).every(
+              (task) => !endedTaskIds.includes(task.taskId),
+            ),
+        };
+      }),
+    ),
+
   /** Any turn item on the latest turn, such as a tool call, file change or answer. */
   turnItem: (threadId: ThreadId, item: StoryTurnItem) =>
     builder(

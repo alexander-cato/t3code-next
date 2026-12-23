@@ -163,6 +163,11 @@ export function QueuedRunsControl({
   );
   const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
   const queued = workflow?.queuedRuns ?? [];
+  const retry = workflow?.queueRetry;
+  const canRetry = useEnvironmentScope(
+    retry ? props.environmentId : null,
+    AuthOrchestrationOperateScope,
+  );
   const activeRun = workflow?.activeRun ?? null;
   const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
     canOperate &&
@@ -371,6 +376,34 @@ export function QueuedRunsControl({
           },
         )}`}
       </span>
+      {retry && canRetry && activeRun ? (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <p className="min-w-0 flex-1 basis-56 text-xs text-muted-foreground">
+            {gt`Retrying sends queued messages without restarting the cancelled turn.`}
+          </p>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={props.workspaceMissing || busyRunId !== null}
+            onClick={async () => {
+              if (props.workspaceMissing || steerInFlightRef.current) return;
+              steerInFlightRef.current = true;
+              setBusyRunId(activeRun.id);
+              const result = await resume({ environmentId: props.environmentId, input: retry });
+              steerInFlightRef.current = false;
+              setBusyRunId(null);
+              if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+                toastManager.add({
+                  type: "error",
+                  title: messages(msg("Could not send queued message")),
+                });
+              }
+            }}
+          >
+            {gt`Retry queue`}
+          </Button>
+        </div>
+      ) : null}
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, index) => {
           const position = items[index] === item ? index : items.indexOf(item);

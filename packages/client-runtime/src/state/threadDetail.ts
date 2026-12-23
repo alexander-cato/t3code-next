@@ -145,6 +145,8 @@ function queueWorkflowStatesEqual(
   return (
     left.activeRun === right.activeRun &&
     left.isHeld === right.isHeld &&
+    left.queueRetry?.cancelledStartAttemptId === right.queueRetry?.cancelledStartAttemptId &&
+    left.queueRetry?.cancelledStartVersion === right.queueRetry?.cancelledStartVersion &&
     left.canSendNow === right.canSendNow &&
     left.canPromoteToSteer === right.canPromoteToSteer &&
     left.promoteSkipsCompaction === right.promoteSkipsCompaction &&
@@ -541,7 +543,8 @@ export function makeQueueWorkflowSelector() {
     structure: EnvironmentThreadStructure | null,
   ): ThreadQueueWorkflowState | null => {
     const projection = Option.getOrNull(state.data);
-    if (structure !== previousStructure) {
+    const structureChanged = structure !== previousStructure;
+    if (structureChanged) {
       previousStructure = structure;
       stopRequested =
         structure !== null &&
@@ -553,6 +556,10 @@ export function makeQueueWorkflowSelector() {
     } else if (
       previous === null ||
       stopRequested !== previousStopRequested ||
+      // A decision or secret can hide or restore Retry without touching any run or message.
+      (structureChanged &&
+        (value?.activeRun?.cancelledStartClaim !== undefined ||
+          value?.activeRun?.cancelledStartAttemptId !== undefined)) ||
       projection.thread !== previous.thread ||
       projection.runs !== previous.runs ||
       projection.providerThreads !== previous.providerThreads ||
@@ -967,6 +974,13 @@ export function createEnvironmentThreadDetailAtoms<E>(
     "reasoning",
     "environment-thread-reasoning-text",
   );
+  const stalledQueueRunId = Atom.family((key: string) =>
+    Atom.make((get) => {
+      if (get(queuedCountAtomFamily(key)) === 0) return null;
+      const workflow = get(queueWorkflowAtomFamily(key));
+      return workflow?.queueRetry ? (workflow.activeRun?.id ?? null) : null;
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-stalled-queue:${key}`)),
+  );
 
   const queueWorkflowAtomFamily = Atom.family((key: string) => {
     const select = makeQueueWorkflowSelector();
@@ -1090,6 +1104,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
     readResetIdAtom: (ref: ScopedThreadRef) => readResetIdAtomFamily(threadKey(ref)),
     pendingRequestsAtom: (ref: ScopedThreadRef) => pendingRequestsAtomFamily(threadKey(ref)),
     queueWorkflowAtom: (ref: ScopedThreadRef) => queueWorkflowAtomFamily(threadKey(ref)),
+    stalledQueueRunIdAtom: (ref: ScopedThreadRef | null) =>
+      ref ? stalledQueueRunId(threadKey(ref)) : noReport,
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),
     runStopAtom: (ref: ScopedThreadRef) => runStopAtomFamily(threadKey(ref)),
     subagentsSourceAtom: (ref: ScopedThreadRef) => subagentsSourceAtomFamily(threadKey(ref)),

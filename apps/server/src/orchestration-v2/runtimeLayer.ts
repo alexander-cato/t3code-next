@@ -160,6 +160,7 @@ const layerContextHandoffServiceProvided = ContextHandoffService.layer.pipe(
 const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      EffectOutbox.layer,
       layerEventSink,
       IdAllocator.layer,
       layerProviderEventIngestorProvided,
@@ -177,6 +178,7 @@ const layerProviderAuthServiceProvided = ProviderAuthService.layer.pipe(
 const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      EffectOutbox.layer,
       layerProviderSessionManagerProvided,
       DelegateLaunches.layer,
       McpAppModelContext.layer,
@@ -251,6 +253,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
       BackgroundCompactionService.layer,
       layerCheckpointServiceProvided,
       CommandPolicy.layer,
+      layerOrchestratorStoreProvided,
       layerStores,
       layerEventSink,
       layerCommandReceiptStoreProvided,

@@ -1268,6 +1268,133 @@ it.layer(
     }),
   );
 
+  it.effect("ties setup authorization to the spawned cwd across an alias round trip", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const alias = root + "/alias";
+      yield* fs.makeDirectory(root + "/first");
+      yield* fs.makeDirectory(root + "/other");
+      yield* fs.symlink(root + "/first", alias);
+      const cwd = yield* fs.realPath(alias);
+      const directory = TerminalManager.terminalDirectoryId(yield* fs.stat(cwd))!;
+      const { manager } = yield* createManager();
+      const swapped = { threadId: "thread-1", terminalId: "setup-swapped" };
+      const pinned = { ...swapped, terminalId: "setup-pinned" };
+      yield* fs.rename(alias, root + "/held");
+      yield* fs.symlink(root + "/other", alias);
+      const wrong = yield* manager.open({ ...openInput(swapped), cwd: alias, worktreePath: null });
+      const right = yield* manager.open({ ...openInput(pinned), cwd, worktreePath: null });
+      yield* fs.rename(alias, root + "/redirect");
+      yield* fs.rename(root + "/held", alias);
+      expect(
+        yield* manager.writeAuthorized({ ...swapped, data: "setup" }, Effect.succeed(true), {
+          generation: wrong.sessionGeneration!,
+          cwd,
+          directory,
+        }),
+      ).toBe(false);
+      expect(
+        yield* manager.writeAuthorized({ ...pinned, data: "setup" }, Effect.succeed(true), {
+          generation: right.sessionGeneration!,
+          cwd,
+          directory,
+        }),
+      ).toBe(true);
+    }),
+  );
+
+  it.effect("remembers a terminal launch directory until the process is replaced", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const first = `${root}/first`;
+      const next = `${root}/next`;
+      const alias = `${root}/alias`;
+      yield* fs.makeDirectory(first);
+      yield* fs.makeDirectory(next);
+      yield* fs.symlink(first, alias);
+      const { manager, ptyAdapter } = yield* createManager();
+      const input = { ...openInput(), cwd: alias, worktreePath: null };
+      yield* manager.open(input);
+      yield* fs.remove(alias);
+      yield* fs.symlink(next, alias);
+      expect(yield* manager.liveWorkspacePaths).toContain(yield* fs.realPath(first));
+      yield* manager.close({ threadId: input.threadId, terminalId: DEFAULT_TERMINAL_ID });
+      yield* manager.open(input);
+      expect(yield* manager.liveWorkspacePaths).toContain(yield* fs.realPath(first));
+      ptyAdapter.processes[0]!.emitExit({ signal: 0, exitCode: 0 });
+      expect(yield* manager.liveWorkspacePaths).not.toContain(yield* fs.realPath(first));
+      expect(yield* manager.liveWorkspacePaths).toContain(yield* fs.realPath(next));
+    }),
+  );
+
+  it.effect("waits for the written PTY to exit even after close and replacement", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const target = { threadId: "thread-1", terminalId: "setup" };
+      const first = yield* manager.open(openInput(target));
+      const observed = yield* Deferred.make<{ exit: Effect.Effect<void>; detach: () => void }>();
+      yield* manager.writeAuthorized(
+        { ...target, data: "setup" },
+        Effect.succeed(true),
+        first.sessionGeneration!,
+        (exit, detach) => Deferred.doneUnsafe(observed, Effect.succeed({ exit, detach })),
+      );
+      const { exit, detach } = yield* Deferred.await(observed);
+      const waiting = yield* exit.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* manager.close(target);
+      yield* manager.open(openInput(target));
+      ptyAdapter.processes[1]!.emitExit({ signal: 0, exitCode: 0 });
+      expect(waiting.pollUnsafe()).toBeUndefined();
+      ptyAdapter.processes[0]!.emitExit({ signal: 0, exitCode: 0 });
+      yield* Fiber.join(waiting);
+      detach();
+    }),
+  );
+
+  it.effect("only disposes the original setup shell with no additional input", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        processTable: Effect.succeed(
+          [9000, 9001, 9002, 9003].map((pid) => ({ pid, ppid: 1, name: "zsh" })),
+        ),
+      }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+      const target = { threadId: "thread-1", terminalId: "setup" };
+      const first = yield* manager.open(openInput(target));
+      yield* manager.close(target);
+      const replacement = yield* manager.open(openInput(target));
+      yield* manager.open(openInput({ terminalId: "user" }));
+      yield* manager.closeIdle({
+        ...target,
+        expectedSetup: { generation: first.sessionGeneration!, inputCount: 0 },
+      });
+      expect(ptyAdapter.processes[1]?.killed).toBe(false);
+      const write = (generation: string) =>
+        manager.writeAuthorized({ ...target, data: "setup" }, Effect.succeed(true), generation);
+      expect(yield* write(first.sessionGeneration!)).toBe(false);
+      yield* manager.write({ ...target, data: "draft" });
+      expect(yield* write(replacement.sessionGeneration!)).toBe(false);
+      expect(ptyAdapter.processes[1]?.writes).toEqual(["draft"]);
+      yield* manager.closeIdle({
+        ...target,
+        expectedSetup: { generation: replacement.sessionGeneration!, inputCount: 0 },
+      });
+      const idle = yield* manager.open(openInput({ terminalId: "unwritten" }));
+      yield* manager.closeIdle({
+        threadId: target.threadId,
+        terminalId: "unwritten",
+        expectedSetup: { generation: idle.sessionGeneration!, inputCount: 0 },
+      });
+      expect(ptyAdapter.processes.map((process) => process.killed)).toEqual([
+        true,
+        false,
+        false,
+        true,
+      ]);
+    }),
+  );
+
   it.effect(
     "closes idle shells and opted-in actions on settlement without stopping other commands",
     () =>
@@ -2611,6 +2738,9 @@ it.layer(
       expect(process.killSignals).toEqual(
         platform === "win32" ? ["SIGTERM", "SIGKILL"] : ["SIGHUP", "SIGTERM", "SIGKILL"],
       );
+      // SIGKILL cannot be ignored: the OS reaps the process, and the exit must release
+      // the retirement listener that keeps its workspace live while it dies.
+      process.emitExit({ exitCode: 1, signal: 9 });
       expect(process.exitListenerCount).toBe(0);
     }).pipe(Effect.provide(TestClock.layer())),
   );

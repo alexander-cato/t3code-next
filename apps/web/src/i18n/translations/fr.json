@@ -19764,6 +19764,8 @@
   "3d0e295b86d9e213": "Supprime les worktrees ce nombre de jours après la clôture de leur fil. Réglez sur 0 jour pour les supprimer au prochain nettoyage. Les branches et l’historique des fils sont conservés.",
   "4b1741f3c194a123": "Supprimer les worktrees inchangés",
   "c05ccb338ab7c6a5": "Supprime les worktrees sans commits au-delà de la branche par défaut.",
+  "f7c2bab559baef07": "Les worktrees Git avec des modifications, des fichiers non suivis ou des fichiers ignorés (y compris node_modules) sont toujours conservés. « Supprimer maintenant » peut supprimer les dossiers des fils sans projet avec leurs fichiers.",
+  "0b3033697b217fdd": "Les worktrees Git avec des modifications, des fichiers non suivis ou des fichiers ignorés (y compris node_modules) sont toujours conservés. Les dossiers des fils sans projet sont conservés s'ils contiennent autre chose que node_modules.",
   "3a8efe91af5691da": "Inclut les fichiers ignorés, sauf node_modules.",
   "57b6da999c6ba69d": "Supprime les fichiers non suivis et ignorés, y compris .env.",
   "1076a32182269155": "Conserve les modifications et les fichiers non suivis. Supprime les fichiers ignorés, y compris .env.",
@@ -25917,5 +25919,7 @@
     "S’applique à chaque serveur ",
     ["server"],
     " que ces agents chargent, dans tous les projets."
-  ]
+  ],
+  "dee5e88e16d38c55": "Réessayer l’envoi",
+  "70803bde1b4037bd": "Le nouvel essai envoie les messages en attente sans relancer le tour annulé."
 }

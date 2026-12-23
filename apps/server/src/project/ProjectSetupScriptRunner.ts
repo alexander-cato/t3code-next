@@ -15,8 +15,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -41,6 +43,7 @@ export interface ProjectSetupScriptRunnerResultStarted {
   readonly completion?: Effect.Effect<ProjectSetupScriptCompletion>;
   /** Waits until the command reaches the shell, which can follow a startup prompt; false if it never does. */
   readonly commandWritten?: Effect.Effect<boolean>;
+  readonly preparationValid?: Effect.Effect<boolean>;
 }
 
 export interface ProjectSetupScriptCompletion {
@@ -64,6 +67,7 @@ export interface ProjectSetupScriptRunnerResultSkippedForLink {
 
 export type ProjectSetupScriptRunnerResult =
   | ProjectSetupScriptRunnerResultNoScript
+  | { readonly status: "setup-running" | "permission-denied" | "invalidated" }
   | ProjectSetupScriptRunnerResultSkippedForLink
   | ProjectSetupScriptRunnerResultStarted;
 
@@ -73,6 +77,12 @@ export interface ProjectSetupScriptRunnerInput {
   readonly projectCwd?: string;
   readonly worktreePath: string;
   readonly trigger?: "setup" | "settle";
+  readonly worktreeLaunch?: "create" | "attach";
+  readonly preparationValid?: Effect.Effect<boolean>;
+  readonly beforeSetupWrite?: (pid: number) => Effect.Effect<boolean>;
+  readonly onSetupResult?: (result: ProjectSetupScriptCompletion) => Effect.Effect<void>;
+  readonly onSetupWait?: Effect.Effect<void>;
+  readonly ownsPreparation?: Effect.Effect<boolean>;
   readonly canWriteCommand?: Effect.Effect<boolean>;
   readonly project?: {
     readonly id: ProjectId;
@@ -119,6 +129,8 @@ export class ProjectSetupScriptUnsupportedShellError extends Schema.TaggedError<
   { shell: Schema.String },
 ) {
   override get message(): string {
+    if (resolveCompletionShell(this.shell) !== null)
+      return `Project script completion is not supported in ${this.shell}.`;
     return "Project script completion is not supported in cmd.exe. Install PowerShell and retry.";
   }
 }
@@ -176,14 +188,22 @@ function lineEditorReading(text: string, previous: boolean): boolean {
   return on === off ? previous : on > off;
 }
 
-type CompletionShell = "posix" | "fish" | "nushell" | "powershell";
+type CompletionShell = "posix" | "zsh" | "alias" | "fish" | "nushell" | "powershell";
 
-function resolveCompletionShell(shell: string): CompletionShell | null {
+function resolveCompletionShell(
+  shell: string,
+  launch?: ProjectSetupScriptRunnerInput["worktreeLaunch"],
+): CompletionShell | null {
   const name = (shell.split(/[/\\]/).at(-1) ?? shell).toLowerCase().replace(/\.exe$/, "");
   if (name === "cmd") return null;
+  if (name === "zsh") return "zsh";
   if (name === "fish") return "fish";
   if (name === "nu") return "nushell";
   if (name === "pwsh" || name === "pwsh-preview" || name === "powershell") return "powershell";
+  if (launch && !["bash", "dash", "ksh", "mksh", "sh"].includes(name)) {
+    if (launch === "attach" || name === "tcsh" || name === "csh") return null;
+    return "alias";
+  }
   return "posix";
 }
 
@@ -208,11 +228,22 @@ function encodePosixScript(text: string): string {
 }
 
 // Line editors run each submitted line on its own, so every line must be a complete command.
-function wrapPosixCommand(command: string, sentinel: string): string {
+function wrapPosixCommand(
+  command: string,
+  sentinel: string,
+  shell: "posix" | "zsh" | "alias",
+): string {
   const normalized = command.replace(/\r\n/g, "\n");
   // The `_` suffix keeps trailing newlines; the subshell contains exits and syntax errors.
-  const evaluate = (payload: string) =>
-    `( __t3_command=$(printf '%b_' ${payload}); eval "\${__t3_command%_}" ); printf '\\n${sentinel}%s\\n' "$?"`;
+  const evaluate = (payload: string) => {
+    const run = `( __t3_command=$(printf '%b_' ${payload}); eval "\${__t3_command%_}" )`;
+    const report = `printf '\\n${sentinel}%s\\n' "$?"`;
+    // A tracked executable alias may run zsh. Keep the interrupt trap local to a POSIX subshell.
+    if (shell === "alias")
+      return `( trap 'printf "\\n${sentinel}%s\\n" 130; exit 130' INT; ${run}; ${report} )`;
+    // Interactive zsh skips the rest of an interrupted command list, even after a subshell.
+    return shell === "zsh" ? `{ ${run}; } always { ${report}; }` : `${run}; ${report}`;
+  };
   const inline = evaluate(`'${encodePosixScript(normalized)}'`);
   if (utf8.encode(` ${inline}\r`).byteLength <= POSIX_MAX_LINE_BYTES) return inline;
 
@@ -273,8 +304,10 @@ function wrapCommandForCompletion(
         `print $"\\n${sentinel}($__t3c)"`,
       ].join("; ");
     }
+    case "alias":
+    case "zsh":
     case "posix":
-      return wrapPosixCommand(command, sentinel);
+      return wrapPosixCommand(command, sentinel, shell);
   }
 }
 
@@ -286,11 +319,54 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
   const serviceScope = yield* Effect.scope;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const running = new Map<
+    string,
+    {
+      readonly written: Deferred.Deferred<void>;
+      readonly finished: Deferred.Deferred<void>;
+    }
+  >();
+
+  // The same path can be recreated while a shell still holds the old checkout.
+  const checkoutIdentity = Effect.fn("ProjectSetupScriptRunner.checkoutIdentity")(
+    function* (cwd: string) {
+      const directory = TerminalManager.terminalDirectoryId(yield* fs.stat(cwd));
+      if (directory === null) return null;
+      const gitfile = yield* fs
+        .lstat(path.join(cwd, ".git"))
+        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
+      if (gitfile === null) return { directory, marker: null };
+      // A directory-valued .git can be a primary checkout. Never authorize it as a linked tree.
+      if (
+        gitfile.type !== "File" ||
+        Option.isNone(gitfile.ino) ||
+        gitfile.ino.value === 0n ||
+        Option.getOrNull(gitfile.nlink) !== 1n ||
+        Option.isNone(gitfile.birthtime) ||
+        Option.isNone(gitfile.mtime)
+      )
+        return null;
+      return {
+        directory,
+        marker: [
+          gitfile.dev,
+          gitfile.ino.value,
+          gitfile.birthtime.value.getTime(),
+          gitfile.mtime.value.getTime(),
+        ].join(":"),
+      };
+    },
+    Effect.orElseSucceed(() => null),
+  );
 
   const observeTerminalCompletion = Effect.fn("ProjectSetupScriptRunner.observeTerminalCompletion")(
     function* (input: {
       readonly threadId: string;
       readonly terminalId: string;
+      readonly onExit: (exitCode: number | null) => Effect.Effect<void>;
+      readonly isReplacement: (generation: string | undefined) => boolean;
       readonly sentinel: string;
       readonly sentinelPattern: RegExp;
       /**
@@ -316,7 +392,8 @@ export const make = Effect.gen(function* () {
         Effect.suspend(() => {
           if (settled) return Effect.void;
           settled = true;
-          return Clock.currentTimeMillis.pipe(
+          return input.onExit(exitCode).pipe(
+            Effect.andThen(Clock.currentTimeMillis),
             Effect.flatMap((nowMs) =>
               Deferred.succeed(done, {
                 exitCode,
@@ -379,7 +456,12 @@ export const make = Effect.gen(function* () {
             ),
           );
         }
-        if (event.type === "exited" || event.type === "closed") {
+        if (
+          event.type === "exited" ||
+          event.type === "closed" ||
+          ((event.type === "started" || event.type === "restarted") &&
+            input.isReplacement(event.snapshot.sessionGeneration))
+        ) {
           return settle(null).pipe(Effect.andThen(Deferred.succeed(promptReturned, undefined)));
         }
         return Effect.void;
@@ -536,13 +618,125 @@ export const make = Effect.gen(function* () {
       } as const;
     }
 
-    // Earlier settle shells may still run foreground programs; do not type resumed settles into them.
+    if (!input.worktreeLaunch || !input.observeCompletion || trigger !== "setup")
+      return yield* startScript(
+        input,
+        project,
+        script,
+        trigger,
+        errorContext,
+        Effect.void,
+        Effect.void,
+      );
+
+    const cwd = yield* fs.realPath(input.worktreePath).pipe(Effect.orElseSucceed(() => null));
+    if (cwd === null) return { status: "invalidated" } as const;
+    const identity = yield* checkoutIdentity(cwd);
+    if (!identity) return { status: "invalidated" } as const;
+    // Different actions can be long-lived foreground servers. Only matching launches coordinate.
+    // oxlint-disable-next-line effecttsgo/global-json-in-effect -- plain strings.
+    const key = JSON.stringify([
+      identity,
+      project.id,
+      project.workspaceRoot,
+      script.id,
+      script.command,
+    ]);
+    const stillOwned = Effect.gen(function* () {
+      if ((yield* fs.realPath(input.worktreePath)) !== cwd) return false;
+      const currentIdentity = yield* checkoutIdentity(cwd);
+      if (
+        currentIdentity?.directory !== identity.directory ||
+        currentIdentity.marker !== identity.marker
+      )
+        return false;
+      if (input.ownsPreparation) {
+        const current = Option.getOrNull(yield* projects.getById(project.id));
+        if (
+          !current ||
+          current.deletedAt !== null ||
+          current.workspaceRoot !== project.workspaceRoot
+        )
+          return false;
+        const live = setupProjectScript(
+          resolveProjectScripts(yield* serverSettings.getSettings, current),
+        );
+        if (live?.id !== script.id || live.command !== script.command) return false;
+      }
+      return input.ownsPreparation === undefined || (yield* input.ownsPreparation);
+    }).pipe(Effect.orElseSucceed(() => false));
+    const start = (onWritten = Effect.void, onExit = Effect.void) =>
+      startScript(
+        {
+          ...input,
+          worktreePath: cwd,
+          preparationValid: stillOwned,
+          canWriteCommand: Effect.gen(function* () {
+            if (!(yield* stillOwned)) return yield* Effect.interrupt;
+            return input.canWriteCommand === undefined || (yield* input.canWriteCommand);
+          }),
+        },
+        project,
+        script,
+        trigger,
+        errorContext,
+        onWritten,
+        onExit,
+        identity.directory,
+      );
+    if (input.ownsPreparation && !(yield* stillOwned)) return { status: "invalidated" } as const;
+    if (input.ownsPreparation && input.canWriteCommand && !(yield* input.canWriteCommand))
+      return { status: "permission-denied" } as const;
+    const written = yield* Deferred.make<void>();
+    const finished = yield* Deferred.make<void>();
+    const release = Effect.sync(() => {
+      if (running.get(key)?.finished !== finished) return;
+      running.delete(key);
+      Deferred.doneUnsafe(written, Effect.void);
+      Deferred.doneUnsafe(finished, Effect.void);
+    });
+    return yield* Effect.gen(function* () {
+      const current = running.get(key);
+      if (current) {
+        const join = input.worktreeLaunch === "attach";
+        if (join && Deferred.isDoneUnsafe(current.written))
+          return { status: "setup-running" } as const;
+        yield* input.onSetupWait ?? Effect.void;
+        yield* Deferred.await(join ? current.written : current.finished);
+        if (!(yield* stillOwned)) return { status: "invalidated" } as const;
+        if (input.canWriteCommand && !(yield* input.canWriteCommand))
+          return { status: "permission-denied" } as const;
+        // Discard both the launch snapshot and the fallback root after waiting.
+        const { project: _project, projectCwd: _cwd, ...retry } = input;
+        return yield* runForThread({ ...retry, projectId: project.id });
+      }
+      running.set(key, { written, finished });
+      return yield* start(Deferred.succeed(written, undefined).pipe(Effect.asVoid), release);
+    }).pipe(Effect.onError(() => release));
+  });
+
+  const startScript = Effect.fn("ProjectSetupScriptRunner.startScript")(function* (
+    input: ProjectSetupScriptRunnerInput,
+    project: { readonly workspaceRoot: string },
+    script: ProjectScript,
+    trigger: "setup" | "settle",
+    errorContext: Pick<
+      ProjectSetupScriptRunnerInput,
+      "threadId" | "worktreePath" | "projectId" | "projectCwd"
+    >,
+    onWritten: Effect.Effect<void>,
+    onExit: Effect.Effect<void>,
+    expectedDirectory?: string,
+  ) {
+    // Never reuse or close a PTY that a previous launch may have handed to the user.
     const terminalId =
       trigger === "settle"
         ? `settle-${script.id}-${(yield* random.uuidV4()).slice(0, 8)}`
-        : `setup-${script.id}`;
+        : input.worktreeLaunch
+          ? `setup-${yield* random.uuidV4()}`
+          : `setup-${script.id}`;
     // A surviving setup shell may still hold a deleted worktree directory.
-    if (trigger === "setup") {
+    if (trigger === "setup" && !input.worktreeLaunch) {
       yield* terminalManager.close({ threadId: input.threadId, terminalId }).pipe(
         Effect.mapError(
           (cause) =>
@@ -569,9 +763,15 @@ export const make = Effect.gen(function* () {
     const completionToken = observe ? (yield* random.uuidV4()).replaceAll("-", "") : null;
     const echoedWrapperLines: string[] = [];
     // Subscribe before opening so neither startup activity nor the sentinel can race the listeners.
-    const observed =
+    let generation: string | undefined;
+    let processExit: Effect.Effect<void> | undefined;
+    let unsubscribeProcess: (() => void) | undefined;
+    let observed =
       observe && completionToken
         ? yield* observeTerminalCompletion({
+            onExit: (exitCode) => (exitCode === null && processExit ? Effect.void : onExit),
+            isReplacement: (next) =>
+              input.worktreeLaunch !== undefined && generation !== undefined && next !== generation,
             threadId: input.threadId,
             terminalId,
             sentinel: completionSentinel(completionToken),
@@ -585,7 +785,18 @@ export const make = Effect.gen(function* () {
       terminalId,
       onStartupPrompt: observed?.flushPartialLine ?? Effect.void,
     });
+    const attach = input.worktreeLaunch === "attach";
+    const closeOwnedIdle = (inputCount: 0 | 1) =>
+      generation === undefined
+        ? Effect.void
+        : terminalManager.closeIdle({
+            threadId: input.threadId,
+            terminalId,
+            expectedSetup: { generation, inputCount },
+          });
+
     const { completionShell, commandLine, shellPid } = yield* Effect.gen(function* () {
+      if (input.ownsPreparation && !(yield* input.ownsPreparation)) return yield* Effect.interrupt;
       const opened = yield* terminalManager
         .open(
           {
@@ -603,7 +814,11 @@ export const make = Effect.gen(function* () {
             terminalManager
               .getShell({ threadId: input.threadId, terminalId })
               .pipe(Effect.catchTags({ TerminalNotRunningError: () => Effect.succeed(null) })),
-            (snapshot, shell) => ({ shell, pid: snapshot.pid }),
+            (snapshot, shell) => ({
+              shell,
+              pid: snapshot.pid,
+              generation: snapshot.sessionGeneration,
+            }),
           ),
           Effect.mapError(
             (cause) =>
@@ -615,15 +830,37 @@ export const make = Effect.gen(function* () {
           ),
         );
       const { shell } = opened;
-      if (shell === null) {
+      generation = opened.generation;
+      if (shell === null || (input.worktreeLaunch && generation === undefined)) {
         yield* observed?.abandon() ?? Effect.void;
-        return { completionShell: null, commandLine: null, shellPid: null };
+        return {
+          completionShell: null,
+          commandLine: null,
+          shellPid: null,
+        };
       }
-      const completionShell = resolveCompletionShell(shell);
+      let completionShell = resolveCompletionShell(shell, input.worktreeLaunch);
+      if (completionShell === "alias" && path.isAbsolute(shell)) {
+        const target = yield* fs.realPath(shell).pipe(Effect.orElseSucceed(() => shell));
+        completionShell = resolveCompletionShell(target, "create");
+      }
       let commandLine = script.command;
       if (observe && completionToken) {
+        if (attach && completionShell === null) {
+          // An unrecognized shell can run the original command but cannot certify completion.
+          observed?.unsubscribe();
+          observed = undefined;
+          yield* onExit;
+          return {
+            completionShell: resolveCompletionShell(shell),
+            commandLine,
+            shellPid: opened.pid,
+          };
+        }
         if (completionShell === null) {
-          yield* terminalManager.closeIdle({ threadId: input.threadId, terminalId });
+          yield* input.worktreeLaunch
+            ? closeOwnedIdle(0)
+            : terminalManager.closeIdle({ threadId: input.threadId, terminalId });
           return yield* new ProjectSetupScriptUnsupportedShellError({ shell });
         }
         commandLine = wrapCommandForCompletion(
@@ -633,7 +870,11 @@ export const make = Effect.gen(function* () {
         );
       }
       echoedWrapperLines.push(...commandLine.split("\r").filter((line) => line.length > 0));
-      return { completionShell, commandLine, shellPid: opened.pid };
+      return {
+        completionShell,
+        commandLine,
+        shellPid: opened.pid,
+      };
     }).pipe(
       Effect.onError(() =>
         Effect.sync(() => {
@@ -645,6 +886,7 @@ export const make = Effect.gen(function* () {
 
     // Return once the terminal exists so callers can show it while a startup prompt waits.
     // PowerShell and cmd have no line-editor signal.
+    let accepted = false;
     const commandWriter = yield* (
       completionShell === "powershell" || completionShell === null
         ? Effect.succeed("ready" as const)
@@ -665,7 +907,10 @@ export const make = Effect.gen(function* () {
             // A live line editor takes the whole line as one paste, so line-editor plugins
             // (zsh-autopair) cannot rewrite typed keys and macOS zsh cannot garble long multiline input.
             data:
-              shell === "ready" && completionShell === "posix"
+              shell === "ready" &&
+              (completionShell === "posix" ||
+                completionShell === "zsh" ||
+                completionShell === "alias")
                 ? `\x1b[200~ ${commandLine.replaceAll("\r", "\n")}\x1b[201~\r`
                 : projectScriptTerminalInput(commandLine),
           };
@@ -673,8 +918,36 @@ export const make = Effect.gen(function* () {
             yield* terminalManager.write(writeInput);
             return true;
           }
-          const written = yield* terminalManager.writeAuthorized(writeInput, input.canWriteCommand);
-          if (!written) yield* observed?.abandon(true) ?? Effect.void;
+          if (
+            input.beforeSetupWrite &&
+            (shellPid === null || !(yield* input.beforeSetupWrite(shellPid)))
+          )
+            return false;
+          let denied = false;
+          const written = yield* terminalManager.writeAuthorized(
+            writeInput,
+            input.canWriteCommand.pipe(
+              Effect.tap((permitted) =>
+                Effect.sync(() => {
+                  denied = !permitted;
+                }),
+              ),
+            ),
+            input.worktreeLaunch && generation && expectedDirectory
+              ? { generation, cwd, directory: expectedDirectory }
+              : input.worktreeLaunch
+                ? generation
+                : undefined,
+            input.worktreeLaunch && observed
+              ? (exited, unsubscribe) => {
+                  accepted = true;
+                  processExit = exited;
+                  unsubscribeProcess = unsubscribe;
+                }
+              : undefined,
+          );
+          accepted = written;
+          if (!written) yield* observed?.abandon(denied ? true : undefined) ?? Effect.void;
           return written;
         }),
       ),
@@ -685,16 +958,27 @@ export const make = Effect.gen(function* () {
           cause,
         }).pipe(Effect.andThen(observed?.abandon() ?? Effect.void), Effect.as(false)),
       ),
+      Effect.onExit((exit) => {
+        if (Exit.isSuccess(exit) && exit.value) return onWritten;
+        return input.worktreeLaunch
+          ? (observed?.abandon() ?? onExit).pipe(Effect.andThen(closeOwnedIdle(0)))
+          : Effect.void;
+      }),
       Effect.ensuring(Effect.sync(() => readiness.unsubscribe())),
-      Effect.forkIn(serviceScope),
+      Effect.forkIn(serviceScope, { startImmediately: input.worktreeLaunch !== undefined }),
     );
 
-    const completion = observed?.completion.pipe(
+    const observation = observed?.completion.pipe(
+      Effect.tap(({ exitCode }) =>
+        exitCode === null && processExit ? processExit.pipe(Effect.andThen(onExit)) : Effect.void,
+      ),
+      Effect.ensuring(Effect.sync(() => unsubscribeProcess?.())),
+      Effect.tap((result) => input.onSetupResult?.(result) ?? Effect.void),
       Effect.onInterrupt(() =>
         Fiber.interrupt(commandWriter).pipe(
           Effect.andThen(Effect.sync(() => readiness.unsubscribe())),
           Effect.andThen(
-            shellPid === null
+            input.worktreeLaunch || shellPid === null
               ? Effect.void
               : terminalManager.close({
                   threadId: input.threadId,
@@ -703,6 +987,7 @@ export const make = Effect.gen(function* () {
                 }),
           ),
           Effect.ignore,
+          Effect.ensuring(onExit),
         ),
       ),
       Effect.tap(({ exitCode }) => {
@@ -722,14 +1007,28 @@ export const make = Effect.gen(function* () {
               ),
             );
         }
-        return terminalManager.closeIdle({
-          threadId: input.threadId,
-          terminalId,
-          expectedPid: shellPid,
-        });
+        return input.worktreeLaunch
+          ? closeOwnedIdle(1)
+          : terminalManager.closeIdle({
+              threadId: input.threadId,
+              terminalId,
+              expectedPid: shellPid,
+            });
       }),
     );
 
+    // The caller can stop waiting after the PTY accepted the command. Only a terminal
+    // event can then release the claim, and successful exit still needs idle disposal.
+    const completion =
+      input.worktreeLaunch && observation
+        ? Fiber.join(
+            yield* observation.pipe(Effect.forkIn(serviceScope, { startImmediately: true })),
+          ).pipe(
+            Effect.onInterrupt(() =>
+              accepted ? Effect.void : Fiber.interrupt(commandWriter).pipe(Effect.asVoid),
+            ),
+          )
+        : observation;
     return {
       status: "started",
       scriptId: script.id,
@@ -737,8 +1036,10 @@ export const make = Effect.gen(function* () {
       scriptCommand: script.command,
       terminalId,
       cwd,
-      async: script.async !== false,
+      // Existing attachments have always released the agent after opening the terminal.
+      async: attach || script.async !== false,
       ...(completion ? { completion } : {}),
+      ...(input.preparationValid ? { preparationValid: input.preparationValid } : {}),
       commandWritten: Fiber.await(commandWriter).pipe(
         Effect.map((exit) => Exit.isSuccess(exit) && exit.value),
       ),

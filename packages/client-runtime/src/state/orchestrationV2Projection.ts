@@ -1,8 +1,5 @@
 import { applyThreadPullRequestLinkUpdate } from "../threadPullRequests.ts";
-import {
-  applyOrchestrationV2ThreadVisit,
-  isQueuedProviderThreadPlaceholder,
-} from "@t3tools/contracts";
+import { applyOrchestrationV2ThreadVisit, selectsProviderThread } from "@t3tools/contracts";
 import type {
   MessageId,
   OrchestrationV2DomainEvent,
@@ -543,11 +540,16 @@ export function applyOrchestrationV2ProjectionEvent(
     case "provider-thread.updated":
       return {
         ...base,
-        thread:
-          event.payload.appThreadId === base.thread.id &&
-          !isQueuedProviderThreadPlaceholder(event.payload)
-            ? { ...base.thread, activeProviderThreadId: event.payload.id }
-            : base.thread,
+        thread: selectsProviderThread(
+          base.thread,
+          event.payload,
+          base.providerThreads.find((row) => row.id === event.payload.id),
+          event.cleanup,
+          event.bindingChanged,
+          partialTimeline,
+        )
+          ? { ...base.thread, activeProviderThreadId: event.payload.id }
+          : base.thread,
         providerThreads: upsertEntity(base.providerThreads, event.payload),
       };
     case "provider-turn.updated":

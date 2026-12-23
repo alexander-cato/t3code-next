@@ -645,7 +645,10 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
 
         // First wake run fails before the provider accepts the prompt.
         Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
-        Story.fail(Provider.startTurn, Provider.startError("transient session busy")),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError("transient session busy", { refusedBeforePrompt: true }),
+        ),
 
         // Still claimed (not falsely marked delivered) while waiting for backoff.
         Story.runs(parent, ["completed", "failed"]),

@@ -166,6 +166,11 @@ export interface ExecuteGitProgress {
 }
 
 export interface CreateWorktreeProgress {
+  /** Persist the chosen path before branch creation. No checkout exists until checkout starts. */
+  readonly onWorktreePlanned?: (path: string) => Effect.Effect<void>;
+  readonly onCheckoutStarting?: Effect.Effect<void>;
+  /** A durable launch ticket owns recovery once allocation begins, even before a hook returns. */
+  readonly preserveOnCheckoutFailure?: boolean;
   /**
    * Runs uninterruptibly once the worktree exists; from then on the caller owns its cleanup.
    * For new-branch calls on Git supporting add --reason, cancellation before the claim removes what it made.
@@ -615,12 +620,25 @@ export class GitVcsDriver extends Context.Service<
     ) => Effect.Effect<void, GitCommandError>;
     readonly removeWorktree: (
       input: VcsRemoveWorktreeInput & {
-        readonly beforeRemoval?: Effect.Effect<boolean> | undefined;
         readonly allowUntracked?: boolean;
+        readonly beforeRemove?: Effect.Effect<string | null>;
+        readonly inspectedSince?: string;
       },
     ) => Effect.Effect<void, GitCommandError>;
-    readonly pruneWorktrees: (input: {
+    /** Whether Git still records a worktree at `path` whose checkout is gone. */
+    readonly hasMissingWorktree: (input: {
       readonly cwd: string;
+      readonly path: string;
+    }) => Effect.Effect<boolean, GitCommandError>;
+    /**
+     * Drops Git's record of a missing worktree at `path`, or also inside it with `nested`.
+     * Never `git worktree prune`: that also drops worktrees that were moved or are on a disk
+     * not mounted right now, along with commits only their HEAD holds.
+     */
+    readonly dropMissingWorktrees: (input: {
+      readonly cwd: string;
+      readonly path: string;
+      readonly nested?: boolean;
     }) => Effect.Effect<void, GitCommandError>;
     /** `include` skips registrations before their per-worktree Git probe. */
     readonly listWorktreePaths: (

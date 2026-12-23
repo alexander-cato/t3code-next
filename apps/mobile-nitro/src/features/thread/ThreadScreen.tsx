@@ -1740,6 +1740,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const embedWidth = useTimelineEmbedWidth();
   const screenController = useRootContext();
   const { readPosition, readResetId, visitedAt } = useThreadReadState(threadRef);
+  const stalledQueueRunId = useAtomValue(environmentThreadDetails.stalledQueueRunIdAtom(threadRef));
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
 
   const items = useAtomValue(
@@ -2104,7 +2105,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         latestRun,
         expanded,
         expandedGroups,
-        worktreeSetupProps !== null && !setupTurnStarted ? null : activeWorkStartedAt,
+        latestRun?.runId === stalledQueueRunId || (worktreeSetupProps !== null && !setupTurnStarted)
+          ? null
+          : activeWorkStartedAt,
         runlessWorkStartedAt !== null,
         feedCache,
         {
@@ -2385,6 +2388,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     };
   }, [
     activeWorkStartedAt,
+    stalledQueueRunId,
     embedWidth,
     environmentId,
     expandedGroups,

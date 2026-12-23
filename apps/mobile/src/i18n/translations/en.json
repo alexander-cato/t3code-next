@@ -15160,5 +15160,7 @@
   "cf08e690c050c0af": "Failed to submit user input.",
   "47707c446d5d4f6b": "Skip for now",
   "da0e7cbfee22caf0": "No pending questions.",
-  "293778836801c92a": "Skip question"
+  "293778836801c92a": "Skip question",
+  "70803bde1b4037bd": "Retrying sends queued messages without restarting the cancelled turn.",
+  "dee5e88e16d38c55": "Retry queue"
 }

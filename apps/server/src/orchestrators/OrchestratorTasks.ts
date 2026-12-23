@@ -1,5 +1,6 @@
 import {
   ORCHESTRATOR_RECOVERY_LIMIT,
+  RESTART_PROMPT_UNCONFIRMED,
   type OrchestrationV2ThreadShell,
   type OrchestratorEvidence,
   type OrchestratorTask,
@@ -187,6 +188,12 @@ export function taskStatus(
     return { state: "working", nextAction: action ?? "Wait for the active turn." };
   if (facts?.complete)
     return { state: "complete", nextAction: "Check the evidence and integration." };
+  if (shell.status === "failed" && shell.lastErrorCode === RESTART_PROMPT_UNCONFIRMED)
+    return {
+      state: "blocked",
+      reason: "provider",
+      nextAction: "Check the last run and authorization.",
+    };
   if (shell.status === "failed" && shell.lastErrorClass === "usage_limit")
     return shell.limitRecovery?.autoResume
       ? {
