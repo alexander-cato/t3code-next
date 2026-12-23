@@ -36,6 +36,7 @@ import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { removeWorktreeContents, WORKTREE_CHANGED } from "./vcs/worktreeContentsWorker.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
+import { launchOutgrown } from "./workspace/launchClaims.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
 import { checkoutDelivered } from "./git/checkoutDelivery.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -1555,6 +1556,81 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
   ),
 );
 
+it.live("keeps the records of missing worktrees when a task folder is cleaned", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, command, setTaskFolders, setThreads } = yield* cleanupFixture();
+      const api = `${repo}/dist/api`;
+      yield* command(repo, ["clone", repo, api]);
+      const context = yield* Layer.build(
+        layerTaskFoldersWithGit({
+          workspaceRoot: repo,
+          trackedFolders: [{ name: "api", path: api }],
+          thread: null,
+        }).pipe(Layer.provide(NodeCrypto.layer)),
+      );
+      const taskFolders = Context.get(context, TaskFolders.TaskFolders);
+      const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
+      const { taskFolder } = yield* taskFolders.create({
+        plan: plan!,
+        branch: "task",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      });
+      const root = taskFolder.root;
+      const disk = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-disk-" });
+      yield* command(api, ["worktree", "add", "--detach", `${disk}/mounted`, "main"]);
+      yield* fs.rename(`${disk}/mounted`, `${disk}/unmounted`);
+      yield* fs.rename(`${root}/dist/api`, `${disk}/moved`);
+      setTaskFolders(taskFolders);
+      setThreads([shell({ branch: "task", worktreePath: root })]);
+      expect(
+        (yield* service.runNow).entries.find((entry) => entry.path === `${root}/dist/api`),
+      ).toMatchObject({ outcome: "kept", reason: expect.stringContaining("missing") });
+      yield* fs.makeDirectory(`${root}/dist`, { recursive: true });
+      yield* fs.rename(`${disk}/moved`, `${root}/dist/api`);
+      expect((yield* command(`${root}/dist/api`, ["status", "--porcelain"])).stdout).toBe("");
+
+      // A deletion the user confirmed drops the missing checkout's record, and only that one.
+      yield* fs.remove(`${root}/dist/api`, { recursive: true });
+      expect((yield* command(api, ["worktree", "list"])).stdout).toContain(root);
+      yield* taskFolders.remove({
+        root,
+        force: true,
+        forget: true,
+        projectCommands: "permitted",
+      });
+      expect((yield* command(api, ["worktree", "list"])).stdout).not.toContain(root);
+      yield* fs.rename(`${disk}/unmounted`, `${disk}/mounted`);
+      expect((yield* command(`${disk}/mounted`, ["status", "--porcelain"])).stdout).toBe("");
+    }),
+  ),
+);
+
+it.each([
+  ["deleted", { deletedAt: at(0) }, [], true],
+  ["settled", { settledAt: at(0) }, [], true],
+  ["bound to another checkout", { worktreePath: "/other" }, [], true],
+  ["not bound yet", { worktreePath: null }, [], false],
+  ["only has the launch's own run", {}, [1], false],
+  ["ran again there", {}, [1, 2], true],
+] as const)("a stopped launch holds its checkout until its thread moves on (%s)", (...row) => {
+  const [, thread, ordinals, outgrown] = row;
+  expect(
+    launchOutgrown(
+      { launch_key: "run-1", bound_path: "/checkout" },
+      shell({ worktreePath: "/checkout", ...thread }),
+      ordinals.map((ordinal) => ({
+        id: RunId.make(`run-${ordinal}`),
+        ordinal,
+        startedAt: at(0),
+        completedAt: at(0),
+      })),
+    ),
+  ).toBe(outgrown);
+});
+
 it.live.each([
   {
     name: "removes a task folder whose thread's pull request was merged",
@@ -2580,6 +2656,13 @@ it.live("removes clean submodules recursively, including deinitialized repositor
       const admin = (yield* command(worktree, ["rev-parse", "--absolute-git-dir"])).stdout.trim();
       // Reading this repository with a file monitor would write into its own `.git`.
       yield* command(legacy, ["config", "core.fsmonitor", "true"]);
+      const outside = `${yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-outside-" })}/wt`;
+      yield* command(submodule, ["worktree", "add", "--detach", outside]);
+      expect(
+        (yield* service.runNow).entries.find((entry) => entry.path === worktree),
+      ).toMatchObject({ outcome: "kept", reason: "Submodule has linked worktrees" });
+      expect((yield* command(outside, ["status", "--porcelain"])).stdout).toBe("");
+      yield* command(submodule, ["worktree", "remove", outside]);
       const report = yield* service.runNow;
       expect(editedDuringClean).toBe(false);
       expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
@@ -4778,7 +4861,10 @@ describe("storage cleanup reports and local file policies", () => {
           (thread_id,launch_key,project_id,project_root,checkout,physical_path,branch,ready,ticket)
           VALUES ('deleted-owner','attempt','project','root','alias',${fixture.worktree},'feature',1,'old')`;
             expect((yield* fixture.service.runNow).entries[0]?.outcome).toBe("kept");
-            yield* sql`UPDATE worktree_launch_claims SET blocking = 0, failed = 1, shell_pid = NULL`;
+            // The launch failed, but its setup shell still runs.
+            yield* sql`UPDATE worktree_launch_claims SET failed = 1, shell_pid = ${process.pid}`;
+            expect((yield* fixture.service.runNow).entries[0]?.outcome).toBe("kept");
+            yield* sql`UPDATE worktree_launch_claims SET shell_pid = 2147483646`;
             yield* assertReport(
               route === "deleted" ? "Thread was deleted" : "Inactive for 30 days",
               true,
@@ -5049,9 +5135,10 @@ describe("storage cleanup reports and local file policies", () => {
         yield* command(worktree, ["checkout", "--detach"]);
         yield* fs.writeFileString(`${worktree}/tracked.txt`, "unpushed\n");
         yield* command(worktree, ["commit", "-am", "unpushed"]);
+        const unpushed = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
         yield* command(worktree, ["checkout", "--detach", "main"]);
-        yield* command(worktree, ["-c", "sequence.editor=echo break >>", "rebase", "-i", "--root"]);
+        yield* command(worktree, ["-c", "sequence.editor=echo break >>", "rebase", "-i", "HEAD"]);
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
         yield* command(worktree, ["rebase", "--abort"]);
         yield* command(worktree, ["checkout", "-b", "topic", "main"]);
@@ -5066,6 +5153,25 @@ describe("storage cleanup reports and local file policies", () => {
         yield* command(worktree, ["bisect", "start"]);
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
         yield* command(worktree, ["bisect", "reset"]);
+        // Git stops on the empty commit with nothing to show in status.
+        yield* Effect.exit(command(worktree, ["cherry-pick", "topic"]));
+        expect((yield* command(worktree, ["status", "--porcelain"])).stdout).toBe("");
+        expect((yield* service.runNow).entries[0]).toMatchObject({
+          outcome: "kept",
+          reason: expect.stringContaining("unfinished"),
+        });
+        yield* command(worktree, ["cherry-pick", "--abort"]);
+        // Only this worktree's HEAD log still holds the first commit.
+        expect((yield* service.runNow).entries[0]).toMatchObject({
+          outcome: "kept",
+          reason: expect.stringContaining(unpushed.slice(0, 10)),
+        });
+        yield* command(worktree, ["branch", "saved", unpushed]);
+        // The branch's own log keeps an amended commit, so everyday history does not block removal.
+        yield* command(worktree, ["checkout", "feature"]);
+        yield* command(worktree, ["commit", "--allow-empty", "-m", "draft"]);
+        yield* command(worktree, ["commit", "--allow-empty", "--amend", "-m", "final"]);
+        yield* command(worktree, ["checkout", "--detach", "main"]);
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
       }),
     ),

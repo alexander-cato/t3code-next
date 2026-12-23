@@ -2492,8 +2492,8 @@ const make = Effect.gen(function* () {
         : undefined;
     });
 
-  // This operation changes bookkeeping only. A partial checkout remains a
-  // cleanup hold even after its owner explicitly elects to leave it behind.
+  // This operation changes bookkeeping only. A partial checkout left behind stays a cleanup hold
+  // until its thread is finished or works elsewhere.
   const reconcileLaunch: ThreadLaunchService["Service"]["reconcileLaunch"] = Effect.fn(
     "ThreadLaunchService.reconcileLaunch",
   )(

@@ -1,3 +1,4 @@
+import type { OrchestrationV2Run, OrchestrationV2ThreadShell } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
@@ -13,6 +14,38 @@ export const launchActive = (claim: {
 }) =>
   (!claim.failed && claim.owner_pid !== null && isProcessAlive(claim.owner_pid)) ||
   (claim.shell_pid !== null && isProcessAlive(claim.shell_pid));
+
+/** Like `launchActive`, but a launch whose process was never recorded counts as still running. */
+export const launchMayWrite = (claim: Parameters<typeof launchActive>[0]) =>
+  launchActive(claim) || (!claim.failed && claim.owner_pid === null);
+
+/**
+ * A launch that stopped keeps its claim so a retry finds the checkout. Whether its thread no
+ * longer needs that retry: it is gone, finished, works elsewhere, or ran again since.
+ */
+export const launchOutgrown = (
+  claim: { readonly launch_key: string; readonly bound_path: string },
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "deletedAt" | "archivedAt" | "settledAt" | "worktreePath"
+  > | null,
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "startedAt" | "completedAt">>,
+) => {
+  if (
+    thread === null ||
+    thread.deletedAt !== null ||
+    thread.archivedAt !== null ||
+    thread.settledAt !== null
+  )
+    return true;
+  if (thread.worktreePath !== claim.bound_path) return thread.worktreePath !== null;
+  // A launch without a first message is keyed by its command and creates the thread, so every
+  // run there came later.
+  const launched = runs.find((run) => run.id === claim.launch_key)?.ordinal ?? 0;
+  return runs.some(
+    (run) => run.ordinal > launched && run.startedAt !== null && run.completedAt !== null,
+  );
+};
 
 // A task setup can write to siblings of the project checkout. Check both the
 // recorded destination and the current alias, even when the owner has moved.

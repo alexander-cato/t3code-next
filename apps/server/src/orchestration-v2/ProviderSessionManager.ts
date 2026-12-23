@@ -37,7 +37,7 @@ import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as NodePath from "@effect/platform-node/NodePath";
-import { withTurnStartReservation } from "../workspace/workspaceLease.ts";
+import { withTerminalStartReservation } from "../workspace/workspaceLease.ts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -4067,9 +4067,11 @@ export const layerWithOptions = (
                 yield* scheduleIdleRelease(input.providerSessionId);
                 return exposedRuntime;
               });
+              // Excludes removal only: a rollback opens its session while it holds the restore
+              // reservation, and turn starts already wait out restores themselves.
               return yield* launchCwd === null
                 ? start
-                : withTurnStartReservation(fileSystem, path, launchCwd, start);
+                : withTerminalStartReservation(fileSystem, path, launchCwd, start);
             }),
           ),
         liveWorkspacePaths: Effect.sync(() => [...occupied.values()]),

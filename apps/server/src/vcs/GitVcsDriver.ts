@@ -625,8 +625,20 @@ export class GitVcsDriver extends Context.Service<
         readonly inspectedSince?: string;
       },
     ) => Effect.Effect<void, GitCommandError>;
-    readonly pruneWorktrees: (input: {
+    /** Whether Git still records a worktree at `path` whose checkout is gone. */
+    readonly hasMissingWorktree: (input: {
       readonly cwd: string;
+      readonly path: string;
+    }) => Effect.Effect<boolean, GitCommandError>;
+    /**
+     * Drops Git's record of a missing worktree at `path`, or also inside it with `nested`.
+     * Never `git worktree prune`: that also drops worktrees that were moved or are on a disk
+     * not mounted right now, along with commits only their HEAD holds.
+     */
+    readonly dropMissingWorktrees: (input: {
+      readonly cwd: string;
+      readonly path: string;
+      readonly nested?: boolean;
     }) => Effect.Effect<void, GitCommandError>;
     /** `include` skips registrations before their per-worktree Git probe. */
     readonly listWorktreePaths: (

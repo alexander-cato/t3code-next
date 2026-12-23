@@ -1093,6 +1093,8 @@ const make = Effect.gen(function* () {
     const keepBranchIn = failed?.hadBranch ?? new Set<string>();
     const removed: string[] = [];
     const kept: Array<{ path: string; reason: string }> = [];
+    // Checkouts that are gone while Git still records them. Nothing of theirs is in this folder.
+    const missing: typeof kept = [];
     let remaining = taskFolder.repositories;
     const inspect = (checkout: TaskFolderCheckout, phase: "teardown" | "remove") =>
       input.inspect?.(checkout, phase) ??
@@ -1187,13 +1189,23 @@ const make = Effect.gen(function* () {
     if (input.checkUnused) yield* input.checkUnused;
     const removeOne = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
       if (!(yield* exists(checkout.worktreePath))) {
-        // Before layout, a missing checkout is one Git never made. A prune then could delete a
-        // concurrent `git worktree add`'s folder before Git locks it.
-        if (laidOut) {
-          yield* git
-            .pruneWorktrees({ cwd: checkout.repositoryPath })
-            .pipe(Effect.ignoreCause({ log: true }));
+        // Before layout, a missing checkout is one Git never made.
+        if (!laidOut) return true;
+        const target = { cwd: checkout.repositoryPath, path: checkout.worktreePath };
+        if (input.inspect === undefined) {
+          yield* git.dropMissingWorktrees(target).pipe(Effect.ignoreCause({ log: true }));
+          return true;
         }
+        // The checkout may have been moved, and its record can hold commits nothing else does.
+        // Only Git's own expiry or a deletion the user confirms drops it.
+        const recorded = yield* git
+          .hasMissingWorktree(target)
+          .pipe(Effect.orElseSucceed(() => true));
+        if (recorded)
+          missing.push({
+            path: checkout.worktreePath,
+            reason: "the checkout is missing, but Git still has a record of it",
+          });
         return true;
       }
       const { keep, force, beforeRemove, inspectedSince, allowUntracked } = yield* inspect(
@@ -1299,7 +1311,7 @@ const make = Effect.gen(function* () {
         failedCreations.delete(taskFolder.root);
       }
     }
-    return { removed, kept } satisfies TaskFolderRemoval;
+    return { removed, kept: [...kept, ...missing] } satisfies TaskFolderRemoval;
   });
 
   const requireTaskFolder = Effect.fnUntraced(function* (
@@ -1744,14 +1756,14 @@ const make = Effect.gen(function* () {
                     ),
                     Effect.ignoreCause({ log: true }),
                     // A checkout the layout command made and this service refused was deleted as files.
-                    // Only then: a prune can delete a concurrent `git worktree add`'s folder before Git
-                    // locks it, failing the creation that won the branch.
                     Effect.andThen(
                       layoutStarted
                         ? Effect.forEach(
                             checkedOutFrom,
                             (cwd) =>
-                              git.pruneWorktrees({ cwd }).pipe(Effect.ignoreCause({ log: true })),
+                              git
+                                .dropMissingWorktrees({ cwd, path: root, nested: true })
+                                .pipe(Effect.ignoreCause({ log: true })),
                             { concurrency: REPOSITORY_CONCURRENCY, discard: true },
                           )
                         : Effect.void,

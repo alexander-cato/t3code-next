@@ -9801,7 +9801,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("prunes stale registrations when removing an already-gone worktree", () =>
+    it.effect("drops only the missing worktree it was asked to remove", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         const { initialBranch } = yield* initRepoWithCommit(cwd);
@@ -9824,8 +9824,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           path: pathService.join(worktreesRoot, "never-registered"),
         });
 
-        const registered = yield* git(cwd, ["worktree", "list", "--porcelain"]);
-        assert.notInclude(registered, "stale");
+        // The other one may have been moved, or be on a disk that is not mounted.
+        assert.include(yield* git(cwd, ["worktree", "list", "--porcelain"]), "stale");
+        yield* driver.removeWorktree({ cwd, path: stalePath });
+        assert.notInclude(yield* git(cwd, ["worktree", "list", "--porcelain"]), "stale");
       }),
     );
 
