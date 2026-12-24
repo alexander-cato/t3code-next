@@ -269,6 +269,12 @@ import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
 
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
+export interface MarkdownPreviewHost {
+  readonly threadRef: ScopedThreadRef;
+  readonly isCurrent: () => boolean;
+  readonly reveal: () => void;
+}
+
 interface ChatMarkdownProps {
   renderInsights?: boolean;
   liveTaskLinks?: boolean;
@@ -284,6 +290,8 @@ interface ChatMarkdownProps {
    */
   agentDirectories?: (() => ReadonlyArray<AgentDirectoryGroup>) | undefined;
   threadRef?: ScopedThreadRef | undefined;
+  /** A standalone document can send browser tabs to a visible chat without hosting other links there. */
+  previewHost?: MarkdownPreviewHost | undefined;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
   environmentId?: EnvironmentId | undefined;
   onTaskListChange?: ((input: { markerOffset: number; checked: boolean }) => void) | undefined;
@@ -770,6 +778,7 @@ function useChatMarkdownState(
     cwd,
     agentDirectories,
     threadRef,
+    previewHost,
     pullRequestPanelRef,
     environmentId: explicitEnvironmentId,
     onTaskListChange,
@@ -1057,8 +1066,18 @@ function useChatMarkdownState(
     if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
     await pullRequestLinking.changeLink(threadRef, href, linked);
   };
+  const previewRef = previewHost?.threadRef ?? threadRef;
+  const canOpenInPreview =
+    canOperatePreview &&
+    previewRef !== undefined &&
+    previewRef.environmentId === environmentId &&
+    isPreviewAvailableFor(previewRef.environmentId);
   const openExternalLinkInPreview = (url: string) => {
-    if (!threadRef || !canOperatePreview) {
+    if (
+      !previewRef ||
+      !canOpenInPreview ||
+      rightPanelHostRef(previewRef).environmentId !== environmentId
+    ) {
       return Promise.resolve(
         AsyncResult.failure<void, BrowserPreviewUnavailableError>(
           Cause.fail(
@@ -1069,22 +1088,30 @@ function useChatMarkdownState(
         ),
       );
     }
-    return openUrlInPreview({ threadRef, url, openPreview }).then((result) => {
-      if (result._tag === "Success") recordVisitForThread(threadRef, url);
-      else if (!isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
-        if (isBrowserSettingsReadError(error)) {
-          toastManager.add(
-            stackedThreadToast({
-              type: "error",
-              title: gt`Unable to open link in browser`,
-              description: error.message,
-            }),
-          );
+    const shouldReveal = previewHost
+      ? () => markdownRef.current?.isConnected === true && previewHost.isCurrent()
+      : undefined;
+    return openUrlInPreview({ threadRef: previewRef, url, openPreview, shouldReveal }).then(
+      (result) => {
+        if (shouldReveal && !shouldReveal()) return AsyncResult.failure(Cause.interrupt());
+        if (result._tag === "Success") {
+          recordVisitForThread(previewRef, url);
+          previewHost?.reveal();
+        } else if (!isAtomCommandInterrupted(result)) {
+          const error = squashAtomCommandFailure(result);
+          if (isBrowserSettingsReadError(error)) {
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: gt`Unable to open link in browser`,
+                description: error.message,
+              }),
+            );
+          }
         }
-      }
-      return result;
-    });
+        return result;
+      },
+    );
   };
   const openMarkdownFileInPreview = (path: string) => {
     const preparedConnection = threadRef ? readPreparedConnection(threadRef.environmentId) : null;
@@ -1351,7 +1378,7 @@ function useChatMarkdownState(
   const componentState = {
     agentDirectories,
     canOperateHost,
-    canOperatePreview,
+    canOpenInPreview,
     cwd,
     diffThemeName,
     environmentId,
@@ -1595,7 +1622,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const gt = useGT();
     const {
       canOperateHost,
-      canOperatePreview,
+      canOpenInPreview,
       cwd,
       environmentId,
       homeDirectory,
@@ -1740,8 +1767,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
                   if (target !== null) preloadPullRequestDetailPanel();
                 }
               : undefined;
-      const canOpenInPreview =
-        canOperatePreview && Boolean(threadRef && isPreviewAvailableFor(threadRef.environmentId));
       const linkChildren = <MarkdownLinkContext value>{children}</MarkdownLinkContext>;
       const ordinaryLinkContent =
         faviconHost && hasText && !isPullRequestAutolink ? (

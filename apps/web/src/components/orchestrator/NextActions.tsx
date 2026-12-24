@@ -20,7 +20,7 @@ import { questionInbox } from "../../state/questionInbox";
 import { Kbd } from "../ui/kbd";
 import { restoreComposerActivityFocusOnRemoval } from "../chat/ComposerActivity";
 import { ComposerBanner } from "../chat/ComposerBanner";
-import ChatMarkdown from "../ChatMarkdown";
+import ChatMarkdown, { type MarkdownPreviewHost } from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { Input } from "../ui/input";
@@ -111,12 +111,14 @@ export function QuestionAnswer({
   request,
   composer = false,
   shortcuts = false,
+  inboxPreview,
   work = false,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly request: ThreadPendingUserInput;
   readonly composer?: boolean;
   readonly shortcuts?: boolean;
+  readonly inboxPreview?: MarkdownPreviewHost;
   /** In a Work list: the asking sentence stands out, and a reply opens on request. */
   readonly work?: boolean;
 }) {
@@ -189,7 +191,10 @@ export function QuestionAnswer({
               </div>
             ) : null}
             {card?.links?.length ? (
-              <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+              <div
+                data-decision-links
+                className="mt-1 flex flex-wrap gap-x-3 text-xs text-muted-foreground"
+              >
                 {card.links.map((link) => (
                   <ChatMarkdown
                     key={link.url}
@@ -197,7 +202,9 @@ export function QuestionAnswer({
                     parseRawHtml={false}
                     text={`[${link.label.replace(/[[\]\\]/g, "\\$&")}](<${link.url.replace(/[<>]/g, encodeURIComponent)}>)`}
                     cwd={undefined}
-                    threadRef={threadRef}
+                    environmentId={threadRef.environmentId}
+                    threadRef={inboxPreview ? undefined : threadRef}
+                    previewHost={inboxPreview}
                   />
                 ))}
               </div>
