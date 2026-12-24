@@ -54,6 +54,7 @@ import {
   type EditorId,
   type EnvironmentId,
   type OrchestrationV2MessageMediaSizes,
+  type ProjectId,
   type ServerConfig,
   type ScopedThreadRef,
   type ThreadPullRequestKey,
@@ -157,7 +158,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
-import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+import { ISSUES_PANEL_REF, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { findLatestTurnChangingFile } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { useOpenIssueLink } from "../lib/openIssueLink";
@@ -270,7 +271,8 @@ import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
 export interface MarkdownPreviewHost {
-  readonly threadRef: ScopedThreadRef;
+  readonly threadRef: ScopedThreadRef | null;
+  readonly projectId: ProjectId;
   readonly isCurrent: () => boolean;
   readonly reveal: () => void;
 }
@@ -1017,10 +1019,17 @@ function useChatMarkdownState(
         : payload.html,
     );
   };
-  const openChangeRequestLink = useOpenChangeRequestLink(threadRef, pullRequestPanelRef);
+  const openChangeRequestLink = useOpenChangeRequestLink(
+    threadRef,
+    pullRequestPanelRef,
+    previewHost?.projectId,
+  );
   const startDeferredLinkOpen = () =>
     startDeferredChangeRequestLinkOpen(pullRequestPanelRef ?? threadRef);
-  const openIssueLink = useOpenIssueLink(threadRef, pullRequestPanelRef);
+  const openIssueLink = useOpenIssueLink(
+    threadRef,
+    previewHost ? ISSUES_PANEL_REF : pullRequestPanelRef,
+  );
   const openDeferredMarkdownLink = useOpenLink(threadRef);
   const openInSystemBrowser = useOpenInSystemBrowser(environmentId);
   const openExternalLink = (href: string) =>
@@ -1379,6 +1388,7 @@ function useChatMarkdownState(
     agentDirectories,
     canOperateHost,
     canOpenInPreview,
+    sourceProjectId: previewHost?.projectId,
     cwd,
     diffThemeName,
     environmentId,
@@ -1623,6 +1633,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const {
       canOperateHost,
       canOpenInPreview,
+      sourceProjectId,
       cwd,
       environmentId,
       homeDirectory,
@@ -1725,13 +1736,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
         confirmBeforeOpen && href
           ? sourceControlClients.changeRequestUrlFromReferenceAutolink(href)
           : href;
+      const projectId =
+        sourceProjectId ?? (threadRef ? readThreadShell(threadRef)?.projectId : undefined);
       const pullRequestPreviewTarget = pullRequestCandidateUrl
         ? resolvePullRequestPreviewTarget({
             environmentId,
             projects,
             pullRequestsEnabled,
             url: pullRequestCandidateUrl,
-            projectId: threadRef ? readThreadShell(threadRef)?.projectId : undefined,
+            projectId,
           })
         : null;
       const issueTarget =
@@ -1760,9 +1773,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
                   const target = pullRequestLinkPanelTarget({
                     url: pullRequestCandidateUrl,
                     environmentId: environmentId ?? undefined,
-                    projectId: threadRef ? readThreadShell(threadRef)?.projectId : undefined,
+                    projectId,
                     primaryEnvironmentId: appAtomRegistry.get(primaryEnvironmentIdAtom),
-                    lendHostProject: threadRef !== undefined,
+                    lendHostProject: threadRef !== undefined || sourceProjectId !== undefined,
                   });
                   if (target !== null) preloadPullRequestDetailPanel();
                 }

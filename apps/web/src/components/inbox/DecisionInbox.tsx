@@ -13,6 +13,7 @@ import { useProjects, useThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { decisionInboxOpen, openDecisionInbox } from "../../state/questionInbox";
 import { environmentThreadDetails } from "../../state/threads";
+import { isThreadPoppedOut, useThreadPopout } from "../../threadPopoutStore";
 import { openNeedsYouEntry, openThread } from "../../workspaceActions";
 import { ApprovalCard } from "../chat/ChildThreadApprovals";
 import { QuestionAnswer } from "../orchestrator/NextActions";
@@ -216,7 +217,10 @@ function DecisionQueue({
     if (key) select(key);
   };
   const ref = current ? (current.kind === "chat" ? current.entry.ref : current.ref) : null;
-  const visibleHost = active?.environmentId === ref?.environmentId ? active : null;
+  const activePopout = useThreadPopout(active);
+  const sourcePopout = useThreadPopout(ref);
+  const visibleHost = !activePopout && active?.environmentId === ref?.environmentId ? active : null;
+  const previewRef = visibleHost ?? (sourcePopout ? null : ref);
   const source = useThreadShell(ref);
   const project = projects.find(
     (item) => item.environmentId === source?.environmentId && item.id === source?.projectId,
@@ -353,8 +357,12 @@ function DecisionQueue({
                   request={current.request}
                   shortcuts
                   inboxPreview={{
-                    threadRef: visibleHost ?? current.ref,
-                    isCurrent: () => router.state.location === location,
+                    threadRef: previewRef,
+                    projectId: current.source.projectId,
+                    isCurrent: () =>
+                      router.state.location === location &&
+                      !!previewRef &&
+                      !isThreadPoppedOut(previewRef),
                     reveal: () => {
                       onFollowLink(current.key);
                       setOpen(false);
