@@ -866,7 +866,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     EditSentMessage: createNativeStackScreen({
       screen: EditSentMessageSheet,
-      options: sheetRoute({ detent: 0.82, itemStyle: "editor" }),
+      options: sheetRoute({ detent: 0.82, itemStyle: "editor", android: "fullScreen" }),
     }),
     ThreadGroupEdit: createNativeStackScreen({
       screen: ThreadGroupEditSheet,
