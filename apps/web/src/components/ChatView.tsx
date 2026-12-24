@@ -1,3 +1,7 @@
+import {
+  deriveAvailableRevertTurnCounts,
+  hasThreadStartCheckpoint,
+} from "@t3tools/client-runtime/state/thread-rewind";
 import { openWork } from "./orchestrator/orchestratorPanelStore";
 import { isWorkSurface } from "../rightPanelStore";
 import { CliAgentLauncher } from "./chat/CliAgentLauncher";
@@ -26,11 +30,7 @@ import {
   announcedRun,
   isDetailBehindShell,
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
-import {
-  deriveAvailableRevertTurnCounts,
-  hasThreadStartCheckpoint,
-  presentThreadShellFromProjection,
-} from "./ChatView.logic";
+import { presentThreadShellFromProjection } from "./ChatView.logic";
 import { usePullRequestDraftThread } from "./chat/usePullRequestDraftThread";
 import { usePullRequestLinking } from "../hooks/usePullRequestLinking";
 import { environmentFileUploadLimit } from "./chat/composerAttachmentFiles";

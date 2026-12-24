@@ -2332,7 +2332,6 @@
   "145baffff9aafcf6": "Start a new chat to switch providers",
   "7b703205a4518826": "This thread does not support switching providers after it has started.",
   "7b4c5b2f6a7cacd3": "The thread has changed. Select a message to rewind again.",
-  "b4166372ce095fd6": "Timed out waiting for the thread to rewind.",
   "2913733011424704": [["reason"], " Start a new thread to use this model."],
   "34fd3a406e968395": ["Review: ", ["label"]],
   "696b026b87e24dcc": "The composer is not ready",
@@ -13053,7 +13052,6 @@
   "80931f81f8cb97f5": ["Waiting on #", ["number"]],
   "3f9f972921a304c0": "Waiting on CI",
   "c937504c427832eb": "Waiting",
-  "3e1fa8fcca857517": ["Since you last read: ", ["merged"], " merged · ", ["running"], " running · ", ["failed"], " failed"],
   "776ecc1d476e0113": "Decision withdrawn",
   "bb564fe9cd9a68c6": "Decision dismissed",
   "9306554bf666ffbb": "Decision answered",
@@ -13431,5 +13429,10 @@
   "b67e3d301888f7c3": "CCode has no receiver of its own, so data goes only to one that whoever builds or runs your copy set up. Turning this off also discards data not yet sent.",
   "ded43a280aed9f20": "Open thread",
   "23a21d11ce2b4a2a": "Only this machine can connect, plus your own devices when CCloud is on.",
-  "d10a1a48459e1d49": "CCode has no receiver of its own: nothing is sent unless whoever builds or runs your copy set one up. Prompts, code and credentials are never included."
+  "d10a1a48459e1d49": "CCode has no receiver of its own: nothing is sent unless whoever builds or runs your copy set one up. Prompts, code and credentials are never included.",
+  "20c2cbb8c21dd50c": ["Since you last read: ", ["counts"]],
+  "62bf7238f26e179d": [["merged"], " merged"],
+  "ad11d6520e0f6ee9": "Another edit is still being sent. Wait for it to finish.",
+  "01752fac54953446": "The rewind was not confirmed. Check the thread before trying again.",
+  "237612037b929f0e": "The thread is already rewinding. Wait for it to finish."
 }

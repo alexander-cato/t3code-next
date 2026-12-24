@@ -1,3 +1,4 @@
+import { promptLengthError } from "@t3tools/client-runtime/state/thread-rewind";
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -307,7 +308,6 @@ import {
 } from "./ExpandedImagePreview";
 import { cn, isMacPlatform, randomUUID } from "~/lib/utils";
 import {
-  getComposerPromptLengthValidationMessage,
   getComposerSubmissionValidationMessage,
   isComposerSubmissionBlocked,
   submitComposerDraft,
@@ -1913,7 +1913,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   }
 
   if (composerSubmissionError !== null) {
-    const nextError = getComposerPromptLengthValidationMessage(prompt, m);
+    const nextError = promptLengthError(prompt, m);
     if (nextError !== composerSubmissionError) {
       setComposerSubmissionError(nextError);
     }
@@ -2667,7 +2667,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       const lengthError = answeringPendingQuestion
         ? null
-        : getComposerPromptLengthValidationMessage(
+        : promptLengthError(
             `${input.prompt.slice(0, input.trigger.rangeStart)}${input.instructions}\n${input.prompt.slice(input.trigger.rangeEnd)}`,
             m,
           );

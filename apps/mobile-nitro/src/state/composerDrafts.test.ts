@@ -64,6 +64,7 @@ const {
   keepUnsentMessage,
   readComposerDraft,
   restoreComposerDraft,
+  saveUnsentMessage,
   setComposerDraftText,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
@@ -148,6 +149,29 @@ it("keeps an earlier failure separate even after the newer draft is sent", async
   await reopened.flushComposerDrafts();
   expect(reopened.composerDraftContext(key, first.text)).toEqual([record]);
   expect(JSON.parse(writeCacheFile.mock.lastCall?.[1] ?? "{}").failed?.[key]).toBeUndefined();
+});
+
+it("saves an edit before its message is removed, and reports when it cannot", async () => {
+  const key = "interrupted-edit";
+  const savedText = () => JSON.parse(writeCacheFile.mock.lastCall?.[1] ?? "{}").drafts[key]?.text;
+  setComposerDraftText(key, "Separate draft");
+  const release = await saveUnsentMessage(key, "Edited message");
+  expect(savedText()).toBe("Edited message\n\nSeparate draft");
+  expect(readComposerDraft(key).text).toBe("Separate draft");
+  release?.();
+  await flushComposerDrafts();
+  expect(savedText()).toBe("Separate draft");
+
+  // Another try at an edit already recovered in the composer adds the text only once.
+  setComposerDraftText(key, "Separate draft\n\nEdited message");
+  (await saveUnsentMessage(key, "Edited message"))?.();
+  expect(savedText()).toBe("Separate draft\n\nEdited message");
+  setComposerDraftText(key, "Separate draft");
+
+  writeCacheFile.mockRejectedValueOnce(new Error("disk full"));
+  expect(await saveUnsentMessage(key, "Edited message")).toBeNull();
+  await flushComposerDrafts();
+  expect(savedText()).toBe("Separate draft");
 });
 
 it("drops every deleted chip kind from the persistent draft while keeping live undo", async () => {

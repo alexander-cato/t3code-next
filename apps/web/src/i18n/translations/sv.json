@@ -2574,7 +2574,6 @@
   "145baffff9aafcf6": "Starta en ny chatt för att byta leverantör",
   "7b703205a4518826": "Den här tråden stöder inte byte av leverantör efter att den har startat.",
   "7b4c5b2f6a7cacd3": "Tråden har ändrats. Välj ett meddelande för att spola tillbaka igen.",
-  "b4166372ce095fd6": "Tidsgränsen nåddes i väntan på att tråden skulle spolas tillbaka.",
   "2913733011424704": [["reason"], " Starta en ny tråd för att använda den här modellen."],
   "34fd3a406e968395": ["Granskning: ", ["label"]],
   "696b026b87e24dcc": "Inmatningsfältet är inte redo",
@@ -13318,7 +13317,6 @@
   "80931f81f8cb97f5": ["Väntar på #", ["number"]],
   "3f9f972921a304c0": "Väntar på CI",
   "c937504c427832eb": "Väntar",
-  "3e1fa8fcca857517": ["Sedan du läste senast: ", ["merged"], " sammanslagna · ", ["running"], " pågår · ", ["failed"], " misslyckade"],
   "776ecc1d476e0113": "Beslut återkallat",
   "bb564fe9cd9a68c6": "Beslut avfärdat",
   "9306554bf666ffbb": "Beslut besvarat",
@@ -13706,5 +13704,10 @@
   "b67e3d301888f7c3": "CCode har ingen egen mottagare, så data skickas bara till en som den som bygger eller kör din kopia har konfigurerat. När du stänger av detta kasseras även data som inte har skickats än.",
   "ded43a280aed9f20": "Öppna tråd",
   "23a21d11ce2b4a2a": "Endast den här datorn kan ansluta, samt dina egna enheter när CCloud är på.",
-  "d10a1a48459e1d49": "CCode har ingen egen mottagare: inget skickas om inte den som bygger eller kör din kopia har konfigurerat en. Prompter, kod och inloggningsuppgifter ingår aldrig."
+  "d10a1a48459e1d49": "CCode har ingen egen mottagare: inget skickas om inte den som bygger eller kör din kopia har konfigurerat en. Prompter, kod och inloggningsuppgifter ingår aldrig.",
+  "20c2cbb8c21dd50c": ["Sedan du läste senast: ", ["counts"]],
+  "62bf7238f26e179d": [["merged"], " sammanslagna"],
+  "ad11d6520e0f6ee9": "En annan redigering skickas fortfarande. Vänta tills den är klar.",
+  "01752fac54953446": "Tillbakaspolningen bekräftades inte. Kontrollera tråden innan du försöker igen.",
+  "237612037b929f0e": "Tråden spolas redan tillbaka. Vänta tills det är klart."
 }

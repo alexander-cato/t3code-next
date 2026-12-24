@@ -8461,12 +8461,9 @@
   "63353298239c0714": ["Oczekujące: ", ["count"]],
   "80931f81f8cb97f5": ["Czeka na #", ["number"]],
   "3f9f972921a304c0": "Czeka na CI",
-  "5837c2b881a7ea69": "Następne działania",
   "2a19390d9a37dec4": [["option"], " (zalecane)"],
-  "3c6f974e1c974ded": "Własna odpowiedź",
   "e72fde0355deef79": "Wyślij odpowiedź",
   "ba4268e3d2a7a9ad": "Nowe od ostatniego odczytu",
-  "3e1fa8fcca857517": ["Od ostatniego odczytu: ", ["merged"], " scalono · ", ["running"], " w toku · ", ["failed"], " niepowodzeń"],
   "776ecc1d476e0113": "Wycofano prośbę o decyzję",
   "bb564fe9cd9a68c6": "Pominięto decyzję",
   "9306554bf666ffbb": "Udzielono odpowiedzi",
@@ -8514,7 +8511,6 @@
   "1ab76561d7908bd0": "Inne zadanie",
   "a560d74e5ffb3793": "Napisz odpowiedź",
   "e57403cf31560e7d": "Twoja odpowiedź",
-  "44c3a0deeea112b4": "Wyślij",
   "4f0cac7246f3b1cc": "Nie zgłoszono etapu",
   "bcc9c85f0a638814": [["stage"], ". Otwórz ", ["title"]],
   "97fbadc272f3d20d": ["Zarządzane przez ", ["orchestrator"]],
@@ -8694,5 +8690,31 @@
   "e2ae9f1063507a8b": "Dodaj",
   "6eef8467ab04d916": "CCode ma już serwer o tej nazwie.",
   "4a39be3d376934d0": "Agenci w CCode przestaną wczytywać ten serwer. Oryginalna konfiguracja pozostanie bez zmian. Możesz go ponownie włączyć w sekcji „Znalezione u Twoich agentów”.",
-  "93b662695fe1e25e": "Użyj klienta zarejestrowanego na serwerze, dla serwerów takich jak Google, które nie pozwalają CCode zarejestrować własnego."
+  "93b662695fe1e25e": "Użyj klienta zarejestrowanego na serwerze, dla serwerów takich jak Google, które nie pozwalają CCode zarejestrować własnego.",
+  "62bf7238f26e179d": [["merged"], " scalono"],
+  "e9b143ff56fcc911": [["failed"], " nieudanych"],
+  "20c2cbb8c21dd50c": ["Od ostatniego odczytu: ", ["counts"]],
+  "804ff86210c69a63": "Ta wiadomość zostanie zastąpiona, a późniejsze wiadomości usunięte z rozmowy. Pliki pozostaną bez zmian.",
+  "bdfb316219f1fdff": "Edytuj wiadomość",
+  "fe30b5b63681a5f9": "Twoja niezapisana edycja została zachowana w kompozytorze.",
+  "0750c42caf30ba38": "Ta wiadomość zostanie zastąpiona, a późniejsze wiadomości usunięte z rozmowy. Pliki pozostaną bez zmian.",
+  "553b48357ec73911": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Prompt przekracza limit ", ["limit"], " znaków o ", ["excess"], " znaki. Skróć go lub podziel przed wysłaniem."],
+        "many": ["Prompt przekracza limit ", ["limit"], " znaków o ", ["excess"], " znaków. Skróć go lub podziel przed wysłaniem."],
+        "one": ["Prompt przekracza limit ", ["limit"], " znaków o ", ["excess"], " znak. Skróć go lub podziel przed wysłaniem."],
+        "other": ["Prompt przekracza limit ", ["limit"], " znaków o ", ["excess"], " znaków. Skróć go lub podziel przed wysłaniem."]
+      }
+    ]
+  ],
+  "7b4c5b2f6a7cacd3": "Wątek się zmienił. Wybierz wiadomość, aby cofnąć ponownie.",
+  "62e01b763da8f5ca": "Możesz to zamknąć. Twoja zmiana i tak zostanie wysłana.",
+  "c210b884113163fd": "Możesz to zamknąć. Twoja zmiana i tak zostanie wysłana.",
+  "ae968abc8611ccad": "Nie udało się zapisać edycji, więc nie została wysłana.",
+  "01752fac54953446": "Nie potwierdzono cofnięcia. Sprawdź wątek, zanim spróbujesz ponownie.",
+  "ad11d6520e0f6ee9": "Inna edycja jest nadal wysyłana. Poczekaj, aż się zakończy.",
+  "237612037b929f0e": "Wątek jest już cofany. Poczekaj, aż to się zakończy."
 }

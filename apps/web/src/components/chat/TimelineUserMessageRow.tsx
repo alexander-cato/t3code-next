@@ -1,11 +1,6 @@
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
-import {
-  isClearComposerCommand,
-  isForkComposerCommand,
-  parseSideChatCommand,
-} from "@t3tools/shared/composerTrigger";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
@@ -18,6 +13,8 @@ import {
   isThreadMoveMessage,
   type MessageId,
   type OrchestrationV2LinkedSender,
+  type RunId,
+  type ScopedThreadRef,
   type ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -74,7 +71,13 @@ import {
 } from "../ui/alert-dialog";
 import { Textarea } from "../ui/textarea";
 import { Button, InlineButton } from "../ui/button";
-import { getComposerPromptLengthValidationMessage } from "./composerSubmission";
+import {
+  editedMessageError,
+  isEditableUserMessage,
+  readLastFinishedRunId,
+} from "@t3tools/client-runtime/state/thread-rewind";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentThreadDetails } from "../../state/threads";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
@@ -792,10 +795,7 @@ function UserTimelineRow({
   const canResend =
     revertTurnCount !== undefined &&
     ctx.onEditAndResend !== undefined &&
-    userMessage.attribution === null &&
-    !row.message.attachments?.length &&
-    !row.message.context?.records.length &&
-    plainText.trim().length > 0;
+    isEditableUserMessage(row.message);
   const promptLink = promptLinkFor(plainText);
   const foldSummary = folded
     ? composerFileLinksToPlainText(
@@ -1380,6 +1380,7 @@ function UserTimelineRow({
               {editing ? (
                 <InlineMessageEditor
                   key={row.message.id}
+                  threadRef={ctx.threadRef}
                   text={
                     editing === "resend"
                       ? row.message.text
@@ -1389,7 +1390,13 @@ function UserTimelineRow({
                   onDraft={ctx.onDraftCorrection}
                   onResend={
                     canResend && revertTurnCount !== undefined
-                      ? (text) => ctx.onEditAndResend!(revertTurnCount, row.message.id, text)
+                      ? (text, lastFinishedRunId) =>
+                          ctx.onEditAndResend!(
+                            revertTurnCount,
+                            row.message.id,
+                            text,
+                            lastFinishedRunId,
+                          )
                       : undefined
                   }
                   onClose={() => setEditing(null)}
@@ -1456,15 +1463,17 @@ function focusInlineEditor(editor: HTMLTextAreaElement | null) {
 }
 
 function InlineMessageEditor({
+  threadRef,
   mode,
   onResend,
   text,
   onDraft,
   onClose,
 }: {
+  threadRef: ScopedThreadRef | null;
   text: string;
   mode: "resend" | "correction";
-  onResend: ((text: string) => Promise<void>) | undefined;
+  onResend: ((text: string, lastFinishedRunId: RunId | null) => Promise<void>) | undefined;
   onDraft: ((text: string) => boolean) | undefined;
   onClose: () => void;
 }) {
@@ -1474,21 +1483,19 @@ function InlineMessageEditor({
   const [draft, setDraft] = useState(text);
   const [confirm, setConfirm] = useState(false);
   const [sending, setSending] = useState(false);
+  // What the thread held when this opened; turns that arrive later must not be rewound unseen.
+  const [lastFinishedRunId] = useState(() =>
+    threadRef === null
+      ? null
+      : readLastFinishedRunId(appAtomRegistry, environmentThreadDetails.stateAtom(threadRef)),
+  );
   const resend = mode === "resend";
   const prompt = draft.trim();
   const disabled = sending || !prompt || (resend ? !onResend : !onDraft);
   const apply = () => {
     if (disabled) return;
     if (resend) {
-      if (
-        isClearComposerCommand(draft) ||
-        isForkComposerCommand(draft) ||
-        parseSideChatCommand(draft)
-      ) {
-        setError(gt`Command unavailable in this request.`);
-        return;
-      }
-      const validationError = getComposerPromptLengthValidationMessage(prompt, m);
+      const validationError = editedMessageError(prompt, m);
       if (validationError) {
         setError(validationError);
         return;
@@ -1564,7 +1571,7 @@ function InlineMessageEditor({
                   if (!onResend || disabled) return;
                   setConfirm(false);
                   setSending(true);
-                  await onResend(prompt).finally(() => setSending(false));
+                  await onResend(prompt, lastFinishedRunId).finally(() => setSending(false));
                 }}
               >{gt`Edit and resend`}</Button>
             </AlertDialogFooter>

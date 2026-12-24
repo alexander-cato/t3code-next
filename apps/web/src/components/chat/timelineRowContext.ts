@@ -59,7 +59,12 @@ export interface TimelineRowSharedState {
   /** Absent hides "Reply", as in the guest view. */
   onReplyToResponse: ((response: ResponseContextRecord) => boolean) | undefined;
   onEditAndResend?:
-    | ((turnCount: number, messageId: MessageId, text: string) => Promise<void>)
+    | ((
+        turnCount: number,
+        messageId: MessageId,
+        text: string,
+        lastFinishedRunId: RunId | null,
+      ) => Promise<void>)
     | undefined;
   onDraftCorrection?: ((text: string) => boolean) | undefined;
   listRef: React.RefObject<LegendListRef | null>;

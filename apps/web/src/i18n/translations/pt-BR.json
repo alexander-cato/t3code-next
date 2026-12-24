@@ -2739,7 +2739,6 @@
   "145baffff9aafcf6": "Inicie um novo chat para trocar de provedor",
   "7b703205a4518826": "Esta thread não permite trocar de provedor depois de iniciada.",
   "7b4c5b2f6a7cacd3": "A thread mudou. Selecione uma mensagem para voltar novamente.",
-  "b4166372ce095fd6": "Tempo esgotado ao aguardar a thread voltar.",
   "2913733011424704": [["reason"], " Inicie uma nova thread para usar este modelo."],
   "34fd3a406e968395": ["Revisão: ", ["label"]],
   "696b026b87e24dcc": "O editor de mensagens não está pronto",
@@ -13544,7 +13543,6 @@
   "80931f81f8cb97f5": ["Aguardando #", ["number"]],
   "3f9f972921a304c0": "Aguardando CI",
   "c937504c427832eb": "Aguardando",
-  "3e1fa8fcca857517": ["Desde a última leitura: ", ["merged"], " mesclados · ", ["running"], " em andamento · ", ["failed"], " com falha"],
   "776ecc1d476e0113": "Decisão retirada",
   "bb564fe9cd9a68c6": "Decisão ignorada",
   "9306554bf666ffbb": "Decisão respondida",
@@ -13944,5 +13942,10 @@
   "b67e3d301888f7c3": "O CCode não tem um receptor próprio, então os dados só vão para o que foi configurado por quem compila ou executa sua cópia. Desativar também descarta os dados ainda não enviados.",
   "ded43a280aed9f20": "Abrir thread",
   "23a21d11ce2b4a2a": "Somente esta máquina pode se conectar, além dos seus próprios dispositivos quando o CCloud está ativado.",
-  "d10a1a48459e1d49": "O CCode não tem um receptor próprio: nada é enviado, a menos que quem compila ou executa sua cópia tenha configurado um. Prompts, código e credenciais nunca são incluídos."
+  "d10a1a48459e1d49": "O CCode não tem um receptor próprio: nada é enviado, a menos que quem compila ou executa sua cópia tenha configurado um. Prompts, código e credenciais nunca são incluídos.",
+  "20c2cbb8c21dd50c": ["Desde a última leitura: ", ["counts"]],
+  "62bf7238f26e179d": [["merged"], " mesclados"],
+  "ad11d6520e0f6ee9": "Outra edição ainda está sendo enviada. Aguarde a conclusão.",
+  "01752fac54953446": "A volta da thread não foi confirmada. Verifique a thread antes de tentar novamente.",
+  "237612037b929f0e": "A thread já está voltando. Aguarde a conclusão."
 }

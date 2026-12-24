@@ -87,6 +87,9 @@ import {
   orchestratorMcpQuestionBlocksSend,
   isIntermediateCheckpointBaseline,
   repositoryRewindCheckpoint,
+  REWIND_BUSY_MESSAGE,
+  REWIND_THREAD_CHANGED_MESSAGE,
+  threadChangedSinceRun,
   parseDebugCommand,
   parseGoalCommand,
   orchestrationV2RunWorkStartedAt,
@@ -18082,6 +18085,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: `Cannot roll back provider thread ${providerThread.id} to checkpoint ${targetCheckpoint.id}: target provider turn ${targetProviderTurn.id} belongs to provider thread ${targetProviderTurn.providerThreadId}.`,
           });
         }
+      }
+
+      // One rewind at a time, so `rollbackRequestId` names the request whose rewind commits.
+      if (yield* pendingRollback(projection.thread).pipe(mapDispatchError(command))) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: REWIND_BUSY_MESSAGE,
+        });
+      }
+      if (
+        command.lastFinishedRunId !== undefined &&
+        threadChangedSinceRun(projection.runs, command.lastFinishedRunId)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: REWIND_THREAD_CHANGED_MESSAGE,
+        });
       }
 
       const now = yield* DateTime.now;

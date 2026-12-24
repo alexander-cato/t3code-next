@@ -1,3 +1,8 @@
+import {
+  deriveAvailableRevertTurnCounts,
+  hasThreadStartCheckpoint,
+  waitForRevertedMessage,
+} from "@t3tools/client-runtime/state/thread-rewind";
 import { deriveRevertTurnCountByUserMessageId } from "../session-logic";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
@@ -15,8 +20,6 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import {
   planComposerTurn,
-  deriveAvailableRevertTurnCounts,
-  hasThreadStartCheckpoint,
   snapshotComposerSend,
   resolveProactiveSubagentsOfferRevision,
   resolveProactiveTurnDiffRevision,
@@ -64,7 +67,6 @@ import {
   createLocalDispatchSnapshot,
   deriveLockedProvider,
   hasServerAcknowledgedLocalDispatch,
-  waitForRevertedMessage,
 } from "./ChatView.logic";
 
 const environmentId = EnvironmentId.make("environment-local");
@@ -492,6 +494,7 @@ describe("waitForRevertedMessage", () => {
       routeThreadRef: threadRef,
       threadId: threadRef.threadId,
       turnCount: 1,
+      lastFinishedRunId: projection.runs[3]!.id,
       restoreFiles: false,
       checkpoint: undefined,
       draftTarget: threadRef,
@@ -569,6 +572,7 @@ describe("waitForRevertedMessage", () => {
       routeThreadRef: threadRef,
       threadId: threadRef.threadId,
       turnCount: 1,
+      lastFinishedRunId: projection.runs[3]!.id,
       restoreFiles: false,
       checkpoint: undefined,
       draftTarget: threadRef,
@@ -592,7 +596,14 @@ describe("waitForRevertedMessage", () => {
 
   it("rejects with the projected reason when the rollback fails for good", async () => {
     const { state, projection } = projectionAtom();
-    const waiting = waitForRevertedMessage(threadRef, 1, requestId, async () => {});
+    const waiting = waitForRevertedMessage(
+      appAtomRegistry,
+      state,
+      1,
+      requestId,
+      projection.runs[3]!.id,
+      async () => {},
+    );
     await Promise.resolve();
     appAtomRegistry.set(state, {
       data: Option.some({
@@ -654,7 +665,14 @@ describe("waitForRevertedMessage", () => {
       };
       appAtomRegistry.set(state, { data: Option.some(bounded) });
       let outcome = "pending";
-      const waiting = waitForRevertedMessage(threadRef, turnCount, requestId, async () => {}).then(
+      const waiting = waitForRevertedMessage(
+        appAtomRegistry,
+        state,
+        turnCount,
+        requestId,
+        latestRunId,
+        async () => {},
+      ).then(
         () => {
           outcome = "reverted";
         },

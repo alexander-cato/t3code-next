@@ -2098,6 +2098,34 @@ export function isIntermediateCheckpointBaseline(
   );
 }
 
+/** Why the host refuses a rewind. Clients translate exactly these texts. */
+export const REWIND_BUSY_MESSAGE = "The thread is already rewinding. Wait for it to finish.";
+export const REWIND_THREAD_CHANGED_MESSAGE =
+  "The thread has changed. Select a message to rewind again.";
+
+/**
+ * Whether a thread moved on since `lastFinishedRunId` was the newest finished run someone saw, so
+ * a rewind they chose then would remove turns they never saw.
+ */
+export function threadChangedSinceRun(
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "status" | "startedAt">>,
+  lastFinishedRunId: RunId,
+): boolean {
+  const lastFinished = runs.find((run) => run.id === lastFinishedRunId);
+  return (
+    lastFinished === undefined ||
+    lastFinished.status === "rolled_back" ||
+    runs.some(
+      (run) =>
+        run.ordinal > lastFinished.ordinal &&
+        // A rewind keeps queued messages, and one cancelled before it started did nothing.
+        run.status !== "queued" &&
+        run.status !== "rolled_back" &&
+        !(run.status === "cancelled" && run.startedAt === null),
+    )
+  );
+}
+
 export function findProviderHandoffAtRewindBoundary(
   providerThread: OrchestrationV2ProviderThread,
   predecessor: OrchestrationV2Run | undefined,
@@ -4449,6 +4477,8 @@ export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("checkpoint.rollback"),
     restoreFiles: Schema.optional(Schema.Boolean),
+    /** The newest finished run the sender saw. The rewind is refused once the thread moved past it. */
+    lastFinishedRunId: Schema.optional(RunId),
     commandId: CommandId,
     threadId: ThreadId,
     scopeId: CheckpointScopeId,

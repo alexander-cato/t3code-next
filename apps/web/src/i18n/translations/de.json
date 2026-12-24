@@ -2887,7 +2887,6 @@
   "145baffff9aafcf6": "Starte einen neuen Chat, um den Anbieter zu wechseln",
   "7b703205a4518826": "In diesem Thread kann der Anbieter nach dem Start nicht gewechselt werden.",
   "7b4c5b2f6a7cacd3": "Der Thread hat sich geändert. Wähle eine Nachricht, um erneut zurückzuspulen.",
-  "b4166372ce095fd6": "Zeitüberschreitung beim Warten auf das Zurückspulen des Threads.",
   "2913733011424704": [["reason"], " Starte einen neuen Thread, um dieses Modell zu verwenden."],
   "34fd3a406e968395": ["Review: ", ["label"]],
   "696b026b87e24dcc": "Das Eingabefeld ist nicht bereit",
@@ -13844,7 +13843,6 @@
   "80931f81f8cb97f5": ["Wartet auf #", ["number"]],
   "3f9f972921a304c0": "Wartet auf CI",
   "c937504c427832eb": "Wartet",
-  "3e1fa8fcca857517": ["Seit dem letzten Lesen: ", ["merged"], " zusammengeführt · ", ["running"], " in Arbeit · ", ["failed"], " fehlgeschlagen"],
   "776ecc1d476e0113": "Entscheidung zurückgezogen",
   "bb564fe9cd9a68c6": "Entscheidung verworfen",
   "9306554bf666ffbb": "Entscheidung beantwortet",
@@ -14244,5 +14242,10 @@
   "b67e3d301888f7c3": "CCode hat keinen eigenen Empfänger. Daten gehen daher nur an einen, den die Person eingerichtet hat, die deine Kopie baut oder betreibt. Beim Ausschalten werden auch noch nicht gesendete Daten verworfen.",
   "ded43a280aed9f20": "Thread öffnen",
   "23a21d11ce2b4a2a": "Nur dieser Rechner kann sich verbinden, und deine eigenen Geräte, wenn CCloud aktiviert ist.",
-  "d10a1a48459e1d49": "CCode hat keinen eigenen Empfänger: Es wird nichts gesendet, es sei denn, die Person, die deine Kopie baut oder betreibt, hat einen eingerichtet. Prompts, Code und Zugangsdaten sind nie enthalten."
+  "d10a1a48459e1d49": "CCode hat keinen eigenen Empfänger: Es wird nichts gesendet, es sei denn, die Person, die deine Kopie baut oder betreibt, hat einen eingerichtet. Prompts, Code und Zugangsdaten sind nie enthalten.",
+  "20c2cbb8c21dd50c": ["Seit dem letzten Lesen: ", ["counts"]],
+  "62bf7238f26e179d": [["merged"], " zusammengeführt"],
+  "ad11d6520e0f6ee9": "Eine andere Bearbeitung wird noch gesendet. Warte, bis sie fertig ist.",
+  "01752fac54953446": "Das Zurückspulen wurde nicht bestätigt. Prüfe den Thread, bevor du es erneut versuchst.",
+  "237612037b929f0e": "Der Thread wird bereits zurückgespult. Warte, bis das abgeschlossen ist."
 }

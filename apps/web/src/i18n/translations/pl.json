@@ -3240,7 +3240,6 @@
   "145baffff9aafcf6": "Rozpocznij nowy czat, aby zmienić dostawcę",
   "7b703205a4518826": "Ten wątek nie obsługuje zmiany dostawców po uruchomieniu.",
   "7b4c5b2f6a7cacd3": "Wątek się zmienił. Wybierz wiadomość, aby cofnąć ponownie.",
-  "b4166372ce095fd6": "Upłynął limit czasu oczekiwania na cofnięcie wątku.",
   "2913733011424704": [["reason"], " Rozpocznij nowy wątek, aby użyć tego modelu."],
   "34fd3a406e968395": ["Przegląd: ", ["label"]],
   "696b026b87e24dcc": "Kompozytor nie jest gotowy",
@@ -14396,7 +14395,6 @@
   "80931f81f8cb97f5": ["Czeka na #", ["number"]],
   "3f9f972921a304c0": "Czeka na CI",
   "c937504c427832eb": "Czeka",
-  "3e1fa8fcca857517": ["Od ostatniego odczytu: ", ["merged"], " scalono · ", ["running"], " w toku · ", ["failed"], " niepowodzeń"],
   "776ecc1d476e0113": "Wycofano prośbę o decyzję",
   "bb564fe9cd9a68c6": "Pominięto decyzję",
   "9306554bf666ffbb": "Udzielono odpowiedzi",
@@ -14796,5 +14794,10 @@
   "b67e3d301888f7c3": "CCode nie ma własnego odbiorcy, więc dane trafiają tylko do tego, którego skonfigurowała osoba budująca lub uruchamiająca Twoją kopię. Wyłączenie usuwa też dane, które nie zostały jeszcze wysłane.",
   "ded43a280aed9f20": "Otwórz wątek",
   "23a21d11ce2b4a2a": "Połączyć może się tylko ten komputer, a także Twoje własne urządzenia, gdy CCloud jest włączone.",
-  "d10a1a48459e1d49": "CCode nie ma własnego odbiorcy: nic nie jest wysyłane, chyba że skonfigurowała go osoba budująca lub uruchamiająca Twoją kopię. Prompty, kod i dane logowania nigdy nie są dołączane."
+  "d10a1a48459e1d49": "CCode nie ma własnego odbiorcy: nic nie jest wysyłane, chyba że skonfigurowała go osoba budująca lub uruchamiająca Twoją kopię. Prompty, kod i dane logowania nigdy nie są dołączane.",
+  "20c2cbb8c21dd50c": ["Od ostatniego odczytu: ", ["counts"]],
+  "62bf7238f26e179d": [["merged"], " scalono"],
+  "ad11d6520e0f6ee9": "Inna edycja jest nadal wysyłana. Poczekaj, aż się zakończy.",
+  "01752fac54953446": "Nie potwierdzono cofnięcia. Sprawdź wątek, zanim spróbujesz ponownie.",
+  "237612037b929f0e": "Wątek jest już cofany. Poczekaj, aż to się zakończy."
 }

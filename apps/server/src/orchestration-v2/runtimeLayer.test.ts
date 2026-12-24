@@ -1583,6 +1583,60 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         rollbackThread.mock.calls[1]![0].providerThreadTurns.map((turn) => turn.id),
         [ProviderTurnId.make("non-git-resent-turn")],
       );
+
+      const seen = yield* completeMessage("non-git-seen");
+      const newer = yield* completeMessage("non-git-newer");
+      const rewindFrom = (name: string, lastFinishedRunId: RunId) =>
+        orchestrator.dispatch({
+          type: "checkpoint.rollback",
+          commandId: CommandId.make(name),
+          threadId,
+          checkpointId: baseline.id,
+          scopeId: baseline.scopeId,
+          restoreFiles: false,
+          lastFinishedRunId,
+        });
+      // A view from before the last rewind, and one from before another device's message.
+      for (const staleRunId of [resent.run.id, seen.run.id]) {
+        const stale = yield* rewindFrom(`non-git-stale-${staleRunId}`, staleRunId).pipe(
+          Effect.flip,
+        );
+        assert.match(String(stale.cause), /thread has changed/);
+        assert.deepEqual(
+          yield* outbox.listByCommandId(CommandId.make(`non-git-stale-${staleRunId}`)),
+          [],
+        );
+      }
+      const kept = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(kept.runs.find((run) => run.id === newer.run.id)?.status, "completed");
+      yield* rewindFrom("non-git-winner", newer.run.id);
+      const overlapping = yield* rewindFrom("non-git-loser", newer.run.id).pipe(Effect.flip);
+      assert.match(String(overlapping.cause), /already rewinding/);
+      assert.deepEqual(yield* outbox.listByCommandId(CommandId.make("non-git-loser")), []);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("non-git-during"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        messageId: MessageId.make("non-git-during"),
+        text: "Sent while the thread rewinds.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* outbox.cancelUnsettled({
+        threadId,
+        effectTypes: ["provider-turn.start"],
+        reason: "only the rewind is under test",
+      });
+      yield* worker.drain();
+      const settled = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(settled.thread.rollbackRequestId, "non-git-winner");
+      assert.isNull(settled.thread.rollbackFailure);
+      assert.deepEqual(
+        settled.runs.filter((run) => run.status !== "rolled_back").map((run) => run.userMessageId),
+        [MessageId.make("non-git-during")],
+      );
     }).pipe(Effect.provide(Layer.merge(Layer.fresh(layerTest), NodeServices.layer))),
   );
 
@@ -1620,6 +1674,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const projection = yield* orchestrator.getThreadProjection(threadId);
       const scope = projection.checkpointScopes[0]!;
       const now = yield* DateTime.now;
+
+      const endRollback = outbox.cancelUnsettled({
+        threadId,
+        effectTypes: ["provider-thread.rollback"],
+        reason: "a thread takes one rewind at a time",
+      });
 
       for (const status of ["missing", "error", "stale", "ready"] as const) {
         const checkpointId = CheckpointId.make("runtime-rollback-checkpoint");
@@ -1719,6 +1779,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           assert.match(String(shared.cause), /isolated worktree/);
           assert.equal(yield* orchestrator.getThreadEventSequence(threadId), sequence);
           assert.deepEqual(yield* outbox.listByCommandId(sharedCommandId), []);
+          yield* endRollback;
           const conversationOnly = yield* orchestrator.dispatch({
             type: "checkpoint.rollback",
             commandId: CommandId.make("runtime-rollback-conversation"),
@@ -1786,6 +1847,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
               ),
               ["provider-thread.rollback"],
             );
+            yield* endRollback;
           }
         }
       }

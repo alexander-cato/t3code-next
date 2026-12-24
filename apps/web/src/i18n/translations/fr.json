@@ -2815,7 +2815,6 @@
   "145baffff9aafcf6": "Démarrez une nouvelle discussion pour changer de fournisseur",
   "7b703205a4518826": "Ce fil ne permet pas de changer de fournisseur une fois commencé.",
   "7b4c5b2f6a7cacd3": "Le fil a changé. Sélectionnez un message pour revenir en arrière à nouveau.",
-  "b4166372ce095fd6": "Délai dépassé en attendant le retour en arrière du fil.",
   "2913733011424704": [["reason"], " Démarrez un nouveau fil pour utiliser ce modèle."],
   "34fd3a406e968395": ["Revue : ", ["label"]],
   "696b026b87e24dcc": "La zone de saisie n’est pas prête",
@@ -13645,7 +13644,6 @@
   "80931f81f8cb97f5": ["En attente de #", ["number"]],
   "3f9f972921a304c0": "En attente de la CI",
   "c937504c427832eb": "En attente",
-  "3e1fa8fcca857517": ["Depuis votre dernière lecture : ", ["merged"], " fusionnés · ", ["running"], " en cours · ", ["failed"], " en échec"],
   "776ecc1d476e0113": "Décision retirée",
   "bb564fe9cd9a68c6": "Décision ignorée",
   "9306554bf666ffbb": "Décision répondue",
@@ -14041,5 +14039,10 @@
   "b67e3d301888f7c3": "CCode n'a pas de récepteur propre : les données ne vont qu'à celui configuré par la personne qui compile ou exécute votre copie. La désactivation supprime aussi les données pas encore envoyées.",
   "ded43a280aed9f20": "Ouvrir le fil",
   "23a21d11ce2b4a2a": "Seule cette machine peut se connecter, ainsi que vos propres appareils lorsque CCloud est activé.",
-  "d10a1a48459e1d49": "CCode n'a pas de récepteur propre : rien n'est envoyé, sauf si la personne qui compile ou exécute votre copie en a configuré un. Les prompts, le code et les identifiants ne sont jamais inclus."
+  "d10a1a48459e1d49": "CCode n'a pas de récepteur propre : rien n'est envoyé, sauf si la personne qui compile ou exécute votre copie en a configuré un. Les prompts, le code et les identifiants ne sont jamais inclus.",
+  "20c2cbb8c21dd50c": ["Depuis votre dernière lecture : ", ["counts"]],
+  "62bf7238f26e179d": [["merged"], " fusionnés"],
+  "ad11d6520e0f6ee9": "Une autre modification est encore en cours d’envoi. Attendez qu’elle se termine.",
+  "01752fac54953446": "Le retour en arrière n’a pas été confirmé. Vérifiez le fil avant de réessayer.",
+  "237612037b929f0e": "Un retour en arrière est déjà en cours dans ce fil. Attendez qu’il se termine."
 }

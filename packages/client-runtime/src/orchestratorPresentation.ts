@@ -1024,10 +1024,13 @@ export function orchestratorCatchUpLabel(
         merged.add(pr.url);
     }
   }
-  if (merged.size === 0 && running === 0 && failed === 0) return null;
-  return resolve(
-    msg`Since you last read: ${{ merged: merged.size }} merged · ${{ running }} running · ${{ failed }} failed`,
-  );
+  const counts = [
+    merged.size > 0 ? resolve(msg`${{ merged: merged.size }} merged`) : null,
+    running > 0 ? resolve(msg`${{ count: running }} running`) : null,
+    failed > 0 ? resolve(msg`${{ failed }} failed`) : null,
+  ].filter((count) => count !== null);
+  if (counts.length === 0) return null;
+  return resolve(msg`Since you last read: ${{ counts: counts.join(" · ") }}`);
 }
 
 /**

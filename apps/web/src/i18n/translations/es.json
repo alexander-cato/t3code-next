@@ -2789,7 +2789,6 @@
   "145baffff9aafcf6": "Inicia un chat nuevo para cambiar de proveedor",
   "7b703205a4518826": "Este hilo no permite cambiar de proveedor una vez iniciado.",
   "7b4c5b2f6a7cacd3": "El hilo ha cambiado. Selecciona un mensaje para volver atrás de nuevo.",
-  "b4166372ce095fd6": "Se agotó el tiempo de espera para volver atrás en el hilo.",
   "2913733011424704": [["reason"], " Inicia un hilo nuevo para usar este modelo."],
   "34fd3a406e968395": ["Revisión: ", ["label"]],
   "696b026b87e24dcc": "El cuadro de mensaje no está listo",
@@ -13573,7 +13572,6 @@
   "80931f81f8cb97f5": ["Esperando #", ["number"]],
   "3f9f972921a304c0": "Esperando CI",
   "c937504c427832eb": "En espera",
-  "3e1fa8fcca857517": ["Desde tu última lectura: ", ["merged"], " fusionadas · ", ["running"], " en curso · ", ["failed"], " fallidas"],
   "776ecc1d476e0113": "Decisión retirada",
   "bb564fe9cd9a68c6": "Decisión descartada",
   "9306554bf666ffbb": "Decisión respondida",
@@ -13978,5 +13976,10 @@
   "b67e3d301888f7c3": "CCode no tiene un receptor propio, así que los datos solo van al que haya configurado quien compila o ejecuta tu copia. Al desactivarlo también se descartan los datos aún no enviados.",
   "ded43a280aed9f20": "Abrir hilo",
   "23a21d11ce2b4a2a": "Solo se puede conectar esta máquina, y tus propios dispositivos cuando CCloud está activado.",
-  "d10a1a48459e1d49": "CCode no tiene un receptor propio: no se envía nada a menos que quien compila o ejecuta tu copia haya configurado uno. Nunca se incluyen prompts, código ni credenciales."
+  "d10a1a48459e1d49": "CCode no tiene un receptor propio: no se envía nada a menos que quien compila o ejecuta tu copia haya configurado uno. Nunca se incluyen prompts, código ni credenciales.",
+  "20c2cbb8c21dd50c": ["Desde tu última lectura: ", ["counts"]],
+  "62bf7238f26e179d": [["merged"], " fusionadas"],
+  "ad11d6520e0f6ee9": "Todavía se está enviando otra edición. Espera a que termine.",
+  "01752fac54953446": "No se confirmó el retroceso. Revisa el hilo antes de volver a intentarlo.",
+  "237612037b929f0e": "El hilo ya está retrocediendo. Espera a que termine."
 }
