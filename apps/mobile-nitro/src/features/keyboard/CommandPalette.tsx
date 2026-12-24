@@ -12,19 +12,20 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   claimThreadOpen,
   filterSearchableThreads,
+  leadFor,
   nextShownOrder,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
-import {
-  type EnvironmentId,
-  isGlobalOrchestratorThreadId,
-  type ScopedThreadRef,
-  THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@t3tools/contracts";
+import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isGlobalOrchestratorThreadId } from "@t3tools/contracts/orchestrators";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
+import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
 import {
   foldSearchQuery,
+  isMessageWordMatch,
   PALETTE_MESSAGE_LIMIT,
   pickedQuery,
   projectSearchPathTerm,
@@ -34,7 +35,7 @@ import {
 import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
 import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
 import { T3UIKit } from "app-t3uikit";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import {
   createContext,
@@ -68,6 +69,7 @@ import {
 } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { orchestratorEnvironmentIdsAtom } from "../../state/orchestrators.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -87,7 +89,6 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { useCanMoveThreadWorkspace } from "../thread/useThreadWorkspace.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
-import { pickTriageEnvironment } from "../triage/triageTarget.ts";
 import { startTriage } from "../triage/useStartTriage.ts";
 import {
   type CommandPaletteItem,
@@ -307,7 +308,9 @@ function OpenCommandPaletteContent() {
   const query = useAtomValue(queryAtom);
   const now = useAtomValue(openedAtAtom);
   const activeRoute = useAtomValue(activeNavigationRouteAtom);
-  const presentations = [...useAtomValue(environmentPresentations.presentationsAtom).values()];
+  const presentationById = useAtomValue(environmentPresentations.presentationsAtom);
+  // The items and results derive from this; a new array would filter them again on every key press.
+  const presentations = useMemo(() => [...presentationById.values()], [presentationById]);
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const supportsOrchestrators = useAtomValue(
     orchestratorEnvironmentIdsAtom,
@@ -471,6 +474,13 @@ function OpenCommandPaletteContent() {
         run: () => openAppLink({ kind: "settings", screen: { name: "ScheduledTasks" } }),
       },
       {
+        key: "tools",
+        kind: "action",
+        title: m(msg("MCP servers")),
+        searchTerms: ["tools", "mcp", "sign in", "oauth"],
+        run: () => openAppLink({ kind: "settings", screen: { name: "Tools" } }),
+      },
+      {
         key: "homeWidgets",
         kind: "action",
         title: m(msg("Home Screen widgets")),
@@ -548,8 +558,9 @@ function OpenCommandPaletteContent() {
         title: m(msg`New thread in ${{ project: activeProject.title }}`),
         searchTerms: ["new task", "chat", "create"],
         run: () => {
+          const project = readNewThreadProject(activeProject);
           beginNewChat();
-          selectNewChatProject(activeProject.environmentId, activeProject.id);
+          selectNewChatProject(project.environmentId, project.id);
           openNewChatWithDraft();
         },
       });
@@ -564,8 +575,8 @@ function OpenCommandPaletteContent() {
         ],
         ["files", m(msg("Go to file")), ["open", "files", "browse", "search"]],
         ["terminal", m(msg("Open terminal")), ["shell", "console"]],
-        ["review", m(msg("Review changes")), ["diff", "git", "pull request"]],
-        ["copyThreadReference", m(msg("Copy PR link or thread")), ["reference", "clipboard"]],
+        ["review", m(msg("Review changes")), ["diff", "git", "pull request", "merge request"]],
+        ["copyThreadReference", m(msg("Copy PR link or thread")), ["mr", "reference", "clipboard"]],
       ] as const;
       actions.push(
         ...threadActions.map(([command, title, searchTerms]) => ({
@@ -697,9 +708,15 @@ function OpenCommandPaletteContent() {
     search.query,
     rankedMessageKeys,
     PALETTE_MESSAGE_LIMIT,
-    { locked: selection !== null || search.isSettled },
+    {
+      locked: selection !== null || search.isSettled,
+      canLead: (key) =>
+        isMessageWordMatch(contentMatchByKey.get(key)?.quality) &&
+        (activeThread == null || key !== scopedKey(activeThread.environmentId, activeThread.id)),
+    },
   );
   if (messageOrder !== shownOrder) setShownOrder(messageOrder);
+  const leadKey = leadFor(messageOrder, query);
 
   const messageMatchKeys = useMemo(
     () => messageOrder.keys.slice(0, messageOrder.shown),
@@ -713,10 +730,11 @@ function OpenCommandPaletteContent() {
       messageMatchKeys,
       now,
       search.query === query.trim() ? contentMatchByKey : undefined,
+      leadKey,
     );
     const activeKey = activeThread ? scopedKey(activeThread.environmentId, activeThread.id) : null;
     return query.trim() ? ranked : ranked.filter((item) => item.key !== activeKey);
-  }, [activeThread, contentMatchByKey, items, messageMatchKeys, now, query, search.query]);
+  }, [activeThread, contentMatchByKey, items, messageMatchKeys, leadKey, now, query, search.query]);
 
   const selectedIndex = Math.max(
     0,
@@ -836,7 +854,7 @@ function OpenCommandPaletteContent() {
       });
     } else {
       results.forEach((item, index) => {
-        if (item.fromMessages && !results[index - 1]?.fromMessages) {
+        if (item.fromMessages && !item.leads && !results[index - 1]?.fromMessages) {
           rows.push({
             type: "section",
             key: `section:messages:${item.key}`,

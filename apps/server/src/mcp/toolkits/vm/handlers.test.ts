@@ -1,10 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  ThreadId,
-  VirtualMachineError,
-} from "@t3tools/contracts";
+
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
@@ -12,7 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as McpSchema from "effect/ai/McpSchema";
-import { McpServer } from "effect/ai";
+import * as McpServer from "effect/ai/McpServer";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
@@ -21,6 +16,9 @@ import * as VirtualMachineService from "../../../vm/VirtualMachineService.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { VirtualMachineError } from "@t3tools/contracts/virtualMachine";
 
 const threadId = ThreadId.make("vm-mcp-test");
 const invocation: McpInvocationContext.McpInvocationScope = {

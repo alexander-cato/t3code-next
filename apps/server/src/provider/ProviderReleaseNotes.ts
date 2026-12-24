@@ -1,8 +1,3 @@
-import type {
-  ProviderDriverKind,
-  ServerProviderReleaseNote,
-  ServerProviderReleaseNotes,
-} from "@t3tools/contracts";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -14,7 +9,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ServerProviderReleaseNote, ServerProviderReleaseNotes } from "@t3tools/contracts/server";
 
 /**
  * Where each provider's vendor publishes notes. GitHub Releases are the only source read here;

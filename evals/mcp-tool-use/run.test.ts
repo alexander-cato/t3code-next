@@ -5,7 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { assert, expect, it } from "@effect/vitest";
 
 import {
@@ -162,6 +162,51 @@ const failed = (expect: Parameters<typeof gradeSample>[0], run: SampleRun) =>
   gradeSample(expect, run)
     .filter((check) => !check.pass)
     .map((check) => check.check);
+
+it("requires a successful discovery step before another action on the same tool", () => {
+  const tool = "t3_orchestrator";
+  const orderedCalls = [
+    { tool, args: { action: "reports" }, success: true },
+    { tool, args: { action: "report", key: "a" }, success: true },
+  ] as const;
+  const check = (step: number, rejected: boolean, key: string) =>
+    failed(
+      { orderedCalls },
+      {
+        calls: [
+          { tool, step: 1, input: { action: "reports" }, failed: false },
+          { tool, step, input: { action: "report", key }, failed: rejected },
+        ],
+        text: "",
+        stopReason: "end_turn",
+      },
+    );
+  assert.deepEqual(check(2, false, "a"), []);
+  assert.lengthOf(check(1, false, "a"), 1);
+  assert.lengthOf(check(2, true, "a"), 1);
+  assert.lengthOf(check(2, false, "b"), 1);
+});
+
+it("counts awaited actions inside a Codex cell but rejects parallel guesses", async () => {
+  const tool = "t3_orchestrator";
+  const orderedCalls = ["reports", "report"].map((action) => ({
+    tool,
+    args: { action },
+    success: true as const,
+  }));
+  const check = async (code: string) => {
+    const calls: Array<SampleRun["calls"][number]> = [];
+    await executeCodex(code, [{ name: tool, description: "" }], async (_, input, timing) => {
+      calls.push({ tool, input, step: 1, failed: false, cell: { id: "cell", ...timing } });
+      return {};
+    });
+    return failed({ orderedCalls }, { calls, text: "", stopReason: "end_turn" });
+  };
+  const find = 'tools.t3_orchestrator({action:"reports"})';
+  const submit = 'tools.t3_orchestrator({action:"report"})';
+  assert.deepEqual(await check(`await ${find}; await ${submit}`), []);
+  assert.lengthOf(await check(`await Promise.all([${find}, ${submit}])`), 1);
+});
 
 it("passes a good run and names every rule a bad run breaks", () => {
   const expect = {

@@ -1,4 +1,4 @@
-import { runIosSimulator } from "./IosSimulator.ts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   DeviceActionUnavailableError,
   type DeviceActionInput,
@@ -7,14 +7,8 @@ import {
   type DeviceDetail,
   type DeviceDetailInput,
   type DeviceError,
-  DeviceHostId,
-  DeviceId,
-  DeviceHostUnavailableError,
-  DeviceNotFoundError,
-  DeviceOperationError,
   type DeviceOpenInput,
   type DevicePlatform,
-  DevicePlatformUnavailableError,
   type DeviceServiceState,
   type DeviceSession,
   type IosSimulatorInput,
@@ -22,21 +16,25 @@ import {
   type DeviceShutdownInput,
   type DeviceSummary,
   type DeviceEasAccount,
-  DeviceEasAccountError,
   type DeviceEasAccountInput,
   type DeviceSimlockIdentity,
-  DeviceSimlockIdentityError,
   type DeviceSimlockIdentityInput,
   type DeviceHostConfig,
   type EasDeviceHostConfig,
   type SimlockDeviceHostConfig,
   type SshDeviceHostConfig,
   type DeviceHostSummary,
+  DeviceHostId,
+  DeviceId,
+  DeviceHostUnavailableError,
+  DeviceNotFoundError,
+  DeviceOperationError,
+  DevicePlatformUnavailableError,
+  DeviceEasAccountError,
+  DeviceSimlockIdentityError,
   LOCAL_DEVICE_HOST_ID,
   LOCAL_DEVICE_HOST_LABEL,
-  type ThreadId,
-} from "@t3tools/contracts";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
+} from "@t3tools/contracts/device";
 import { extractPng } from "@t3tools/shared/png";
 import { SshCommandError } from "@t3tools/ssh/errors";
 import * as FileSystem from "effect/FileSystem";
@@ -93,6 +91,8 @@ import { makeExpoApi } from "./ExpoApi.ts";
 import * as Exit from "effect/Exit";
 import * as LocalDeviceHost from "./LocalDeviceHost.ts";
 import * as TestSimulators from "./TestSimulators.ts";
+import { runIosSimulator } from "./IosSimulator.ts";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 export const DEVICE_HUB_ROUTE_PREFIX = "/api/device-hub";
 
@@ -3187,13 +3187,9 @@ export const make = Effect.gen(function* () {
     readonly deviceHosts: ReadonlyArray<SshDeviceHostConfig>;
     readonly easDeviceHosts: ReadonlyArray<EasDeviceHostConfig>;
     readonly simlockDeviceHosts: ReadonlyArray<SimlockDeviceHostConfig>;
-    readonly simlockDeviceHostsEnabled: boolean;
   }): ReadonlyArray<DeviceHostConfig> => {
     const hosts: Array<DeviceHostConfig> = [...value.deviceHosts];
-    for (const host of [
-      ...value.easDeviceHosts,
-      ...(value.simlockDeviceHostsEnabled ? value.simlockDeviceHosts : []),
-    ]) {
+    for (const host of [...value.easDeviceHosts, ...value.simlockDeviceHosts]) {
       if (!hosts.some((existing) => existing.id === host.id)) hosts.push(host);
     }
     return hosts;

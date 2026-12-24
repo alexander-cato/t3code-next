@@ -1,15 +1,13 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type EditorId,
-  type EnvironmentId,
-  type EnvironmentTheme,
-  type ServerConfig,
-  type ServerConfigStreamEvent,
-  type ServerLifecycleLegacyThreadMigrationPayload,
-  type ServerLifecycleWelcomePayload,
-  type ServerProvider,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  EnvironmentTheme,
+  ServerConfig,
+  ServerConfigStreamEvent,
+  ServerLifecycleLegacyThreadMigrationPayload,
+  ServerLifecycleWelcomePayload,
+  ServerProvider,
+} from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import {
   AVAILABLE_CONNECTION_STATE,
   presentConnectionState,
@@ -19,9 +17,6 @@ import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/serv
 import { createOutdatedServerUpdateCommand } from "@t3tools/client-runtime/state/outdatedServerUpdate";
 import { createEnvironmentServerConfigsAtom } from "@t3tools/client-runtime/state/shell";
 import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
-import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
-
 import { isConnectedWithConfig } from "../components/settings/scopedSettings";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -33,6 +28,10 @@ import {
   reuseProviderUpdateCandidates,
   type ProviderUpdateCandidate,
 } from "../components/ProviderUpdateLaunchNotification.logic";
+import type { EditorId } from "@t3tools/contracts/editor";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
@@ -87,17 +86,42 @@ export const primaryServerConfigAtom = Atom.make(
   (get): ServerConfig | null => get(primaryServerStateAtom).config,
 ).pipe(Atom.withLabel("web-primary-server-config"));
 
-// The config cache can outlive the session and predate an opt-out.
-export const primaryRelayTracingAllowedAtom = Atom.make((get): boolean | null => {
+// The config cache can outlive the session and predate an opt-out, so nothing is allowed until
+// this session has its own config. From then on the server's current permission counts, so a
+// host that goes from Off to Minimal resumes tracing without a reload.
+const primaryRelayTracingSessionAtom = Atom.make((get) => {
   const environmentId = get(primaryEnvironmentIdAtom);
-  const config =
+  const initial =
     environmentId === null ? null : get(environmentSession.initialConfigValueAtom(environmentId));
-  if (config === null) return null;
-  // The user's opt-out arrives as a settings change, after the initial config.
-  const live = get(serverEnvironment.configValueAtom(environmentId));
-  return (
-    config.observability.relayTracingAllowed !== false && live?.settings.telemetryEnabled !== false
+  // Only the observability part counts: other parts of the config change without a new session.
+  const live = get(primaryServerConfigAtom)?.observability ?? null;
+  const previous = Option.getOrNull(
+    get.self<{
+      readonly initial: ServerConfig | null;
+      readonly staleLive: ServerConfig["observability"] | null;
+      readonly allowed: boolean | null;
+    }>(),
   );
+  if (initial === null) return { initial, staleLive: live, allowed: null };
+  // A new session starts from its own config. The live config it finds can be the last value of
+  // the session before, so it counts only after it changes.
+  if (previous?.initial !== initial) {
+    return {
+      initial,
+      staleLive: live,
+      // A live Off counts at once, also when it may be the last value of the session before.
+      allowed:
+        initial.observability.relayTracingAllowed !== false && live?.relayTracingAllowed !== false,
+    };
+  }
+  if (live === null || live === previous.staleLive) return previous;
+  return { initial, staleLive: null, allowed: live.relayTracingAllowed !== false };
+}).pipe(Atom.withLabel("web-primary-relay-tracing-session"));
+
+export const primaryRelayTracingAllowedAtom = Atom.make((get): boolean | null => {
+  const { allowed } = get(primaryRelayTracingSessionAtom);
+  // A CCode host from before the telemetry levels reports an opt-out only as a settings change.
+  return allowed && get(primaryServerConfigAtom)?.settings.telemetryEnabled !== false;
 }).pipe(Atom.withLabel("web-primary-relay-tracing-allowed"));
 
 export const primaryServerConfigEventAtom = Atom.make(

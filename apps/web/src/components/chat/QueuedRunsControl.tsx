@@ -1,6 +1,5 @@
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -13,25 +12,20 @@ import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
+import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment as ContractChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
+import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
 import {
-  AuthOrchestrationOperateScope,
-  parseGoalCommand,
-  type ChatAttachment as ContractChatAttachment,
-  type EnvironmentId,
-  type KeybindingShortcut,
-  type MessageId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
-import {
-  messageActivityLabel,
   resolveUserMessagePresentation,
+  messageActivityLabel,
 } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import {
@@ -44,16 +38,15 @@ import {
   PencilIcon,
   XIcon,
 } from "lucide-react";
-import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
-
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { threadEnvironment } from "../../state/threads";
-import { useQuietThreadProjection, useQuietThreadShellSelector } from "../../state/entities";
-import { useEnvironmentLabel } from "../../state/environments";
+import { useQuietThreadProjection } from "../../state/entities";
+import { useThreadTitle } from "../../state/threadTitles";
+import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
@@ -63,15 +56,17 @@ import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { toastManager } from "../ui/toast";
-
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { AssistantCitationChip } from "./AssistantCitationChip";
 import { GuestMessageName } from "./guestMessageStyle";
+import { ModelMentionChip } from "./ModelMentionChip";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
 import { FoldedMessageHeader } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import * as DateTime from "effect/DateTime";
 
 export interface EditQueuedRunRequest {
   readonly runId: RunId;
@@ -82,9 +77,6 @@ export interface EditQueuedRunRequest {
 
 // A longer queue shows its first messages and a button that shows the rest.
 const QUEUE_VISIBLE_ROWS = 3;
-const selectShellTitle = (shell: EnvironmentThreadShell | null) =>
-  shell === null ? null : shell.title.trim();
-
 export interface QueuedRunsControlHandle {
   steerNext: (repeat: boolean) => boolean;
   editLatest: (repeat: boolean) => boolean;
@@ -161,6 +153,11 @@ export function QueuedRunsControl({
   );
   const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
   const queued = workflow?.queuedRuns ?? [];
+  const retry = workflow?.queueRetry;
+  const canRetry = useEnvironmentScope(
+    retry ? props.environmentId : null,
+    AuthOrchestrationOperateScope,
+  );
   const activeRun = workflow?.activeRun ?? null;
   const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
     canOperate &&
@@ -369,6 +366,34 @@ export function QueuedRunsControl({
           },
         )}`}
       </span>
+      {retry && canRetry && activeRun ? (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <p className="min-w-0 flex-1 basis-56 text-xs text-muted-foreground">
+            {gt`Retrying sends queued messages without restarting the cancelled turn.`}
+          </p>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={props.workspaceMissing || busyRunId !== null}
+            onClick={async () => {
+              if (props.workspaceMissing || steerInFlightRef.current) return;
+              steerInFlightRef.current = true;
+              setBusyRunId(activeRun.id);
+              const result = await resume({ environmentId: props.environmentId, input: retry });
+              steerInFlightRef.current = false;
+              setBusyRunId(null);
+              if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+                toastManager.add({
+                  type: "error",
+                  title: messages(msg("Could not send queued message")),
+                });
+              }
+            }}
+          >
+            {gt`Retry queue`}
+          </Button>
+        </div>
+      ) : null}
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, index) => {
           const position = items[index] === item ? index : items.indexOf(item);
@@ -624,22 +649,38 @@ export function QueuedRunsControl({
 
 type QueuedRunMessage = NonNullable<ThreadQueueProjection["messages"][number]>;
 
-function QueuedMessageText({
-  text,
-  onEdit,
-}: {
+function QueuedMessageText(props: {
   readonly text: string;
+  readonly environmentId: EnvironmentId;
   readonly onEdit: (() => void) | undefined;
 }) {
+  const { text, onEdit } = props;
   const gt = useGT();
+  const chips: Array<{ start: number; end: number; node: ReactNode }> = [];
+  for (const { citation, start, end } of collectAssistantCitations(text)) {
+    chips.push({ start, end, node: <AssistantCitationChip key={start} citation={citation} /> });
+  }
+  for (const mention of collectComposerModelMentions(text)) {
+    chips.push({
+      start: mention.start,
+      end: mention.end,
+      node: (
+        <ModelMentionChip
+          key={mention.start}
+          environmentId={props.environmentId}
+          instanceId={mention.instanceId}
+          model={mention.model}
+          source={mention.source}
+        />
+      ),
+    });
+  }
   const parts: ReactNode[] = [];
   let cursor = 0;
-  for (const { citation, start, end } of collectAssistantCitations(text)) {
-    parts.push(
-      text.slice(cursor, start),
-      <AssistantCitationChip key={start} citation={citation} />,
-    );
-    cursor = end;
+  for (const chip of chips.toSorted((left, right) => left.start - right.start)) {
+    if (chip.start < cursor) continue;
+    parts.push(text.slice(cursor, chip.start), chip.node);
+    cursor = chip.end;
   }
   if (onEdit && cursor === 0) {
     return (
@@ -691,19 +732,11 @@ function QueuedMessage(props: {
   const presentation = props.message ? resolveUserMessagePresentation(props.message) : null;
   const attribution = presentation?.attribution ?? null;
   const scheduledTaskId = presentation?.scheduledTaskId;
-  const senderThreadId = props.message?.senderThreadId;
-  // A linked environment's agent sent it from a thread there.
-  const senderRef =
-    props.message?.linkedSender ??
-    (senderThreadId === undefined ? null : scopeThreadRef(props.environmentId, senderThreadId));
+  const sender =
+    attribution === "agent" && props.message ? messageSenderReference(props.message) : null;
+  const senderRef = sender === null ? null : threadReferenceRef(sender, props.environmentId);
   const [expanded, setExpanded] = useState(false);
-  const senderShellTitle = useQuietThreadShellSelector(
-    attribution === "agent" ? senderRef : null,
-    selectShellTitle,
-  );
-  const hasLinkedSenderEnvironment =
-    useEnvironmentLabel(props.message?.linkedSender?.environmentId ?? null) !== null;
-  const senderTitle = senderShellTitle || props.message?.linkedSender?.title.trim();
+  const senderTitle = useThreadTitle(senderRef, props.environmentId) || sender?.title?.trim();
   const summaryText =
     messageActivityLabel(attribution) !== null
       ? assistantCitationsToPlainText(props.previewText).trim()
@@ -768,6 +801,15 @@ function QueuedMessage(props: {
             summary={fold.summary}
             expanded={expanded}
             onToggle={() => setExpanded((value) => !value)}
+            openLabel={
+              senderRef === null
+                ? undefined
+                : trigger(
+                    (intent) =>
+                      props.onOpenThread(senderRef.threadId, senderRef.environmentId, intent),
+                    { panel: senderRef.environmentId === props.environmentId },
+                  )
+            }
           />
         ) : null}
         {bodyVisible ? (
@@ -807,7 +849,11 @@ function QueuedMessage(props: {
             ) : null}
             {/* In full, like a sent turn: a queued message is read before it is sent. */}
             {props.previewText ? (
-              <QueuedMessageText text={props.previewText} onEdit={props.onEdit} />
+              <QueuedMessageText
+                text={props.previewText}
+                environmentId={props.environmentId}
+                onEdit={props.onEdit}
+              />
             ) : null}
           </div>
         ) : null}
@@ -815,21 +861,6 @@ function QueuedMessage(props: {
       <div className="flex flex-wrap items-center justify-end gap-0.5 pe-1 text-xs text-muted-foreground">
         {props.message ? (
           <span className="me-1 flex items-center gap-2 px-1 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">
-            {attribution === "agent" &&
-            senderRef &&
-            // Only an environment this client is connected to can open the sender's thread there.
-            (props.message?.linkedSender === undefined || hasLinkedSenderEnvironment) ? (
-              <InlineButton
-                tone="muted"
-                {...trigger(
-                  (intent) =>
-                    props.onOpenThread(senderRef.threadId, senderRef.environmentId, intent),
-                  { panel: senderRef.environmentId === props.environmentId },
-                )}
-              >
-                <T>Open thread</T>
-              </InlineButton>
-            ) : null}
             {scheduledTaskId ? (
               <InlineButton
                 tone="muted"

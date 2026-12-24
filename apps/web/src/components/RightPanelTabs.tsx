@@ -18,22 +18,14 @@ import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { Atom } from "effect/reactivity";
 import { useProjects, useQuietThreadShell } from "~/state/entities";
-import { serverEnvironment } from "~/state/server";
 import { environmentThreadShells } from "~/state/threads";
-import type {
-  ContextMenuItem,
-  EnvironmentId,
-  IssueTrackerKind,
-  PreviewSessionSnapshot,
-  ProjectId,
-  PullRequestState,
-  ResolvedKeybindingsConfig,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
-import { AuthOrchestrationReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import type { PullRequestState } from "@t3tools/contracts/pullRequest";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
@@ -88,7 +80,6 @@ import {
   useRef,
   useState,
 } from "react";
-
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
@@ -137,7 +128,6 @@ import {
 } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
-
 import { PreviewPanelShell, type PreviewPanelMode } from "./preview/PreviewPanelShell";
 import { FaviconImage } from "./preview/PreviewFaviconIcon";
 import { previewBridge } from "./preview/previewBridge";
@@ -152,9 +142,12 @@ import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
-
 import { canSplitSurface, type WorkspaceToolSurface } from "./workspace/workspaceToolPanes";
 import type { SplitDirection } from "../workspacePaneTree";
+import { serverEnvironment } from "~/state/server";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { AuthOrchestrationReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import * as Atom from "effect/reactivity/Atom";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -296,6 +289,7 @@ const SURFACE_DISABLED_REASONS = {
 // Closed keepMounted popups must stop blocking shortcuts once their exit transition ends.
 const LAUNCHER_SHORTCUT_BLOCKING_LAYERS = [
   "dialog-popup",
+  "media-dialog-popup",
   "alert-dialog-popup",
   "command-dialog-popup",
   "menu-popup",
@@ -1418,7 +1412,7 @@ function RightPanelTab(
                 className={cn("truncate", isPreviewFileSurface(surface) && "italic")}
                 dir={
                   sideChatTitle === null && surface.kind !== "device"
-                    ? undefined
+                    ? "auto"
                     : textDirection(title)
                 }
               >

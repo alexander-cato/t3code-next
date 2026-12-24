@@ -1,10 +1,7 @@
-import {
-  ThreadId,
-  type OrchestrationV2LinkOrigin,
-  type Project,
-  type ProjectId,
-  type TerminalCwdNotFoundError,
-} from "@t3tools/contracts";
+import { ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2LinkOrigin } from "@t3tools/contracts/orchestrationV2";
+import type { Project } from "@t3tools/contracts/project";
+import type { TerminalCwdNotFoundError } from "@t3tools/contracts/terminal";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
@@ -24,7 +21,9 @@ import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
-import { withWorkspaceLease } from "./workspaceLease.ts";
+import { launchPending } from "./launchClaims.ts";
+import * as SqlClient from "effect/sql/SqlClient";
+import { withTurnStartReservation, withWorkspaceLease } from "./workspaceLease.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import { TerminalCwdRecovery } from "../terminal/Manager.ts";
 
@@ -113,6 +112,7 @@ export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(func
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const isRemoved = (worktreePath: string) => isRemovedWorktree(fileSystem, path, worktreePath);
   return Effect.fn("findRemovedWorktree")(function* (
     thread: Pick<WorktreeThread, "worktreePath" | "branch">,
@@ -121,7 +121,9 @@ export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(func
     if (worktreePath === null || thread.branch === null) return Option.none<string>();
     const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
     if (taskFolder === null) {
-      return (yield* isRemoved(worktreePath)) ? Option.some(worktreePath) : Option.none<string>();
+      return (yield* isRemoved(worktreePath)) && (yield* isManagedWorktreePath(worktreePath))
+        ? Option.some(worktreePath)
+        : Option.none<string>();
     }
     // A project folder that is not a checkout itself may hold nothing but its repositories' links.
     if (
@@ -143,6 +145,7 @@ export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(func
 export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree")(function* (
   markSetupPending: (worktreePath: string) => Effect.Effect<void>,
 ) {
+  const sql = yield* SqlClient.SqlClient;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
@@ -239,7 +242,9 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     const { refName: currentBranch } = yield* gitWorkflow.localStatus({ cwd });
     if (currentBranch !== null) {
       const refName = `refs/heads/${currentBranch}`;
-      return { refName, baseRefName: refName };
+      if (yield* gitWorkflow.hasCommit({ cwd, refName })) {
+        return { refName, baseRefName: refName };
+      }
     }
     const remoteHead = `refs/remotes/${remoteName}/HEAD`;
     if (remoteName !== null && (yield* gitWorkflow.hasCommit({ cwd, refName: remoteHead }))) {
@@ -262,7 +267,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     createWorktreeOptions: GitVcsDriver.CreateWorktreeOptions,
   ) {
     const { cwd, worktreePath, branch } = input;
-    yield* gitWorkflow.pruneWorktrees({ cwd });
+    yield* gitWorkflow.pruneWorktrees({ branch, cwd, path: worktreePath });
     const localBranchNames = yield* gitWorkflow.listLocalBranchNames(cwd);
     if (localBranchNames.includes(branch)) {
       yield* gitWorkflow.createWorktree(
@@ -325,6 +330,12 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
 
   return Effect.fn("restoreMissingWorktree")(function* (thread: WorktreeThread) {
     const { worktreePath, branch } = thread;
+    if (yield* launchPending(sql, fileSystem, path, thread.id, worktreePath))
+      return yield* new WorktreeRecreateError({
+        worktreePath: worktreePath ?? "",
+        branch: branch ?? "",
+        cause: "Workspace preparation is incomplete. Retry the original launch.",
+      });
     if (worktreePath === null) return;
     if (branch === null) return yield* recreateScratchFolder(thread, worktreePath);
     // A task folder can miss one repository's worktree while the thread's own folder is there.
@@ -527,7 +538,12 @@ export const layerThreadWorktreeRestore = Layer.effect(
       restore: Effect.fn("ThreadWorktreeRestore.restore")((thread: WorktreeThread) =>
         thread.worktreePath === null
           ? restoreLeased(thread)
-          : withWorkspaceLease(path.resolve(thread.worktreePath), restoreLeased(thread)),
+          : withTurnStartReservation(
+              fileSystem,
+              path,
+              path.resolve(thread.worktreePath),
+              withWorkspaceLease(path.resolve(thread.worktreePath), restoreLeased(thread)),
+            ),
       ),
       restoreLeased,
       markSetupPending,

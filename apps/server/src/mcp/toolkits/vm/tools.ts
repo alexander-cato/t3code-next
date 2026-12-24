@@ -1,6 +1,17 @@
+import * as Schema from "effect/Schema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
+import * as McpSchema from "effect/ai/McpSchema";
+
+import * as VirtualMachineService from "../../../vm/VirtualMachineService.ts";
+import * as Resources from "../../../orchestrators/OrchestratorResources.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
+import { DeviceToolUnavailableError } from "@t3tools/contracts/device";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
-  DeviceToolUnavailableError,
-  OrchestratorMcpFailure,
   VirtualMachineControlInput,
   VirtualMachineCreateInput,
   VirtualMachineDownloadInput,
@@ -12,17 +23,7 @@ import {
   VirtualMachineTarget,
   VirtualMachineToolsInput,
   VirtualMachineUploadInput,
-} from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
-import * as McpSchema from "effect/ai/McpSchema";
-
-import * as VirtualMachineService from "../../../vm/VirtualMachineService.ts";
-import * as Resources from "../../../orchestrators/OrchestratorResources.ts";
-import * as ServerSettings from "../../../serverSettings.ts";
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
-import * as McpInvocationContext from "../../McpInvocationContext.ts";
-import * as ProjectService from "../../../project/ProjectService.ts";
+} from "@t3tools/contracts/virtualMachine";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,

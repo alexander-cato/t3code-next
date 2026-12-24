@@ -1,18 +1,15 @@
+import type { UsageProviderKind, UsageAccessRequest, UsageSummary } from "@t3tools/contracts/usage";
 import {
   AuthDiagnosticsReadScope,
   sessionGrantsScope,
-  type ServerConfig,
   type SessionGrantInput,
-  type UsageAccessRequest,
-  type UsageProviderKind,
-  type UsageSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { ServerConfig } from "@t3tools/contracts/server";
 
 import { usageDriverForInstance } from "@t3tools/provider-acp-registry/settings";
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
-import { mSource, msg } from "gt-i18n";
-import type { M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 export function resolveUsageAccess(
   input: {

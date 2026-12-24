@@ -1,12 +1,13 @@
-import { CALM_HOST_PRESSURE, EnvironmentId, type HostPressure, ThreadId } from "@t3tools/contracts";
-import { createContext, use } from "react";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CALM_HOST_PRESSURE, type HostPressure } from "@t3tools/contracts/resourceTelemetry";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-
-import "~/index.css";
 import { render } from "../../../test/render";
 import { SidebarMenu, SidebarProvider } from "../ui/sidebar";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
+import { createContext, use } from "react";
+
+import "~/index.css";
 
 const FixtureSample = createContext(0);
 type Machine = {

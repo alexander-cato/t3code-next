@@ -1,10 +1,11 @@
 import {
   isOrchestratorReport,
   isOrchestratorWorkerMessage,
-  type OrchestrationV2ProjectedTurnItem,
-  type RunId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrators";
+
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { RunId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+
 import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,

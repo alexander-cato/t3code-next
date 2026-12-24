@@ -156,6 +156,8 @@ export function observeSelectionActions({
   let gestureActive = false;
   let dismissed = false;
   let restorable = false;
+  let restoreOnFocus = false;
+  let release: SelectionPoint | null = null;
   let timer: number | null = null;
   let frame: number | null = null;
 
@@ -186,7 +188,7 @@ export function observeSelectionActions({
     clearOutsideTouch();
     keyboardStart = null;
     dismissed = true;
-    restorable = false;
+    restorable = restoreOnFocus = false;
   };
   const dismiss = () => {
     cancel();
@@ -196,14 +198,15 @@ export function observeSelectionActions({
     cancel();
     onDismiss("interaction");
   };
-  const schedule = (delay: number) => {
+  const schedule = (delay: number, point: SelectionPoint | null = null) => {
     restorable = true;
+    release = point;
     cancelPending();
     timer = view.setTimeout(() => {
       timer = null;
       frame = view.requestAnimationFrame(() => {
         frame = null;
-        onSelection(null, pointerType, false);
+        onSelection(point, pointerType, false);
       });
     }, delay);
   };
@@ -225,7 +228,7 @@ export function observeSelectionActions({
     const inside = element.contains(event.target as Node);
     gestureActive = extendingWithKeyboard = false;
     dismissed = true;
-    restorable = false;
+    restorable = restoreOnFocus = false;
     if (inside) onDismiss("interaction");
     else if (getActionElement?.()) onDismiss("cancel");
   };
@@ -261,7 +264,7 @@ export function observeSelectionActions({
     } else {
       restorable = true;
       // Under a finger the actions would be hidden.
-      const release =
+      release =
         event.detail >= 2 || pointerType === "touch"
           ? null
           : { x: event.clientX, y: event.clientY };
@@ -323,10 +326,22 @@ export function observeSelectionActions({
     clearOutsideTouch();
     if (!isEditing()) dismiss();
   };
+  const onBlur = () => {
+    // Focus inside the action element cancels the observer while its actions stay shown.
+    const restore = (!dismissed && restorable) || Boolean(getActionElement?.());
+    dismiss();
+    restoreOnFocus = restore;
+  };
+  const onFocus = () => {
+    if (!restoreOnFocus) return;
+    restoreOnFocus = dismissed = false;
+    schedule(0, release);
+  };
   const onScroll = () => {
     // Reflow can scroll the timeline while a focused comment follows its source.
     if (isEditing()) return;
     cancelPending();
+    release = null;
     // Autoscroll during a drag must not cancel that gesture's eventual release.
     if (!pointerDown && !extendingWithKeyboard) {
       if (restoreAfterScroll && !dismissed && restorable) schedule(SELECTION_SCROLL_SETTLE_MS);
@@ -348,7 +363,8 @@ export function observeSelectionActions({
   document.addEventListener("focusin", onFocusIn);
   element.addEventListener("contextmenu", onContextMenu, true);
   element.addEventListener("scroll", onScroll, true);
-  view.addEventListener("blur", dismiss);
+  view.addEventListener("blur", onBlur);
+  view.addEventListener("focus", onFocus);
   view.addEventListener("resize", dismissUnlessEditing);
 
   return {
@@ -377,7 +393,8 @@ export function observeSelectionActions({
       document.removeEventListener("focusin", onFocusIn);
       element.removeEventListener("contextmenu", onContextMenu, true);
       element.removeEventListener("scroll", onScroll, true);
-      view.removeEventListener("blur", dismiss);
+      view.removeEventListener("blur", onBlur);
+      view.removeEventListener("focus", onFocus);
       view.removeEventListener("resize", dismissUnlessEditing);
     },
   };

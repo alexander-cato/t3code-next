@@ -1,15 +1,13 @@
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2RunStatus,
   OrchestrationV2ThreadShell,
-  RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   backgroundWorkHoldsCompletion,
   monitorHoldsWakeCompletion,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-
 import { mSource, msg } from "gt-react";
-
 import type { MessageResolver } from "../i18n/messages";
 import type { SidebarThreadSummary } from "../types";
 import {

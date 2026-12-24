@@ -1,3 +1,4 @@
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
@@ -9,6 +10,7 @@ import {
 } from "@t3tools/contracts/relay";
 import { oidcAccountId } from "@t3tools/shared/oidc";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
@@ -98,12 +100,16 @@ describe("OIDC relay authentication", () => {
         relayIssuer,
         apns: null,
         apnsDeliveryJobSigningSecret: Redacted.make("unused"),
+        managedEndpointConnectorTokenKey: Redacted.make("unused"),
         cloudMintPrivateKey: Redacted.make(mintKeys.cloudMintPrivateKey),
         cloudMintPublicKey: mintKeys.cloudMintPublicKey,
         managedEndpointBaseDomain: undefined,
         managedEndpointNamespace: undefined,
       });
       const layerIdentity = IdentityProvider.layer.pipe(
+        Layer.provide(Signature.layerWebCrypto),
+        Layer.provide(FetchHttpClient.layer),
+        Layer.provide(SecureRandom.layerWebCrypto),
         Layer.provide(RelayConfiguration.layer(settings)),
       );
       const identityProvider = yield* IdentityProvider.IdentityProvider.pipe(
@@ -127,6 +133,7 @@ describe("OIDC relay authentication", () => {
         Layer.provide(RelayConfiguration.layer(settings)),
         Layer.provide(Signature.layerWebCrypto),
         Layer.provide(SecureRandom.layerWebCrypto),
+        Layer.provide(Digest.layerWebCrypto),
       );
       const layer = HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.token)).pipe(
         Layer.provide(RelayHttpApi.layerTokenApi),

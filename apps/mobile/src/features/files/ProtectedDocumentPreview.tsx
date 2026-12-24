@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
 import { WebView } from "react-native-webview";
@@ -24,6 +24,7 @@ export function ProtectedDocumentPreview(props: {
   readonly uri: string;
   readonly kind: ProtectedDocumentKind;
   readonly title: string;
+  readonly onLoad?: (() => void) | undefined;
   readonly onLoadError?: (() => void) | undefined;
 }) {
   const gt = useGT();
@@ -57,6 +58,7 @@ export function ProtectedDocumentPreview(props: {
       onMessage={(event) => {
         if (event.nativeEvent.data === "unavailable") setFailed(true);
       }}
+      onLoad={() => props.onLoad?.()}
       onError={() => setFailed(true)}
       style={{ flex: 1, backgroundColor: "transparent" }}
     />

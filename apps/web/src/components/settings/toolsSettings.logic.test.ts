@@ -1,25 +1,20 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderThreadId,
-  ThreadId,
-  suggestMcpServerName,
-  type AgentMcpServer,
-  type ListedAgentMcpServerSource,
-  type McpServerConfig,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ProjectId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  AgentMcpServer,
+  ListedAgentMcpServerSource,
+  McpServerConfig,
+} from "@t3tools/contracts/agentTools";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  isAgentMcpServerInT3,
   mcpServerAddress,
   listMcpServerEntries,
   mcpEntryState,
   mcpSignInTargets,
   type McpServerFailure,
-} from "./toolsSettings.logic";
+} from "@t3tools/client-runtime/tools-settings";
 
 const transport = { type: "http", url: "https://tracker.example/mcp", headers: [] } as const;
 const agentServer = (name: string): AgentMcpServer => ({
@@ -30,24 +25,6 @@ const agentServer = (name: string): AgentMcpServer => ({
   sources: [],
 });
 const saved: McpServerConfig = { enabled: true, transport };
-
-describe("isAgentMcpServerInT3", () => {
-  it("recognizes the numbered name an import picks for a long or reserved name", () => {
-    for (const [name, taken] of [
-      ["a".repeat(60), new Set(["a".repeat(48)])],
-      ["t3-code", new Set(["t3-code-2"])],
-    ] as const) {
-      const server = agentServer(name);
-      const imported = suggestMcpServerName(name, taken);
-      expect(isAgentMcpServerInT3(server, { [imported]: saved })).toBe(true);
-      expect(
-        isAgentMcpServerInT3(server, {
-          [imported]: { ...saved, transport: { ...transport, url: "https://other.example/mcp" } },
-        }),
-      ).toBe(false);
-    }
-  });
-});
 
 const source = (
   agent: string,

@@ -1,19 +1,21 @@
-import {
-  McpConnectorError,
-  McpConnectorKey,
-  McpConnectorToolName,
-  McpToolArguments,
-  McpToolDescriptor,
-  OrchestratorMcpFailure,
-  PreviewAutomationError,
-} from "@t3tools/contracts";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import * as Schema from "effect/Schema";
 
 import { McpConnectors } from "../../../mcpConnectors/McpConnectors.ts";
 import { ThreadManagementService } from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { PreviewAutomationBroker } from "../../PreviewAutomationBroker.ts";
+import {
+  McpConnectorError,
+  McpConnectorKey,
+  McpConnectorToolName,
+  McpToolArguments,
+  McpToolDescriptor,
+} from "@t3tools/contracts/mcpConnectors";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
 
 const failure = Schema.Union([McpConnectorError, OrchestratorMcpFailure]);
 const callerDependencies = [McpInvocationContext.McpInvocationContext, ThreadManagementService];

@@ -1,4 +1,4 @@
-import type { OrchestrationV2Notification } from "@t3tools/contracts";
+import { OrchestrationV2Notification } from "@t3tools/contracts/orchestrationV2";
 
 export function questionHandoffInstructions({
   threadId,

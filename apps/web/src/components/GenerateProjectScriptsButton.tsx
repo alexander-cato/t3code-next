@@ -1,9 +1,5 @@
-import {
-  AuthFilesystemReadScope,
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type ProjectId,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,

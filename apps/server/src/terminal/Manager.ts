@@ -3,7 +3,10 @@ import * as NodeCrypto from "node:crypto";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- an aborted executable probe must not wait for the child to exit a stalled mount.
 import * as NodeChildProcess from "node:child_process";
 
-import { withTerminalLease } from "../workspace/workspaceLease.ts";
+import { withTerminalLease, withTerminalStartReservation } from "../workspace/workspaceLease.ts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ResourceMonitorProcessTableEntry } from "@t3tools/contracts/resourceTelemetry";
+import { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import {
   DEFAULT_TERMINAL_ID,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
@@ -38,15 +41,11 @@ import {
   TERMINAL_CLI_ID_PREFIX,
   type TerminalObserveInput,
   type TerminalResizeInput,
-  type ResourceMonitorProcessTableEntry,
   type TerminalSessionSnapshot,
   type TerminalSessionStatus,
   type TerminalSummary,
   type TerminalWriteInput,
-  ClaudeSettings,
-  CodexSettings,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/terminal";
 import { makeKeyedCoalescingWorker } from "@t3tools/shared/KeyedCoalescingWorker";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -266,6 +265,8 @@ export class TerminalManager extends Context.Service<
     readonly writeAuthorized: (
       input: Pick<TerminalWriteInput, "threadId" | "terminalId" | "data" | "expectedPid">,
       canWrite: Effect.Effect<boolean>,
+      setupGeneration?: SetupGeneration,
+      observeSetup?: ObserveSetup,
     ) => Effect.Effect<boolean, TerminalError>;
 
     readonly resize: (
@@ -285,6 +286,7 @@ export class TerminalManager extends Context.Service<
     readonly closeIdle: (input: {
       readonly threadId: string;
       readonly terminalId?: string;
+      readonly expectedSetup?: { readonly generation: string; readonly inputCount: 0 | 1 };
       readonly expectedPid?: number;
     }) => Effect.Effect<void>;
 
@@ -295,6 +297,7 @@ export class TerminalManager extends Context.Service<
       registerCleanup?: (stop: () => void) => void,
     ) => Effect.Effect<() => void>;
 
+    readonly liveWorkspacePaths: Effect.Effect<ReadonlyArray<string>>;
     readonly listMetadata: Effect.Effect<ReadonlyArray<TerminalSummary>>;
 
     readonly subscribeMetadata: (
@@ -346,6 +349,16 @@ interface TerminalAgentProcess {
   readonly onExit: (() => void) | undefined;
 }
 
+export const terminalDirectoryId = (root: FileSystem.File.Info) =>
+  root.type === "Directory" &&
+  Option.isSome(root.ino) &&
+  root.ino.value !== 0n &&
+  Option.isSome(root.birthtime)
+    ? [root.dev, root.ino.value, root.birthtime.value.getTime()].join(":")
+    : null;
+
+type SetupGeneration = string | { generation: string; cwd: string; directory: string };
+
 interface TerminalStartInput {
   readonly cwd: string;
   readonly worktreePath?: string | null;
@@ -360,7 +373,12 @@ interface TerminalOutputDeltaEntry {
   readonly pendingAfter: boolean;
 }
 
+type ObserveSetup = (exited: Effect.Effect<void>, unsubscribe: () => void) => void;
+
 interface TerminalSessionState {
+  launchCwd?: string;
+  launchDirectory?: string | null;
+  launchWorkspace?: string | null;
   threadId: string;
   terminalId: string;
   cwd: string;
@@ -912,7 +930,12 @@ const resolveShellCandidates = Effect.fn("terminal.resolveShellCandidates")(func
   terminalShell: string | undefined,
 ) {
   // This is an executable path, not a command line; spaces belong to the path.
-  const configured = shellCandidateFromCommand(terminalShell?.trim() || null, platform);
+  const name = terminalShell?.trim();
+  // Windows node-pty checks the exact file name on PATH without appending .exe.
+  const configured = shellCandidateFromCommand(
+    platform === "win32" && name && !/[:.\\/]/.test(name) ? `${name}.exe` : name || null,
+    platform,
+  );
   const requested = shellCandidateFromCommand(
     yield* normalizeShellCommand(shellResolver(), platform),
     platform,
@@ -3481,12 +3504,25 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
   });
 
+  const retiring = new Map<PtyAdapter.PtyProcess, ReadonlyArray<string>>();
   const stopProcess = Effect.fn("terminal.stopProcess")(function* (session: TerminalSessionState) {
     const process = session.process;
     if (!process) return;
 
     const updatedAt = yield* nowIso;
     yield* modifyManagerState((state) => {
+      // Removing a session from the UI starts signal escalation. Its process
+      // can still own the workspace until the adapter reports actual exit.
+      retiring.set(
+        process,
+        [session.launchCwd ?? session.cwd, session.launchWorkspace].filter((cwd) => cwd != null),
+      );
+      let release: (() => void) | undefined;
+      release = process.onExit(() => {
+        retiring.delete(process);
+        release?.();
+      });
+      if (!retiring.has(process)) release();
       cleanupProcessHandles(session);
       session.process = null;
       releasePaste(process);
@@ -3594,7 +3630,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       options.ptyAdapter.spawn({
         shell: launch.command,
         ...(launch.args.length > 0 ? { args: [...launch.args] } : {}),
-        cwd: session.cwd,
+        cwd: session.launchCwd ?? session.cwd,
         cols: session.cols,
         rows: session.rows,
         env: spawnEnv,
@@ -3637,11 +3673,19 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       "terminal.cwd": input.cwd,
     });
 
+    const physical = (cwd: string) =>
+      fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => cwd));
+    const launchCwd = yield* fileSystem
+      .realPath(input.cwd)
+      .pipe(Effect.mapError((cause) => new TerminalCwdStatError({ cwd: input.cwd, cause })));
+    const launchWorkspace = input.worktreePath == null ? null : yield* physical(input.worktreePath);
     const startingAt = yield* nowIso;
     yield* modifyManagerState((state) => {
       session.status = "starting";
       session.startupError = null;
       session.shell = null;
+      session.launchCwd = launchCwd;
+      session.launchWorkspace = launchWorkspace;
       session.cwd = input.cwd;
       session.worktreePath = input.worktreePath ?? null;
       session.cols = input.cols;
@@ -3718,7 +3762,20 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                 }
               }
             }
-            const spawnResult = yield* trySpawn(shellCandidates, terminalEnv, session);
+            const spawnResult = yield* withTerminalStartReservation(
+              fileSystem,
+              path,
+              launchCwd,
+              Effect.gen(function* () {
+                session.launchDirectory = session.terminalId.startsWith("setup-")
+                  ? yield* fileSystem.stat(launchCwd).pipe(
+                      Effect.map(terminalDirectoryId),
+                      Effect.orElseSucceed(() => null),
+                    )
+                  : null;
+                return yield* trySpawn(shellCandidates, terminalEnv, session);
+              }),
+            );
             ptyProcess = spawnResult.process;
             if (agent?.onExit) ptyProcess.onExit(agent.onExit);
             startedShell = spawnResult.shellLabel;
@@ -4259,12 +4316,27 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return liveSession;
   });
 
+  const withTerminalWorkspace = <A, E, R>(
+    input: TerminalOpenInput,
+    effect: Effect.Effect<A, E, R>,
+  ) => {
+    const cwd = path.resolve(input.cwd);
+    const root = path.resolve(input.worktreePath ?? cwd);
+    const leased = withTerminalLease(root, effect);
+    return withTerminalStartReservation(
+      fileSystem,
+      path,
+      root,
+      root === cwd ? leased : withTerminalStartReservation(fileSystem, path, cwd, leased),
+    );
+  };
+
   const openLocked = (
     input: TerminalOpenInput & LaunchEnvironmentUnset,
     supportsSnapshotSequenceState?: boolean,
   ) =>
-    withTerminalLease(
-      path.resolve(input.worktreePath ?? input.cwd),
+    withTerminalWorkspace(
+      input,
       openWithWorkspaceLease(input).pipe(
         Effect.scoped,
         Effect.map((session) => snapshot(session, supportsSnapshotSequenceState)),
@@ -4309,8 +4381,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           }
           if (existing) yield* closeSession(input.threadId, input.terminalId, false);
           const resolvedInput = yield* resolveLaunchInputEnvironment(input);
-          return yield* withTerminalLease(
-            path.resolve(input.worktreePath ?? input.cwd),
+          return yield* withTerminalWorkspace(
+            input,
             openWithWorkspaceLease(resolvedInput, { command, onExit }).pipe(
               Effect.scoped,
               Effect.map((session) => snapshot(session)),
@@ -4789,6 +4861,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     viewerId: string | undefined,
     hold: { release?: (written: boolean) => void },
     canWrite: Effect.Effect<boolean> | undefined,
+    setupGeneration?: SetupGeneration,
+    observeSetup?: ObserveSetup,
   ) {
     const terminalId = input.terminalId;
     const phase = input.bracketedPaste ?? input.plainWrite;
@@ -4841,7 +4915,18 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       Effect.try({
         try: () => {
           session.inputCount += 1;
-          process.write(PtyAdapter.ptyInput(data, binary));
+          if (!observeSetup) return process.write(PtyAdapter.ptyInput(data, binary));
+          // A close event can precede kill escalation. Bind exit to the exact
+          // process receiving the script, even if the terminal ID gets reused.
+          const exited = Deferred.makeUnsafe<void>();
+          const unsubscribe = process.onExit(() => Deferred.doneUnsafe(exited, Effect.void));
+          try {
+            process.write(PtyAdapter.ptyInput(data, binary));
+            observeSetup(Deferred.await(exited), unsubscribe);
+          } catch (cause) {
+            unsubscribe();
+            throw cause;
+          }
         },
         catch: writeError,
       });
@@ -4955,6 +5040,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       }
       if (canWrite === undefined) break;
       if (!(yield* canWrite)) return false;
+      if (
+        setupGeneration !== undefined &&
+        (session.inputCount !== 0 ||
+          (typeof setupGeneration === "string"
+            ? session.sessionGeneration !== setupGeneration
+            : session.sessionGeneration !== setupGeneration.generation ||
+              session.launchCwd !== setupGeneration.cwd ||
+              session.launchDirectory !== setupGeneration.directory))
+      )
+        return false;
       if (session.process !== process || session.status !== "running") {
         return yield* new TerminalProcessChangedError();
       }
@@ -5010,10 +5105,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     input: TerminalWriteInput,
     viewerId?: string,
     canWrite?: Effect.Effect<boolean>,
+    setupGeneration?: SetupGeneration,
+    observeSetup?: ObserveSetup,
   ) {
     const hold: { release?: (written: boolean) => void } = {};
     // A held line lets later input through only once it is written or has failed.
-    return yield* writeInput(input, viewerId, hold, canWrite).pipe(
+    return yield* writeInput(input, viewerId, hold, canWrite, setupGeneration, observeSetup).pipe(
       Effect.onExit((exit) =>
         Effect.sync(() => hold.release?.(Exit.isSuccess(exit) && exit.value !== false)),
       ),
@@ -5021,8 +5118,15 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   });
   const write: TerminalManager["Service"]["write"] = (input, viewerId) =>
     performWrite(input, viewerId).pipe(Effect.asVoid);
-  const writeAuthorized: TerminalManager["Service"]["writeAuthorized"] = (input, canWrite) =>
-    performWrite(input, undefined, canWrite).pipe(Effect.map((result) => result === true));
+  const writeAuthorized: TerminalManager["Service"]["writeAuthorized"] = (
+    input,
+    canWrite,
+    setupGeneration,
+    observeSetup,
+  ) =>
+    performWrite(input, undefined, canWrite, setupGeneration, observeSetup).pipe(
+      Effect.map((result) => result === true),
+    );
 
   const resizeLocked = Effect.fn("terminal.resize")(function* (
     input: TerminalResizeInput,
@@ -5158,6 +5262,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             session.status === "running" &&
             Number.isInteger(session.pid) &&
             (input.terminalId === undefined || session.terminalId === input.terminalId) &&
+            (input.expectedSetup === undefined ||
+              (input.expectedSetup.generation === session.sessionGeneration &&
+                input.expectedSetup.inputCount === session.inputCount)) &&
             (input.expectedPid === undefined || session.pid === input.expectedPid),
         );
         if (running.length === 0) return;
@@ -5249,6 +5356,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     closeOnSettle,
     hasActiveSubprocess,
     subscribe,
+    liveWorkspacePaths: readManagerState.pipe(
+      Effect.map((state) =>
+        [...state.sessions.values()]
+          .flatMap((session) =>
+            session.status === "running" || session.status === "starting"
+              ? [session.launchCwd, session.launchWorkspace].filter((cwd) => cwd != null)
+              : [],
+          )
+          .concat([...retiring.values()].flat()),
+      ),
+    ),
     listMetadata,
     subscribeMetadata,
   });

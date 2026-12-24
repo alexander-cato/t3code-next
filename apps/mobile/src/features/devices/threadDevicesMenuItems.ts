@@ -1,4 +1,6 @@
-import type { DeviceServiceState, ThreadId, VirtualMachineState } from "@t3tools/contracts";
+import type { DeviceServiceState } from "@t3tools/contracts/device";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { VirtualMachineState } from "@t3tools/contracts/virtualMachine";
 import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";

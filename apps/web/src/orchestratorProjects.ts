@@ -3,7 +3,8 @@ import {
   projectStandingKey,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 
 import type { SidebarProjectGroupMember, SidebarProjectSnapshot } from "./sidebarProjectGrouping";
 

@@ -2,7 +2,7 @@ import type {
   StorageCleanupReport,
   StorageCleanupSettings,
   WorktreeCleanupRules,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { useRef, useState } from "react";
@@ -92,6 +92,7 @@ export function WorktreesDirectoryRow() {
           autoCapitalize="none"
           spellCheck={false}
           placeholder={mixed ? gt`Mixed` : gt`Default`}
+          dir="ltr"
           defaultValue={mixed ? "" : settings.worktreesDirectory}
           onFocus={(event) => {
             draft.current = event.target.value;
@@ -656,6 +657,13 @@ export function WorktreeCleanupSection() {
     )
       ? gt`Mixed across selected machines`
       : undefined;
+  // One older machine can still delete these files, so its warning stays until all are updated.
+  const keepsLocalFiles =
+    connectedEnvironments.length > 0 &&
+    connectedEnvironments.every(
+      (environment) =>
+        environment.serverConfig?.environment.capabilities.worktreeCleanupKeepsLocalFiles === true,
+    );
   // A policy locks these through worktreeCleanup, which also reaches each project's own rules.
   const lockablePath = (key: keyof WorktreeCleanupRules) =>
     isProjectScope ? ["worktreeCleanup"] : ["worktreeCleanup", `storageCleanup.${key}`];
@@ -845,11 +853,15 @@ export function WorktreeCleanupSection() {
                   status={ruleStatus("worktreeKeepWhen")}
                   managedPaths={lockablePath("worktreeKeepWhen")}
                   description={
-                    settings.worktreeKeepWhen === "any-local-files"
-                      ? gt`Includes ignored files, except node_modules.`
-                      : settings.worktreeKeepWhen === "tracked-changes"
-                        ? gt`Deletes untracked and ignored files, including .env.`
-                        : gt`Keeps edits and untracked files. Deletes ignored files, including .env.`
+                    keepsLocalFiles
+                      ? settings.worktreeKeepWhen === "tracked-changes"
+                        ? gt`Git worktrees with edits, untracked files or ignored files (including node_modules) are always kept. Delete now can delete folders of threads without a project along with their files.`
+                        : gt`Git worktrees with edits, untracked files or ignored files (including node_modules) are always kept. Folders of threads without a project are kept if they hold anything except node_modules.`
+                      : settings.worktreeKeepWhen === "any-local-files"
+                        ? gt`Includes ignored files, except node_modules.`
+                        : settings.worktreeKeepWhen === "tracked-changes"
+                          ? gt`Deletes untracked and ignored files, including .env.`
+                          : gt`Keeps edits and untracked files. Deletes ignored files, including .env.`
                   }
                   serverScoped={!isProjectScope}
                   control={

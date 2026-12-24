@@ -8,7 +8,9 @@ Open **Work** beside a project chat, in the project menu or from the command pal
 
 Search current and older work together by title, owner, branch, pull request, next action or delivery evidence. Choose **All states** to narrow the results and use the page arrows to go further back. The list includes tasks you started yourself, agents and queued launches. The same list includes open chats without tracked tasks. Child agents appear with their parent conversation. Side chats stay separate.
 
-A row shows the task’s status, its reported stage when available, and who manages it. Open the row to continue in its chat. A queued launch opens the project orchestrator that owns the queue. You can find snoozed work here without waking it. To resume an archived chat, unarchive it first. Stopping or archiving work doesn’t confirm that it shipped.
+Questions and approvals that need you come first. Answer them there with the original options or a reply of your own. A question about several tasks is listed once. Below them is the work under way, then **Waiting** and **Finished**, which stay collapsed until you open them, search or pick a state.
+
+The circle beside a task fills as its stage advances, and a dashed circle means no stage was reported. Select a task to see its details and open its chat. A queued launch opens the project orchestrator that owns the queue. You can find snoozed work here without waking it. To resume an archived chat, unarchive it first. Stopping or archiving work doesn’t confirm that it shipped.
 
 ## See where projects stand
 

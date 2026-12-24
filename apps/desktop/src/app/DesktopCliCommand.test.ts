@@ -348,7 +348,10 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         const distroPath = `${aliasDir}:${linuxHome}/.local/bin:/usr/bin:/bin`;
         const distroEnv = { HOME: linuxHome, PATH: distroPath, WSL_DISTRO_NAME: "Ubuntu" };
         for (const profile of [".profile", ".zprofile"]) {
-          yield* fs.writeFileString(path.join(linuxHome, profile), "echo 'Welcome to Ubuntu'\n");
+          yield* fs.writeFileString(
+            path.join(linuxHome, profile),
+            `echo 'Welcome to Ubuntu'\nexport PATH="${distroPath}"\n`,
+          );
         }
         // Stands in for wsl.exe: the script runs in a real shell, and nothing else may be spawned.
         const real = yield* ChildProcessSpawner.ChildProcessSpawner;

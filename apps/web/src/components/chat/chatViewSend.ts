@@ -1,16 +1,17 @@
 import {
   CommandId,
   type EnvironmentId,
-  type ModelSelection,
-  type ScopedThreadRef,
   type ThreadId,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-} from "@t3tools/contracts";
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   wasBootstrapThreadDeleted,
   wasBootstrapThreadNotCreated,
+  thrownErrorMessage,
 } from "@t3tools/client-runtime/errors";
-import { Atom } from "effect/reactivity";
 import { type M, getMessages, msg, plural, part } from "gt-react";
 import {
   squashAtomCommandFailure,
@@ -22,10 +23,12 @@ import {
   refreshExpiredAttachmentUploads,
 } from "../../lib/attachmentUploadQueue";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { type ChatMessage } from "../../types";
-import { randomUUID } from "~/lib/utils";
+import { rewindThread } from "@t3tools/client-runtime/state/thread-rewind";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentThreadDetails } from "../../state/threads";
+import type { ChatMessage } from "../../types";
+import { randomUUID, newThreadId } from "~/lib/utils";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { newThreadId } from "~/lib/utils";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -45,7 +48,6 @@ import {
   type ComposerSendSnapshot,
   readFileAsDataUrl,
   prepareRevertedMessageAttachments,
-  waitForRevertedMessage,
 } from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
 import { recallComposerMessage } from "./composerPromptHistory";
@@ -62,6 +64,7 @@ import {
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import * as Atom from "effect/reactivity/Atom";
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.
@@ -185,6 +188,7 @@ export async function rewindToMessage(input: {
   readonly routeThreadRef: ScopedThreadRef;
   readonly threadId: ThreadId;
   readonly turnCount: number;
+  readonly lastFinishedRunId: RunId | null;
   readonly restoreFiles: boolean;
   readonly checkpoint: ReturnType<typeof findRevertCheckpoint>;
   readonly draftTarget: ScopedThreadRef | DraftId;
@@ -192,17 +196,7 @@ export async function rewindToMessage(input: {
   readonly createAssetUrl: Parameters<
     typeof prepareRevertedMessageAttachments
   >[0]["createAssetUrl"];
-  readonly revertThreadCheckpoint: (value: {
-    environmentId: EnvironmentId;
-    input: {
-      commandId: CommandId;
-      threadId: ThreadId;
-      turnCount: number;
-      restoreFiles: boolean;
-      checkpointId?: string;
-      scopeId?: string;
-    };
-  }) => Promise<AtomCommandResult<unknown, unknown>>;
+  readonly revertThreadCheckpoint: Parameters<typeof rewindThread>[0]["revert"];
 }): Promise<
   | { readonly error: string; readonly prompt?: never }
   | { readonly error: null; readonly prompt: string | null }
@@ -231,39 +225,27 @@ export async function rewindToMessage(input: {
         m(msg("Make room for this message's attachments in the composer before rewinding.")),
       );
     }
-    const commandId = CommandId.make(randomUUID());
-    const unrestored = await waitForRevertedMessage(
-      input.routeThreadRef,
-      input.turnCount,
-      commandId,
-      async () => {
-        const result = await input.revertThreadCheckpoint({
-          environmentId,
-          input: {
-            commandId,
-            threadId: input.threadId,
-            turnCount: input.turnCount,
-            restoreFiles: input.restoreFiles,
-            ...(input.checkpoint === undefined
-              ? {}
-              : { checkpointId: input.checkpoint.id, scopeId: input.checkpoint.scopeId }),
-          },
-        });
-        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-      },
-    );
-    if (input.resend) {
-      // The original row is gone. If sending fails, recover the edit in the draft below.
-      try {
-        await input.resend(message.text);
-        return { error: null, prompt: null };
-      } catch (error) {
-        toastManager.add({
-          type: "error",
-          title: error instanceof Error ? error.message : m(msg("An error occurred.")),
-          description: m(msg("Your unsaved edit was kept in the composer.")),
-        });
-      }
+    const { resend } = input;
+    const { unrestored, resendError } = await rewindThread({
+      registry: appAtomRegistry,
+      threadAtom: environmentThreadDetails.stateAtom(input.routeThreadRef),
+      threadRef: { environmentId, threadId: input.threadId },
+      commandId: CommandId.make(randomUUID()),
+      turnCount: input.turnCount,
+      lastFinishedRunId: input.lastFinishedRunId,
+      restoreFiles: input.restoreFiles,
+      checkpoint: input.checkpoint,
+      revert: input.revertThreadCheckpoint,
+      resend: resend && (() => resend(message.text)),
+    });
+    if (resend) {
+      if (resendError === undefined) return { error: null, prompt: null };
+      // The original row is gone, so the edit is recovered in the draft below.
+      toastManager.add({
+        type: "error",
+        title: thrownErrorMessage(resendError, m) ?? m(msg("An error occurred.")),
+        description: m(msg("Your unsaved edit was kept in the composer.")),
+      });
     }
     if (unrestored.length > 0) {
       toastManager.add({
@@ -389,7 +371,7 @@ export async function rewindToMessage(input: {
     return { error: null, prompt: nextPrompt };
   } catch (error) {
     return {
-      error: error instanceof Error ? error.message : m(msg("Failed to revert thread state.")),
+      error: thrownErrorMessage(error, m) ?? m(msg("Failed to revert thread state.")),
     };
   }
 }

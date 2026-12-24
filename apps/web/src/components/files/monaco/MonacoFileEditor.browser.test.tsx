@@ -1,4 +1,7 @@
-import { ProjectWriteFileError, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import { ProjectWriteFileError } from "@t3tools/contracts/project";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as Effect from "effect/Effect";
 import { Suspense } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -168,7 +171,14 @@ describe("MonacoFileEditor", () => {
     expect(getProjectFileContents(environmentId, cwd, "util.ts")).toContain("function assist()");
     await vi.waitFor(() =>
       expect(writeFile.mock.calls).toEqual([
-        [{ cwd, relativePath: "util.ts", contents: UTIL_SOURCE.replace("helper", "assist") }],
+        [
+          {
+            cwd,
+            relativePath: "util.ts",
+            contents: UTIL_SOURCE.replace("helper", "assist"),
+            ifRevisions: [fileContentRevision(UTIL_SOURCE)],
+          },
+        ],
       ]),
     );
   });
@@ -185,7 +195,12 @@ describe("MonacoFileEditor", () => {
       ),
     );
     await userEvent.keyboard("// typed");
-    const edited = { cwd, relativePath: "main.ts", contents: `${MAIN_SOURCE}// typed` };
+    const edited = {
+      cwd,
+      relativePath: "main.ts",
+      contents: `${MAIN_SOURCE}// typed`,
+      ifRevisions: [fileContentRevision(MAIN_SOURCE)],
+    };
     // Autosave tries the newest draft once. After it fails, only Mod+S writes it again.
     await vi.waitFor(() => expect(writeFile).toHaveBeenLastCalledWith(edited));
     expect(getProjectFileContents(threadRef.environmentId, cwd, "main.ts")).toBe(edited.contents);

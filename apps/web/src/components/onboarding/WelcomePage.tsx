@@ -1,14 +1,30 @@
 import { useCloudAuth } from "../../cloud/cloudAuth";
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  AgentSessionProjectCandidate,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ScopedProjectRef,
-  ServerConfig,
-  ServerProvider,
-} from "@t3tools/contracts";
+import {
+  type AgentSessionProjectCandidate,
+  AgentSessionSource,
+} from "@t3tools/contracts/agentSessions";
+import {
+  AuthProvidersManageScope,
+  AuthRelayReadScope,
+  AuthRelayWriteScope,
+  AuthTerminalOperateScope,
+  AuthOrchestrationOperateScope,
+} from "@t3tools/contracts/auth";
+import {
+  type EnvironmentId,
+  type ProjectId,
+  CommandId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
+import {
+  type ProviderInstanceId,
+  ProviderDriverKind,
+  withProviderUsageAccess,
+} from "@t3tools/contracts/providerInstance";
+import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -16,23 +32,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AgentSessionSource,
-  AuthProvidersManageScope,
-  AuthRelayReadScope,
-  AuthRelayWriteScope,
-  AuthTerminalOperateScope,
-  CommandId,
-  AuthOrchestrationOperateScope,
-  isManagedDriverAllowed,
-  ProviderDriverKind,
-  ThreadId,
-  withProviderUsageAccess,
-} from "@t3tools/contracts";
 import { Link, useBlocker } from "@tanstack/react-router";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -52,7 +52,6 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { desktopForkIdentity } from "@t3tools/shared/desktopForkIdentity";
 import { MOBILE_APP_URL } from "../../branding";
@@ -80,7 +79,6 @@ import {
   groupWelcomeAgents,
   isBrokenVersion,
   isFirstClassAgentDriver,
-  turnedOnInstance,
   welcomeAgentState,
   welcomeOffersPhone,
 } from "../../onboarding/welcomePage.logic";
@@ -94,15 +92,11 @@ import {
   type WelcomeImportSelection,
   welcomeImportSelectionKey,
 } from "../../onboarding/welcomeState";
-import { newProjectId, randomUUID } from "../../lib/utils";
+import { newProjectId, randomUUID, cn } from "../../lib/utils";
 import { agentSessionImport } from "../../state/agentSessions";
 import { readProjects, useProjects, waitForProject } from "../../state/entities";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../../state/environments";
-import {
-  managedInstanceLocks,
-  managedTelemetryOffMessage,
-  useManagedPolicy,
-} from "../../state/managedPolicy";
+import { managedTelemetryOffMessage, useManagedPolicy } from "../../state/managedPolicy";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useProjectScans } from "../../onboarding/useProjectScans";
 import { projectEnvironment } from "../../state/projects";
@@ -115,11 +109,14 @@ import {
 import { terminalEnvironment } from "../../state/terminal";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { ProviderAuthenticationSection } from "../settings/ProviderAuthenticationSection";
-import type { SettingsRow } from "../settings/settingsLayout";
-import { getProviderSummary } from "../settings/providerStatus";
+import {
+  managedInstanceLocks,
+  withProviderEnabled,
+} from "@t3tools/client-runtime/provider-instance-settings";
+import { getProviderSummary } from "@t3tools/client-runtime/provider-status";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
+import { useTelemetryLockedOffMessage } from "../settings/TelemetrySettings";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import {
@@ -138,9 +135,13 @@ import { ScrollArea } from "../ui/scroll-area";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { cn } from "../../lib/utils";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ProviderAuthenticationSection } from "../settings/ProviderAuthenticationSection";
+import type { SettingsRow } from "../settings/settingsLayout";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Atom from "effect/reactivity/Atom";
 
 const AGENT_ONBOARDING_THREAD_ID = ThreadId.make("onboarding-agent-setup");
 const SCAN_LIMIT_MESSAGE = msg(
@@ -466,7 +467,9 @@ function WelcomeHeadline({
  */
 function TelemetryNotice({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const messages = useMessages();
-  const telemetryOff = managedTelemetryOffMessage(useManagedPolicy(environmentId), messages);
+  const lockedOff = useTelemetryLockedOffMessage();
+  const telemetryOff =
+    managedTelemetryOffMessage(useManagedPolicy(environmentId), messages) ?? lockedOff;
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const optedOut =
     config?.observability.telemetryBlockedBy !== undefined ||
@@ -484,7 +487,7 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
           Usage data and diagnostics leave this computer only if whoever builds or runs your CCode
           server set up their own receiver, and never include prompts, code, or file paths. Turn
           them off in{" "}
-          <Link className={linkClassName} to="/settings/maintenance">
+          <Link className={linkClassName} to="/settings/general" hash="telemetry">
             Privacy settings
           </Link>
           .
@@ -675,7 +678,7 @@ function AgentsSection({
       instanceId: provider.instanceId,
       instance: setUp
         ? setUpInstance(instance, setupModeLocked(provider))
-        : turnedOnInstance(instance),
+        : withProviderEnabled(instance, true),
     });
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
@@ -1253,7 +1256,7 @@ function ProjectsSection({
               </Button>
             </div>
           </div>
-          <ScrollArea scrollFade className="mt-1 h-auto max-h-80">
+          <ScrollArea scrollFade chainVerticalScroll className="mt-1 h-auto max-h-80">
             <div className="space-y-0.5 pr-3">
               <ImportCandidateList
                 candidates={candidates}

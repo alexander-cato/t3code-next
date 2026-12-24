@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { T, useGT, Var } from "gt-react";
-import type { DesktopInstallationDataState } from "@t3tools/contracts";
+import type { DesktopInstallationDataState } from "@t3tools/contracts/ipc";
 import { desktopForkIdentity } from "@t3tools/shared/desktopForkIdentity";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";

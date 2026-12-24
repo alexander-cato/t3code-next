@@ -4,7 +4,7 @@ CCode clients and servers can run on different machines and must share a compati
 
 ## Update everything at once
 
-The desktop app and servers running as a CCode background service download updates for their current track in advance. Preparing an update leaves the app and server running. Choose when to install it, since restarting can interrupt work. Nightly builds can download several times a day.
+On a machine that is always on (up about 22 hours a day for two of the last three days), the desktop app and the CCode background service download updates for their current track in advance. On other machines, such as laptops and new installs, updates download when you choose to update. Preparing an update leaves the app and server running. Choose when to install it, since restarting can interrupt work. Nightly builds can download several times a day. The desktop app also waits for you when Windows or NetworkManager marks the connection as metered.
 
 Click the **Update** button at the bottom of the sidebar (web or desktop) to update outdated providers, behind servers, and the desktop app in one step.
 
@@ -21,7 +21,7 @@ In the desktop app, change **Settings → About → Update track** to switch con
 
 ## Continue threads after restarts
 
-**Settings → Maintenance → Continue threads after restarts** is enabled by default. After an update, crash, or reboot (once CCode starts again), supported active threads automatically resume—and threads waiting on subagents or monitors are woken and notified that background work stopped.
+**Settings → Maintenance → Continue threads after restarts** is enabled by default. After an update, crash, or reboot (once CCode starts again), supported active threads automatically resume—and threads waiting on subagents or monitors are woken and notified that background work stopped. The same setting also resumes a thread when its agent stops unexpectedly mid-turn while CCode keeps running.
 
 - Threads waiting for your approval/answer/secret—or archived, snoozed, or settled—are not auto-resumed.
 - After 3 consecutive crash recoveries of an unfinished turn, the thread waits for your next message.
@@ -46,8 +46,9 @@ Turn on **Automatically update provider CLIs** in **Settings → Providers → A
 
 ## Mobile updates
 
-- Update connected environments and providers from **Settings → Environments** on mobile.
+- Update connected environments and providers from **Settings → Environments** on mobile. A provider's own page in **Settings → Providers** can also install a recommended version and copy the update command.
 - Update the mobile app via the App Store or Google Play (background over-the-air updates apply on next app switch and preserve drafts/queued messages).
+- When a newer store release has been out for about half a day and your device has not installed it, the thread list shows **Update available**. Dismissing it hides that release; **Settings → About** keeps the link.
 
 ## Troubleshooting
 

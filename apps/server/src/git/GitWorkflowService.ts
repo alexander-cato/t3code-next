@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 
+import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import {
   GitManagerError,
   GitCommandError,
@@ -15,7 +16,6 @@ import {
   type VcsListRefsInput,
   type VcsListRefsResult,
   type GitManagerServiceError,
-  type VcsError,
   type GitPreparePullRequestThreadInput,
   type GitPreparePullRequestThreadResult,
   type GitPullRequestRefInput,
@@ -27,9 +27,9 @@ import {
   type VcsStatusLocalResult,
   type VcsStatusRemoteResult,
   type VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/git";
+import type { VcsError } from "@t3tools/contracts/vcs";
 
-import { trimAsciiWhitespace } from "@t3tools/contracts";
 import * as GitManager from "./GitManager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -159,9 +159,9 @@ export class GitWorkflowService extends Context.Service<
       remoteName: string,
     ) => Effect.Effect<string | null, GitCommandError>;
     readonly removeWorktree: GitVcsDriver.GitVcsDriver["Service"]["removeWorktree"];
-    readonly pruneWorktrees: (input: {
-      readonly cwd: string;
-    }) => Effect.Effect<void, GitCommandError>;
+    readonly hasMissingWorktree: GitVcsDriver.GitVcsDriver["Service"]["hasMissingWorktree"];
+    readonly dropMissingWorktrees: GitVcsDriver.GitVcsDriver["Service"]["dropMissingWorktrees"];
+    readonly pruneWorktrees: GitVcsDriver.GitVcsDriver["Service"]["pruneWorktrees"];
     readonly deleteLocalBranch: (
       input: GitVcsDriver.GitDeleteLocalBranchInput,
     ) => Effect.Effect<void, GitCommandError>;
@@ -493,7 +493,10 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
           "GitWorkflowService.autoPullDefaultBranch",
           cwd,
           Effect.gen(function* () {
-            const local = yield* git.statusDetailsLocal(cwd, { includeNumstat: false });
+            const local = yield* git.statusDetailsLocal(cwd, {
+              includeNumstat: false,
+              fullStatCheck: true,
+            });
             if (
               !local.isRepo ||
               local.branch !== expectedBranch ||
@@ -639,9 +642,15 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     ),
     // A bare project has no work tree to resolve; the driver checks the worktree belongs to `cwd`.
     removeWorktree: git.removeWorktree,
+    hasMissingWorktree: git.hasMissingWorktree,
     pruneWorktrees: Effect.fn("GitWorkflowService.pruneWorktrees")(function (input) {
       return ensureGitCommand("GitWorkflowService.pruneWorktrees", input.cwd).pipe(
         Effect.andThen(git.pruneWorktrees(input)),
+      );
+    }),
+    dropMissingWorktrees: Effect.fn("GitWorkflowService.dropMissingWorktrees")(function (input) {
+      return ensureGitCommand("GitWorkflowService.dropMissingWorktrees", input.cwd).pipe(
+        Effect.andThen(git.dropMissingWorktrees(input)),
       );
     }),
     deleteLocalBranch: Effect.fn("GitWorkflowService.deleteLocalBranch")(function (input) {

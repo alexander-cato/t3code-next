@@ -7,7 +7,7 @@ import type {
   HostComputerUseSession,
   HostComputerUseState,
   HostComputerUseTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/hostComputerUse";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   AppWindowIcon,
@@ -25,7 +25,8 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useVisibleThreadShells } from "../../state/entities";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
-import { formatExpiresInLabel, formatShortTimestamp } from "../../timestampFormat";
+import { formatExpiresInLabel } from "@t3tools/client-runtime/relative-time";
+import { formatShortTimestamp } from "../../timestampFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Kbd, KbdGroup } from "../ui/kbd";

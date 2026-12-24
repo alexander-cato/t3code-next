@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
 import {
   accessRequestView,
@@ -18,16 +20,24 @@ import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads
 import { useAtomCommand } from "../../state/use-atom-command";
 import { AccessRequestDetails } from "./AccessRequestDetails";
 import { ApprovalText } from "./ApprovalText";
+import { InlineButton } from "../ui/button";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { ProviderApprovalDetails } from "./ProviderApprovalDetails";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 
+type OpenThread = (threadId: ThreadId, environmentId?: EnvironmentId) => void;
+
+/** `heading` names the chat asking; leave it out where its title already shows above. */
 export function ApprovalCard({
   entry,
+  heading = true,
+  onOpenThread,
   live = true,
   onResponding,
 }: {
   entry: ChildThreadApproval;
+  heading?: boolean;
+  onOpenThread?: OpenThread;
   live?: boolean;
   /** Runs before the buttons disable, which would drop their focus, and when they return. */
   onResponding?: () => void;
@@ -44,16 +54,26 @@ export function ApprovalCard({
   const access = accessRequestView(approval, canAllow, messages);
   const providerDetails =
     approval.pushHooks || access ? undefined : providerApprovalRows(approval, messages);
+  const childLink =
+    onOpenThread === undefined ? (
+      entry.title
+    ) : (
+      <InlineButton onClick={() => onOpenThread(entry.thread.threadId, entry.thread.environmentId)}>
+        {entry.title}
+      </InlineButton>
+    );
   return (
     <section
       aria-label={gt`Approval from ${{ title: entry.title }}`}
-      className="rounded-lg border border-border bg-background p-3 text-xs"
+      className={heading ? "rounded-lg border border-border bg-background p-3 text-xs" : "text-sm"}
     >
-      <p className="mb-2 font-medium">
-        <T>
-          Approval needed from <Var>{entry.title}</Var>
-        </T>
-      </p>
+      {heading ? (
+        <p className="mb-2 font-medium">
+          <T>
+            Approval needed from <Var>{childLink}</Var>
+          </T>
+        </p>
+      ) : null}
       {access ? (
         <AccessRequestDetails view={access} />
       ) : approval.pushHooks ? (
@@ -95,7 +115,10 @@ export function ApprovalCard({
               environmentId: entry.thread.environmentId,
               input: { threadId: entry.thread.threadId, requestId, decision },
             });
-            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+            // An accepted answer keeps this card disabled until the request leaves.
+            // Other views keep their own state; the server stores only the first answer.
+            if (result._tag === "Success") return result;
+            if (!isAtomCommandInterrupted(result)) {
               const failure = squashAtomCommandFailure(result);
               setError(
                 failure instanceof Error
@@ -118,7 +141,13 @@ export function ApprovalCard({
   );
 }
 
-export function ChildThreadApprovals({ threadRef }: { threadRef: ScopedThreadRef | null }) {
+export function ChildThreadApprovals({
+  threadRef,
+  onOpenThread,
+}: {
+  threadRef: ScopedThreadRef | null;
+  onOpenThread: OpenThread;
+}) {
   const approvals = useAtomValue(childThreadApprovalsAtom(threadRef));
   if (approvals.length === 0) return null;
   return (
@@ -131,6 +160,7 @@ export function ChildThreadApprovals({ threadRef }: { threadRef: ScopedThreadRef
             entry.approval.requestId,
           ])}
           entry={entry}
+          onOpenThread={onOpenThread}
         />
       ))}
     </div>

@@ -21,7 +21,7 @@ The composer renders Markdown live as you type and reveals raw markers when your
 Attach up to **100 files** per message:
 
 - **Images**: Up to 10 MiB each, 80 MiB total per message. HEIC/HEIF photos are converted to JPEG, and oversized photos are resized automatically.
-- **Other files (including videos)**: Up to 50 MiB each (subject to environment limits). On web and desktop, an environment on this computer or one you reach directly over Tailscale takes files up to 2 GiB each. Video attachments pass a file path; only [Antigravity](./providers-antigravity.md#skills-and-attachments) sends supported videos natively to Gemini models.
+- **Other files (including videos)**: Up to 50 MiB each (subject to environment limits). On web and desktop, you can attach files up to 2 GiB each on this computer or over a direct LAN or Tailscale connection. Video attachments pass a file path. Only [Antigravity](./providers-antigravity.md#skills-and-attachments) sends supported videos natively to Gemini models.
 
 Files upload to the environment's machine as soon as you attach them, and all uploads must finish before sending. Provider and model limits still apply.
 
@@ -97,7 +97,9 @@ After a turn completes on Claude, Codex, Cursor, OpenCode, or Antigravity, the e
 
 On web and desktop, click an earlier text prompt to edit it in place when the thread is idle and the provider supports rewind. Press Escape to cancel. Press Enter or choose **Edit and resend** to review the confirmation. Confirming replaces that prompt and removes later messages, keeping your workspace files and current draft.
 
-For attachments, context, or file restoration, select **Edit from here** under a sent message to rewind the conversation to before that message and return it to the composer:
+On mobile, tap the pencil under a sent text prompt, change the text, and tap **Edit and resend**. If the edit is refused, your text stays in the editor, and nothing else changes. If the app closes first, the connection drops or CCode cannot tell whether the edit went through, your text is kept in the composer. Check the thread before sending it again. The pencil needs a host running a recent version of CCode.
+
+For attachments, context, or file restoration, on web and desktop select **Edit from here** under a sent message to rewind the conversation to before that message and return it to the composer:
 
 - **Revert and keep changes**: Rewinds the conversation only.
 - **Revert files too**: Restores workspace files to the checkpoint before that message (including your own edits). Only available for worktree threads when no other thread or active session shares that directory.
@@ -138,8 +140,9 @@ your environment isn't reachable over HTTPS or on this computer, OpenRouter show
 back into CCode instead.
 
 **Local model** reads replies on your selected environment, so the text never leaves it.
-Download a model once from the same settings page, where you can search models and filter them by
-language. The list starts filtered to your language, so clear the filter to see every model.
+Download a model once from the same settings page. After a CCode update, the first playback
+may need an internet connection to update the speech engine. It reuses your downloaded models.
+The list starts filtered to your language, so clear the filter to see every model.
 Kokoro (about 220 MB) is the default, with natural English voices plus Spanish, French, Hindi,
 Italian, and Portuguese. Qwen3-TTS 1.7B (about 2.8 GB) sounds the most natural and reads numbers
 and units best in ten languages, but needs a GPU and about 7 GB of memory; Qwen3-TTS 0.6B (about
@@ -168,6 +171,8 @@ Queued messages appear at the end of the thread (web/desktop) or above the compo
 On web and desktop, a steer marked **Waiting to be read** has already been sent to the provider. Click the message or choose **Draft correction** to revise the text in place. Choose **Add to chat** to append the correction to your draft, then send when ready. Escape cancels the edit. The original stays in the conversation.
 
 If you stop the agent or the server restarts, queued messages pause in order. Click **Resume** in an empty composer (or send a new message) to continue. When the provider supports native continuation, **Resume** continues without sending a new prompt.
+
+If automatic recovery was cancelled before a turn started, choose **Retry queue** to send your waiting messages in order. This won’t restart the cancelled turn. If the connection dropped and **Retry queue** is missing, reopen the thread after reconnecting.
 
 ## Commands and skills
 
@@ -243,6 +248,7 @@ When a preview asks for a file password, enter it and select **Unlock**. CCode u
 Select an image or video attachment or link to preview it.
 
 - **Web and desktop**: Right-click media to save it or copy its path/URL.
+- **Desktop**: Right-click media or any file link and choose **Copy file** to paste the file itself into Finder, Explorer, or another app. A file on a remote environment is downloaded first. On Linux with Wayland, return to CCode if you switched away during the download; the copy finishes then.
 - **Mobile**: Long-press a thumbnail and choose **Save or share**.
 
 File links point to the file on the environment's machine, so moving or deleting the original breaks the preview—save a copy if you need to keep it.

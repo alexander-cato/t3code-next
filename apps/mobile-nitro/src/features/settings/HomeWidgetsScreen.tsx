@@ -1,13 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, isUnknownRpcFailure } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   atomCommandFailureMessage,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope, type HomeWidget } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { HomeWidget } from "@t3tools/contracts/homeWidget";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -20,7 +21,6 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { addHomeWidgetToHomeScreen } from "../../widgets/addHomeWidget.ts";
-import { isUnsupportedServer } from "../../widgets/homeWidgetsRuntime.ts";
 import { Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
@@ -74,7 +74,7 @@ function EnvironmentWidgets(props: { readonly target: SettingsTarget }) {
     result._tag === "Failure"
       ? Cause.hasInterruptsOnly(result.cause)
         ? m(msg("The connection dropped before the widgets loaded."))
-        : isUnsupportedServer(result.cause)
+        : isUnknownRpcFailure(result.cause)
           ? m(msg("This environment's server does not support Home Screen widgets yet."))
           : (errorDisplayMessage(Cause.squash(result.cause), m) ?? m(msg("An error occurred.")))
       : result._tag === "Initial"

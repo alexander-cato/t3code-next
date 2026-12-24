@@ -1,3 +1,8 @@
+import {
+  deriveAvailableRevertTurnCounts,
+  hasThreadStartCheckpoint,
+  waitForRevertedMessage,
+} from "@t3tools/client-runtime/state/thread-rewind";
 import { deriveRevertTurnCountByUserMessageId } from "../session-logic";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
@@ -5,6 +10,8 @@ import { rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
 import {
   environmentContextReference,
+  responseContextRecord,
+  responseContextReference,
   reviewCommentContextRecord,
   terminalContextRecord,
   threadContextReference,
@@ -15,22 +22,17 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import {
   planComposerTurn,
-  deriveAvailableRevertTurnCounts,
-  hasThreadStartCheckpoint,
   snapshotComposerSend,
   resolveProactiveSubagentsOfferRevision,
+  resolveProactiveTurnDiffRevision,
 } from "./ChatView.logic";
 import {
   deriveProactiveSubagentsKey,
   reconcileProjectedSubagent,
 } from "./chat/threadSubagentsPanel.logic";
-import { NodeId, TurnItemId } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
-import { resolveThreadErrorBanner } from "./ChatView.logic";
-import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
-import { deriveProviderInstanceEntries } from "../providerInstances";
-import { ensureInlineContextReferences } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
+  NodeId,
+  TurnItemId,
   CheckpointId,
   CheckpointScopeId,
   ContextHandoffId,
@@ -38,15 +40,24 @@ import {
   EnvironmentId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
   RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import * as DateTime from "effect/DateTime";
+import { resolveThreadErrorBanner } from "./ChatView.logic";
+import { deriveProviderInstanceEntries } from "../providerInstances";
+import {
+  ensureInlineContextReferences,
+  formatInlineContextReference,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import * as Option from "effect/Option";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
 
@@ -63,7 +74,6 @@ import {
   createLocalDispatchSnapshot,
   deriveLockedProvider,
   hasServerAcknowledgedLocalDispatch,
-  waitForRevertedMessage,
 } from "./ChatView.logic";
 
 const environmentId = EnvironmentId.make("environment-local");
@@ -491,6 +501,7 @@ describe("waitForRevertedMessage", () => {
       routeThreadRef: threadRef,
       threadId: threadRef.threadId,
       turnCount: 1,
+      lastFinishedRunId: projection.runs[3]!.id,
       restoreFiles: false,
       checkpoint: undefined,
       draftTarget: threadRef,
@@ -568,6 +579,7 @@ describe("waitForRevertedMessage", () => {
       routeThreadRef: threadRef,
       threadId: threadRef.threadId,
       turnCount: 1,
+      lastFinishedRunId: projection.runs[3]!.id,
       restoreFiles: false,
       checkpoint: undefined,
       draftTarget: threadRef,
@@ -591,7 +603,14 @@ describe("waitForRevertedMessage", () => {
 
   it("rejects with the projected reason when the rollback fails for good", async () => {
     const { state, projection } = projectionAtom();
-    const waiting = waitForRevertedMessage(threadRef, 1, requestId, async () => {});
+    const waiting = waitForRevertedMessage(
+      appAtomRegistry,
+      state,
+      1,
+      requestId,
+      projection.runs[3]!.id,
+      async () => {},
+    );
     await Promise.resolve();
     appAtomRegistry.set(state, {
       data: Option.some({
@@ -653,7 +672,14 @@ describe("waitForRevertedMessage", () => {
       };
       appAtomRegistry.set(state, { data: Option.some(bounded) });
       let outcome = "pending";
-      const waiting = waitForRevertedMessage(threadRef, turnCount, requestId, async () => {}).then(
+      const waiting = waitForRevertedMessage(
+        appAtomRegistry,
+        state,
+        turnCount,
+        requestId,
+        latestRunId,
+        async () => {},
+      ).then(
         () => {
           outcome = "reverted";
         },
@@ -1038,10 +1064,30 @@ describe("snapshotComposerSend", () => {
     replyTo: null,
   });
 
-  it("keeps the first line's indentation of a multi-line message", () => {
+  it("keeps the first line's indentation when sending a multi-line message or restoring a reply", () => {
     const fragment = '    if ready:\n        print("go")';
     expect(snapshotComposerSend(contents(`\n  \n${fragment}\n\n`)).messageText).toBe(fragment);
     expect(snapshotComposerSend(contents("  one line  ")).messageText).toBe("one line");
+
+    const responseText = "Show me the body of the function.";
+    const replyTo = responseContextRecord({
+      citation: {
+        version: 1,
+        environmentId: EnvironmentId.make("local"),
+        threadId: ThreadId.make("thread:reply"),
+        messageId: MessageId.make("message:response"),
+        text: responseText,
+        start: 0,
+        end: responseText.length,
+        prefix: "",
+        suffix: "",
+      },
+      itemId: TurnItemId.make("item:response"),
+      subagents: [],
+    });
+    const reference = formatInlineContextReference(responseContextReference(replyTo));
+    const snapshot = snapshotComposerSend({ ...contents(`${reference} ${fragment}`), replyTo });
+    expect(snapshot.draftText).toBe(fragment);
   });
 });
 
@@ -1085,6 +1131,36 @@ describe("resolveProactiveSubagentsOfferRevision", () => {
         activeSubagentsKey: "a1,a2",
       }),
     ).toBe(2);
+  });
+});
+
+describe("resolveProactiveTurnDiffRevision", () => {
+  const turn = RunId.make("turn-1");
+
+  it.each([
+    {
+      name: "opens with the deferred revision once the checkpoint lands",
+      deferral: { turnId: turn, revision: 1 },
+      completedTurnId: turn,
+      diffAction: "open",
+      expected: { revision: 1, deferral: undefined },
+    },
+    {
+      name: "starts the next turn from the current revision",
+      deferral: { turnId: turn, revision: 1 },
+      completedTurnId: RunId.make("turn-2"),
+      diffAction: "open",
+      expected: { revision: 2, deferral: undefined },
+    },
+  ] as const)("$name", ({ deferral, completedTurnId, diffAction, expected }) => {
+    expect(
+      resolveProactiveTurnDiffRevision({
+        deferral,
+        completedTurnId,
+        diffAction,
+        userActionRevision: 2,
+      }),
+    ).toEqual(expected);
   });
 });
 

@@ -1,10 +1,10 @@
-import type { MessageId } from "@t3tools/contracts";
-import { MAX_SCHEDULED_TASK_MEMORY_LENGTH } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
+import { MAX_SCHEDULED_TASK_MEMORY_LENGTH } from "@t3tools/contracts/scheduledTask";
 
 /**
  * What a turn a scheduled task sent needs to know about that task. Reads the tables directly:

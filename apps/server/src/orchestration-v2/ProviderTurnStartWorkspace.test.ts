@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { EventId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -9,6 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -113,6 +114,30 @@ const fixture = Effect.gen(function* () {
   return { fs, path, baseDir, worktreesDir, workspaceRoot, worktreePath, git, restore, thread };
 });
 
+it.effect("protects an unfinished setup and its task siblings after the owner moves", () =>
+  Effect.gen(function* () {
+    const { restore, thread, worktreePath, path, fs } = yield* fixture;
+    const sql = yield* SqlClient.SqlClient;
+    const root = path.dirname(worktreePath);
+    yield* fs.makeDirectory(root, { recursive: true });
+    const physical = yield* fs.realPath(root);
+    yield* sql`INSERT INTO worktree_launch_claims
+      (thread_id,launch_key,project_id,project_root,checkout,physical_path,branch,ready,ticket,bound)
+      VALUES ('moved','attempt',${thread.projectId},'root','alias',
+        ${path.join(physical, path.basename(worktreePath))},'feature',1,'ticket',1)`;
+    assert.equal((yield* Effect.flip(restore.restore(thread)))._tag, "WorktreeRecreateError");
+    yield* sql`UPDATE worktree_launch_claims SET scope_root = ${root}, physical_scope = ${physical}`;
+    for (const target of [root, path.join(root, "sibling"), path.join(worktreePath, "nested")]) {
+      const result = yield* Effect.flip(restore.restore({ ...thread, worktreePath: target }));
+      assert.equal(result._tag, "WorktreeRecreateError");
+    }
+    assert.isFalse(yield* fs.exists(worktreePath));
+    yield* sql`UPDATE worktree_launch_claims SET blocking = 0`;
+    yield* restore.restore(thread);
+    assert.isTrue(yield* fs.exists(worktreePath));
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect(
   "recovers the local or newest pushed thread tip, else the current branch, remote default, or detached HEAD",
   () =>
@@ -208,6 +233,8 @@ it.effect(
           base: "",
         },
         detached: { tip: baseTip, file: null, upstream: null, base: "main" },
+        // An orphan branch has no commit to start from, so the remote default wins.
+        unborn: { tip: baseTip, file: null, upstream: null, base: "main" },
         "detached-no-remote": { tip: projectTip, file: "project.txt", upstream: null, base: "" },
       };
       // Reuse the workflow across turns so recovery cannot select a cached project branch.
@@ -246,7 +273,11 @@ it.effect(
           yield* git(workspaceRoot, ["remote", "rename", "upstream", "origin"]);
           yield* git(workspaceRoot, ["push", "origin", "--delete", "feature/restore"]);
         }
+        if (scenario === "unborn") {
+          yield* git(workspaceRoot, ["switch", "--orphan", "gh-pages"]);
+        }
         if (scenario === "detached-no-remote") {
+          yield* git(workspaceRoot, ["switch", "--detach", "project-current"]);
           yield* git(workspaceRoot, ["remote", "remove", "origin"]);
         }
         yield* fileSystem.remove(worktreePath, { recursive: true });
@@ -346,6 +377,9 @@ it.effect("recreates missing Scratch folders only in the Scratch root", () =>
     const worktreePath = path.join(scratch, "notes");
     yield* restore.restore({ ...thread, projectId, worktreePath, branch: null });
     assert.deepEqual(yield* fs.readDirectory(worktreePath), []);
+    // Initialize Git in the Scratch root gives its threads a branch.
+    const findRemovedWorktree = yield* WorktreeRestore.makeFindRemovedWorktree();
+    assert.isTrue(Option.isNone(yield* findRemovedWorktree({ worktreePath, branch: "main" })));
     const outside = path.join(workspaceRoot, "notes");
     yield* restore.restore({ ...thread, worktreePath: outside, branch: null });
     assert.isFalse(yield* fs.exists(outside));

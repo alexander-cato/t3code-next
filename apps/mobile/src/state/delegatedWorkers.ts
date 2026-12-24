@@ -5,8 +5,8 @@ import {
   sameDelegatedWorkerAttention,
   type DelegatedWorkerAttention,
 } from "@t3tools/client-runtime/state/delegated-worker-attention";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Atom from "effect/reactivity/Atom";
 
 import { environmentThreadShells } from "./threads";
 

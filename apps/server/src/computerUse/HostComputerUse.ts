@@ -1,19 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the desktop app serves each computer use session on a Unix socket.
 import * as NodeHttp from "node:http";
 
-import {
-  ComputerToolError,
-  HOST_COMPUTER_USE_GRANT_PATH,
-  type ComputerToolActInput,
-  type ComputerToolResult,
-  HostComputerUseAction,
-  HostComputerUseKey,
-  type HostComputerUseGrant,
-  linkOriginIsFenced,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type ThreadId,
-} from "@t3tools/contracts";
 import { openHostComputerUseGrant } from "@t3tools/shared/hostComputerUseGrant";
 import * as Context from "effect/Context";
 import * as Mac from "effect/crypto/Mac";
@@ -32,6 +19,21 @@ import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
+import {
+  ComputerToolError,
+  HOST_COMPUTER_USE_GRANT_PATH,
+  type ComputerToolActInput,
+  type ComputerToolResult,
+  HostComputerUseAction,
+  HostComputerUseKey,
+  type HostComputerUseGrant,
+} from "@t3tools/contracts/hostComputerUse";
+import {
+  linkOriginIsFenced,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 
 export class HostComputerUse extends Context.Service<
   HostComputerUse,

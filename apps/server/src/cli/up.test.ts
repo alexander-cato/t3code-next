@@ -13,8 +13,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Terminal from "effect/Terminal";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
-import { vi } from "vite-plus/test";
+import * as Command from "effect/cli/Command";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
@@ -23,7 +22,8 @@ import {
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { upsertServiceEnv } from "./service.ts";
-import { connectEnabled, planRoutes, statusCommand, upCommand } from "./up.ts";
+import { connectEnabled, formatSetup, planRoutes, statusCommand, upCommand } from "./up.ts";
+import { vi } from "vite-plus/test";
 
 const none = Option.none<boolean>();
 
@@ -106,6 +106,26 @@ it.each([
 ] as const)("CCloud is on for $label: $on", ({ label: _, on, ...link }) => {
   expect(connectEnabled(link)).toBe(on);
 });
+
+it.each([
+  { connect: true, lan: false, shown: "off" },
+  { connect: false, lan: false, shown: "off" },
+  { connect: true, lan: true, shown: "on · pairing code only" },
+])(
+  "the local network shows $shown with CCloud $connect and LAN $lan",
+  ({ connect, lan, shown }) => {
+    const setup = {
+      service: SERVICE,
+      connect,
+      connectRevoked: false,
+      lan,
+      lanFromOldDefault: false,
+      host: undefined,
+    };
+    const hints = { run: "", pair: "", up: "", upNoLan: "", connect: "" };
+    expect(formatSetup(setup, hints)).toMatch(new RegExp(`Local network +${shown}$`, "m"));
+  },
+);
 
 // Prompts run only when both streams are terminals.
 const asTerminal = Effect.acquireRelease(

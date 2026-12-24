@@ -1,17 +1,17 @@
-import { threadKey } from "@t3tools/client-runtime/state/entities";
-import {
-  EnvironmentId,
-  ThreadId,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it, vi } from "vite-plus/test";
-
 import { remoteSubagentTitlesAtom, selectThreadRelationshipShells } from "./entities";
 import { orchestrationEnvironment } from "./orchestration";
 import { environmentPresentations } from "./presentation";
 import { environmentThreadShells } from "./threads";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 const shell = (id: string, parentThreadId: string | null = null) =>
   ({

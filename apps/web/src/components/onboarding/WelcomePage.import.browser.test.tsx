@@ -1,25 +1,29 @@
 import { RegistryContext } from "@effect/atom-react";
+import type {
+  AgentSessionProjectCandidate,
+  AgentSessionImportResult,
+} from "@t3tools/contracts/agentSessions";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
-  EnvironmentId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type AgentSessionProjectCandidate,
   type AuthEnvironmentScope,
   type AuthSessionState,
-  type EnvironmentCloudLinkStateResult,
-  type ServerProvider,
   AuthProvidersManageScope,
-  type AgentSessionImportResult,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { expect, it, vi } from "vite-plus/test";
+import { act, render } from "../../../test/render";
+import { welcomeImportSelectionKey } from "../../onboarding/welcomeState";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { WelcomePage } from "./WelcomePage";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import "~/index.css";
-import { act, render } from "../../../test/render";
 
 type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
 type Project = { id: ProjectId; environmentId: EnvironmentId; workspaceRoot: string };
@@ -196,10 +200,6 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
       | "closeTerminal",
   ) => state[command]) as never,
 }));
-
-import { welcomeImportSelectionKey } from "../../onboarding/welcomeState";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { WelcomePage } from "./WelcomePage";
 
 const primaryId = EnvironmentId.make("primary");
 const readyClaude: ServerProvider = {
@@ -607,4 +607,18 @@ it("checks an agent again once its install command finishes in the setup termina
   await act(async () => appAtomRegistry.set(runningTerminalIds, []));
   expect(state.refreshProviders).toHaveBeenCalledWith(recheck);
   expect(state.closeTerminal).not.toHaveBeenCalled();
+});
+
+it("passes vertical scrolling over the import list on to the Welcome page", async () => {
+  using _now = setup();
+  await using _screen = await mountWelcome();
+  const review = [...document.querySelectorAll("button")].find((element) =>
+    element.textContent?.trim().startsWith("Review all"),
+  );
+  if (!review) throw new Error("Missing button: Review all");
+  await act(async () => review.click());
+
+  const list = document.querySelector("fieldset [data-slot=scroll-area-viewport]");
+  if (!(list instanceof HTMLElement)) throw new Error("Missing import list");
+  expect(getComputedStyle(list).overscrollBehaviorY).toBe("auto");
 });

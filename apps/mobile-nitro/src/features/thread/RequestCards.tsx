@@ -17,11 +17,9 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import { questionKey } from "@t3tools/client-runtime/state/question-inbox";
 import { questionInbox } from "../../state/questionInbox.ts";
-import {
-  AuthSettingsWriteScope,
-  type ProviderApprovalOption,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { type ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { isLiquidGlassSupported } from "nitro-ui-glass";
 import { useState } from "react";
@@ -180,6 +178,8 @@ export function PendingApprovalCard(props: {
   readonly threadRef: ScopedThreadRef;
   readonly approval: ThreadPendingApproval;
   readonly canOperate: boolean;
+  /** False while the thread's environment is disconnected. */
+  readonly live?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -333,7 +333,7 @@ export function PendingApprovalCard(props: {
                     ? "danger"
                     : "secondary"
               }
-              disabled={!canRespond || responding || !props.canOperate}
+              disabled={!canRespond || responding || !props.canOperate || props.live === false}
               onPress={() =>
                 void respondToApproval(props.threadRef, approval.requestId, option.decision)
               }
@@ -445,11 +445,12 @@ export function PendingUserInputCard(props: {
   readonly canOperate: boolean;
   readonly onStop: (() => void) | null;
   readonly composerShowsStop: boolean;
+  readonly collapsed: boolean;
+  readonly onCollapsedChange: (collapsed: boolean) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { request } = props;
-  const [collapsed, setCollapsed] = useState(false);
+  const { request, collapsed } = props;
   const state = useAtomValue(questionInbox.answerAtom(questionKey(props.threadRef, request)));
   const action = questionInbox.actions(props.threadRef, request, state);
   const { drafts, answers, direct } = action;
@@ -509,7 +510,7 @@ export function PendingUserInputCard(props: {
             accessibilityTitle={m(
               msg`${plural({ count }, { one: gtPart`Expand user input, ${{ count }} question`, other: gtPart`Expand user input, ${{ count }} questions` })}`,
             )}
-            onPress={() => setCollapsed(false)}
+            onPress={() => props.onCollapsedChange(false)}
           />
         </View>
         {props.composerShowsStop ? null : stop}
@@ -518,7 +519,7 @@ export function PendingUserInputCard(props: {
   }
 
   return (
-    <ScreenBoundCard>
+    <QuestionCard>
       {canRespond ? null : (
         <Text fontSize={14} lineHeight={20} color={theme.muted}>
           {m(NO_LONGER_AVAILABLE)}
@@ -616,7 +617,11 @@ export function PendingUserInputCard(props: {
                     ref={(input) => input?.setText(draft?.customAnswer ?? "")}
                     onBeforeTextChange={(edit) => (disabled ? edit.text : edit.proposedText)}
                     defaultValue={draft?.customAnswer ?? ""}
-                    placeholder={m(msg("Or type a custom answer"))}
+                    placeholder={
+                      question.options.length === 0
+                        ? m(msg("Type your answer"))
+                        : m(msg("Or type a custom answer"))
+                    }
                     onTextChanged={(change) => action.edit(question, change.text)}
                     layout={{
                       minHeight: 48,
@@ -650,7 +655,7 @@ export function PendingUserInputCard(props: {
             items={[]}
             onSelect={NOOP_SELECT}
             accessibilityTitle={m(msg("Collapse user input"))}
-            onPress={() => setCollapsed(true)}
+            onPress={() => props.onCollapsedChange(true)}
           />
         </View>
         <View layout={{ flex: 1 }}>
@@ -689,31 +694,49 @@ export function PendingUserInputCard(props: {
           {m(msg("This connection cannot submit answers."))}
         </Text>
       )}
-    </ScreenBoundCard>
+    </QuestionCard>
   );
 }
 
 // The composer pill at its largest, its bottom gutter, and the gaps around the card.
 const COMPOSER_RESERVE = 96;
+const HIDDEN_COMPOSER_RESERVE = 16;
 const MIN_CARD_HEIGHT = 200;
 
 /**
- * A Card that stops below the navigation bar instead of growing under it. Reads the top inset
- * here so the nav bar's per-frame minimize animation re-renders only this wrapper.
+ * The composer's cards. With questions open they stop below the navigation bar instead of growing
+ * under it: the questions give up their height, and what sits above them stays in full. Reads the
+ * insets here, so a moving bar or keyboard re-renders only this wrapper.
  */
-function ScreenBoundCard(props: { readonly children: React.ReactNode }) {
-  const theme = useTheme();
+export function ComposerCards(props: {
+  readonly questionOpen: boolean;
+  /** The Decisions panel is open in place of the composer. */
+  readonly composerHidden: boolean;
+  readonly children: React.ReactNode;
+}) {
   const { height } = useScreenSize();
   const insets = useSafeArea("top");
   const bottomInset = useBottomInset();
   const keyboard = useKeyboardInset();
   const maxHeight = Math.max(
     MIN_CARD_HEIGHT,
-    height - insets.top - bottomInset - keyboard - COMPOSER_RESERVE,
+    height -
+      insets.top -
+      bottomInset -
+      keyboard -
+      (props.composerHidden ? HIDDEN_COMPOSER_RESERVE : COMPOSER_RESERVE),
   );
+  const bounded = props.questionOpen || props.composerHidden;
+  return (
+    <View layout={{ gap: 6, maxHeight: bounded ? maxHeight : undefined }}>{props.children}</View>
+  );
+}
+
+function QuestionCard(props: { readonly children: React.ReactNode }) {
+  const theme = useTheme();
   return (
     <View
-      layout={{ gap: 10, padding: 16, borderWidth: 1, maxHeight }}
+      layout={{ gap: 10, padding: 16, borderWidth: 1, flexShrink: 1 }}
       style={{ background: theme.cardAlt, cornerRadius: 20, borderColor: theme.border }}
     >
       {props.children}

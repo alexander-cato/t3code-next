@@ -6,12 +6,9 @@ import {
   wikiLinkFor,
   wikiLinkQueryAt,
 } from "@t3tools/client-runtime/wiki-links";
-import {
-  isListedThreadLineage,
-  THREAD_NOTE_MAX_LENGTH,
-  type ScopedThreadRef,
-  type ThreadMessagePin,
-} from "@t3tools/contracts";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import { THREAD_NOTE_MAX_LENGTH, type ThreadMessagePin } from "@t3tools/contracts/threadNotes";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";

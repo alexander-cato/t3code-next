@@ -1,15 +1,4 @@
 import {
-  ORCHESTRATOR_RECOVERY_LIMIT,
-  type OrchestrationV2ThreadShell,
-  type OrchestratorEvidence,
-  type OrchestratorTask,
-  type OrchestratorTaskPlan,
-  type OrchestratorWorkPage,
-  type ProjectTask,
-  type TaskStage,
-  isOrchestratorThreadId,
-} from "@t3tools/contracts";
-import {
   assignmentPullRequestId,
   assignmentStage,
   deliveryFacts,
@@ -23,8 +12,22 @@ import {
 } from "@t3tools/shared/threadPullRequests";
 import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
-import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
+import { isSnoozed } from "../orchestration-v2/ProjectionStore.ts";
 import { isAgentBusy, isFenced, type ProjectTaskRow } from "./OrchestratorStore.ts";
+import {
+  ORCHESTRATOR_RECOVERY_LIMIT,
+  type OrchestratorEvidence,
+  type OrchestratorTask,
+  type OrchestratorTaskPlan,
+  type OrchestratorWorkPage,
+  type ProjectTask,
+  isOrchestratorThreadId,
+} from "@t3tools/contracts/orchestrators";
+import {
+  RESTART_PROMPT_UNCONFIRMED,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { type TaskStage } from "@t3tools/contracts/taskStage";
 
 const deviceStage = (stage: string) => stage === "installed" || stage === "confirmed";
 
@@ -177,16 +180,22 @@ export function taskStatus(
     return { state: "needs-you", reason: "guest", nextAction: "Review the guest message." };
   if (shell.interactionMode === "plan" && shell.hasActionableProposedPlan)
     return { state: "needs-you", reason: "plan", nextAction: "Review the proposed plan." };
-  if (shell.status === "queued")
+  if (shell.status === "queued" && shell.activeRunId === null && !shell.activityRunStatus)
     return { state: "queued", nextAction: action ?? "Wait for the queued message." };
   if (shell.blockedOnThreadWait)
     return { state: "waiting", reason: "agents", nextAction: "Wait for the other chat." };
-  if (shell.status === "waiting" || request)
+  if ((shell.activityRunStatus ?? shell.status) === "waiting" || request)
     return { state: "waiting", nextAction: action ?? "Wait for the active turn." };
   if (isAgentBusy(shell))
     return { state: "working", nextAction: action ?? "Wait for the active turn." };
   if (facts?.complete)
     return { state: "complete", nextAction: "Check the evidence and integration." };
+  if (shell.status === "failed" && shell.lastErrorCode === RESTART_PROMPT_UNCONFIRMED)
+    return {
+      state: "blocked",
+      reason: "provider",
+      nextAction: "Check the last run and authorization.",
+    };
   if (shell.status === "failed" && shell.lastErrorClass === "usage_limit")
     return shell.limitRecovery?.autoResume
       ? {
@@ -365,6 +374,7 @@ export function projectTask(
     ownerThreadId: row.ownerThreadId ?? row.threadId,
     ...(row.ownerTitle ? { ownerTitle: row.ownerTitle } : {}),
     ...(row.task ? { task: publicTask(row.task) } : {}),
+    ...(row.agents.length ? { agents: row.agents } : {}),
   };
   if (row.queuedLaunch) {
     if (row.task?.missingDependency)
@@ -397,6 +407,7 @@ export function projectTask(
       ? "snoozed"
       : row.queuedRun &&
           !shell.activeRunId &&
+          !shell.activityRunStatus &&
           !shell.latestRunStopRequested &&
           status.state !== "needs-you"
         ? "queued"

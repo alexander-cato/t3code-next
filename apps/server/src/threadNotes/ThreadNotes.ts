@@ -1,22 +1,3 @@
-import {
-  DAILY_RECAPS_LISTED,
-  type DailyRecap,
-  type DailyRecapDeleteInput,
-  type DailyRecapList,
-  type DailyRecapSaveInput,
-  MessageId,
-  THREAD_NOTE_BACKLINKS_MAX,
-  THREAD_PIN_EXCERPT_MAX_LENGTH,
-  THREAD_PINS_MAX,
-  ThreadId,
-  type ThreadMessagePin,
-  type ThreadMessagePinRole,
-  ThreadNotesError,
-  type ThreadNotesPinInput,
-  type ThreadNotesSetBodyInput,
-  type ThreadNotesSnapshot,
-  type ThreadNotesUnpinInput,
-} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -29,6 +10,24 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import {
+  DAILY_RECAPS_LISTED,
+  type DailyRecap,
+  type DailyRecapDeleteInput,
+  type DailyRecapList,
+  type DailyRecapSaveInput,
+  THREAD_NOTE_BACKLINKS_MAX,
+  THREAD_PIN_EXCERPT_MAX_LENGTH,
+  THREAD_PINS_MAX,
+  type ThreadMessagePin,
+  type ThreadMessagePinRole,
+  ThreadNotesError,
+  type ThreadNotesPinInput,
+  type ThreadNotesSetBodyInput,
+  type ThreadNotesSnapshot,
+  type ThreadNotesUnpinInput,
+} from "@t3tools/contracts/threadNotes";
+import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 export class ThreadNotes extends Context.Service<
   ThreadNotes,

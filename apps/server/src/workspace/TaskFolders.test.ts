@@ -9,12 +9,9 @@ import * as NodeFSP from "node:fs/promises";
 import type * as NodeNet from "node:net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
-import {
-  EventId,
-  type ManagedPolicyDocument,
-  type ProjectTrackedFolder,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EventId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+import type { ProjectTrackedFolder } from "@t3tools/contracts/project";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -196,6 +193,48 @@ it.live("lays a plain wrapper out as links around its repositories' worktrees", 
 
 const byName = (left: { readonly name: string }, right: { readonly name: string }) =>
   left.name.localeCompare(right.name);
+
+it.live("keeps claimed partial task folders and user work when provisioning is interrupted", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, repository, run } = yield* fixture;
+      const ctx = yield* repository("x/ctx");
+      const app = yield* repository("x/app");
+      state.workspaceRoot = ctx;
+      state.trackedFolders = tracked(app);
+      const folders = yield* TaskFolders.TaskFolders;
+      const plan = yield* folders.plan({ projectId, repositories: [{ path: app }] });
+      const claimed = yield* Deferred.make<string>();
+      const checkedOut = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const creating = yield* folders
+        .create({
+          plan: plan!,
+          branch: "feature",
+          projectStart: { refName: "main", baseRefName: "main" },
+          startFromOrigin: false,
+          projectCommands: "permitted",
+          onClaimed: ({ root }) => Deferred.succeed(claimed, root).pipe(Effect.asVoid),
+          onRepository: () =>
+            Deferred.succeed(checkedOut, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+        })
+        .pipe(Effect.forkChild);
+      const root = yield* Deferred.await(claimed);
+      yield* Deferred.await(checkedOut);
+      state.thread = { worktreePath: root, branch: "feature" };
+      const personal = path.join(root, ".env");
+      yield* fileSystem.writeFileString(personal, "personal");
+      const stopped = yield* Fiber.interrupt(creating).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.succeed(resume, undefined);
+      yield* Fiber.join(stopped);
+      assert.equal(yield* fileSystem.readFileString(personal), "personal");
+      assert.equal((yield* folders.find(root))?.repositories.length, 1);
+      assert.equal(yield* run(path.join(root, "app"), "branch", "--show-current"), "feature");
+    }),
+  ),
+);
 
 it.live("treats a plain wrapper with a partial .git directory as a plain wrapper", () =>
   withState((state) =>
@@ -511,6 +550,92 @@ symlinkSync(checkout, folder, process.platform === "win32" ? "junction" : "dir")
   ),
 );
 
+it.live.each(["clean", "checkout", "wrapper", "late-wrapper", "unattended"] as const)(
+  "checks files again before a real custom teardown (%s)",
+  (target) =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, tmp, repository } = yield* fixture;
+        const shop = path.join(tmp, "shop");
+        const api = yield* repository("shop/api");
+        const ran = path.join(tmp, "teardown-ran");
+        yield* fileSystem.writeFileString(
+          path.join(shop, "t3.json"),
+          JSON.stringify({
+            worktreeLayout: {
+              create: `mkdir -p "$T3_WORKTREE_PROJECT_PATH" && git -C "$T3_PROJECT_ROOT/api" worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH/api"`,
+              remove: `echo called >> "${ran}"`,
+            },
+          }),
+        );
+        state.workspaceRoot = shop;
+        state.trackedFolders = tracked(api);
+        yield* approveLayoutCommands;
+        const folder = (yield* create("feature")).taskFolder;
+        const apiRoot = path.join(folder.root, "api");
+        const draft = path.join(target.endsWith("wrapper") ? folder.root : apiRoot, ".env");
+        if (target === "unattended") {
+          const result = yield* (yield* TaskFolders.TaskFolders).remove({
+            root: folder.root,
+            force: false,
+            forget: true,
+            unattended: true,
+            projectCommands: "permitted",
+            inspect: () => Effect.die("an unattended removal stops before any checkout"),
+          });
+          assert.isEmpty(result.removed);
+          assert.deepEqual(
+            result.kept.map((entry) => entry.path),
+            [folder.root],
+          );
+          assert.isFalse(yield* fileSystem.exists(ran));
+          assert.isTrue(yield* fileSystem.exists(apiRoot));
+          return;
+        }
+        let walks = 0;
+        const result = yield* (yield* TaskFolders.TaskFolders).remove({
+          root: folder.root,
+          force: false,
+          forget: true,
+          checkLayoutFiles: true,
+          projectCommands: "permitted",
+          inspect: (_entry, phase) =>
+            Effect.gen(function* () {
+              if (
+                phase === "teardown" &&
+                ++walks === 2 &&
+                target !== "clean" &&
+                target !== "late-wrapper"
+              )
+                yield* fileSystem.writeFileString(draft, "preserve");
+              return {
+                keep: null,
+                force: true,
+                beforeRemove: (target === "late-wrapper" && walks === 2
+                  ? // Written while a checkout is checked, after every inspection.
+                    fileSystem.writeFileString(draft, "preserve")
+                  : Effect.void
+                ).pipe(
+                  Effect.andThen(fileSystem.exists(path.join(apiRoot, ".env"))),
+                  Effect.map((exists) => (exists ? "late work" : null)),
+                  Effect.orElseSucceed(() => "unreadable"),
+                ),
+              };
+            }).pipe(Effect.orDie),
+        });
+        assert.equal(walks, 2);
+        assert.equal(yield* fileSystem.exists(ran), target === "clean");
+        if (target === "clean") {
+          assert.isEmpty(result.kept);
+          assert.isFalse(yield* fileSystem.exists(folder.root));
+        } else {
+          assert.isNotEmpty(result.kept);
+          assert.equal(yield* fileSystem.readFileString(draft), "preserve");
+        }
+      }),
+    ),
+);
+
 it.live("keeps a checkout that gained work while its folder's remove command waited its turn", () =>
   withState((state) =>
     Effect.gen(function* () {
@@ -720,6 +845,23 @@ it.live("leaves a project's layout commands out for a request that may not run t
       yield* approveLayoutCommands;
       const taskFolders = yield* TaskFolders.TaskFolders;
 
+      const plan = (yield* taskFolders.plan({ projectId }))!;
+      let claimed = false;
+      const denial = yield* taskFolders
+        .create({
+          plan,
+          branch: "feature",
+          projectStart: { refName: "main", baseRefName: "main" },
+          startFromOrigin: false,
+          projectCommands: "request-not-permitted",
+          onClaimed: () =>
+            Effect.sync(() => {
+              claimed = true;
+            }),
+        })
+        .pipe(Effect.flip);
+      assert.include(denial.detail, "not permitted to run");
+      assert.isFalse(claimed);
       const refused = yield* taskFolders
         .createForProjectFolder(
           { cwd: shop, refName: "main", newRefName: "feature", path: null },
@@ -959,6 +1101,71 @@ it.live("starts each repository from the base branch where it has one", () =>
           yield* head(path.join(result.taskFolder.root, "web"), "HEAD"),
           yield* head(web, "refs/remotes/origin/published"),
         );
+      }
+    }),
+  ),
+);
+
+it.live.each([{ baseBranch: "main" }, { baseBranch: "HEAD" }])(
+  "starts a layout command's repository from its default branch, base=$baseBranch",
+  ({ baseBranch }) =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, tmp, run, repository } = yield* fixture;
+        const api = yield* repository("shop/api");
+        yield* run(api, "switch", "-c", "dev");
+        yield* run(api, "commit", "--allow-empty", "-m", "dev work");
+        const shop = path.join(tmp, "shop");
+        yield* fileSystem.writeFileString(
+          path.join(shop, "t3.json"),
+          JSON.stringify({
+            worktreeLayout: {
+              create:
+                'git -C "$T3_PROJECT_ROOT/api" worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH/api" "${T3_WORKTREE_BASE:-main}"',
+            },
+          }),
+        );
+        state.workspaceRoot = shop;
+        state.trackedFolders = tracked(api);
+        yield* approveLayoutCommands;
+
+        const { taskFolder } = yield* create("feature", undefined, baseBranch);
+
+        const checkout = path.join(taskFolder.projectPath, "api");
+        assert.equal(yield* run(checkout, "log", "-1", "--format=%s"), "initial");
+      }),
+    ),
+);
+
+it.live("gives parallel renames in shared repositories distinct branch names", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { path, tmp, run, repository } = yield* fixture;
+      state.workspaceRoot = path.join(tmp, "shop");
+      state.trackedFolders = tracked(yield* repository("shop/api"), yield* repository("shop/web"));
+      const folders = yield* TaskFolders.TaskFolders;
+      const launches = [yield* create("temp-a"), yield* create("temp-b")];
+      const results = yield* Effect.forEach(
+        launches,
+        ({ taskFolder, branch }) =>
+          folders
+            .renameBranch({ root: taskFolder.root, oldBranch: branch, newBranch: "fix-login" })
+            .pipe(Effect.result),
+        { concurrency: 2 },
+      );
+      const names = yield* Effect.forEach(launches, ({ taskFolder }) =>
+        Effect.forEach(taskFolder.repositories, ({ worktreePath }) =>
+          run(worktreePath, "branch", "--show-current"),
+        ),
+      );
+      for (const branch of ["fix-login", "fix-login-2"]) {
+        assert.lengthOf(
+          names.filter((pair) => pair.every((name) => name === branch)),
+          1,
+        );
+      }
+      for (const result of results) {
+        yield* Effect.fromResult(result);
       }
     }),
   ),

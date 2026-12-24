@@ -1,4 +1,4 @@
-import type { HostComputerUseState } from "@t3tools/contracts";
+import type { HostComputerUseState } from "@t3tools/contracts/hostComputerUse";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

@@ -3,8 +3,9 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { DesktopHostTelemetryMessage } from "@t3tools/contracts";
+import { DesktopHostTelemetryMessage } from "@t3tools/contracts/resourceTelemetry";
 import * as Schema from "effect/Schema";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -31,6 +32,7 @@ import {
   mergePathEntries,
   mergePathValues,
   npmShimExecutable,
+  type PosixProbe,
   preferGitForWindowsBinary,
   readEnvironmentFromLoginShell,
   readEnvironmentFromWindowsShell,
@@ -38,6 +40,7 @@ import {
   resolveSpawnCommand,
   resolveWindowsEnvironment,
   runsGitWithoutConsole,
+  SpawnExecutableLookupObserver,
   SpawnExecutableResolution,
   WindowsPathRegistry,
   WindowsShellEnvironment,
@@ -73,37 +76,32 @@ const withWindowsEnvironmentMocks = <A, E, R>(
   );
 
 describe("readEnvironmentFromLoginShell", () => {
-  it("extracts multiple environment variables from a login shell command", () => {
-    const execFile = vi.fn<
-      (
-        file: string,
-        args: ReadonlyArray<string>,
-        options: { encoding: "utf8"; timeout: number },
-      ) => string
-    >(() =>
-      [
-        "__T3CODE_ENV_PATH_START__",
-        "/a:/b",
-        "__T3CODE_ENV_PATH_END__",
-        "__T3CODE_ENV_SSH_AUTH_SOCK_START__",
-        "/tmp/secretive.sock",
-        "__T3CODE_ENV_SSH_AUTH_SOCK_END__",
-      ].join("\n"),
-    );
+  effectIt.effect("extracts multiple environment variables from a login shell command", () =>
+    Effect.gen(function* () {
+      const probe = vi.fn<PosixProbe>(() =>
+        Effect.succeed(
+          [
+            "__T3CODE_ENV_PATH_START__",
+            "/a:/b",
+            "__T3CODE_ENV_PATH_END__",
+            "__T3CODE_ENV_SSH_AUTH_SOCK_START__",
+            "/tmp/secretive.sock",
+            "__T3CODE_ENV_SSH_AUTH_SOCK_END__",
+          ].join("\n"),
+        ),
+      );
 
-    expect(readEnvironmentFromLoginShell("/bin/zsh", ["PATH", "SSH_AUTH_SOCK"], execFile)).toEqual({
-      PATH: "/a:/b",
-      SSH_AUTH_SOCK: "/tmp/secretive.sock",
-    });
-    expect(execFile).toHaveBeenCalledTimes(1);
-    expect(execFile).toHaveBeenCalledWith("/bin/zsh", expect.any(Array), {
-      encoding: "utf8",
-      timeout: 5000,
-      killSignal: "SIGKILL",
-      detached: true,
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-  });
+      expect(
+        yield* readEnvironmentFromLoginShell("/bin/zsh", ["PATH", "SSH_AUTH_SOCK"], probe),
+      ).toEqual({ PATH: "/a:/b", SSH_AUTH_SOCK: "/tmp/secretive.sock" });
+      expect(probe).toHaveBeenCalledOnce();
+      expect(probe).toHaveBeenCalledWith(
+        "/bin/zsh",
+        ["-ilc", expect.any(String)],
+        Duration.seconds(5),
+      );
+    }),
+  );
 });
 
 describe("listLoginShellCandidates", () => {
@@ -729,7 +727,9 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
         Effect.map((resolved) => resolved.command),
         Effect.provideService(HostProcess.Platform, options.platform ?? "darwin"),
         Effect.provideService(SpawnExecutableResolution, (command) =>
-          command === "git" ? options.gitOnPath : files.has(command) ? command : undefined,
+          Promise.resolve(
+            command === "git" ? options.gitOnPath : files.has(command) ? command : undefined,
+          ),
         ),
         Effect.provideService(XcodeGitLocation, () => {
           host.xcrunCalls += 1;
@@ -748,6 +748,22 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
         expect(yield* resolve).toBe(XCODE_GIT);
         expect(host.xcrunCalls).toBe(1);
       }).pipe(Effect.provideService(CommandResolutionCache, new Map())),
+    );
+
+    it.effect(
+      "observes cold Git lookups and cached revalidation without changing cache identity",
+      () =>
+        Effect.gen(function* () {
+          const { host, resolve } = setup({ gitOnPath: "/usr/bin/git", xcrunGit: XCODE_GIT });
+          const cold = vi.fn();
+          const warm = vi.fn();
+          yield* resolve.pipe(Effect.provideService(SpawnExecutableLookupObserver, cold));
+          yield* resolve.pipe(Effect.provideService(SpawnExecutableLookupObserver, warm));
+          yield* resolve;
+          expect(host.xcrunCalls).toBe(1);
+          expect(cold).toHaveBeenCalledTimes(2);
+          expect(warm).toHaveBeenCalledTimes(1);
+        }).pipe(Effect.provideService(CommandResolutionCache, new Map())),
     );
 
     it.effect("keeps git when PATH has another git or the host is not macOS", () =>

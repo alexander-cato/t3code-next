@@ -1,10 +1,12 @@
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type {
   EnvironmentId as EnvironmentIdType,
   ThreadId as ThreadIdType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { parseThreadKey, threadKey } from "./entities.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
@@ -25,7 +27,18 @@ export function createEnvironmentThreadStateAtoms<R, E>(
       .pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-state:${key}`));
   });
 
+  const activate = runtime.fn<ScopedThreadRef>()((ref) =>
+    Effect.map(EnvironmentThreads.EnvironmentThreads, (threads) => threads.activate?.(ref)),
+  );
   return {
+    trackActiveThread(registry: AtomRegistry.AtomRegistry) {
+      let previous: string | null = null;
+      return (ref: ScopedThreadRef | null) => {
+        const key = ref && threadKey(ref);
+        if (ref && key !== previous) registry.set(activate, ref);
+        previous = key;
+      };
+    },
     stateAtom: (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
       family(threadKey({ environmentId, threadId })),
   };

@@ -1,14 +1,14 @@
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  ProjectId,
   PullRequestInvolvement,
   type PullRequestListInput,
   PullRequestListFilters,
   PullRequestListState,
   resolvePullRequestAuthorFilter,
-  type EnvironmentId,
   type PullRequestListEntry,
   type PullRequestListResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import * as Schema from "effect/Schema";
 

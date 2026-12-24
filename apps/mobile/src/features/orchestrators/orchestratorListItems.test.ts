@@ -4,24 +4,22 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
-  EnvironmentId,
-  makeOrchestratorThreadId,
-  ProjectId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+  buildThreadListItems,
+  buildThreadListRowItems,
+  isNestedInOrchestrators,
+} from "@t3tools/client-runtime/state/thread-list";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { makeOrchestratorThreadId } from "@t3tools/contracts/orchestrators";
 import { describe, expect, it } from "vite-plus/test";
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { makeThreadShellFixture } from "../../test-fixtures";
 import { buildHomeProjectScopes } from "../home/homeThreadList";
-import { buildThreadListItems, buildThreadListRowItems } from "../threads/threadList";
 import {
   buildOrchestratorListItems,
   withOrchestratorItems,
   type OrchestratorListInput,
 } from "./orchestratorListItems";
-import { isNestedInOrchestrators } from "./orchestratorSectionItems";
 
 const NOW = "2026-06-02T00:00:00.000Z";
 const environmentId = EnvironmentId.make("environment-1");
@@ -112,7 +110,6 @@ const build = ({
         items,
         pendingTasks: [],
         snoozeLabelNow: NOW,
-        snoozeEnvironmentIds: new Set(),
       }),
     ...input,
   });

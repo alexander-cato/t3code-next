@@ -1,6 +1,7 @@
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as NativeTerminalAuth from "@t3tools/provider-core/server/nativeTerminalAuth";
-import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { MuseSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";

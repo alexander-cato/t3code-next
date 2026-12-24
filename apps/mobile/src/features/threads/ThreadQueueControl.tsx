@@ -5,6 +5,7 @@ import {
   makeQueuedRunsAtom,
   queuedRunEditBlockedReason,
 } from "@t3tools/client-runtime/queued-run-edit";
+import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -15,14 +16,10 @@ import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
-import {
-  AuthOrchestrationOperateScope,
-  type ChatAttachment,
-  type EnvironmentId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import * as Atom from "effect/reactivity/Atom";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
@@ -52,6 +49,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { usePinnedAssetUri } from "../../lib/usePinnedAssetUri";
+import { useModelMentions } from "../../state/model-mentions";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
@@ -257,6 +255,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const busyRef = useRef(false);
   const queuedRuns = workflow?.queuedRuns ?? [];
+  const mentionedModels = useModelMentions(
+    target.environmentId,
+    queuedRuns.map(({ text }) => text).join("\n"),
+  );
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
@@ -341,13 +343,18 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       contentContainerClassName="pb-6"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
-      {workflow?.isHeld && queuedRuns.length > 0 ? (
+      {(workflow?.isHeld || (workflow?.queueRetry && canOperate)) && queuedRuns.length > 0 ? (
         <View className="gap-2 px-5 py-3">
           <Text className="text-sm text-foreground-muted">
-            <T>Queue paused</T>
+            {workflow.queueRetry ? (
+              gt`Retrying sends queued messages without restarting the cancelled turn.`
+            ) : (
+              <T>Queue paused</T>
+            )}
           </Text>
           <Button
-            label={gt`Resume queue`}
+            key={workflow.queueRetry?.cancelledStartAttemptId ?? "held"}
+            label={workflow.queueRetry ? gt`Retry queue` : gt`Resume queue`}
             disabled={!canOperate || workspaceMissing || resuming || busyRunId !== null}
             onPress={async () => {
               if (!mayMutate() || workspaceMissing || busyRef.current) return;
@@ -355,7 +362,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
               setResuming(true);
               const result = await resumeHeldQueue({
                 ...target,
-                input: { threadId: target.threadId },
+                input: workflow.queueRetry ?? { threadId: target.threadId },
               });
               busyRef.current = false;
               setResuming(false);
@@ -406,7 +413,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           text: withoutVoiceReferences(text, context, attachments),
         });
         const title =
-          controls.displayText || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
+          composerModelMentionsToPlainText(
+            controls.displayText,
+            (source) => mentionedModels.find((model) => model.source === source)?.label,
+          ) || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
         return (
           <View key={run.id} className="flex-row items-center bg-sheet">
             <QueueRowSwipeable
@@ -506,10 +516,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                           />
                         ) : null}
                         {controls.isEditing ? (
-                          <Text className="shrink-0 text-2xs uppercase tracking-wide text-primary">
+                          <Text className="shrink-0 text-2xs tracking-wide text-primary">
                             {gt({
                               context: "status badge on the queued message being edited",
-                            })`Editing`}
+                            })`Editing`.toUpperCase()}
                           </Text>
                         ) : null}
                       </Pressable>

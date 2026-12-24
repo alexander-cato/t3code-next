@@ -1,11 +1,7 @@
-import {
-  AgentChatFileAttachment,
-  ChatImageAttachment,
-  NonNegativeInt,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AgentChatFileAttachment, ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
+import { NonNegativeInt, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 const file = AgentChatFileAttachment.fields;
 // Keep the advertised shape flat. Pending uploads still require their type-specific metadata.

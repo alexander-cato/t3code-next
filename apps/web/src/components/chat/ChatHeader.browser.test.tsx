@@ -1,7 +1,12 @@
-import { EnvironmentId, ProjectId, type ProjectTaskPage, ThreadId } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { EnvironmentId, ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import { render } from "../../../test/render";
+import { orchestratorEnvironment } from "../../state/orchestrators";
+import { ChatHeader } from "./ChatHeader";
+import type { ProjectTaskPage } from "@t3tools/contracts/orchestrators";
 
 const persisted = vi.hoisted(() => ({ title: "" }));
 const openMenu = vi.hoisted(() => vi.fn());
@@ -31,10 +36,7 @@ vi.mock(import("../../state/shell"), async (original) => ({
   useEnvironmentShellStatus: () => "live" as const,
 }));
 
-import { render } from "../../../test/render";
-import { orchestratorEnvironment } from "../../state/orchestrators";
 import ProjectTasksPanel from "../orchestrator/ProjectTasksPanel";
-import { ChatHeader } from "./ChatHeader";
 
 function header(title: string) {
   return (
@@ -45,8 +47,9 @@ function header(title: string) {
         activeThreadTitle={title}
         isServerThread
         activeProject={null}
-        parentThreadLink={null}
-        onOpenThread={() => {}}
+        originTitle={null}
+        originDescription={null}
+        onOpenOrigin={() => {}}
         rightPanelOpen={false}
         onNewThreadInProject={() => {}}
       />
@@ -121,7 +124,14 @@ it("keeps project tasks scoped when searching, filtering or paging past the chat
     nextCursor: { threadId, updatedAt },
   });
   const older = taskPage({
-    items: [{ ...base, title: "Abandoned release", state: "stopped" }],
+    items: [
+      {
+        ...base,
+        threadId: ThreadId.make("abandoned"),
+        title: "Abandoned release",
+        state: "stopped",
+      },
+    ],
     nextCursor: null,
   });
   const archived = taskPage({
@@ -149,16 +159,22 @@ it("keeps project tasks scoped when searching, filtering or paging past the chat
     <ProjectTasksPanel projectRef={{ environmentId: local, projectId }} />,
   );
   await expect.element(screen.getByText("Working")).toBeVisible();
-  expect(screen.getByRole("link", { name: "Update docs" }).element().getAttribute("href")).toBe(
-    "/local/lead",
-  );
-  await screen.getByRole("button", { name: "Next page" }).click();
-  await expect.element(screen.getByText("Stopped")).toBeVisible();
-  await expect.element(screen.getByText("Release client")).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: "Previous page" }).click();
-  await expect.element(screen.getByText("Release client")).toBeVisible();
-  await screen.getByRole("button", { name: "Next page" }).click();
+  const waiting = screen.getByRole("region", { name: "Waiting" });
+  await waiting.getByRole("button", { name: /Waiting/ }).click();
+  await waiting.getByRole("button", { name: /Update docs/ }).click();
+  await expect
+    .element(waiting.getByRole("link", { name: "Open chat" }))
+    .toHaveAttribute("href", "/local/lead");
+  const finished = screen.getByRole("region", { name: "Finished" });
+  await finished.getByRole("button", { name: /Finished/ }).click();
+  await finished.getByRole("button", { name: "Next page" }).click();
+  await expect.element(finished.getByText("Stopped")).toBeVisible();
+  await finished.getByRole("button", { name: "Previous page" }).click();
+  await expect.element(finished.getByText("Stopped")).not.toBeInTheDocument();
+  await finished.getByRole("button", { name: "Next page" }).click();
+  await screen.getByRole("button", { name: "Search tasks" }).click();
   await screen.getByRole("searchbox", { name: "Search tasks" }).fill("candidate");
+  await finished.getByRole("button", { name: /^(?!Unarchive).*Release candidate/ }).click();
   await expect
     .element(screen.getByRole("button", { name: "Unarchive Release candidate" }))
     .toBeVisible();
@@ -166,8 +182,12 @@ it("keeps project tasks scoped when searching, filtering or paging past the chat
   await page.getByRole("menuitemradio", { name: "Working" }).click();
   await expect.element(screen.getByText("No results found.")).toBeVisible();
   await screen.rerender(<ProjectTasksPanel projectRef={{ environmentId: remote, projectId }} />);
+  await waiting.getByRole("button", { name: /Waiting/ }).click();
+  await waiting.getByRole("button", { name: /Fix notifications/ }).click();
   await expect
-    .element(screen.getByRole("link", { name: "Fix notifications" }))
+    .element(waiting.getByRole("link", { name: "Open chat" }))
     .toHaveAttribute("href", "/remote/release");
-  await expect.element(screen.getByRole("searchbox", { name: "Search tasks" })).toHaveValue("");
+  await expect
+    .element(screen.getByRole("searchbox", { name: "Search tasks" }))
+    .not.toBeInTheDocument();
 });

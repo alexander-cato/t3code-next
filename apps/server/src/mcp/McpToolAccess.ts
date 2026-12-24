@@ -1,18 +1,16 @@
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
   type OrchestrationV2LinkOrigin,
   type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
-  type ProviderInteractionMode,
-  type RunId,
-  type RuntimeMode,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { identity } from "effect/Function";
+import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
@@ -21,13 +19,15 @@ import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
 import type * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
-import { McpSchema } from "effect/ai";
-import type { Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import type * as Tool from "effect/ai/Tool";
+import type * as Toolkit from "effect/ai/Toolkit";
 
 import {
   DispatchModeLimit,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import {
@@ -50,6 +50,7 @@ import {
   readCaller,
   unavailable,
 } from "./threadAccess.ts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 
 /** Private constructors only enforce types; the token also blocks runtime construction. */
 const builtHere: unique symbol = Symbol("t3/mcp/McpToolAccess/builtHere");
@@ -142,15 +143,35 @@ const refuseReadOnlyClient = McpInvocationContext.McpInvocationContext.pipe(
   ),
 );
 
-const writingCaller = refuseReadOnlyClient.pipe(
-  Effect.andThen(loadCaller()),
-  Effect.tap(assertLiveCaller),
-);
+/**
+ * An agent can start a turn on its own and call a tool before the run that shows the turn is
+ * active, so wait for that run. It needs the thread's lock to start: never wait under one.
+ */
+const liveCaller = Effect.fn("McpToolAccess.liveCaller")(function* <E, R>(
+  load: Effect.Effect<Caller, E, R>,
+) {
+  const wakes = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+  const { thread } = yield* McpInvocationContext.McpInvocationContext;
+  const loadActive = Effect.gen(function* () {
+    while (true) {
+      // Taken before the read, so a run that starts during it is not missed.
+      const nextRun = thread === undefined ? undefined : wakes.settled?.(thread.threadId);
+      const current = yield* load;
+      if (nextRun === undefined || current.caller?.activeRunId !== null) return current;
+      yield* nextRun;
+    }
+  });
+  const current = yield* loadActive.pipe(
+    Effect.timeoutOption("60 seconds"),
+    Effect.flatMap(Option.match({ onNone: () => load, onSome: Effect.succeed })),
+  );
+  yield* assertLiveCaller(current);
+  return current;
+});
 
-const orchestratingCaller = refuseReadOnlyClient.pipe(
-  Effect.andThen(readCaller()),
-  Effect.tap(assertLiveCaller),
-);
+const writingCaller = refuseReadOnlyClient.pipe(Effect.andThen(liveCaller(loadCaller())));
+
+const orchestratingCaller = refuseReadOnlyClient.pipe(Effect.andThen(liveCaller(readCaller())));
 
 const requireThreadCaller = McpInvocationContext.McpInvocationContext.pipe(
   Effect.flatMap((scope) => McpInvocationContext.requireThreadScope(scope, "This tool")),
@@ -167,8 +188,10 @@ export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>)
 const historyReads = Semaphore.makeUnsafe(2);
 
 /** A read over many threads or a whole timeline. Only two run at once; the rest wait their turn. */
+export const withHistoryPermit = historyReads.withPermits(1);
+
 export const readsHistory = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
-  reads((params: P) => historyReads.withPermits(1)(handle(params)));
+  reads((params: P) => withHistoryPermit(handle(params)));
 
 export const readsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare((params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))), undefined);
@@ -262,13 +285,13 @@ export interface AllowedOnce<P, Subject, R> {
  */
 export const writesThreads = <P extends object, A, E, R, R2 = never>(
   threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
-  handle: (params: P) => Effect.Effect<A, E, R>,
+  handle: (params: P, caller: Caller) => Effect.Effect<A, E, R>,
   allowedOnce?: AllowedOnce<P, OrchestrationV2ThreadShell, R2>,
 ) => {
   // Modes can rise after this check; the orchestrator rechecks under lock and records refusal before handlers wrap errors.
-  const within = Effect.fnUntraced(function* (params: P, limits: CallerLimits) {
+  const within = Effect.fnUntraced(function* (params: P, caller: Caller, limits: CallerLimits) {
     const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
-    return yield* handle(params).pipe(
+    return yield* handle(params, caller).pipe(
       Effect.provideService(DispatchModeLimit, { ...limits, refused }),
       Effect.catch((error) =>
         Effect.flatMap(Ref.get(refused), (refusal) =>
@@ -317,14 +340,14 @@ export const writesThreads = <P extends object, A, E, R, R2 = never>(
             _limits: CallerLimits | undefined,
             files: ReadonlyArray<string> | undefined,
           ) =>
-            within(params, limits).pipe(
+            within(params, caller, limits).pipe(
               Effect.provideService(OneTimeAccess.OneTimeAccess, { limits, files }),
             ),
         };
       }
       yield* assertSameLink(caller, target);
     }
-    return { allowed: within(params, caller.limits) };
+    return { allowed: within(params, caller, caller.limits) };
   });
   return declare(
     (params: P) => OneTimeAccess.once(params, attempt(params)),
@@ -476,14 +499,15 @@ export const writesEnvironment = <P extends object, A, E, R, R2 = never>(
   },
 ) => {
   const allowedOnce = options?.allowedOnce;
-  const environmentCaller = orchestratingCaller.pipe(
-    Effect.tap((caller) =>
-      options?.linkedCallers === "allowed"
-        ? Effect.void
-        : assertNotLinked(caller, changesEnvironment),
-    ),
-  );
-  const check = environmentCaller.pipe(
+  const checkEnvironment = (source: typeof orchestratingCaller) =>
+    source.pipe(
+      Effect.tap((caller) =>
+        options?.linkedCallers === "allowed"
+          ? Effect.void
+          : assertNotLinked(caller, changesEnvironment),
+      ),
+    );
+  const check = checkEnvironment(readCaller().pipe(Effect.tap(assertLiveCaller))).pipe(
     Effect.tap(
       Effect.fnUntraced(function* (caller) {
         const access = yield* OneTimeAccess.OneTimeAccess;
@@ -499,7 +523,7 @@ export const writesEnvironment = <P extends object, A, E, R, R2 = never>(
     ),
   );
   const attempt = Effect.fnUntraced(function* (params: P) {
-    const caller = yield* environmentCaller;
+    const caller = yield* checkEnvironment(orchestratingCaller);
     const refusal = yield* assertFullAccessNamingLink(
       caller,
       fullAccessRequired,
@@ -516,7 +540,7 @@ export const writesEnvironment = <P extends object, A, E, R, R2 = never>(
         check.pipe(
           Effect.andThen(handle(params, check)),
           Effect.provideService(OneTimeAccess.OneTimeAccess, { settings: runId }),
-          limits === undefined ? identity : Effect.provideService(DispatchModeLimit, limits),
+          limits === undefined ? Fn.identity : Effect.provideService(DispatchModeLimit, limits),
         ),
     };
   });

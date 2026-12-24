@@ -1,13 +1,13 @@
-import {
-  type EnvironmentId,
-  type OrchestratorList,
-  type ScopedThreadRef,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestratorList } from "@t3tools/contracts/orchestrators";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   createWorkDependenciesAtom,
@@ -15,10 +15,12 @@ import {
   orchestratorsFromThreads,
   orchestratorWork,
   EMPTY_ORCHESTRATOR_ARRANGEMENT,
+  projectStandingKey,
   projectStandings,
 } from "../orchestratorPresentation.ts";
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
+import type { OlderSettled } from "./olderSettledThreads.ts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
@@ -35,6 +37,7 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
     readonly environmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
     readonly threadShellsAtom: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
     readonly delegatedUnderParentAtom: Atom.Atom<ReadonlySet<string>>;
+    readonly olderSettledAtom: (environmentId: EnvironmentId) => Atom.Atom<OlderSettled | null>;
   },
 ) {
   const live = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
@@ -124,8 +127,22 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
     }
     return threads;
   });
+  const olderUserMessageTimesAtom = Atom.make((get): ReadonlyMap<string, string> => {
+    const times = new Map<string, string>();
+    for (const environmentId of get(options.environmentIdsAtom)) {
+      for (const [projectId, at] of get(options.olderSettledAtom(environmentId))
+        ?.userMessageTimes ?? []) {
+        times.set(projectStandingKey({ environmentId, projectId }), at);
+      }
+    }
+    return times;
+  }).pipe(Atom.withLabel("environment-older-user-message-times"));
   const projectStandingsAtom = Atom.make((get) =>
-    projectStandings(get(visibleThreads), get(arrangementAtom).ownerByThreadKey),
+    projectStandings(
+      get(visibleThreads),
+      get(arrangementAtom).ownerByThreadKey,
+      get(olderUserMessageTimesAtom),
+    ),
   ).pipe(Atom.withLabel("environment-project-standings"));
 
   const workDependenciesAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -191,6 +208,7 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
     }),
     isListedOrchestratorAtom: (ref: ScopedThreadRef) => listedOrchestrator(threadKey(ref)),
     projectStandingsAtom,
+    olderUserMessageTimesAtom,
     /** The project's orchestrator chat. No agent runs until it gets a message. */
     open: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestrators:open",

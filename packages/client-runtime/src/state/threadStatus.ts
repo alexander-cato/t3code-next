@@ -1,4 +1,5 @@
-import { isOrchestratorThreadId } from "@t3tools/contracts";
+import { isOrchestratorThreadId } from "@t3tools/contracts/orchestrators";
+
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
 
@@ -34,6 +35,9 @@ export type ThreadListStatusInput = Pick<
 
 export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {
   readonly lastVisitedAt?: string | null | undefined;
+  readonly settledOverride?: "settled" | "active" | null;
+  readonly settledAt?: string | null;
+  readonly unreadAfterSettlement?: true | undefined;
   readonly source?:
     | Pick<
         EnvironmentThreadShell["source"],

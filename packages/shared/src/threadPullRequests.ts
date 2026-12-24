@@ -1,10 +1,10 @@
 import * as DateTime from "effect/DateTime";
+import type { PullRequestState } from "@t3tools/contracts/pullRequest";
 import type {
-  PullRequestState,
+  ThreadPullRequestWatch,
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
-  ThreadPullRequestWatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPullRequest";
 
 import { parseUrl } from "./url.ts";
 

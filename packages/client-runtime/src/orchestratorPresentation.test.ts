@@ -1,18 +1,25 @@
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
-  type OrchestratorTask,
-  type OrchestratorList,
   ProjectId,
-  type ProjectTaskPage,
   RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
-import { DateTime, Option } from "effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestratorTask,
+  OrchestratorList,
+  ProjectTaskPage,
+} from "@t3tools/contracts/orchestrators";
+
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource } from "gt-i18n";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -46,6 +53,7 @@ import {
   type ProjectStanding,
   type ProjectWait,
   projectRowStatus,
+  projectShelf,
   projectTaskDetails,
   projectWorkPage,
   retainProjectWorkReceipts,
@@ -180,7 +188,7 @@ it("counts recently merged pull requests once and includes settled work in the c
   const threads = [{ ...host, pullRequests: [merged] }, worker];
   expect(
     orchestratorCatchUpLabel(host, threads, new Map(), "2026-12-08T14:00:00.000Z", mSource),
-  ).toBe("Since you last read: 1 merged · 0 running · 0 failed");
+  ).toBe("Since you last read: 1 merged");
   expect(orchestratorCatchUpLabel(host, threads, new Map(), at, mSource)).toBeNull();
 });
 
@@ -311,6 +319,7 @@ it("keeps review and running CI out of the Hub's user attention list", () => {
   const standing = {
     chats: { "needs-you": [], working: [], idle: [ci, review, approval], failed: [] },
     lastActiveAt: null,
+    recentlyUsed: false,
   };
   const { working, "needs-you": attention } = orchestratorHubChats(standing, host, false);
   expect(working).toEqual([ci, review, approval]);
@@ -771,6 +780,81 @@ it("counts a project's own chats, and agents for the project whose orchestrator 
   expect(standing?.lastActiveAt).toBe("2026-12-09T00:00:00.000Z");
 });
 
+it("keeps a project in the main group while it has open work or the user used it lately", () => {
+  const now = "2026-12-22T12:00:00.000Z";
+  const lately = "2026-12-16T12:00:00.000Z";
+  const longAgo = "2026-12-15T11:59:00.000Z";
+  const key = projectStandingKey({ environmentId, projectId });
+  const chat = (over: Partial<EnvironmentThreadShell>) => ({
+    ...presentThreadShell(environmentId, { ...v2ThreadShell, projectId, status: "completed" }),
+    latestUserMessageAt: now,
+    latestUserAuthoredMessageAt: null,
+    ...over,
+  });
+  const lead = ThreadId.make("orchestrator:a");
+  const shelf = (
+    threads: ReadonlyArray<EnvironmentThreadShell>,
+    {
+      older,
+      nextWakeAt,
+      ...project
+    }: {
+      older?: string;
+      nextWakeAt?: string;
+      pinnedAt?: string;
+      archivedAt?: string;
+    } = {},
+  ) => {
+    const standing = projectStandings(
+      threads,
+      new Map(),
+      older === undefined ? undefined : new Map([[key, older]]),
+    ).get(key);
+    const own = threads.find(({ id }) => id === lead);
+    const status = projectRowStatus(standing, own ? { shell: own } : null, {
+      canWriteSourceControl: false,
+      nextWakeAt,
+    });
+    return projectShelf(status, standing, project);
+  };
+  vi.setSystemTime(now);
+  try {
+    const used = chat({ latestUserAuthoredMessageAt: lately });
+    expect(shelf([used])).toBe("working");
+    // The turn's end changes neither the shelf nor, as rows keep their order, the place in it.
+    expect(shelf([{ ...used, runtime: { ...used.runtime!, status: "running" } }])).toBe("working");
+    expect(shelf([{ ...used, settledOverride: "settled" }])).toBe("working");
+    expect(shelf([{ ...used, id: lead }])).toBe("working");
+    const side = { ...used, lineage: { ...used.lineage, sideChat: true } };
+    expect(shelf([side])).toBe("working");
+    expect(projectStandings([side], new Map()).get(key)?.chats.idle).toEqual([]);
+    expect(shelf([chat({ latestUserAuthoredMessageAt: longAgo })])).toBe("projects");
+    expect(shelf([chat({ latestUserAuthoredMessageAt: longAgo, hasPendingApprovals: true })])).toBe(
+      "needs-you",
+    );
+
+    // Agents and schedules alone do not hold a project, whether they wrote or will wake its lead.
+    expect(shelf([chat({})])).toBe("projects");
+    expect(shelf([chat({ id: lead })], { nextWakeAt: "2026-12-23T12:00:00.000Z" })).toBe(
+      "projects",
+    );
+
+    // Settled chats the server left out, and servers that do not say who wrote.
+    expect(shelf([], { older: lately })).toBe("working");
+    expect(shelf([], { older: longAgo })).toBe("projects");
+    expect(projectStandings([], new Map(), new Map([[key, lately]])).get(key)?.lastActiveAt).toBe(
+      lately,
+    );
+    const { latestUserAuthoredMessageAt: _, ...unattributed } = chat({});
+    expect(shelf([unattributed])).toBe("working");
+
+    expect(shelf([], { pinnedAt: longAgo })).toBe("working");
+    expect(shelf([used], { archivedAt: now, pinnedAt: longAgo })).toBe("projects");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("reports a chat's own pull request, not one it only watches", () => {
   const link = (number: number, source: ThreadPullRequestLink["source"], headBranch: string) =>
     ({
@@ -876,12 +960,13 @@ it("tells running work from waits and the user's turn on a project row", () => {
   const standing = (chats: Partial<ProjectStanding["chats"]>): ProjectStanding => ({
     chats: { "needs-you": [], working: [], failed: [], idle: [], ...chats },
     lastActiveAt: "2026-12-01T00:00:00.000Z",
+    recentlyUsed: false,
   });
 
   expect(orchestratorAgentState(agent("awaiting-merge", false), awaitingMerge)).toBe("working");
   expect(isChatRunning(awaitingMerge)).toBe(false);
   expect(orchestratorCatchUpLabel(done, [running, awaitingMerge], new Map(), at, mSource)).toBe(
-    "Since you last read: 0 merged · 1 running · 0 failed",
+    "Since you last read: 1 running",
   );
   // Neither child thread is listed, so its parent stands for the run.
   expect(isChatRunning(delegated)).toBe(true);
@@ -925,7 +1010,11 @@ it("tells running work from waits and the user's turn on a project row", () => {
       },
       viewer,
     ),
-  ).toEqual({ kind: "working", count: 2 });
+  ).toMatchObject({
+    kind: "working",
+    count: 2,
+    threads: [{ id: running.id }, { id: delegated.id }],
+  });
   // An orchestrator that ended its turn with a question in prose has nothing structured to show.
   expect(
     projectRowStatus(standing({ working: [awaitingMerge] }), { shell: done }, viewer),
@@ -1165,7 +1254,7 @@ it("sums up the Hub on a project row: snoozes, stopped agents and request counts
     row: { kind: "waiting", count: 1, wait: "ci" },
     hub: hub({ working: 1 }),
   });
-  expect(row([], shell("orchestrator:own", { status: "running" })).row).toEqual({
+  expect(row([], shell("orchestrator:own", { status: "running" })).row).toMatchObject({
     kind: "working",
     count: 1,
   });

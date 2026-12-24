@@ -3,13 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import {
-  EventId,
-  ThreadId,
-  VirtualMachineError,
-  VirtualMachineSavedPolicy,
-  VIRTUAL_MACHINE_RETENTION_DAYS,
-} from "@t3tools/contracts";
+
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Scope from "effect/Scope";
@@ -35,6 +29,12 @@ import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as McpToolAccessTestkit from "../mcp/McpToolAccess.testkit.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as VirtualMachineService from "./VirtualMachineService.ts";
+import { EventId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  VirtualMachineError,
+  VirtualMachineSavedPolicy,
+  VIRTUAL_MACHINE_RETENTION_DAYS,
+} from "@t3tools/contracts/virtualMachine";
 
 const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const encodeVmError = Schema.encodeSync(VirtualMachineError);

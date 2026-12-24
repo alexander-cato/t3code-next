@@ -1,6 +1,6 @@
-import type { HostPressureProcess } from "@t3tools/contracts";
-import { msg, mSource, plural, part } from "gt-i18n";
-import type { M } from "gt-i18n";
+import type { HostPressureProcess } from "@t3tools/contracts/resourceTelemetry";
+
+import { msg, mSource, plural, part, type M } from "gt-i18n";
 
 export function hostPressureProcessName(
   process: HostPressureProcess,

@@ -1,4 +1,4 @@
-import type { JsDebuggerFrame, JsDebuggerVariable } from "@t3tools/contracts";
+import { JsDebuggerFrame, JsDebuggerVariable } from "@t3tools/contracts/jsDebugger";
 
 /** The subset of a Chrome DevTools Protocol `Runtime.RemoteObject` the debugger reads. */
 export interface CdpRemoteObject {

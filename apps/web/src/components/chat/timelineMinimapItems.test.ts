@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId, RunId } from "@t3tools/contracts/baseSchemas";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
   formatComposerContextReference,
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
-
-import { deriveTimelineMinimapItems, resolveTimelineMinimapPreview } from "./timelineMinimapItems";
+import {
+  deriveTimelineMinimapItems,
+  markdownPlainText,
+  resolveTimelineMinimapPreview,
+} from "./timelineMinimapItems";
 
 it("keeps automated turns out of navigation and their replies out of personal previews", () => {
   const createdAt = "2026-01-01T00:00:00Z";
@@ -108,6 +111,7 @@ describe("resolveTimelineMinimapPreview", () => {
     });
     expect(preview?.userText).toBe("Run the tests first.");
     expect(preview?.assistantText).toBe("Done. The cache is cold. [!TIP] Keep this.");
+    expect(markdownPlainText("> \\[!NOTE\\]\n> Literal.")).toBe("[!NOTE] Literal.");
   });
   it("runs the text inside inline HTML together, as the reply shows it", () => {
     const preview = resolveTimelineMinimapPreview({

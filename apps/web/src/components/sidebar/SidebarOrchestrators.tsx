@@ -1,3 +1,4 @@
+import { Menu, MenuTrigger, MenuPopup, MenuItem } from "../ui/menu";
 import { TaskStatusBadge } from "../TaskStatusBadge";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -10,13 +11,10 @@ import {
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import {
-  AuthSourceControlWriteScope,
-  type ContextMenuSource,
-  type EnvironmentId,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import type { ContextMenuSource } from "@t3tools/contracts/ipc";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 import { GlobeIcon, PlusIcon } from "lucide-react";
 import { part, plural, useGT, useMessages } from "gt-react";
@@ -63,7 +61,7 @@ const SectionState = Schema.Struct({
 const INITIAL_SECTION: typeof SectionState.Type = { collapsed: false };
 
 const ROW_CLASS_NAME =
-  "flex w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-(--control-radius) text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70";
+  "flex w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-(--control-radius) text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 const ACTIVE_ROW_CLASS_NAME =
   "bg-sidebar-row-active light:ring-1 light:ring-inset light:ring-sidebar-border/70";
 const MORE_ROW_CLASS_NAME =
@@ -120,6 +118,7 @@ export function useSidebarOrchestrators(input: {
         nextWakeAt: orchestrator?.nextWakeAt,
       });
     },
+    standings,
     scopedProjectKeys: input.scopedProjectKeys,
     hiddenThreadKeys,
     showAll,
@@ -220,6 +219,9 @@ export function SidebarActiveOrchestrators(props: SidebarActiveOrchestratorsProp
                 revealRef={props.revealRef}
                 className={cn(
                   "px-(--sidebar-row-content-inset)",
+                  threadRef && scopedThreadKey(threadRef) === props.openThreadKey
+                    ? ACTIVE_ROW_CLASS_NAME
+                    : "hover:bg-sidebar-row-hover",
                   section.globalRows.length > 1 ? "py-1.5" : "h-8",
                 )}
                 tooltip={[
@@ -342,8 +344,33 @@ function ActiveProjectRow({
   const [opening, setOpening] = useState(false);
   const [cutOffTitle, setCutOffTitle] = useState<string | null>(null);
   const { status, threadRef } = row;
-  const { title } = row.project;
   const rowId = `orchestrator:${row.key}`;
+  const working = status?.kind === "working" ? status.threads : undefined;
+  const first = working?.[0];
+  const trigger =
+    first && working ? (
+      <button
+        type="button"
+        data-sidebar-action-for={rowId}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          const position = { x: event.clientX, y: event.clientY };
+          const source = contextMenuSourceOf(event.nativeEvent);
+          if (threadRef) props.onThreadContextMenu(threadRef, position, source);
+          else props.onProjectContextMenu(row.group, position, source);
+        }}
+        className="h-8 shrink-0 cursor-pointer rounded-sm text-xs tabular-nums hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        onClick={
+          working.length === 1
+            ? () => props.onNavigate(scopeThreadRef(first.environmentId, first.id))
+            : undefined
+        }
+      >
+        <ChatStateCount motion="sidebar" state="working" count={working.length} />
+        <span className="sr-only"> {working.length === 1 ? first.title : gt`Choose a thread`}</span>
+      </button>
+    ) : null;
+  const { title } = row.project;
   const exactWait = status?.kind === "waiting" ? projectWaitingExactLabel(status, messages) : null;
   const open = async () => {
     if (threadRef) {
@@ -361,17 +388,27 @@ function ActiveProjectRow({
     if (created) props.onNavigate(created);
   };
   return (
-    <li className="group/active-project relative list-none">
+    <li
+      data-project-drop={row.key}
+      className={cn(
+        "group/active-project relative list-none rounded-(--control-radius) data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70 light:data-thread-move-over:ring-primary/70",
+        trigger && "flex items-center pe-9 sm:pe-8",
+        opening || (threadRef && scopedThreadKey(threadRef) === props.openThreadKey)
+          ? ACTIVE_ROW_CLASS_NAME
+          : "hover:bg-sidebar-row-hover",
+      )}
+    >
       <ThreadRow
         rowId={rowId}
-        projectDrop={row.key}
         parentId={parentId}
         threadKey={threadRef && scopedThreadKey(threadRef)}
-        active={opening}
         openThreadKey={props.openThreadKey}
         revealThreadKey={props.revealThreadKey}
         revealRef={props.revealRef}
-        className="h-8 px-(--sidebar-row-content-inset) pe-9 sm:pe-8"
+        className={cn(
+          "h-8 px-(--sidebar-row-content-inset)",
+          trigger ? "min-w-0 flex-1" : "pe-9 sm:pe-8",
+        )}
         tooltip={exactWait && `${title} · ${exactWait}`}
         onOpen={() => void open()}
         onContextMenu={(position, source) =>
@@ -415,7 +452,7 @@ function ActiveProjectRow({
           </span>
         </span>
         <span className="shrink-0 text-sidebar-muted-foreground text-xs tabular-nums">
-          {status === null ? null : status.kind === "quiet" ? (
+          {trigger || status === null ? null : status.kind === "quiet" ? (
             <RelativeTime at={status.activeAt} />
           ) : status.kind === "waiting" ? (
             <>
@@ -436,6 +473,23 @@ function ActiveProjectRow({
           )}
         </span>
       </ThreadRow>
+      {working && working.length > 1 && trigger ? (
+        <Menu>
+          <MenuTrigger render={trigger} />
+          <MenuPopup align="end">
+            {working.map(({ id, title, environmentId }) => (
+              <MenuItem
+                key={scopedThreadKey(scopeThreadRef(environmentId, id))}
+                onClick={() => props.onNavigate(scopeThreadRef(environmentId, id))}
+              >
+                <span className="max-w-72 truncate">{title}</span>
+              </MenuItem>
+            ))}
+          </MenuPopup>
+        </Menu>
+      ) : (
+        trigger
+      )}
       <span className="absolute inset-y-0 end-1 flex items-center gap-0.5">
         <span className="pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100 group-hover/active-project:pointer-events-auto group-hover/active-project:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
           <SharedTooltipTrigger
@@ -460,10 +514,8 @@ function ActiveProjectRow({
 
 function ThreadRow({
   rowId,
-  projectDrop,
   parentId,
   threadKey,
-  active = false,
   openThreadKey,
   revealThreadKey,
   revealRef,
@@ -474,13 +526,9 @@ function ThreadRow({
   children,
 }: Pick<SidebarOrchestratorsSharedProps, "openThreadKey" | "revealThreadKey" | "revealRef"> & {
   readonly rowId: string;
-  /** The project a thread dragged onto this row moves to. */
-  readonly projectDrop?: string;
   readonly parentId?: string;
   /** Null before the chat exists. */
   readonly threadKey: string | null;
-  /** Shows the row as open while its chat is being created. */
-  readonly active?: boolean;
   readonly className: string;
   readonly onOpen: () => void;
   readonly onContextMenu: (position: { x: number; y: number }, source: ContextMenuSource) => void;
@@ -498,7 +546,6 @@ function ThreadRow({
       }
       type="button"
       data-sidebar-row={rowId}
-      data-project-drop={projectDrop}
       data-sidebar-parent={parentId}
       aria-current={isOpen ? "page" : undefined}
       onClick={onOpen}
@@ -509,11 +556,7 @@ function ThreadRow({
           contextMenuSourceOf(event.nativeEvent),
         );
       }}
-      className={cn(
-        ROW_CLASS_NAME,
-        isOpen || active ? ACTIVE_ROW_CLASS_NAME : "hover:bg-sidebar-row-hover",
-        className,
-      )}
+      className={cn(ROW_CLASS_NAME, className)}
     >
       {children}
     </button>

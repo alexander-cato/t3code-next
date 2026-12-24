@@ -1,10 +1,11 @@
 import {
-  CustomModelSetting,
   ProviderDriverKind,
   type ProviderInstanceConfig,
-  TrimmedString,
-  makeProviderSettingsSchema,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+
+import { TrimmedString } from "@t3tools/contracts/baseSchemas";
+import { CustomModelSetting } from "@t3tools/contracts/model";
+import { makeProviderSettingsSchema } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

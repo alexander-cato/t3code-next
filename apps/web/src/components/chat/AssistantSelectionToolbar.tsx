@@ -2,11 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
-  MessageId,
   type AssistantCitation,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
-import { withAssistantCitationComment } from "@t3tools/shared/assistantCitations";
+} from "@t3tools/contracts/assistantCitations";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
 import { MessageSquarePlusIcon, MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
 import {
@@ -48,6 +47,7 @@ import { Button } from "../ui/button";
 import { usePortalContainer } from "../ui/portal-container";
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
+import { withAssistantCitationComment } from "@t3tools/shared/assistantCitations";
 
 type CitationMode = "1" | "2" | "3";
 type SelectionToolbarProps = {

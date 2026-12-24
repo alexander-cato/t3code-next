@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ORCHESTRATOR_MAX_AGENT_LIMIT, type ScopedThreadRef } from "@t3tools/contracts";
+import { ORCHESTRATOR_MAX_AGENT_LIMIT } from "@t3tools/contracts/orchestrators";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT } from "gt-react";
 import { XIcon } from "lucide-react";
 import { useId } from "react";

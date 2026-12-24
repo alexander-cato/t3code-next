@@ -1,4 +1,5 @@
-import { HostComputerUseGrant } from "@t3tools/contracts";
+import { HostComputerUseGrant } from "@t3tools/contracts/hostComputerUse";
+
 import * as Mac from "effect/crypto/Mac";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";

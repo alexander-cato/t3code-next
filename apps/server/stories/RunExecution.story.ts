@@ -1,10 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ChatAttachmentId,
-  ChatFileAttachment,
-  type OrchestrationV2ThreadProjection,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as Effect from "effect/Effect";
@@ -222,6 +219,47 @@ describe("Spec: Run Execution", () => {
             [taskId],
           );
           assert.equal(p.messages.filter((message) => message.createdBy === "user").length, 1);
+        }),
+      );
+    },
+  );
+
+  it.effect.each([true, false] as const)(
+    "records a scheduled job that ended with its process, without starting a turn (continue=%s)",
+    (continues) => {
+      const t1 = Thread.ref(`lost-cron-${String(continues)}`);
+      const job = {
+        taskId: "claude-session-cron:35f28405",
+        kind: "command",
+        description: "Scheduled job (13 0 * * *)",
+      } as const;
+      const server = {
+        taskId: "b8server",
+        kind: "command",
+        description: "vp dev",
+        needsUserAction: true,
+      } as const;
+      return Story.make({
+        name: `lost-cron-${String(continues)}`,
+        continueThreadsAfterServerUpdate: continues,
+        providers: {
+          claudeAgent: { driver: "claudeAgent", backgroundTasksEndWithProcess: true },
+        },
+      })(
+        Story.runningTurn(t1, "Run this at 00:13."),
+        Story.emit(Provider.backgroundTasks(t1, [job, server])),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.emit(Provider.queryLost(t1, [job, server], [job.taskId])),
+        Story.runs(t1, ["completed"]),
+        Story.projection(t1, (p) => {
+          assert.deepEqual(
+            p.runs[0]?.restartCancelledBackgroundWork?.map((work) => work.id),
+            [job.taskId],
+          );
+          assert.deepEqual(
+            p.providerThreads[0]?.pendingBackgroundTasks?.map((task) => task.taskId),
+            [server.taskId],
+          );
         }),
       );
     },
@@ -561,7 +599,11 @@ describe("Regressions: Run Execution", () => {
     "[#37290] fails the run and ends its running command when the provider process exits",
     () => {
       const t1 = Thread.ref("process-exit");
-      return story(
+      const noResume = Story.make({
+        name: "run-execution-process-exit",
+        continueThreadsAfterServerUpdate: false,
+      });
+      return noResume(
         Story.runningTurn(t1, "run the tests"),
         Story.emit(Provider.turnRunning(t1, 100)),
         Story.emit(Provider.noWait(Provider.turnRunning(t1, 125))),
@@ -585,25 +627,41 @@ describe("Regressions: Run Execution", () => {
     },
   );
 
-  it.effect("[#19127] fails the run when its event stream ends without a terminal", () => {
-    const t1 = Thread.ref("stream-eof");
-    return story(
-      Story.runningTurn(t1, "work"),
-      Story.emit(Provider.turnRunning(t1, 100)),
-      Story.emit(Provider.noWait(Provider.turnRunning(t1, 125))),
-      Story.emit(Provider.streamEnded(t1)),
-      Story.call(Provider.interruptTurn, { threadId: t1 }),
-      Story.succeed(Provider.interruptTurn),
-      Story.runs(t1, ["failed"]),
-      Story.projection(t1, (p) => {
-        assert.equal(p.providerTurns[0]?.tokenUsage?.usedTokens, 125);
-        assert.equal(p.providerTurns[0]?.status, "interrupted");
-        assert.isTrue(
-          p.providerThreads.every((providerThread) => providerThread.status === "idle"),
-        );
-      }),
-    );
-  });
+  it.effect.each([true, false] as const)(
+    "[#19127] fails the run when its event stream ends without a terminal and continues once only when enabled (%s)",
+    (continues) => {
+      const t1 = Thread.ref(`stream-eof-${String(continues)}`);
+      const streamEndStory = Story.make({
+        name: `run-execution-stream-eof-${String(continues)}`,
+        continueThreadsAfterServerUpdate: continues,
+      });
+      return streamEndStory(
+        Story.runningTurn(t1, "work"),
+        Story.emit(Provider.turnRunning(t1, 100)),
+        Story.emit(Provider.noWait(Provider.turnRunning(t1, 125))),
+        Story.emit(Provider.streamEnded(t1)),
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
+        Story.succeed(Provider.interruptTurn),
+        ...(continues
+          ? [
+              Story.turnStarts(t1, /Continue where you left off/),
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.runs(t1, ["failed", "completed"]),
+            ]
+          : [Story.runs(t1, ["failed"])]),
+        Story.projection(t1, (p) => {
+          assert.equal(p.providerTurns[0]?.tokenUsage?.usedTokens, 125);
+          assert.equal(p.providerTurns[0]?.status, continues ? "cancelled" : "interrupted");
+          assert.isTrue(
+            p.providerThreads.every((providerThread) => providerThread.status === "idle"),
+          );
+          assert.equal(p.messages.filter((message) => message.createdBy === "user").length, 1);
+          // The continuation waits for the failed turn's rollback point.
+          if (continues) assert.isNotNull(p.runs[0]?.checkpointId);
+        }),
+      );
+    },
+  );
 
   it.effect(
     "[#19127] cancels an in-flight run on shutdown without recording a provider failure",

@@ -1,23 +1,21 @@
+import { AuthRelayReadScope, AuthRelayWriteScope } from "@t3tools/contracts/auth";
 import {
-  AuthRelayReadScope,
-  AuthRelayWriteScope,
   type EnvironmentConnectReachability,
   EnvironmentHttpApi,
-  ExecutionEnvironmentDescriptor,
   formatConnectReachable,
+} from "@t3tools/contracts/environmentHttp";
+import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import {
   type RelayClientInstallProgressEvent,
   type RelayClientInstallProgressStage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/relayClient";
 import {
   isManagedEndpointProviderKind,
   RelayAuthorizationServerMetadata,
   RelayListEnvironmentsResponse,
   RelayOkResponse,
 } from "@t3tools/contracts/relay";
-import {
-  parseConnectTlsOrigin,
-  readConnectTlsEnrollment,
-} from "@t3tools/shared/connectTlsEnrollment";
+
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
@@ -35,10 +33,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as References from "effect/References";
-import * as Schema from "effect/Schema";
-import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
+import * as Prompt from "effect/cli/Prompt";
 import * as CliError from "effect/cli/CliError";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -77,6 +79,12 @@ import * as RunningServer from "./runningServer.ts";
 import { resolveHostCliHint } from "./invocation.ts";
 import * as CliService from "./service.ts";
 import { printJson } from "./thread.ts";
+import {
+  parseConnectTlsOrigin,
+  readConnectTlsEnrollment,
+} from "@t3tools/shared/connectTlsEnrollment";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Schema from "effect/Schema";
 
 const jsonFlag = Flag.Boolean("json").pipe(
   Flag.withDescription("Emit JSON instead of human-readable output."),

@@ -1,34 +1,42 @@
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import {
-  DEFAULT_SERVER_SETTINGS,
-  type EnvironmentId,
   type DeliveryStage,
   type OrchestratorTask,
   type OrchestratorHistoryItem,
   ORCHESTRATOR_RECOVERY_LIMIT,
   isGlobalOrchestratorThreadId,
-  type ServerSettings,
-  isListedThreadLineage,
-  linkOriginIsFenced,
   isOrchestratorThreadId,
   type Orchestrator,
   type OrchestratorAgent,
   type OrchestratorQueuedAgent,
   type OrchestratorList,
-  type ProjectId,
   type ProjectTask,
   type ProjectTasksInput,
   type ProjectTaskPage,
-  type OrchestrationV2ShellSnapshot,
   ProjectTaskState,
-  type ScheduledTask,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-  type TaskStage,
-  type ThreadId,
-  type TurnItemId,
-  type ThreadPullRequestLink,
-  type WellKnownTaskStageKey,
-} from "@t3tools/contracts";
+  projectTaskGroup,
+} from "@t3tools/contracts/orchestrators";
+
+import {
+  RECENT_PROJECT_USE_MS,
+  isListedThreadLineage,
+  linkOriginIsFenced,
+  type OrchestrationV2ShellSnapshot,
+} from "@t3tools/contracts/orchestrationV2";
+
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+
+import type { TaskStage, WellKnownTaskStageKey } from "@t3tools/contracts/taskStage";
+
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   assignmentStage,
@@ -46,12 +54,13 @@ import {
 } from "@t3tools/shared/threadPullRequests";
 import { parseUrl } from "@t3tools/shared/url";
 import * as DateTime from "effect/DateTime";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg, part, plural, type M } from "gt-i18n";
 
 import { threadKey } from "./state/entities.ts";
 import { threadNeedsUser } from "./state/inboxBuckets.ts";
 import type {
+  EnvironmentProject,
   EnvironmentThreadShell,
   EnvironmentThreadStructure,
   ThreadStructureVisibleTurnItem,
@@ -670,8 +679,9 @@ const REQUEST_ACTIONS = {
 
 type RequestStatus = Extract<OrchestratorChatStatus, { phase: keyof typeof REQUEST_ACTIONS }>;
 
-interface OrchestratorRequestRow {
+export interface OrchestratorRequestRow {
   readonly questions: PendingThreadRequests["userInputs"];
+  readonly approvals: PendingThreadRequests["approvals"];
   readonly source: EnvironmentThreadShell;
   readonly status: RequestStatus;
   readonly detail: string | undefined;
@@ -768,6 +778,7 @@ export function createOrchestratorRequestRowsAtom(input: {
             pending?.userInputs.filter(
               (item) => item.questions.length > 0 && item.responseCapability !== "not_resumable",
             ) ?? [],
+          approvals: pending?.approvals ?? [],
           status: first,
           detail: userOnly
             ? conciseOrchestratorReason(privateItem?.reason)
@@ -967,6 +978,11 @@ export interface ProjectStanding {
   >;
   /** Its newest activity, settled chats included; null for a project without chats. */
   readonly lastActiveAt: string | null;
+  /**
+   * Whether the user wrote in the project within `RECENT_PROJECT_USE_MS`. Agent messages and
+   * scheduled runs do not count.
+   */
+  readonly recentlyUsed: boolean;
 }
 
 export const projectStandingKey = (ref: {
@@ -1014,10 +1030,13 @@ export function orchestratorCatchUpLabel(
         merged.add(pr.url);
     }
   }
-  if (merged.size === 0 && running === 0 && failed === 0) return null;
-  return resolve(
-    msg`Since you last read: ${{ merged: merged.size }} merged · ${{ running }} running · ${{ failed }} failed`,
-  );
+  const counts = [
+    merged.size > 0 ? resolve(msg`${{ merged: merged.size }} merged`) : null,
+    running > 0 ? resolve(msg`${{ count: running }} running`) : null,
+    failed > 0 ? resolve(msg`${{ failed }} failed`) : null,
+  ].filter((count) => count !== null);
+  if (counts.length === 0) return null;
+  return resolve(msg`Since you last read: ${{ counts: counts.join(" · ") }}`);
 }
 
 /**
@@ -1027,25 +1046,62 @@ export function orchestratorCatchUpLabel(
 export function projectStandings(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   ownerByThreadKey: OrchestratorArrangement["ownerByThreadKey"],
+  /** When the user last wrote in settled chats the client does not hold, by `projectStandingKey`. */
+  olderUserMessageTimes?: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, ProjectStanding> {
-  const now = DateTime.formatIso(DateTime.nowUnsafe());
+  const nowUtc = DateTime.nowUnsafe();
+  const now = DateTime.formatIso(nowUtc);
+  const usedSince = DateTime.toEpochMillis(nowUtc) - RECENT_PROJECT_USE_MS;
   const standings = new Map<
     string,
     {
       leadRequest?: EnvironmentThreadShell;
       chats: Record<Exclude<OrchestratorAgentState, "settled">, EnvironmentThreadShell[]>;
       lastActiveAt: string | null;
+      recentlyUsed: boolean;
     }
   >();
+  const standingOf = (key: string) => {
+    let standing = standings.get(key);
+    if (standing === undefined) {
+      standing = {
+        chats: { "needs-you": [], working: [], failed: [], idle: [] },
+        lastActiveAt: null,
+        recentlyUsed: false,
+      };
+      standings.set(key, standing);
+    }
+    return standing;
+  };
+  for (const [key, at] of olderUserMessageTimes ?? []) {
+    const standing = standingOf(key);
+    standing.lastActiveAt = at;
+    standing.recentlyUsed = Date.parse(at) >= usedSince;
+  }
   for (const thread of threads) {
+    const listed = isListedThreadLineage(thread.lineage);
     if (
       thread.archivedAt !== null ||
       thread.deletedAt !== null ||
       isGlobalOrchestratorThreadId(thread.id) ||
-      !isListedThreadLineage(thread.lineage)
+      (!listed && thread.lineage.sideChat !== true)
     ) {
       continue;
     }
+    const { environmentId } = thread;
+    const owner = ownerByThreadKey.get(threadKey({ environmentId, threadId: thread.id }));
+    const key = projectStandingKey({
+      environmentId,
+      projectId: owner?.projectId ?? thread.projectId,
+    });
+    // Older servers do not say who wrote a message.
+    const usedAt =
+      thread.latestUserAuthoredMessageAt === undefined
+        ? thread.latestUserMessageAt
+        : thread.latestUserAuthoredMessageAt;
+    if (usedAt != null && Date.parse(usedAt) >= usedSince) standingOf(key).recentlyUsed = true;
+    // A side chat has no row of its own, but writing in it is using the project.
+    if (!listed) continue;
     if (isOrchestratorThreadId(thread.id)) {
       if (effectiveSnoozed(thread, { now }) || thread.settledOverride === "settled") continue;
       const status = orchestratorChatStatus(thread);
@@ -1060,20 +1116,7 @@ export function projectStandings(
       )
         continue;
     }
-    const { environmentId } = thread;
-    const owner = ownerByThreadKey.get(threadKey({ environmentId, threadId: thread.id }));
-    const key = projectStandingKey({
-      environmentId,
-      projectId: owner?.projectId ?? thread.projectId,
-    });
-    let standing = standings.get(key);
-    if (standing === undefined) {
-      standing = {
-        chats: { "needs-you": [], working: [], failed: [], idle: [] },
-        lastActiveAt: null,
-      };
-      standings.set(key, standing);
-    }
+    const standing = standingOf(key);
     if (isOrchestratorThreadId(thread.id)) {
       standing.leadRequest = thread;
       continue;
@@ -1143,18 +1186,40 @@ const PROJECT_SHELVES = ["needs-you", "working", "projects"] as const;
 export type ProjectShelf = (typeof PROJECT_SHELVES)[number];
 export const PROJECT_SHELF_LABELS = {
   "needs-you": msg("Inbox"),
-  working: msg("In progress"),
+  // The group also holds idle projects, so it does not say work is running.
+  working: msg({ context: "sidebar section" })`Active`,
   projects: msg("Projects"),
 };
 
 export type ProjectRowStatus =
-  | { readonly kind: "needs-you" | "failed" | "working"; readonly count: number }
+  | {
+      readonly kind: "needs-you" | "failed" | "working";
+      readonly count: number;
+      readonly threads?: readonly Pick<EnvironmentThreadShell, "id" | "title" | "environmentId">[];
+    }
   | { readonly kind: "waiting"; readonly count: number; readonly wait: ProjectWait }
   | { readonly kind: "quiet"; readonly activeAt: string };
 
-export function projectShelf(kind: ProjectRowStatus["kind"] | null | undefined): ProjectShelf {
-  if (kind === "needs-you") return "needs-you";
-  return kind === "working" || kind === "waiting" || kind === "failed" ? "working" : "projects";
+/**
+ * Open work holds a project in the main group, and so does a pin or the user's recent use, so a
+ * project does not drop out when its last turn ends. A scheduled wake is not open work.
+ */
+export function projectShelf(
+  status: {
+    readonly kind: ProjectRowStatus["kind"];
+    readonly wait?: ProjectWait | null;
+  } | null,
+  standing: Pick<ProjectStanding, "recentlyUsed"> | undefined,
+  project: Pick<EnvironmentProject, "pinnedAt" | "archivedAt">,
+): ProjectShelf {
+  if (status?.kind === "needs-you") return "needs-you";
+  const hasOpenWork =
+    status?.kind === "working" ||
+    status?.kind === "failed" ||
+    (status?.kind === "waiting" && typeof status.wait !== "object");
+  if (hasOpenWork) return "working";
+  const relevant = project.pinnedAt != null || standing?.recentlyUsed === true;
+  return project.archivedAt == null && relevant ? "working" : "projects";
 }
 
 export function projectShelves<Row>(
@@ -1218,7 +1283,12 @@ export function projectRowStatus(
   if (requests > 0) return { kind: "needs-you", count: requests };
   const failed = chats.failed.length + Number(ownState === "failed");
   if (failed > 0) return { kind: "failed", count: failed };
-  if (running.length) return { kind: "working", count: running.length };
+  if (running.length)
+    return {
+      kind: "working",
+      count: running.length,
+      threads: running.map(({ id, title, environmentId }) => ({ id, title, environmentId })),
+    };
 
   const wakeAt =
     viewer.nextWakeAt && !DateTime.isPastUnsafe(DateTime.makeUnsafe(viewer.nextWakeAt))
@@ -1403,6 +1473,10 @@ const TASK_REASON_COPY = {
   plan: STATUS_COPY.plan,
   draft: STATUS_COPY.draft,
 } as const satisfies Record<NonNullable<ProjectTask["reason"]>, unknown>;
+
+export function projectTaskReasonLabel(reason: NonNullable<ProjectTask["reason"]>, m: M) {
+  return m(TASK_REASON_COPY[reason]);
+}
 
 export function projectTaskDetails(item: ProjectTask, m: M): readonly string[] {
   const parts: string[] = [];
@@ -1687,6 +1761,7 @@ export function launchState(entry: OrchestratorQueuedAgent): "blocked" | "queued
   return entry.task?.missingDependency ? "blocked" : "queued";
 }
 
+/** The chat without what it delivered for an earlier assignment. */
 export function assignmentChat(
   chat: EnvironmentThreadShell,
   task: OrchestratorTask | null | undefined,
@@ -1781,7 +1856,9 @@ export function projectWorkPage(
   previous?: ProjectWorkReceipts,
   receivedAt?: number,
 ) {
-  const { projectId, state: filter, cursor } = input;
+  const { projectId, state: filter, group, cursor } = input;
+  const included = (state: ProjectTaskState) =>
+    (!filter || filter === state) && (!group || group === projectTaskGroup(state));
   const rows = new Map<ThreadId, ProjectWorkRow>();
   for (const task of page?.items ?? []) {
     if (task.projectId !== projectId) continue;
@@ -1806,7 +1883,7 @@ export function projectWorkPage(
             : entry.queuedAt;
         const key = { updatedAt, threadId: entry.threadId };
         const state = launchState(entry);
-        if ((!filter || filter === state) && accepts(key, entry.title, lead.title)) {
+        if (included(state) && accepts(key, entry.title, lead.title)) {
           rows.set(entry.threadId, {
             ...key,
             state,
@@ -1892,7 +1969,7 @@ export function projectWorkPage(
     if (current && !current.queuedLaunch) {
       if (childRequest && current.state !== "needs-you") {
         const { reason: _reason, ...rest } = current;
-        if (filter && filter !== "needs-you") rows.delete(threadId);
+        if (!included("needs-you")) rows.delete(threadId);
         else rows.set(threadId, { ...rest, state: "needs-you" });
       }
       continue;
@@ -1953,7 +2030,7 @@ export function projectWorkPage(
             : live?.section === "ready"
               ? "ready"
               : (live?.state ?? "waiting");
-    if (filter && (state !== filter || (plain && phase === "idle"))) {
+    if (!included(state) || (filter && plain && phase === "idle")) {
       rows.delete(threadId);
       continue;
     }
@@ -1994,7 +2071,7 @@ export function projectWorkPage(
     });
   }
   const all = [...rows.values()]
-    .filter((row) => !filter || row.state === filter)
+    .filter((row) => included(row.state))
     .sort((a, b) => (later(a, b) ? 1 : later(b, a) ? -1 : 0));
   const items = all.slice(0, 40);
   const tail = items.at(-1);

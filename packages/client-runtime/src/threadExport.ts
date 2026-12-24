@@ -1,8 +1,7 @@
-import {
-  type EnvironmentId,
-  OrchestrationV2ThreadTranscript,
-  type ThreadNotesSnapshot,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2ThreadTranscript } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadNotesSnapshot } from "@t3tools/contracts/threadNotes";
+
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 

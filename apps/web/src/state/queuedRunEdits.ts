@@ -1,13 +1,11 @@
 import { makeQueuedRunEditStore } from "@t3tools/client-runtime/queued-run-edit";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
-  ChatAttachment,
-  MessageId,
-  ModelSelection,
   OrchestrationMessageContext,
   ResponseContextRecord,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 
 export interface EditingQueuedRun {

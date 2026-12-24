@@ -6,32 +6,36 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { type AuthEnvironmentScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  type AuthEnvironmentScope,
-  AuthOrchestrationReadScope,
   CommandId,
   NodeId,
+  PlanId,
+  ProjectId,
+  ProviderSessionId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
   OrchestrationV2DispatchCommandError,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   type Orchestrator,
   type OrchestratorContextFile,
   OrchestratorError,
   type OrchestratorFileContent,
   type OrchestratorHistoryItem,
   type OrchestratorList,
-  PlanId,
-  ProjectId,
-  ProviderDriverKind,
-  RunId,
-  RuntimeRequestId,
-  ThreadId,
-  type ThreadPullRequestLink,
-  TurnItemId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrators";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -317,7 +321,18 @@ function askingDecisions(
         kind: "user_input" as const,
         orchestratorDecision: true as const,
       })),
-      ...(approval ? [{ ...request("release-approval"), kind: "command" as const }] : []),
+      ...(approval
+        ? [
+            {
+              ...request("release-approval"),
+              kind: "command" as const,
+              responseCapability: {
+                type: "live" as const,
+                providerSessionId: ProviderSessionId.make("session"),
+              },
+            },
+          ]
+        : []),
     ],
     turnItems: questions.map((question, index) => ({
       ...turnItemBase(question, host.id, index),
@@ -332,7 +347,10 @@ function askingDecisions(
         },
       ],
       responseMode: "message" as const,
-      decisionCard: { recommended: "Wait" },
+      decisionCard: {
+        recommended: "Wait",
+        links: [{ label: "#108", url: "https://github.com/acme/t3code/pull/108" }],
+      },
     })),
   });
 }
@@ -410,7 +428,8 @@ describe("OrchestratorWorkspace", () => {
     const heading = screen.getByRole("list", { name: "Waiting on" });
     const first = heading.getByRole("link", { name: idleAgent.title });
     const second = heading.getByRole("link", { name: waitingAgent.title });
-    await expect.element(screen.getByText("Delayed", { exact: true })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: /^Waiting 2/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Delayed/ }));
     await expect.element(heading).not.toBeInTheDocument();
     await workspace.publishList(arrange(idleAgent.id, waitingAgent.id));
     await expect.element(first).toBeVisible();
@@ -541,7 +560,8 @@ describe("OrchestratorWorkspace", () => {
     },
   );
 
-  it("keeps a decision at the composer and a separate approval in project Work", async () => {
+  it("answers a decision once beside the task it names, with a separate approval in project Work", async () => {
+    await page.viewport(1280, 1200);
     const owner = makeOwner();
     const question = hostAsking(1);
     const taskPage = Effect.succeed({
@@ -560,11 +580,11 @@ describe("OrchestratorWorkspace", () => {
     });
     await using workspace = await connectWorkspace({
       list: { global: null, orchestrators: [{ ...owner, agents: [] }] },
-      threads: [question],
+      threads: [question, idleAgent],
       details: [askingDecisions(["Release now?"])],
       taskPage: () => taskPage,
     });
-    const { orchestratorRef, projectRef } = workspace;
+    const { dispatch, dispatched, orchestratorRef, projectRef } = workspace;
     await using screen = await render(
       inApp(
         <>
@@ -575,7 +595,11 @@ describe("OrchestratorWorkspace", () => {
     );
     const questionHeading = screen.getByRole("heading", { name: "Release now?" });
     await expect.element(questionHeading).toBeVisible();
-    await expect.element(screen.getByText("No tasks yet.")).toBeVisible();
+    const needs = screen.getByRole("region", { name: "Needs your answer" });
+    await expect
+      .element(needs.getByRole("button", { name: new RegExp(idleAgent.title) }))
+      .toBeVisible();
+    await expect.element(needs.getByText(host.title, { exact: true })).not.toBeInTheDocument();
     workspace.publishDetail(askingDecisions(["Release now?"], true));
     workspace.publishThreads([
       {
@@ -586,10 +610,36 @@ describe("OrchestratorWorkspace", () => {
           createdAt: ASKED_AT,
         },
       },
+      idleAgent,
     ]);
-    await expect.element(screen.getByText("No tasks yet.")).not.toBeInTheDocument();
-    await expect.element(screen.getByText(host.title, { exact: true })).toBeVisible();
-    await expect.element(questionHeading).toBeVisible();
+    const approval = needs.getByRole("region", { name: `Approval from ${host.title}` });
+    const approve = approval.getByRole("button", { name: "Approve" });
+    await expect.element(approve).toBeEnabled();
+    const answer = needs.getByRole("button", { name: /Wait.*Recommended/ });
+    const atComposer = screen.getByRole("button", { name: /Wait.*\(recommended\)/ });
+    const sending = pendingAnswer<
+      { readonly sequence: number },
+      OrchestrationV2DispatchCommandError
+    >();
+    dispatch.mockReturnValueOnce(sending.answer);
+    await userEvent.click(answer);
+    await expect.element(answer).toHaveAttribute("aria-disabled", "true");
+    await expect.element(atComposer).toHaveAttribute("aria-disabled", "true");
+    sending.settle(Effect.fail(rejected()));
+    await expect.element(needs.getByRole("alert")).toBeVisible();
+    await userEvent.click(needs.getByRole("button", { name: "Write a reply" }));
+    await userEvent.fill(needs.getByRole("textbox", { name: "Your reply" }), "After review");
+    await userEvent.click(needs.getByRole("button", { name: "Send", exact: true }));
+    await userEvent.click(approve);
+    await expect.element(approve).toBeDisabled();
+    await vi.waitFor(() => expect(dispatched("runtime-request.respond")).toHaveLength(3));
+    expect(dispatched("runtime-request.respond").slice(1)).toMatchObject([
+      { requestId: "Release now?", answers: { choice: "After review" } },
+      { requestId: "release-approval", decision: "accept" },
+    ]);
+    workspace.publishDetail(askingDecisions([]));
+    workspace.publishThreads([host, idleAgent]);
+    await expect.element(needs.getByText("Release now?")).not.toBeInTheDocument();
   });
 
   it("shows one inline decision at a time without counting it again or losing its draft", async () => {

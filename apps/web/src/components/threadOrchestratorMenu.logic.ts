@@ -1,10 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import {
-  type ContextMenuItem,
-  isListedThreadLineage,
-  isOrchestratorThreadId,
-  linkOriginIsFenced,
-} from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import { isListedThreadLineage, linkOriginIsFenced } from "@t3tools/contracts/orchestrationV2";
+import { isOrchestratorThreadId } from "@t3tools/contracts/orchestrators";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";

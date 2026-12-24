@@ -1,10 +1,10 @@
-import type { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Resources from "../../../orchestrators/OrchestratorResources.ts";
 import * as VirtualMachineService from "../../../vm/VirtualMachineService.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { requireDeviceAccess } from "../device/handlers.ts";
 import { VmControlToolkit, VmStandardToolkit } from "./tools.ts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 const useMachine = Effect.fn("handlers.useMachine")(function* <A, E, R>(
   name: string,

@@ -8,3 +8,25 @@ c819ddbea6b3547bbdee90e8bb1aa78e0c577d27:apps/web/src/i18n/translations/fr.json:
 # generic-api-key: "api" inside the Polish word "Zapisz", then the next line's
 # 16-hex catalog key (a hash of the English source text), not a credential.
 431cfeb14f0807dc6ea6392567ad73be9719e97b:apps/mobile/src/i18n/translations/pl.json:generic-api-key:5154
+
+# generic-api-key: upstream test fixture, a GitLab upload path segment on
+# gitlab.example.com (built from joined hex chunks), not a credential.
+db6180544eba07c1310f190a6684511005a812ae:packages/source-control-gitlab/src/server/gitLabMediaFetch.test.ts:generic-api-key:10
+db6180544eba07c1310f190a6684511005a812ae:packages/source-control-gitlab/src/shared/definition.test.ts:generic-api-key:131
+
+# generic-api-key: upstream test fixture, a made-up relay host key thumbprint
+# beside other placeholder values, not a credential.
+8295a8a2392c0a29cddd7e5477c610e2d0f57999:packages/client-runtime/src/relay/managedRelayState.test.ts:generic-api-key:110
+
+# generic-api-key: 32-hex receiptToken values in eval fixture transcripts. They are
+# synthetic hashes the report-receipts tests hand back and forth, not credentials.
+7f5da8bcfba3579650a450ed8810728130e77b9f:evals/mcp-tool-use/cases/orchestrators.ndjson:generic-api-key:16
+7f5da8bcfba3579650a450ed8810728130e77b9f:evals/mcp-tool-use/cases/orchestrators.ndjson:generic-api-key:19
+7f5da8bcfba3579650a450ed8810728130e77b9f:evals/mcp-tool-use/cases/orchestrators.ndjson:generic-api-key:25
+7f5da8bcfba3579650a450ed8810728130e77b9f:evals/mcp-tool-use/cases/orchestrators.ndjson:generic-api-key:28
+
+# generic-api-key: the 16-hex catalog key of the usage page label "Tokens by type", the same in
+# every language file, beside a translation that starts with "Tokens", not a credential.
+6bee9cfa022327c41ac9422ca7cc2ec9e433c6b9:apps/web/src/i18n/translations/de.json:generic-api-key:12207
+6bee9cfa022327c41ac9422ca7cc2ec9e433c6b9:apps/web/src/i18n/translations/en.json:generic-api-key:11431
+6bee9cfa022327c41ac9422ca7cc2ec9e433c6b9:apps/web/src/i18n/translations/pt-BR.json:generic-api-key:11920

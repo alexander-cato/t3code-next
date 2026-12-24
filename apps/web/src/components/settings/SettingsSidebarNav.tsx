@@ -38,7 +38,7 @@ import {
   WrenchIcon,
   XIcon,
 } from "lucide-react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
@@ -75,7 +75,7 @@ import {
   useHasSecretProvidersEnvironment,
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
-import { needsAttention } from "./toolsSettings.logic";
+import { needsAttention } from "@t3tools/client-runtime/tools-settings";
 import { useMcpServerEntries } from "./useMcpServerEntries";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 

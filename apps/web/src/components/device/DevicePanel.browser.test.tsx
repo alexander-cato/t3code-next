@@ -1,19 +1,13 @@
-import {
-  EnvironmentId,
-  ThreadId,
-  type DeviceServiceState,
-  type IosSimulatorInput,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DeviceServiceState, IosSimulatorInput } from "@t3tools/contracts/device";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-
 import { page, userEvent } from "vite-plus/test/browser";
 import type { RightPanelSurface } from "~/rightPanelStore";
-
 import { act, render } from "../../../test/render";
-
 import { DevicePanel } from "./DevicePanel";
+
 import "~/index.css";
 
 type CommandResult =

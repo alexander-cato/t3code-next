@@ -1,6 +1,6 @@
 import type { EnvironmentOrchestrator } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { type OrchestratorProject, orchestratorProjects } from "../../orchestratorProjects";
@@ -74,6 +74,7 @@ const arrange = (
   arrangeSidebarOrchestrators({
     projects,
     statusOf: () => null,
+    standings: new Map(),
     scopedProjectKeys: null,
     hiddenThreadKeys: new Set(),
     showAll: false,
@@ -159,6 +160,17 @@ describe("arrangeSidebarOrchestrators", () => {
       ...first,
     ]);
     expect(short).toMatchObject({ moreCount: 7, needsYouCount: 3 });
+    // Recently used projects keep the list's own order among the ones at work.
+    const recent = arrange(projectsWithOrchestrators, {
+      statusOf,
+      standings: new Map([["env:p11", { recentlyUsed: true }]]),
+    });
+    expect(recent.shelves[1]?.rows.map((row) => row.project.title)).toEqual([
+      "p10",
+      "p11",
+      "p12",
+      "p14",
+    ]);
     expect(shown("env:o-p18").rows.at(-1)?.project.title).toBe("p18");
     expect(shown("env:agent").rows.some((row) => row.project.title === "p19")).toBe(false);
     expect(shown(null, true)).toMatchObject({ moreCount: 7, rows: { length: 20 } });

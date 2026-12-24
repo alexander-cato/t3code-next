@@ -1,11 +1,12 @@
-import type { UsageProviderKind } from "@t3tools/contracts";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
+
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 
 import type { ProviderUsageReader, ProviderUsageScan, UsageRecord } from "./usage.ts";
 
@@ -23,7 +24,7 @@ export function makeSqliteUsageReader<Config, R>(options: {
   readonly read: (
     sql: SqlClient.SqlClient,
     sinceMs: number,
-  ) => Effect.Effect<readonly UsageRecord[], SqlError>;
+  ) => Effect.Effect<readonly UsageRecord[], SqlError.SqlError>;
   readonly unreadableMessage: string;
 }): ProviderUsageReader<Config, FileSystem.FileSystem | Path.Path | R> {
   const cache = new Map<string, CachedRead>();

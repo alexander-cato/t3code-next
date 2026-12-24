@@ -3,12 +3,11 @@ import {
   CheckpointId,
   CheckpointScopeId,
   NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -347,7 +346,7 @@ describe("tool text output formatting", () => {
     const payload = { projects: [{ id: "project-1", title: "Example" }], nextCursor: 20 };
     const output = {
       content: JSON.stringify(payload),
-      _meta: { "io.modelcontextprotocol/serverInfo": { name: "T3 Code", version: "0.1.14" } },
+      _meta: { "io.modelcontextprotocol/serverInfo": { name: "CCode", version: "0.1.14" } },
       structuredContent: payload,
     };
     expect(turnItemOutputText(toolItem(output))).toBe(JSON.stringify(payload, null, 2));

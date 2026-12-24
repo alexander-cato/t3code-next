@@ -1,33 +1,4 @@
 import {
-  ChatAttachment,
-  CommandId,
-  isOrchestratorThreadId,
-  isGlobalOrchestratorThreadId,
-  OrchestratorTask,
-  type OrchestratorHistory,
-  type OrchestratorHistoryInput,
-  type OrchestratorHistoryItem,
-  type ProjectTasksInput,
-  linkOriginIsFenced,
-  MessageId,
-  ModelSelection,
-  ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
-  OrchestrationV2Actor,
-  OrchestrationV2CreationSource,
-  OrchestrationV2ThreadLaunchWorkspaceStrategy,
-  type OrchestrationV2ThreadShell,
-  type Orchestrator,
-  type OrchestratorAgent,
-  type OrchestratorQueuedAgent,
-  ProjectId,
-  ProviderInteractionMode,
-  RuntimeMode,
-  ThreadId,
-  ThreadPullRequestKey,
-  ThreadToolOverrides,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
-import {
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -37,11 +8,13 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerConfig } from "../config.ts";
+import { deletedWorkMark } from "../orchestration-v2/StepRetention.ts";
 import {
   type DispatchModes,
   exceededDispatchModeLimit,
@@ -49,8 +22,43 @@ import {
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type { ThreadLaunchInput } from "../orchestration-v2/ThreadLaunchService.ts";
 import { importHubs } from "./hubImport.ts";
+import * as OrchestratorReports from "./OrchestratorReports.ts";
 import * as OrchestratorContext from "./OrchestratorContext.ts";
 import { agentNote, globalOrchestratorNote, orchestratorNote } from "./orchestratorPrompt.ts";
+import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import {
+  CommandId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  isOrchestratorThreadId,
+  isGlobalOrchestratorThreadId,
+  OrchestratorTask,
+  type OrchestratorHistory,
+  type OrchestratorHistoryInput,
+  type OrchestratorHistoryItem,
+  type ProjectTasksInput,
+  ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
+  type Orchestrator,
+  type OrchestratorAgent,
+  type OrchestratorQueuedAgent,
+} from "@t3tools/contracts/orchestrators";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  linkOriginIsFenced,
+  OrchestrationV2Actor,
+  OrchestrationV2CreationSource,
+  OrchestrationV2ThreadReference,
+  OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
+import { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 
 /** Marks an agent whose past the orchestrator never asked about: only later news is reported. */
 export const BASELINE = "baseline";
@@ -62,6 +70,11 @@ export interface AgentRow {
   /** The last news the orchestrator was told, as `OrchestratorService` keys it. */
   readonly reported: string | null;
   readonly reportDigest?: string | null;
+  /** Private to the delivery ledger. Older assignments retain their existing report keys. */
+  readonly assignmentId?: string | null;
+  readonly handoffKey?: string | null;
+  readonly retryAt?: number | null;
+  readonly awaitingNotice?: number;
   readonly task?: OrchestratorTask;
 }
 
@@ -94,6 +107,7 @@ const QueuedLaunch = Schema.Struct({
   }),
   createdBy: OrchestrationV2Actor,
   creationSource: OrchestrationV2CreationSource,
+  launchedFrom: Schema.optionalKey(OrchestrationV2ThreadReference),
   /** The chats its attachments are copied from, checked again when it starts. */
   sourceThreadIds: Schema.optionalKey(Schema.Array(ThreadId)),
 });
@@ -131,6 +145,7 @@ export const queueableLaunch = (
     initialMessage,
     createdBy,
     creationSource,
+    launchedFrom,
     ...rest
   } = input;
   if (
@@ -165,6 +180,7 @@ export const queueableLaunch = (
       }),
       createdBy,
       creationSource,
+      launchedFrom: launchedFrom && definedOnly(launchedFrom),
       sourceThreadIds: sourceThreadIds.length === 0 ? undefined : sourceThreadIds,
     }),
   );
@@ -215,11 +231,15 @@ export interface ProjectTaskRow extends OrchestratorHistoryItem {
   readonly queuedRun: number;
   readonly held: number;
   readonly hasWork: number;
+  readonly agents: ReadonlyArray<ProviderInstanceId>;
 }
 const encodeText = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 const taskJson = Schema.fromJsonString(OrchestratorTask);
 const decodeTask = Schema.decodeUnknownOption(taskJson);
 const encodeTask = Schema.encodeSync(taskJson);
+const decodeAgents = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(ProviderInstanceId)),
+);
 const taskOf = (text: string | null) => {
   const task = text === null ? undefined : decodeTask(text);
   return task?._tag === "Some" ? { task: task.value } : {};
@@ -237,6 +257,7 @@ export class OrchestratorStore extends Context.Service<
     readonly orchestrators: Effect.Effect<ReadonlyArray<Coordinator>>;
     readonly global: Effect.Effect<Coordinator | null>;
     readonly globalDirectory: string;
+    readonly handoffReports: Effect.Success<ReturnType<typeof OrchestratorReports.make>>;
     readonly projectTaskRows: (
       input: ProjectTasksInput,
       limit: number,
@@ -252,7 +273,11 @@ export class OrchestratorStore extends Context.Service<
       readonly nextOffset: OrchestratorHistory["nextOffset"];
     }>;
     readonly task: (threadId: ThreadId) => Effect.Effect<OrchestratorTask | undefined>;
-    readonly saveTask: (threadId: ThreadId, task: OrchestratorTask | null) => Effect.Effect<void>;
+    readonly saveTask: (
+      threadId: ThreadId,
+      task: OrchestratorTask | null,
+      newAssignment?: boolean,
+    ) => Effect.Effect<void>;
     readonly saveQueuedTask: (id: number, task: OrchestratorTask | null) => Effect.Effect<void>;
     readonly hasOrchestratorHistory: (projectId: ProjectId) => Effect.Effect<boolean>;
     /** Their unarchived agents, newest first. One query, since the list is read on every change. */
@@ -269,6 +294,8 @@ export class OrchestratorStore extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<ThreadId>>;
     readonly add: (row: AgentRow) => Effect.Effect<void>;
     readonly remove: (threadId: ThreadId) => Effect.Effect<void>;
+    /** Forgets a membership whose launch is about to start again. Its result is still owed. */
+    readonly clearMembership: (threadId: ThreadId) => Effect.Effect<void>;
     readonly setReported: (
       row: AgentRow,
       reported: string | null,
@@ -306,7 +333,7 @@ export class OrchestratorStore extends Context.Service<
 export const make = Effect.fnUntraced(function* (
   projections: Pick<
     ProjectionStore.ProjectionStoreV2["Service"],
-    "getThreadShell" | "getShellSnapshot"
+    "getThreadShell" | "getShellSnapshot" | "getTimelinePage"
   >,
 ) {
   const sql = yield* SqlClient.SqlClient;
@@ -525,14 +552,44 @@ export const make = Effect.fnUntraced(function* (
       ? `${scope} preferences (apply only within the user's authorization, more specific instructions take precedence): ${encodeText(text)}`
       : "";
 
+  const orchestrators = sql<Coordinator>`
+    SELECT thread_id AS threadId, project_id AS projectId, title, created_at AS createdAt
+    FROM orchestration_v2_projection_threads
+    WHERE thread_id >= 'orchestrator:' AND thread_id < 'orchestrator;' AND thread_id NOT GLOB 'orchestrator:global:*'
+      AND archived_at IS NULL AND deleted_at IS NULL
+    ORDER BY created_at DESC
+  `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.orDie,
+    // Unarchiving an old one leaves two; the newest is the project's.
+    Effect.map((rows) =>
+      rows.filter(
+        (row, index) => rows.findIndex((other) => other.projectId === row.projectId) === index,
+      ),
+    ),
+  );
+
   return OrchestratorStore.of({
     global,
     globalDirectory,
     task,
-    saveTask: Effect.fn("OrchestratorStore.saveTask")(function* (threadId, task) {
-      yield* sql`UPDATE orchestrator_agents SET task=${task === null ? null : encodeTask(task)} WHERE thread_id=${threadId}`.pipe(
-        Effect.orDie,
-      );
+    saveTask: Effect.fn("OrchestratorStore.saveTask")(function* (
+      threadId,
+      task,
+      newAssignment = false,
+    ) {
+      // The public task codec omits this private key. Preserve it on evidence, holds and charges.
+      const encoded = task === null ? null : encodeTask(task);
+      yield* sql`
+        UPDATE orchestrator_agents SET task = CASE
+          WHEN ${encoded} IS NULL THEN NULL
+          WHEN ${newAssignment ? 1 : 0} OR task IS NULL
+            THEN json_set(${encoded}, '$.assignmentId', lower(hex(randomblob(16))))
+          WHEN json_valid(task) AND json_type(task, '$.assignmentId') = 'text'
+            THEN json_set(${encoded}, '$.assignmentId', json_extract(task, '$.assignmentId'))
+          ELSE ${encoded}
+        END WHERE thread_id = ${threadId}
+      `.pipe(Effect.orDie);
     }),
     saveQueuedTask: Effect.fn("OrchestratorStore.saveQueuedTask")(function* (id, task) {
       yield* sql`UPDATE orchestrator_queue SET task=${task === null ? null : encodeTask(task)} WHERE id=${id}`.pipe(
@@ -540,7 +597,7 @@ export const make = Effect.fnUntraced(function* (
       );
     }),
     projectTaskRows: Effect.fn("OrchestratorStore.projectTaskRows")(function* (
-      { projectId, query, state, cursor },
+      { projectId, query, state, group, cursor },
       limit,
     ) {
       const term = query.trim();
@@ -550,11 +607,21 @@ export const make = Effect.fnUntraced(function* (
           : state === "archived"
             ? sql`AND t.archived_at IS NOT NULL`
             : sql`AND t.archived_at IS NULL`;
+      // Only skips what is certainly finished. The caller still classifies every row.
+      const unfinished =
+        group === "open"
+          ? sql`AND t.archived_at IS NULL AND (
+              json_extract(t.payload_json,'$.settledOverride') IS NOT 'settled'
+              OR json_extract(t.payload_json,'$.snoozedUntil') IS NOT NULL
+              OR EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id=t.thread_id AND r.status='queued'))`
+          : sql``;
       const below =
         cursor === undefined
           ? sql``
           : sql`AND (updatedAt < ${cursor.updatedAt} OR (updatedAt=${cursor.updatedAt} AND threadId>${cursor.threadId}))`;
-      const rows = yield* sql<Omit<ProjectTaskRow, "task"> & { task: string | null }>`
+      const rows = yield* sql<
+        Omit<ProjectTaskRow, "task" | "agents"> & { task: string | null; agents: string }
+      >`
         WITH candidates AS (
           SELECT t.thread_id AS threadId,t.title,agent.task,
             max(t.updated_at,coalesce(json_extract(agent.task,'$.updatedAt'),'')) AS updatedAt,
@@ -570,12 +637,13 @@ export const make = Effect.fnUntraced(function* (
             AND json_extract(t.payload_json,'$.lineage.sideChat') IS NOT 1
             AND json_extract(t.payload_json,'$.lineage.workflowStep') IS NOT 1
             ${location}
+            ${unfinished}
           UNION ALL
           SELECT q.thread_id,q.title,q.task,max(q.queued_at,coalesce(json_extract(q.task,'$.updatedAt'),'')),
             owner.thread_id,owner.title,1,NULL,NULL
           FROM orchestrator_queue q
           JOIN orchestration_v2_projection_threads owner ON owner.thread_id=q.orchestrator_thread_id
-          WHERE ${!state || state === "queued" || state === "blocked" ? 1 : 0} AND owner.deleted_at IS NULL AND owner.archived_at IS NULL
+          WHERE ${group !== "finished" && (!state || state === "queued" || state === "blocked") ? 1 : 0} AND owner.deleted_at IS NULL AND owner.archived_at IS NULL
             AND (owner.project_id=${projectId} OR json_extract(q.launch,'$.projectId')=${projectId})
             AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_threads t WHERE t.thread_id=q.thread_id)
         ), page AS MATERIALIZED (
@@ -583,7 +651,7 @@ export const make = Effect.fnUntraced(function* (
           FROM candidates WHERE (${term}='' OR instr(lower(title),lower(${term}))
             OR instr(lower(ownerTitle),lower(${term})) OR instr(lower(branch),lower(${term}))
             OR instr(lower(pullRequests),lower(${term}))
-            OR instr(lower(json_remove(task,'$.instructions')),lower(${term})))
+            OR instr(lower(json_remove(task,'$.instructions','$.assignmentId')),lower(${term})))
           ${below}
           ORDER BY updatedAt DESC,threadId LIMIT ${limit}
         )
@@ -592,10 +660,20 @@ export const make = Effect.fnUntraced(function* (
           EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id=page.threadId AND r.status='queued'
             AND json_extract(r.payload_json,'$.queueHeld')=1) AS held,
           EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items i WHERE i.thread_id=page.threadId
-            AND i.type IN ('file_change','command_execution','proposed_plan','todo_list','file_search','web_search','tool_call')) AS hasWork
+            AND i.type IN ('file_change','command_execution','proposed_plan','todo_list','file_search','web_search','tool_call'))
+            OR EXISTS (SELECT 1 FROM orchestration_v2_projection_metadata m
+              WHERE m.projection_name=${deletedWorkMark("")} || page.threadId) AS hasWork,
+          (SELECT json_group_array(id) FROM (SELECT r.provider_instance_id AS id
+            FROM orchestration_v2_projection_runs r
+            WHERE r.thread_id=page.threadId AND r.provider_instance_id IS NOT NULL AND r.status<>'queued'
+            GROUP BY r.provider_instance_id ORDER BY max(r.ordinal) DESC LIMIT 6)) AS agents
         FROM page ORDER BY updatedAt DESC,threadId
       `.pipe(Effect.orDie);
-      return rows.map(({ task, ...row }) => ({ ...row, ...taskOf(task) }));
+      return rows.map(({ task, agents, ...row }) => ({
+        ...row,
+        ...taskOf(task),
+        agents: Option.getOrElse(decodeAgents(agents), () => []),
+      }));
     }),
     workPage: Effect.fn("OrchestratorStore.workPage")(function* (
       { query, offset },
@@ -626,7 +704,7 @@ export const make = Effect.fnUntraced(function* (
           AND json_extract(t.payload_json,'$.lineage.sideChat') IS NOT 1
           AND json_extract(t.payload_json,'$.lineage.workflowStep') IS NOT 1
           AND (${search}='' OR instr(lower(t.title),lower(${search})) OR instr(lower(p.title),lower(${search}))
-            OR instr(lower(json_remove(agent.task,'$.instructions')),lower(${search}))
+            OR instr(lower(json_remove(agent.task,'$.instructions','$.assignmentId')),lower(${search}))
             OR instr(lower(json_extract(t.payload_json,'$.branch')),lower(${search}))
             OR instr(lower(json_extract(t.payload_json,'$.pullRequests')),lower(${search})))
         ORDER BY updatedAt DESC, t.thread_id
@@ -642,22 +720,8 @@ export const make = Effect.fnUntraced(function* (
         nextOffset: rows.length > PAGE_SIZE ? offset + PAGE_SIZE : null,
       };
     }),
-    orchestrators: sql<Coordinator>`
-      SELECT thread_id AS threadId, project_id AS projectId, title, created_at AS createdAt
-      FROM orchestration_v2_projection_threads
-      WHERE thread_id >= 'orchestrator:' AND thread_id < 'orchestrator;' AND thread_id NOT GLOB 'orchestrator:global:*'
-        AND archived_at IS NULL AND deleted_at IS NULL
-      ORDER BY created_at DESC
-    `.pipe(
-      NodeSqliteClient.readOnly,
-      Effect.orDie,
-      // Unarchiving an old one leaves two; the newest is the project's.
-      Effect.map((rows) =>
-        rows.filter(
-          (row, index) => rows.findIndex((other) => other.projectId === row.projectId) === index,
-        ),
-      ),
-    ),
+    orchestrators,
+    handoffReports: yield* OrchestratorReports.make(projections, global, orchestrators),
     hasOrchestratorHistory: Effect.fn("OrchestratorStore.hasOrchestratorHistory")(
       function* (projectId) {
         const rows = yield* sql`
@@ -672,9 +736,13 @@ export const make = Effect.fnUntraced(function* (
     ),
     listedAgents,
     agents: sql<Omit<AgentRow, "task"> & { task: string | null }>`
-      SELECT thread_id AS threadId, orchestrator_thread_id AS orchestratorThreadId,
-             added_by AS addedBy, reported,report_digest AS reportDigest,task
-      FROM orchestrator_agents
+      SELECT a.thread_id AS threadId, a.orchestrator_thread_id AS orchestratorThreadId,
+             a.added_by AS addedBy, a.reported, a.report_digest AS reportDigest, a.task,
+             CASE WHEN json_valid(a.task) THEN json_extract(a.task, '$.assignmentId') END AS assignmentId,
+             w.handoff_id AS handoffKey, w.retry_at AS retryAt,
+             (w.worker_id IS NOT NULL AND w.notice_id IS NULL) AS awaitingNotice
+      FROM orchestrator_agents a LEFT JOIN orchestrator_report_workers w
+        ON w.worker_id=a.thread_id AND w.lead_id=a.orchestrator_thread_id AND w.withdrawn=0 AND a.added_by='orchestrator'
     `.pipe(
       NodeSqliteClient.readOnly,
       Effect.orDie,
@@ -701,19 +769,31 @@ export const make = Effect.fnUntraced(function* (
     }, Effect.orDie),
     projectChats,
     add: Effect.fnUntraced(function* (row) {
+      yield* sql`UPDATE orchestrator_report_workers SET withdrawn=1 WHERE worker_id=${row.threadId}
+        AND (lead_id<>${row.orchestratorThreadId} OR ${row.addedBy}<>'orchestrator')`.pipe(
+        Effect.orDie,
+      );
       const now = DateTime.formatIso(yield* DateTime.now);
       yield* sql`
         INSERT INTO orchestrator_agents
           (thread_id, orchestrator_thread_id, added_by, added_at, reported, task)
-        VALUES (${row.threadId}, ${row.orchestratorThreadId}, ${row.addedBy}, ${now}, ${row.reported}, ${row.task ? encodeTask(row.task) : null})
+        VALUES (${row.threadId}, ${row.orchestratorThreadId}, ${row.addedBy}, ${now}, ${row.reported},
+          json_set(${row.task ? encodeTask(row.task) : null}, '$.assignmentId', lower(hex(randomblob(16)))))
         ON CONFLICT(thread_id) DO UPDATE SET
           orchestrator_thread_id=excluded.orchestrator_thread_id, added_by=excluded.added_by,
-          added_at=excluded.added_at, reported=excluded.reported, report_digest=NULL
+          added_at=excluded.added_at, reported=excluded.reported, report_digest=NULL,
+          task=excluded.task
+        WHERE orchestrator_agents.orchestrator_thread_id <> excluded.orchestrator_thread_id
       `.pipe(Effect.orDie);
     }),
-    remove: Effect.fnUntraced(function* (threadId) {
+    clearMembership: Effect.fnUntraced(function* (threadId) {
       yield* sql`DELETE FROM orchestrator_agents WHERE thread_id = ${threadId}`.pipe(Effect.orDie);
     }),
+    remove: Effect.fnUntraced(function* (threadId) {
+      yield* sql`UPDATE orchestrator_report_workers SET withdrawn=1
+        WHERE worker_id=${threadId}`;
+      yield* sql`DELETE FROM orchestrator_agents WHERE thread_id = ${threadId}`;
+    }, Effect.orDie),
     setReported: Effect.fnUntraced(function* (row, reported, digest = null) {
       yield* sql`
         UPDATE orchestrator_agents SET reported = ${reported}, report_digest=${digest}
@@ -749,9 +829,13 @@ export const make = Effect.fnUntraced(function* (
     dequeue: Effect.fnUntraced(function* (threadId) {
       const removed = yield* sql<{ readonly threadId: ThreadId }>`
         DELETE FROM orchestrator_queue WHERE thread_id = ${threadId} RETURNING thread_id AS threadId
-      `.pipe(Effect.orDie);
+      `;
+      if (removed.length)
+        yield* sql`UPDATE orchestrator_report_workers SET withdrawn=1 WHERE worker_id=${threadId}
+          AND NOT EXISTS (SELECT 1 FROM orchestrator_agents a WHERE a.thread_id=${threadId}
+            AND a.orchestrator_thread_id=orchestrator_report_workers.lead_id AND a.added_by='orchestrator')`;
       return removed.length > 0;
-    }),
+    }, Effect.orDie),
     agentLimit,
     agentLimits,
     setAgentLimit: Effect.fnUntraced(function* (projectId, limit) {

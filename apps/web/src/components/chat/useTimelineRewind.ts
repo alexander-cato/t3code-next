@@ -6,14 +6,9 @@ import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { SessionPhase } from "../../types";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type MessageId,
-  type ScopedThreadRef,
-  type ThreadId,
-  type RunId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, MessageId, ThreadId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
@@ -26,9 +21,11 @@ import { type ChatMessage } from "../../types";
 import { newThreadId } from "~/lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useComposerDraftStore } from "../../composerDraftStore";
-import { threadEnvironment } from "../../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { readLastFinishedRunId } from "@t3tools/client-runtime/state/thread-rewind";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { waitForThreadShell } from "../../state/entities";
-import { openRevertConfirm } from "./ChatOverlayHosts";
+import { openRevertConfirm, type PendingRevert } from "./ChatOverlayHosts";
 import { assetEnvironment } from "../../state/assets";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -42,7 +39,7 @@ interface TimelineRewindInput {
   readonly routeThreadRef: ScopedThreadRef;
   readonly routeThreadKey: string;
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
-  readonly serverProjection: ThreadStructure | null;
+  readonly serverProjection: Pick<ThreadStructure, "checkpoints" | "checkpointScopes"> | null;
   readonly activeThread: EnvironmentThreadShell | undefined;
   readonly timelineMessages: ReadonlyArray<ChatMessage>;
   readonly phase: SessionPhase;
@@ -99,9 +96,13 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   const onRevertToTurnCount = async (
     turnCount: number,
     messageId: MessageId,
-    restoreFiles?: boolean,
-    editedText?: string,
+    confirmed?: {
+      readonly lastFinishedRunId: RunId | null;
+      readonly restoreFiles: boolean;
+      readonly editedText?: string;
+    },
   ) => {
+    const editedText = confirmed?.editedText;
     const localApi = readLocalApi();
     if (
       !localApi ||
@@ -148,8 +149,15 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       );
       return;
     }
-    if (restoreFiles === undefined) {
-      openRevertConfirm(routeThreadKey, { turnCount, messageId });
+    if (confirmed === undefined) {
+      openRevertConfirm(routeThreadKey, {
+        turnCount,
+        messageId,
+        lastFinishedRunId: readLastFinishedRunId(
+          appAtomRegistry,
+          environmentThreadDetails.stateAtom(routeThreadRef),
+        ),
+      });
       return;
     }
 
@@ -164,7 +172,8 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       routeThreadRef,
       threadId: activeThread.id,
       turnCount,
-      restoreFiles,
+      lastFinishedRunId: confirmed.lastFinishedRunId,
+      restoreFiles: confirmed.restoreFiles,
       // Keep the live checkpoint identity when command context refetches a bounded window.
       checkpoint: findRevertCheckpoint(serverProjection, turnCount),
       draftTarget: composerDraftTarget,
@@ -190,12 +199,20 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       });
     }
   };
-  const editAndResend = useStableCallback((turnCount: number, messageId: MessageId, text: string) =>
-    onRevertToTurnCount(turnCount, messageId, false, text),
+  const editAndResend = useStableCallback(
+    (turnCount: number, messageId: MessageId, text: string, lastFinishedRunId: RunId | null) =>
+      onRevertToTurnCount(turnCount, messageId, {
+        lastFinishedRunId,
+        restoreFiles: false,
+        editedText: text,
+      }),
   );
   const onRevertToTurnCountStable = useStableCallback(onRevertToTurnCount);
-  const onConfirmRevert = (turnCount: number, messageId: MessageId, restoreFiles: boolean) => {
-    void onRevertToTurnCount(turnCount, messageId, restoreFiles);
+  const onConfirmRevert = (pending: PendingRevert, restoreFiles: boolean) => {
+    void onRevertToTurnCount(pending.turnCount, pending.messageId, {
+      lastFinishedRunId: pending.lastFinishedRunId,
+      restoreFiles,
+    });
   };
   const onConfirmRevertStable = useStableCallback(onConfirmRevert);
 

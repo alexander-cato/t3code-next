@@ -4,7 +4,8 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
-import { ProjectId, type TerminalEvent, type TerminalSessionSnapshot } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { TerminalEvent, TerminalSessionSnapshot } from "@t3tools/contracts/terminal";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -17,8 +18,9 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { TestClock } from "effect/testing";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ServerConfig from "../config.ts";
@@ -271,12 +273,45 @@ const makeHarness = Effect.fn(function* (options: {
       ),
     ),
   );
+  const project = {
+    id: ProjectId.make("project-1"),
+    workspaceRoot: projectRoot,
+    title: "Setup",
+    repositoryIdentity: null,
+    faviconPath: null,
+    defaultModelSelection: null,
+    defaultThreadEnvMode: null,
+    trackedFolders: [],
+    pinnedAt: null,
+    archivedAt: null,
+    deletedAt: null,
+    createdAt: "2026-06-20T00:00:00.000Z",
+    updatedAt: "2026-06-20T00:00:00.000Z",
+    scripts: [
+      {
+        id: "setup",
+        name: "Setup",
+        command: options.command ?? "vp i",
+        icon: "configure" as const,
+        runOnWorktreeCreate: true,
+      },
+    ],
+  };
+  let available = true;
   const context = yield* Layer.build(
     ProjectSetupScriptRunner.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           terminals,
-          layerProjectService,
+          Layer.effect(
+            ProjectService.ProjectService,
+            Effect.map(ProjectService.ProjectService, (service) =>
+              ProjectService.ProjectService.of({
+                ...service,
+                getById: () => (available ? Effect.succeedSome(project) : Effect.succeedNone),
+              }),
+            ),
+          ).pipe(Layer.provide(layerProjectService)),
           layerProjectionStore,
           layerSettings,
           layerNode,
@@ -285,25 +320,17 @@ const makeHarness = Effect.fn(function* (options: {
     ),
   );
   const runner = Context.get(context, ProjectSetupScriptRunner.ProjectSetupScriptRunner);
-  const start = runner.runForThread({
+  const input: ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput = {
     threadId,
     worktreePath,
+    project,
     ...(options.canWriteCommand ? { canWriteCommand: options.canWriteCommand } : {}),
     observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
-    project: {
-      id: ProjectId.make("project-1"),
-      workspaceRoot: projectRoot,
-      scripts: [
-        {
-          id: "setup",
-          name: "Setup",
-          command: options.command ?? "vp i",
-          icon: "configure",
-          runOnWorktreeCreate: true,
-        },
-      ],
-    },
-  });
+  };
+  const start = runner.runForThread(input);
+  const launch = (
+    overrides: Partial<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput> = {},
+  ) => runner.runForThread({ ...input, worktreeLaunch: "attach", ...overrides });
   const emitOutput = (data: string) =>
     Effect.suspend(() => {
       const proc = processes.at(-1);
@@ -344,6 +371,12 @@ const makeHarness = Effect.fn(function* (options: {
   const emitClosed = () => realManager.close({ threadId, terminalId }).pipe(Effect.asVoid);
   return {
     start,
+    launch,
+    fs,
+    worktreePath,
+    withdrawProject: () => {
+      available = false;
+    },
     listeners,
     writes,
     outputLines,
@@ -372,6 +405,63 @@ const setup = Effect.fn(function* (
 });
 
 describe("ProjectSetupScriptRunner", () => {
+  it.effect.each(["written", "denied", "cancelled", "deleted", "retargeted"] as const)(
+    "rechecks a waiting attachment after the first writer is %s",
+    (scenario) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({});
+        const waiting = yield* Deferred.make<void>();
+        const first = yield* h.launch({
+          worktreeLaunch: "create",
+          canWriteCommand: Effect.succeed(scenario !== "denied"),
+        });
+        if (first.status !== "started" || !first.commandWritten || !first.completion)
+          return yield* Effect.die("missing first writer");
+        const waiter = yield* h
+          .launch({
+            threadId: "thread-2",
+            onSetupWait: Deferred.succeed(waiting, undefined).pipe(Effect.asVoid),
+            ownsPreparation: Effect.succeed(true),
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(waiting);
+        if (scenario === "cancelled") yield* Fiber.interrupt(waiter);
+        if (scenario === "deleted") h.withdrawProject();
+        if (scenario === "retargeted") {
+          yield* h.fs.rename(h.worktreePath, h.worktreePath + ".old");
+          yield* h.fs.makeDirectory(h.worktreePath);
+        }
+        yield* h.emitOutput("% \x1b[?2004h");
+        const accepted = scenario !== "denied" && scenario !== "retargeted";
+        expect(yield* first.commandWritten).toBe(accepted);
+        if (scenario !== "cancelled") {
+          const attachment = yield* Fiber.join(waiter);
+          expect(attachment.status).toBe(
+            scenario === "written"
+              ? "setup-running"
+              : scenario === "denied"
+                ? "started"
+                : "invalidated",
+          );
+          if (scenario === "denied" && attachment.status === "started") {
+            yield* h.emitOutput("% \x1b[?2004h");
+            expect(yield* attachment.commandWritten!).toBe(true);
+          }
+        }
+        if (scenario === "retargeted") {
+          expect(yield* Queue.size(h.writes)).toBe(0);
+          return;
+        }
+        const command = yield* Queue.take(h.writes);
+        expect(yield* Queue.size(h.writes)).toBe(0);
+        const token = command.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+        expect(token).toBeDefined();
+        yield* h.emitOutput(`${token}0\r\n% `);
+        if (accepted) expect(yield* first.completion).toMatchObject({ exitCode: 0 });
+        expect((yield* h.launch()).status).toBe("started");
+      }),
+  );
+
   it.effect("writes immediately when the spawned fallback is PowerShell", () =>
     Effect.gen(function* () {
       const { writes } = yield* setup({
@@ -549,7 +639,9 @@ const runObservedSetup = Effect.fnUntraced(function* (
 ) {
   const { writes, outputLines, emitOutput, emitClosed, completion } = yield* setup({
     command,
-    ...(shell === "pwsh" ? { shell: "pwsh" } : {}),
+    // The harness executes the submission in the shell it names; the resolver must agree,
+    // since zsh completion syntax is not valid bash.
+    shell: shell === "pwsh" ? "pwsh" : "/bin/bash",
   });
   yield* emitOutput("\x1b[?2004h");
   const submitted = yield* Queue.take(writes);
@@ -640,6 +732,17 @@ describe.skipIf(!pwshAvailable)("PowerShell setup completion", () => {
     { name: "a throw", command: "Write-Output started\r\nthrow 'boom'", exitCode: 1 },
     { name: "a syntax error", command: "if (", exitCode: 1 },
     { name: "a native exit code", command: "pwsh -NoProfile -Command 'exit 7'", exitCode: 7 },
+    { name: "an explicit exit", command: "Write-Output started\r\nexit 5", exitCode: 5 },
+    {
+      name: "a missing command before an exit",
+      command: "t3-missing-command\r\nexit $LASTEXITCODE",
+      exitCode: 1,
+    },
+    {
+      name: "a failed cmdlet beside an exit not taken",
+      command: "if ($false) { exit 2 }\r\nGet-Item ./.t3-missing-path",
+      exitCode: 1,
+    },
     {
       name: "a failed cmdlet after a native success",
       command: "pwsh -NoProfile -Command 'exit 0'\r\nGet-Item ./.t3-missing-path",

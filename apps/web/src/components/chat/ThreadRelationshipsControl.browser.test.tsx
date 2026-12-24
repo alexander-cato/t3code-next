@@ -1,21 +1,25 @@
-import type { EnvironmentOrchestrator } from "@t3tools/client-runtime/orchestrator-presentation";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
-import {
-  EnvironmentId,
-  NodeId,
-  ThreadId,
-  type OrchestrationV2ThreadFamily,
-  type ScopedThreadRef,
-  type ServerProvider,
-} from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import * as DateTime from "effect/DateTime";
-import { AsyncResult } from "effect/reactivity";
+import "~/index.css";
+import { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadFamily } from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
+import type { Thread } from "../../types";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { render } from "../../../test/render";
+import { isMacPlatform } from "../../lib/utils";
+import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import { makeThreadFixture, makeThreadProjectionFixture } from "../../test-fixtures";
+import { ToastProvider } from "../ui/toast";
+import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
+import type { EnvironmentOrchestrator } from "@t3tools/client-runtime/orchestrator-presentation";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import "~/index.css";
-import type { Thread } from "../../types";
 
 const state = vi.hoisted(() => ({
   projection: null as unknown,
@@ -127,15 +131,6 @@ vi.mock(import("../../state/use-atom-command"), () => ({
       ? AsyncResult.success(undefined)
       : AsyncResult.failure(Cause.fail(new Error("Connection lost")))) as never,
 }));
-
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-
-import { render } from "../../../test/render";
-import { isMacPlatform } from "../../lib/utils";
-import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
-import { makeThreadFixture, makeThreadProjectionFixture } from "../../test-fixtures";
-import { ToastProvider } from "../ui/toast";
-import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 
 const environmentId = EnvironmentId.make("environment");
 const threadId = ThreadId.make("fork");

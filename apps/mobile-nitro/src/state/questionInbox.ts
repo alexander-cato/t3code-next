@@ -1,9 +1,11 @@
-import { Atom } from "effect/reactivity";
-import type { QuestionDrafts } from "@t3tools/client-runtime/state/question-inbox";
+import * as Atom from "effect/reactivity/Atom";
+import {
+  type QuestionDrafts,
+  createQuestionInbox,
+} from "@t3tools/client-runtime/state/question-inbox";
 import { questionAnswerModel } from "@t3tools/client-runtime/state/thread-requests";
-import { createQuestionInbox } from "@t3tools/client-runtime/state/question-inbox";
-import { queueComposerDraft } from "../features/thread/Composer.tsx";
-import { readComposerDraft } from "./composerDrafts.ts";
+
+import { recoverComposerText } from "../features/thread/Composer.tsx";
 import { appAtomRegistry } from "./registry.ts";
 import { readEnvironmentScope } from "./server.ts";
 import {
@@ -30,11 +32,6 @@ export const questionInbox = createQuestionInbox(
     drafts: Atom.make<QuestionDrafts>({}).pipe(Atom.keepAlive),
     reconcileModel: reconcileAnswerModel,
 
-    recoverText(ref, text) {
-      const key = `${ref.environmentId}:${ref.threadId}`;
-      const current = readComposerDraft(key).text;
-      const next = current ? current + "\n\n" + text : text;
-      queueComposerDraft(ref, next, "append");
-    },
+    recoverText: recoverComposerText,
   },
 );

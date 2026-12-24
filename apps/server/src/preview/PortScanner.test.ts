@@ -1,7 +1,9 @@
 import * as NodeNet from "node:net";
 
 import { it as effectIt } from "@effect/vitest";
-import { ThreadId, type DiscoveredLocalServer } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DiscoveredLocalServer } from "@t3tools/contracts/preview";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Duration from "effect/Duration";
@@ -13,15 +15,18 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { expect, vi } from "vite-plus/test";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as FfiRs from "ffi-rs";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as MacProcessEnvironment from "../process/macProcessEnvironment.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
 import * as WindowsProcessNames from "../process/windowsProcessNames.ts";
 import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PortScanner from "./PortScanner.ts";
 
+// Made-up agent and server pids start at 9000000, above any real one, so none can be this process.
 const makeBackgroundPolicy = (shouldRunOpportunisticWork: Effect.Effect<boolean>) =>
   Layer.succeed(
     BackgroundPolicy.BackgroundPolicy,
@@ -224,11 +229,11 @@ effectIt.effect.each([
   const missing = FileSystem.makeNoop({});
   let failing = true;
   const layer = layerProbeFailure(
-    () => Effect.succeed(processOutput(`p4242\ncnode\nn*:${LSOF_TEST_PORT}\n`)),
+    () => Effect.succeed(processOutput(`p9004242\ncnode\nn*:${LSOF_TEST_PORT}\n`)),
     undefined,
     FileSystem.layerNoop({
       readFileString: (path) => {
-        if (path !== "/proc/4242/environ") return missing.readFileString(path);
+        if (path !== "/proc/9004242/environ") return missing.readFileString(path);
         return failing ? read : Effect.succeed(`${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`);
       },
     }),
@@ -240,7 +245,7 @@ effectIt.effect.each([
     const open = scanner.retain.pipe(Effect.andThen(scanner.scan()), Effect.scoped);
     yield* Effect.exit(open);
     failing = false;
-    expect(yield* open).toMatchObject([{ pid: 4242, agent: { threadId: "thread-agent" } }]);
+    expect(yield* open).toMatchObject([{ pid: 9004242, agent: { threadId: "thread-agent" } }]);
   }).pipe(Effect.provide(layer));
 });
 
@@ -347,16 +352,16 @@ effectIt.effect(
           .replace("0100007F:223D", "0101007F:1388")
           .replace("5001", "5007"),
       "/proc/net/tcp6": PROC_NET_TCP6,
-      "/proc/4242/comm": "python3\n",
+      "/proc/9004242/comm": "python3\n",
     };
     const procFds: Record<string, Record<string, string>> = {
-      "4242": {
+      "9004242": {
         "0": "/dev/null",
         "3": "socket:[5001]",
         "4": "socket:[5004]",
         "5": "socket:[5007]",
       },
-      "77": { "5": "socket:[9999]" },
+      "9000077": { "5": "socket:[9999]" },
     };
     const missing = FileSystem.makeNoop({});
     const fileSystem = FileSystem.layerNoop({
@@ -365,7 +370,7 @@ effectIt.effect(
         return content === undefined ? missing.readFileString(path) : Effect.succeed(content);
       },
       readDirectory: (path) => {
-        if (path === "/proc") return Effect.succeed(["self", "77", "4242"]);
+        if (path === "/proc") return Effect.succeed(["self", "9000077", "9004242"]);
         const pid = /^\/proc\/(\d+)\/fd$/.exec(path)?.[1];
         const fds = pid === undefined ? undefined : procFds[pid];
         if (pid === undefined || fds === undefined) return missing.readDirectory(path);
@@ -386,28 +391,28 @@ effectIt.effect(
     const layer = layerProbeFailure(
       () => {
         lsofSpawns += 1;
-        return Effect.succeed(processOutput("p4242\ncpython3\nn*:3001\nn*:8765\n"));
+        return Effect.succeed(processOutput("p9004242\ncpython3\nn*:3001\nn*:8765\n"));
       },
       fetchFn,
       fileSystem,
     );
 
     return Effect.gen(function* () {
-      const scanner = yield* ownedScanner([4242]);
+      const scanner = yield* ownedScanner([9004242]);
       const first = yield* scanner.scan();
       expect(
         first.map(({ port, pid, processName, url }) => ({ port, pid, processName, url })),
       ).toEqual([
-        { port: 3001, pid: 4242, processName: "python3", url: "http://localhost:3001" },
-        { port: 8765, pid: 4242, processName: "python3", url: "http://localhost:8765" },
+        { port: 3001, pid: 9004242, processName: "python3", url: "http://localhost:3001" },
+        { port: 8765, pid: 9004242, processName: "python3", url: "http://localhost:8765" },
       ]);
       yield* scanner.scan();
       expect(lsofSpawns).toBe(0);
-      expect(fdWalks).toEqual(["77", "4242", "77", "4242"]);
+      expect(fdWalks).toEqual(["9000077", "9004242", "9000077", "9004242"]);
       yield* scanner.scan();
       yield* scanner.scan();
-      expect(fdWalks).toEqual(["77", "4242", "77", "4242", "77", "4242"]);
-      procFds["77"]!["6"] = "socket:[5006]";
+      expect(fdWalks).toEqual(["9000077", "9004242", "9000077", "9004242", "9000077", "9004242"]);
+      procFds["9000077"]!["6"] = "socket:[5006]";
       procFiles["/proc/net/tcp6"] =
         PROC_NET_TCP6 + PROC_NET_TCP.split("\n")[1]!.replace("5001", "5006");
       expect((yield* scanner.scan()).map(({ port }) => port)).toEqual([3001]);
@@ -421,21 +426,84 @@ effectIt.effect(
 
       procFiles["/proc/net/tcp"] = PROC_NET_TCP;
       procFiles["/proc/net/tcp6"] = PROC_NET_TCP6;
-      expect((yield* scanner.scan()).map(({ pid }) => pid)).toEqual([4242, 4242]);
+      expect((yield* scanner.scan()).map(({ pid }) => pid)).toEqual([9004242, 9004242]);
       yield* scanner.retain.pipe(Effect.scoped);
-      procFds["77"] = procFds["4242"]!;
-      delete procFds["4242"];
-      procFiles["/proc/77/comm"] = "python3\n";
+      procFds["9000077"] = procFds["9004242"]!;
+      delete procFds["9004242"];
+      procFiles["/proc/9000077/comm"] = "python3\n";
       yield* scanner.registerTerminalProcesses({
         threadId: "scanner-thread",
         terminalId: "scanner-terminal",
-        processIds: [77],
+        processIds: [9000077],
       });
       expect((yield* scanner.scan()).map(({ port, pid }) => ({ port, pid }))).toEqual([
-        { port: 3001, pid: 77 },
-        { port: 8765, pid: 77 },
+        { port: 3001, pid: 9000077 },
+        { port: 8765, pid: 9000077 },
       ]);
     }).pipe(Effect.provide(layer));
+  },
+);
+
+effectIt.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+  "walks a large real Linux process table for socket owners off the event loop",
+  () => {
+    // Only this process is real; absent pids size the table around the worker threshold.
+    const scanWithProcessTable = (absentPids: number, port: number) => {
+      let fdReadLinks = 0;
+      const fileSystem = Layer.effect(
+        FileSystem.FileSystem,
+        Effect.map(Effect.service(FileSystem.FileSystem), (real) =>
+          FileSystem.FileSystem.of({
+            ...real,
+            readDirectory: (path, options) =>
+              path === "/proc"
+                ? Effect.succeed([
+                    String(process.pid),
+                    ...Array.from({ length: absentPids }, (_, i) => String(99_999_000 + i)),
+                  ])
+                : real.readDirectory(path, options),
+            readLink: (path) => {
+              if (/^\/proc\/\d+\/fd\//.test(path)) fdReadLinks += 1;
+              return real.readLink(path);
+            },
+          }),
+        ),
+      ).pipe(Layer.provide(NodeServices.layer));
+      return Effect.gen(function* () {
+        const scanner = yield* ownedScanner([process.pid]);
+        const servers = yield* scanner.scan();
+        return {
+          owner: servers
+            .filter((server) => server.port === port)
+            .map(({ pid, processName }) => ({ pid, processName })),
+          fdReadLinks,
+        };
+      }).pipe(
+        Effect.provide(layerProbeFailure(() => lsofNotInstalled, globalThis.fetch, fileSystem)),
+      );
+    };
+    return Effect.gen(function* () {
+      const port = yield* Effect.acquireRelease(
+        Effect.promise(
+          () =>
+            new Promise<{ readonly server: NodeNet.Server; readonly port: number }>((resolve) => {
+              const server = NodeNet.createServer();
+              server.listen(0, "127.0.0.1", () => {
+                const address = server.address();
+                resolve({ server, port: typeof address === "object" ? address!.port : 0 });
+              });
+            }),
+        ),
+        ({ server }) =>
+          Effect.promise(() => new Promise<void>((done) => server.close(() => done()))),
+      ).pipe(Effect.map(({ port }) => port));
+      const inWorker = yield* scanWithProcessTable(127, port);
+      const onEventLoop = yield* scanWithProcessTable(126, port);
+      expect(inWorker.owner).toEqual([{ pid: process.pid, processName: expect.any(String) }]);
+      expect(inWorker.owner).toEqual(onEventLoop.owner);
+      expect(onEventLoop.fdReadLinks).toBeGreaterThan(0);
+      expect(inWorker.fdReadLinks, "per-descriptor readLink jobs on the event loop").toBe(0);
+    }).pipe(Effect.scoped);
   },
 );
 
@@ -635,28 +703,28 @@ effectIt.effect(
 );
 
 effectIt.effect("rechecks the socket owner before stopping a Linux server without lsof", () => {
-  let holder = "4242";
+  let holder = "9004242";
   const missing = FileSystem.makeNoop({});
   const layer = layerProbeFailure(
     (input) =>
       isLsofProbe(input)
         ? lsofNotInstalled
-        : Effect.succeed(processOutput("4242 1 4300\n5000 1 5300\n")),
+        : Effect.succeed(processOutput("9004242 1 9004300\n9005000 1 9005300\n")),
     () => Promise.resolve(new Response("app", { headers: { "content-type": "text/html" } })),
     FileSystem.layerNoop({
       readFileString: (path) => {
         if (path === "/proc/net/tcp") {
           return Effect.succeed(PROC_NET_TCP.split("\n").slice(0, 2).join("\n"));
         }
-        if (/^\/proc\/(4242|5000)\/comm$/.test(path)) return Effect.succeed("node\n");
-        if (/^\/proc\/(4242|5000)\/environ$/.test(path)) {
+        if (/^\/proc\/(9004242|9005000)\/comm$/.test(path)) return Effect.succeed("node\n");
+        if (/^\/proc\/(9004242|9005000)\/environ$/.test(path)) {
           return Effect.succeed(`${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`);
         }
         return missing.readFileString(path);
       },
       readDirectory: (path) => {
-        if (path === "/proc") return Effect.succeed(["4242", "5000"]);
-        if (/^\/proc\/(4242|5000)\/fd$/.test(path)) {
+        if (path === "/proc") return Effect.succeed(["9004242", "9005000"]);
+        if (/^\/proc\/(9004242|9005000)\/fd$/.test(path)) {
           return Effect.succeed(path === `/proc/${holder}/fd` ? ["3"] : []);
         }
         return missing.readDirectory(path);
@@ -669,18 +737,18 @@ effectIt.effect("rechecks the socket owner before stopping a Linux server withou
   const signal = makeMissingSignal();
   return Effect.gen(function* () {
     const scanner = yield* PortScanner.PortDiscovery;
-    expect(yield* scanner.scan()).toMatchObject([{ pid: 4242, port: 8765 }]);
+    expect(yield* scanner.scan()).toMatchObject([{ pid: 9004242, port: 8765 }]);
 
     // The socket outlives its original holder. Its old pid now belongs to another agent job.
-    holder = "5000";
+    holder = "9005000";
     const result = yield* scanner
-      .stopServer({ pid: 4242, port: 8765 })
+      .stopServer({ pid: 9004242, port: 8765 })
       .pipe(Effect.match({ onFailure: (error) => error.reason, onSuccess: () => null }));
     expect(signal).not.toHaveBeenCalled();
     expect(result).toBe("not-found");
-    expect(yield* scanner.scan()).toMatchObject([{ pid: 5000, port: 8765 }]);
-    yield* scanner.stopServer({ pid: 5000, port: 8765 });
-    expect(signal).toHaveBeenCalledExactlyOnceWith(5300, "SIGTERM");
+    expect(yield* scanner.scan()).toMatchObject([{ pid: 9005000, port: 8765 }]);
+    yield* scanner.stopServer({ pid: 9005000, port: 8765 });
+    expect(signal).toHaveBeenCalledExactlyOnceWith(9005300, "SIGTERM");
   }).pipe(Effect.provide(layer), Effect.provideService(PortScanner.ProcessGroupSignaler, signal));
 });
 
@@ -690,8 +758,8 @@ effectIt.effect.each(["linux", "darwin"] as const)(
     const agentPort = 43_124;
     const otherPort = 43_125;
     // The agent CLI has the thread in its environment too; its own port is not a server.
-    const agentListener = `p4242\ncnode\nn127.0.0.1:${agentPort}\np4300\ncagy\nn127.0.0.1:43126\n`;
-    const otherListener = `p5000\ncpostgres\nn127.0.0.1:${otherPort}\n`;
+    const agentListener = `p9004242\ncnode\nn127.0.0.1:${agentPort}\np9004300\ncagy\nn127.0.0.1:43126\n`;
+    const otherListener = `p9005000\ncpostgres\nn127.0.0.1:${otherPort}\n`;
     let lsofStdout = otherListener;
     let lsofFails = false;
     let exitDuringLsof: (() => void) | undefined;
@@ -701,13 +769,13 @@ effectIt.effect.each(["linux", "darwin"] as const)(
     const requests: string[] = [];
     const missing = FileSystem.makeNoop({});
     const procEnviron: Record<string, string> = {
-      "/proc/4242/environ": `PATH=/usr/bin\0${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
-      "/proc/5000/environ": "PATH=/usr/bin\0",
+      "/proc/9004242/environ": `PATH=/usr/bin\0${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
+      "/proc/9005000/environ": "PATH=/usr/bin\0",
     };
     const procAgent: Record<string, string> = {
-      "/proc/4242/stat": "4242 (node) S 4300 4242 4242 0",
-      "/proc/4300/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
-      "/proc/4300/stat": `4300 (agy acp) S ${process.pid} 4300 4300 0`,
+      "/proc/9004242/stat": "9004242 (node) S 9004300 9004242 9004242 0",
+      "/proc/9004300/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
+      "/proc/9004300/stat": `9004300 (agy acp) S ${process.pid} 9004300 9004300 0`,
     };
     const layer = layerScanner.pipe(
       Layer.provide(
@@ -739,7 +807,9 @@ effectIt.effect.each(["linux", "darwin"] as const)(
                   : Effect.succeed(processOutput(lsofStdout));
               }
               if (input.args[0] === "-A") {
-                return Effect.succeed(processOutput(`4242 4300 4242\n4300 ${process.pid} 4300\n`));
+                return Effect.succeed(
+                  processOutput(`9004242 9004300 9004242\n9004300 ${process.pid} 9004300\n`),
+                );
               }
               if (environmentFails) {
                 return Effect.fail(
@@ -753,9 +823,9 @@ effectIt.effect.each(["linux", "darwin"] as const)(
               environmentReads += 1;
               return Effect.succeed(
                 processOutput(
-                  `  4242 4300 4242 node server.js PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-agent HOME=/Users/dev\n` +
-                    `  4300 ${process.pid} 4300 agy acp ${PortScanner.AGENT_THREAD_ENV}=thread-agent\n` +
-                    "  5000     1 5000 postgres -D /data PATH=/usr/bin\n",
+                  `  9004242 9004300 9004242 node server.js PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-agent HOME=/Users/dev\n` +
+                    `  9004300 ${process.pid} 9004300 agy acp ${PortScanner.AGENT_THREAD_ENV}=thread-agent\n` +
+                    "  9005000     1 9005000 postgres -D /data PATH=/usr/bin\n",
                 ),
               );
             },
@@ -796,7 +866,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
         environmentFails = false;
       }
       expect(yield* scanner.scan()).toMatchObject([
-        { port: agentPort, pid: 4242, terminal: null, agent: { threadId: "thread-agent" } },
+        { port: agentPort, pid: 9004242, terminal: null, agent: { threadId: "thread-agent" } },
       ]);
       expect(requests).toEqual([]);
 
@@ -804,8 +874,8 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       expect(environmentReads).toBe(2);
 
       // Stop reads its target's environment again rather than trust the cache, and still finds it.
-      yield* scanner.stopServer({ pid: 4242, port: agentPort });
-      expect(signal).toHaveBeenCalledExactlyOnceWith(4242, "SIGTERM");
+      yield* scanner.stopServer({ pid: 9004242, port: agentPort });
+      expect(signal).toHaveBeenCalledExactlyOnceWith(9004242, "SIGTERM");
       expect(environmentReads).toBe(3);
 
       lsofStdout = otherListener;
@@ -835,14 +905,14 @@ effectIt.effect.each(["linux", "darwin"] as const)(
     // as soon as the MCP server initializes.
     const missing = FileSystem.makeNoop({});
     const procFiles: Record<string, string> = {
-      "/proc/4300/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
-      "/proc/4300/stat": `4300 (agy) S ${process.pid} 4300 4300 0`,
-      "/proc/4400/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
-      "/proc/4400/stat": "4400 (uv) S 4300 4300 4300 0",
-      "/proc/4500/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
-      "/proc/4500/stat": "4500 (python3) S 4300 4300 4300 0",
-      "/proc/4600/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
-      "/proc/4600/stat": "4600 (python) S 4400 4300 4300 0",
+      "/proc/9004300/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
+      "/proc/9004300/stat": `9004300 (agy) S ${process.pid} 9004300 9004300 0`,
+      "/proc/9004400/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
+      "/proc/9004400/stat": "9004400 (uv) S 9004300 9004300 9004300 0",
+      "/proc/9004500/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
+      "/proc/9004500/stat": "9004500 (python3) S 9004300 9004300 9004300 0",
+      "/proc/9004600/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
+      "/proc/9004600/stat": "9004600 (python) S 9004400 9004300 9004300 0",
     };
     const layer = layerScanner.pipe(
       Layer.provide(
@@ -858,14 +928,14 @@ effectIt.effect.each(["linux", "darwin"] as const)(
               Effect.succeed(
                 processOutput(
                   isLsofProbe(input)
-                    ? "p4500\ncpython3\nn[::1]:52749\nn127.0.0.1:52750\n" +
-                        "p4600\ncpython\nn[::1]:52756\nn127.0.0.1:52757\n"
+                    ? "p9004500\ncpython3\nn[::1]:52749\nn127.0.0.1:52750\n" +
+                        "p9004600\ncpython\nn[::1]:52756\nn127.0.0.1:52757\n"
                     : input.args.includes("-E")
-                      ? `4500 4300 4300 python3 colab-mcp ${PortScanner.AGENT_THREAD_ENV}=thread-agent\n` +
-                        `4600 4400 4300 python colab-mcp ${PortScanner.AGENT_THREAD_ENV}=thread-agent\n`
+                      ? `9004500 9004300 9004300 python3 colab-mcp ${PortScanner.AGENT_THREAD_ENV}=thread-agent\n` +
+                        `9004600 9004400 9004300 python colab-mcp ${PortScanner.AGENT_THREAD_ENV}=thread-agent\n`
                       : input.args.includes("pid=,ppid=")
-                        ? `4300 ${process.pid}\n`
-                        : `4300 ${process.pid} 4300\n4400 4300 4300\n4500 4300 4300\n4600 4400 4300\n`,
+                        ? `9004300 ${process.pid}\n`
+                        : `9004300 ${process.pid} 9004300\n9004400 9004300 9004300\n9004500 9004300 9004300\n9004600 9004400 9004300\n`,
                 ),
               ),
           }),
@@ -901,15 +971,20 @@ effectIt.effect.each(
     const thread = ThreadId.make("thread-agent");
     const missing = FileSystem.makeNoop({});
     // From npm, `codex` is a Node launcher that runs the binary in its own group.
-    const codexParent = cli === "binary" ? process.pid : 4200;
+    const codexParent = cli === "binary" ? process.pid : 9004200;
     // A dev server an MCP tool starts detached inherits the MCP server's whole environment.
     const processes = new Map([
-      [4200, { parent: process.pid, group: 4200, command: "node codex.js", marked: false }],
-      [4300, { parent: codexParent, group: codexParent, command: "codex", marked: false }],
-      [4500, { parent: 4300, group: 4500, command: "node firecrawl-local mcp", marked: true }],
-      [4600, { parent: 4500, group: 4600, command: "node vite", marked: true }],
+      [9004200, { parent: process.pid, group: 9004200, command: "node codex.js", marked: false }],
+      [9004300, { parent: codexParent, group: codexParent, command: "codex", marked: false }],
+      [
+        9004500,
+        { parent: 9004300, group: 9004500, command: "node firecrawl-local mcp", marked: true },
+      ],
+      [9004600, { parent: 9004500, group: 9004600, command: "node vite", marked: true }],
       // Default spawn options leave a dev server in the MCP server's group.
-      [4700, { parent: 4500, group: 4500, command: "node server.js", marked: true }],
+      [9004800, { parent: process.pid, group: 9004800, command: "node relayed mcp", marked: true }],
+      [9004900, { parent: 9004800, group: 9004800, command: "node server.js", marked: true }],
+      [9004700, { parent: 9004500, group: 9004500, command: "node server.js", marked: true }],
     ]);
     const environment = (pid: number) =>
       processes.get(pid)?.marked
@@ -927,7 +1002,8 @@ effectIt.effect.each(
           return found === undefined ? [] : [row(pid, found)];
         })
         .join("\n");
-    let listeners = [4500];
+    let listeners = [9004500];
+    const portFor = (pid: number) => pid - 9_000_000;
     const layer = layerScanner.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -951,7 +1027,10 @@ effectIt.effect.each(
                     input.args.includes("tcpv6")
                       ? ""
                       : listeners
-                          .map((pid) => `  TCP    127.0.0.1:${pid}  0.0.0.0:0  LISTENING  ${pid}`)
+                          .map(
+                            (pid) =>
+                              `  TCP    127.0.0.1:${portFor(pid)}  0.0.0.0:0  LISTENING  ${pid}`,
+                          )
                           .join("\r\n"),
                   ),
                 );
@@ -976,7 +1055,7 @@ effectIt.effect.each(
               if (isLsofProbe(input)) {
                 return Effect.succeed(
                   processOutput(
-                    listeners.map((pid) => `p${pid}\ncnode\nn127.0.0.1:${pid}\n`).join(""),
+                    listeners.map((pid) => `p${pid}\ncnode\nn127.0.0.1:${portFor(pid)}\n`).join(""),
                   ),
                 );
               }
@@ -1015,24 +1094,33 @@ effectIt.effect.each(
       // Windows scans list terminal servers only.
       if (platform !== "win32") expect(yield* scanner.scan()).toEqual([]);
 
-      listeners = [4500, 4600];
+      listeners = [9004500, 9004600];
       if (platform !== "win32") {
-        expect(yield* scanner.scan()).toMatchObject([{ pid: 4600, agent: { threadId: thread } }]);
+        expect(yield* scanner.scan()).toMatchObject([
+          { pid: 9004600, agent: { threadId: thread } },
+        ]);
       }
       expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
 
-      listeners = [4500, 4700];
+      listeners = [9004500, 9004700];
       if (platform !== "win32") {
-        expect(yield* scanner.scan()).toMatchObject([{ pid: 4700, agent: { threadId: thread } }]);
+        expect(yield* scanner.scan()).toMatchObject([
+          { pid: 9004700, agent: { threadId: thread } },
+        ]);
       }
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+
+      listeners = [9004800];
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
+      listeners = [9004800, 9004900];
       expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
 
       // The MCP server exits. Unix reparents its dev server, here to a user service manager.
-      listeners = [4600];
-      processes.delete(4500);
+      listeners = [9004600];
+      processes.delete(9004500);
       if (platform !== "win32") {
-        processes.set(4600, { ...processes.get(4600)!, parent: 900 });
-        processes.set(900, { parent: 1, group: 900, command: "systemd", marked: false });
+        processes.set(9004600, { ...processes.get(9004600)!, parent: 9000900 });
+        processes.set(9000900, { parent: 1, group: 9000900, command: "systemd", marked: false });
       }
       expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
     }).pipe(
@@ -1105,19 +1193,21 @@ effectIt.effect(
           Layer.succeed(ProcessRunner.ProcessRunner, {
             run: (input) => {
               if (isLsofProbe(input)) {
-                return Effect.succeed(processOutput(`p4242\ncnode\nn127.0.0.1:${port}\n`));
+                return Effect.succeed(processOutput(`p9004242\ncnode\nn127.0.0.1:${port}\n`));
               }
               if (input.args[0] === "-A") {
                 return Effect.succeed(
-                  processOutput(`4242 4300 4242\n4300 4200 4300\n4200 ${process.pid} 4200\n`),
+                  processOutput(
+                    `9004242 9004300 9004242\n9004300 9004200 9004300\n9004200 ${process.pid} 9004200\n`,
+                  ),
                 );
               }
               const withEnvironment = input.args.includes("-E");
               const withParent = input.args.includes("pid=,ppid=,pgid=,command=");
               return Effect.succeed(
                 processOutput(
-                  `  4242${withParent ? " 4300 4242" : ""} ${command(leader, withEnvironment)}\n` +
-                    `  4300${withParent ? " 4200 4300" : ""} ${command(parent, withEnvironment)}\n`,
+                  `  9004242${withParent ? " 9004300 9004242" : ""} ${command(leader, withEnvironment)}\n` +
+                    `  9004300${withParent ? " 9004200 9004300" : ""} ${command(parent, withEnvironment)}\n`,
                 ),
               );
             },
@@ -1138,9 +1228,11 @@ effectIt.effect(
         onStop: (stopped) => Effect.sync(() => stops.push(stopped)),
         onStopAbandoned: () => Effect.void,
       });
-      expect(yield* scanner.scan()).toMatchObject([{ pid: 4242, agent: { threadId: "thread-a" } }]);
-      yield* scanner.stopServer({ pid: 4242, port });
-      expect(signal).toHaveBeenCalledExactlyOnceWith(4242, "SIGTERM");
+      expect(yield* scanner.scan()).toMatchObject([
+        { pid: 9004242, agent: { threadId: "thread-a" } },
+      ]);
+      yield* scanner.stopServer({ pid: 9004242, port });
+      expect(signal).toHaveBeenCalledExactlyOnceWith(9004242, "SIGTERM");
       expect(stops).toEqual(["cmd-a"]);
     }).pipe(
       Effect.scoped,
@@ -1160,7 +1252,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
     const cliThread = ThreadId.make("thread-cli");
     const terminalThread = ThreadId.make("thread-terminal");
     let reused = false;
-    // Ports: 43130 = A87A (shared by threadA, threadB, and unowned PID 4500),
+    // Ports: 43130 = A87A (shared by threadA, threadB, and unowned PID 9004500),
     // 43131 = A87B (agent CLI), 43132 = A87C (terminal).
     const procTcp = [
       "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
@@ -1174,11 +1266,11 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
       "   0: 00000000000000000000000001000000:A87A 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5002",
     ].join("\n");
     const procInodesByPid: Record<string, string> = {
-      "4242": "5001",
-      "4243": "5002",
-      "4500": "5003",
-      "4300": "5004",
-      "4400": "5005",
+      "9004242": "5001",
+      "9004243": "5002",
+      "9004500": "5003",
+      "9004300": "5004",
+      "9004400": "5005",
     };
     const layer = layerScanner.pipe(
       Layer.provide(
@@ -1203,35 +1295,38 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
                 if (path === "/proc/net/tcp6") return Effect.succeed(procTcp6);
                 if (/^\/proc\/\d+\/comm$/.test(path)) return Effect.succeed("node\n");
               }
-              if (path === "/proc/4242/environ") {
+              if (path === "/proc/9004242/environ") {
                 return Effect.succeed(
                   reused ? "PATH=/usr/bin\0" : `${PortScanner.AGENT_THREAD_ENV}=${threadA}\0`,
                 );
               }
-              if (path === "/proc/4242/stat") return Effect.succeed("4242 (node) S 1 4242 4242 0");
-              if (path === "/proc/4242/cmdline") return Effect.succeed("node\0dev-a.js\0");
-              if (path === "/proc/4243/environ") {
+              if (path === "/proc/9004242/stat")
+                return Effect.succeed("9004242 (node) S 1 9004242 9004242 0");
+              if (path === "/proc/9004242/cmdline") return Effect.succeed("node\0dev-a.js\0");
+              if (path === "/proc/9004243/environ") {
                 return Effect.succeed(`${PortScanner.AGENT_THREAD_ENV}=${threadB}\0`);
               }
-              if (path === "/proc/4243/stat") return Effect.succeed("4243 (node) S 1 4243 4243 0");
-              if (path === "/proc/4243/cmdline") return Effect.succeed("node\0dev-b.js\0");
-              if (path === "/proc/4500/environ") return Effect.succeed("PATH=/usr/bin\0");
-              if (path === "/proc/4500/stat") return Effect.succeed("4500 (nginx) S 1 4500 4500 0");
-              if (path === "/proc/4500/cmdline") return Effect.succeed("nginx\0");
-              if (path === "/proc/4300/environ") {
+              if (path === "/proc/9004243/stat")
+                return Effect.succeed("9004243 (node) S 1 9004243 9004243 0");
+              if (path === "/proc/9004243/cmdline") return Effect.succeed("node\0dev-b.js\0");
+              if (path === "/proc/9004500/environ") return Effect.succeed("PATH=/usr/bin\0");
+              if (path === "/proc/9004500/stat")
+                return Effect.succeed("9004500 (nginx) S 1 9004500 9004500 0");
+              if (path === "/proc/9004500/cmdline") return Effect.succeed("nginx\0");
+              if (path === "/proc/9004300/environ") {
                 return Effect.succeed(`${PortScanner.AGENT_THREAD_ENV}=${cliThread}\0`);
               }
-              if (path === "/proc/4300/stat") {
-                return Effect.succeed(`4300 (claude) S ${process.pid} 4300 4300 0`);
+              if (path === "/proc/9004300/stat") {
+                return Effect.succeed(`9004300 (claude) S ${process.pid} 9004300 9004300 0`);
               }
-              if (path === "/proc/4300/cmdline") return Effect.succeed("claude\0");
-              if (path === "/proc/4400/environ") {
+              if (path === "/proc/9004300/cmdline") return Effect.succeed("claude\0");
+              if (path === "/proc/9004400/environ") {
                 return Effect.succeed(`${PortScanner.AGENT_THREAD_ENV}=${terminalThread}\0`);
               }
-              if (path === "/proc/4400/stat") {
-                return Effect.succeed("4400 (vite) S 4399 4400 4400 0");
+              if (path === "/proc/9004400/stat") {
+                return Effect.succeed("9004400 (vite) S 9004399 9004400 9004400 0");
               }
-              if (path === "/proc/4400/cmdline") return Effect.succeed("vite\0");
+              if (path === "/proc/9004400/cmdline") return Effect.succeed("vite\0");
               return missing.readFileString(path);
             },
           }),
@@ -1244,22 +1339,22 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
                 return Effect.succeed(
                   processOutput(
                     input.args.includes("tcpv6")
-                      ? "  TCP    [::1]:43130            [::]:0                 LISTENING       4243\r\n"
-                      : "  TCP    127.0.0.1:43130        0.0.0.0:0              LISTENING       4242\r\n" +
-                          "  TCP    0.0.0.0:43130          0.0.0.0:0              LISTENING       4500\r\n" +
-                          "  TCP    127.0.0.1:43131        0.0.0.0:0              LISTENING       4300\r\n" +
-                          "  TCP    127.0.0.1:43132        0.0.0.0:0              LISTENING       4400\r\n",
+                      ? "  TCP    [::1]:43130            [::]:0                 LISTENING       9004243\r\n"
+                      : "  TCP    127.0.0.1:43130        0.0.0.0:0              LISTENING       9004242\r\n" +
+                          "  TCP    0.0.0.0:43130          0.0.0.0:0              LISTENING       9004500\r\n" +
+                          "  TCP    127.0.0.1:43131        0.0.0.0:0              LISTENING       9004300\r\n" +
+                          "  TCP    127.0.0.1:43132        0.0.0.0:0              LISTENING       9004400\r\n",
                   ),
                 );
               }
               if (input.command.endsWith("powershell.exe")) {
                 const rows: Record<string, string> = {
-                  "4242": reused
-                    ? "4242\t1\t0\t\tnode dev-a.js"
-                    : `4242\t1\t1\t${threadA}\tnode dev-a.js`,
-                  "4243": `4243\t1\t1\t${threadB}\tnode dev-b.js`,
-                  "4500": "4500\t1\t0\t\tnginx",
-                  "4300": `4300\t${process.pid}\t1\t${cliThread}\tclaude`,
+                  "9004242": reused
+                    ? "9004242\t1\t0\t\tnode dev-a.js"
+                    : `9004242\t1\t1\t${threadA}\tnode dev-a.js`,
+                  "9004243": `9004243\t1\t1\t${threadB}\tnode dev-b.js`,
+                  "9004500": "9004500\t1\t0\t\tnginx",
+                  "9004300": `9004300\t${process.pid}\t1\t${cliThread}\tclaude`,
                 };
                 const requested = (input.stdin ?? "").split(",");
                 return Effect.succeed(
@@ -1271,21 +1366,21 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
               if (isLsofProbe(input)) {
                 return Effect.succeed(
                   processOutput(
-                    "p4242\ncnode\nn127.0.0.1:43130\n" +
-                      "p4243\ncnode\nn[::1]:43130\n" +
-                      "p4500\ncnginx\nn*:43130\n" +
-                      "p4300\ncclaude\nn127.0.0.1:43131\n" +
-                      "p4400\ncvite\nn127.0.0.1:43132\n",
+                    "p9004242\ncnode\nn127.0.0.1:43130\n" +
+                      "p9004243\ncnode\nn[::1]:43130\n" +
+                      "p9004500\ncnginx\nn*:43130\n" +
+                      "p9004300\ncclaude\nn127.0.0.1:43131\n" +
+                      "p9004400\ncvite\nn127.0.0.1:43132\n",
                   ),
                 );
               }
               return Effect.succeed(
                 processOutput(
-                  `  4242 1 4242 node dev-a.js ${reused ? "PATH=/usr/bin" : `${PortScanner.AGENT_THREAD_ENV}=${threadA}`}\n` +
-                    `  4243 1 4243 node dev-b.js ${PortScanner.AGENT_THREAD_ENV}=${threadB}\n` +
-                    "  4500 1 4500 nginx PATH=/usr/bin\n" +
-                    `  4300 ${process.pid} 4300 claude ${PortScanner.AGENT_THREAD_ENV}=${cliThread}\n` +
-                    `  4400 4399 4400 vite ${PortScanner.AGENT_THREAD_ENV}=${terminalThread}\n`,
+                  `  9004242 1 9004242 node dev-a.js ${reused ? "PATH=/usr/bin" : `${PortScanner.AGENT_THREAD_ENV}=${threadA}`}\n` +
+                    `  9004243 1 9004243 node dev-b.js ${PortScanner.AGENT_THREAD_ENV}=${threadB}\n` +
+                    "  9004500 1 9004500 nginx PATH=/usr/bin\n" +
+                    `  9004300 ${process.pid} 9004300 claude ${PortScanner.AGENT_THREAD_ENV}=${cliThread}\n` +
+                    `  9004400 9004399 9004400 vite ${PortScanner.AGENT_THREAD_ENV}=${terminalThread}\n`,
                 ),
               );
             },
@@ -1302,7 +1397,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
       yield* scanner.registerTerminalProcesses({
         threadId: terminalThread,
         terminalId: "term-1",
-        processIds: [4400],
+        processIds: [9004400],
       });
 
       // Both threads sharing port 43130 with an unowned listener are still detected.
@@ -1326,6 +1421,114 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
     );
   },
 );
+
+// https://github.com/pingdotgg/t3code/issues/63190
+effectIt.effect("finds an agent's macOS server whose process.title hides its environment", () => {
+  const thread = ThreadId.make("thread-agent");
+  const marker = `${PortScanner.AGENT_THREAD_ENV}=${thread}`;
+  // `nohup next dev &`: the tool shell has exited, and Node's process.title leaves `ps -E` only
+  // the title of the process that listens.
+  const processes = [
+    { pid: 9004300, parent: process.pid, group: 9004300, command: "claude", environment: marker },
+    { pid: 9004500, parent: 1, group: 9004400, command: "node next dev", environment: marker },
+    {
+      pid: 9004600,
+      parent: 9004500,
+      group: 9004400,
+      command: "next-server (v16.4.6)",
+      environment: "",
+    },
+  ];
+  const layer = layerScanner.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerNoProc,
+        Layer.succeed(ProcessRunner.ProcessRunner, {
+          run: (input) => {
+            if (isLsofProbe(input)) {
+              return Effect.succeed(processOutput("p9004600\ncnode\nn127.0.0.1:47101\n"));
+            }
+            const pidsAt = input.args.indexOf("-p");
+            const pids = pidsAt === -1 ? null : input.args[pidsAt + 1]!.split(",").map(Number);
+            const columns = input.args[input.args.indexOf("-o") + 1]!.split(",");
+            return Effect.succeed(
+              processOutput(
+                processes
+                  .filter(({ pid }) => pids === null || pids.includes(pid))
+                  .map((row) =>
+                    columns
+                      .map((column) => {
+                        if (column === "pid=") return row.pid;
+                        if (column === "ppid=") return row.parent;
+                        if (column === "pgid=") return row.group;
+                        return input.args.includes("-E")
+                          ? `${row.command} ${row.environment}`
+                          : row.command;
+                      })
+                      .join(" "),
+                  )
+                  .join("\n"),
+              ),
+            );
+          },
+        }),
+        Layer.succeed(HostProcess.Platform, "darwin"),
+        Layer.succeed(HostProcess.Environment, {}),
+        FetchHttpClient.layer,
+      ),
+    ),
+  );
+
+  return Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    // Without this the idle release closes the session and kills the server with it.
+    expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+  }).pipe(Effect.provide(layer), Effect.provideService(MacProcessEnvironment.NativeBinding, null));
+});
+
+effectIt.effect("finds a renamed macOS server that was reparented to launchd", () => {
+  const thread = ThreadId.make("thread-agent");
+  // What the kernel returns once `process.title` has padded the arguments with NULs.
+  const kernelArguments = Buffer.from(
+    `\x03\0\0\0/usr/local/bin/node\0\0next-server\0\0\0\0\0PATH=/usr/bin\0${PortScanner.AGENT_THREAD_ENV}=${thread}\0`,
+  );
+  const layer = layerScanner.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerNoProc,
+        Layer.succeed(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Effect.succeed(
+              processOutput(
+                isLsofProbe(input)
+                  ? "p9004600\ncnode\nn127.0.0.1:47101\n"
+                  : "9004600 1 9004400 next-server  \n",
+              ),
+            ),
+        }),
+        Layer.succeed(HostProcess.Platform, "darwin"),
+        Layer.succeed(HostProcess.Environment, {}),
+        FetchHttpClient.layer,
+      ),
+    ),
+  );
+
+  return Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+  }).pipe(
+    Effect.provide(layer),
+    Effect.provideService(MacProcessEnvironment.NativeBinding, {
+      DataType: FfiRs.DataType,
+      load: ((call: { paramsValue: [Buffer, number, Buffer, Buffer] }) => {
+        const [mib, , output, size] = call.paramsValue;
+        if (mib.readInt32LE(8) !== 9004600) return -1;
+        size.writeBigUInt64LE(BigInt(kernelArguments.copy(output)));
+        return 0;
+      }) as unknown as typeof FfiRs.load,
+    }),
+  );
+});
 
 effectIt.effect("an lsof that survives SIGKILL does not hold agent server checks", () => {
   // macOS `U` state: the killed child never reports exit, so the spawner's release never ends.

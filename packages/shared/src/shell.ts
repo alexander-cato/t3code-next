@@ -1,8 +1,9 @@
-// oxlint-disable effecttsgo/node-builtin-import -- shell and PATH probing is synchronous: execFileSync, accessSync and win32/posix path rules
+// oxlint-disable effecttsgo/node-builtin-import -- PATH probing uses accessSync, detached spawns and win32/posix path rules
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import type * as NodeStream from "node:stream";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -11,8 +12,9 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
-import type { ShellEnvironmentPatch } from "@t3tools/contracts";
+import type { ShellEnvironmentPatch } from "@t3tools/contracts/resourceTelemetry";
 import * as HostProcess from "./HostProcess.ts";
 import * as Context from "effect/Context";
 import { routineSpan } from "./observability.ts";
@@ -24,17 +26,115 @@ const WINDOWS_SHELL_PROBE_TIMEOUT_MS = 5000;
 // A shell stuck in the kernel survives the kill and holds stdout, so execFile's callback never fires.
 const WINDOWS_SHELL_PROBE_DEADLINE = Duration.millis(WINDOWS_SHELL_PROBE_TIMEOUT_MS + 1000);
 
-type ExecFileSyncLike = (
+const LOGIN_SHELL_PROBE_TIMEOUT = Duration.seconds(5);
+// execFileSync's default maxBuffer.
+const POSIX_PROBE_MAX_OUTPUT_BYTES = 1024 * 1024;
+
+export class PosixProbeTimeoutError extends Schema.TaggedError<PosixProbeTimeoutError>()(
+  "PosixProbeTimeoutError",
+  { file: Schema.String },
+) {
+  override get message(): string {
+    return `${this.file} timed out.`;
+  }
+}
+
+class PosixProbeError extends Schema.TaggedError<PosixProbeError>()("PosixProbeError", {
+  file: Schema.String,
+  exitCode: Schema.optional(Schema.NullOr(Schema.Number)),
+  cause: Schema.optional(Schema.Defect()),
+}) {
+  override get message(): string {
+    return this.exitCode === undefined
+      ? `${this.file} could not be read.`
+      : `${this.file} exited with code ${this.exitCode}.`;
+  }
+}
+
+export type PosixProbe = (
   file: string,
   args: ReadonlyArray<string>,
-  options: {
-    encoding: "utf8";
-    timeout: number;
-    killSignal?: NodeJS.Signals | number;
-    detached?: true;
-    stdio?: ["ignore", "pipe", "ignore"];
-  },
-) => string;
+  timeout: Duration.Duration,
+) => Effect.Effect<string, PosixProbeTimeoutError | PosixProbeError>;
+
+/**
+ * A probe's timeout starts once this completes. Work that blocks the event loop beside the probe
+ * would otherwise use up the timeout of a command that has already finished.
+ */
+export const PosixProbeTimeoutStart = Context.Reference<Effect.Effect<void>>(
+  "@t3tools/shared/shell/PosixProbeTimeoutStart",
+  { defaultValue: () => Effect.void },
+);
+
+/**
+ * Reads a command's stdout without blocking the event loop. Like execFileSync, it waits for stdout
+ * to close, which a background job started by a shell profile can delay until the timeout.
+ */
+export const runPosixProbe: PosixProbe = (file, args, timeout) => {
+  const read = Effect.callback<string, PosixProbeError>((resume) => {
+    const fail = (fields: { readonly exitCode?: number | null; readonly cause?: unknown }) =>
+      resume(Effect.fail(new PosixProbeError({ file, ...fields })));
+    let child: NodeChildProcess.ChildProcessByStdio<null, NodeStream.Readable, null>;
+    try {
+      // Interactive startup loads PATH entries; detaching prevents job control on an
+      // inherited controlling TTY from stopping the probe.
+      child = NodeChildProcess.spawn(file, args, {
+        detached: true,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch (cause) {
+      fail({ cause });
+      return;
+    }
+    const stop = () => {
+      // Only the shell: its process group also holds jobs the profile started to outlive it.
+      child.kill("SIGKILL");
+      // Releases stdout even when one of those jobs still holds the other end.
+      child.stdout.destroy();
+      child.unref();
+    };
+    const chunks: Array<Buffer> = [];
+    let bytes = 0;
+    let ended = false;
+    let exitCode: number | null | undefined;
+    const settle = () => {
+      if (!ended || exitCode === undefined) return;
+      if (exitCode === 0) resume(Effect.succeed(Buffer.concat(chunks).toString("utf8")));
+      else fail({ exitCode });
+    };
+    child.once("error", (cause) => fail({ cause }));
+    // A failed spawn may have no pipes; its error event follows.
+    if (child.pid === undefined) return;
+    child.once("exit", (code) => {
+      exitCode = code;
+      settle();
+    });
+    child.stdout.once("error", (cause) => {
+      stop();
+      fail({ cause });
+    });
+    child.stdout.once("end", () => {
+      ended = true;
+      settle();
+    });
+    child.stdout.on("data", (chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > POSIX_PROBE_MAX_OUTPUT_BYTES) {
+        stop();
+        fail({ cause: new Error("The output is too long.") });
+        return;
+      }
+      chunks.push(chunk);
+    });
+    return Effect.sync(stop);
+  });
+  const expire = PosixProbeTimeoutStart.pipe(
+    Effect.flatten,
+    Effect.andThen(Effect.sleep(timeout)),
+    Effect.andThen(Effect.fail(new PosixProbeTimeoutError({ file }))),
+  );
+  return Effect.raceFirst(read, expire);
+};
 
 function canExecuteFile(filePath: string): boolean {
   try {
@@ -169,6 +269,12 @@ export const SpawnExecutableResolution = Context.Reference<SpawnExecutableResolv
   },
 );
 
+// The native lookup may outlive an interrupted caller. Observe its promise without
+// wrapping the resolver itself, whose identity partitions the command cache.
+export const SpawnExecutableLookupObserver = Context.Reference<
+  ((lookup: Promise<string | undefined>) => void) | undefined
+>("@t3tools/shared/shell/SpawnExecutableLookupObserver", { defaultValue: () => undefined });
+
 export interface WindowsEnvironmentProbeOptions {
   readonly loadProfile?: boolean;
 }
@@ -207,20 +313,11 @@ export function listLoginShellCandidates(
   return candidates;
 }
 
-export function readPathFromLaunchctl(
-  execFile: ExecFileSyncLike = NodeChildProcess.execFileSync,
-): string | undefined {
-  try {
-    return trimNonEmpty(
-      execFile("/bin/launchctl", ["getenv", "PATH"], {
-        encoding: "utf8",
-        timeout: 2000,
-      }),
-    );
-  } catch {
-    return undefined;
-  }
-}
+export const readPathFromLaunchctl = (probe: PosixProbe) =>
+  probe("/bin/launchctl", ["getenv", "PATH"], Duration.seconds(2)).pipe(
+    Effect.map(trimNonEmpty),
+    Effect.orElseSucceed(() => undefined),
+  );
 
 export function mergePathEntries(
   preferredPath: string | undefined,
@@ -438,33 +535,21 @@ export function extractEnvironmentValues(
   return environment;
 }
 
-export type ShellEnvironmentReader = (
-  shell: string,
-  names: ReadonlyArray<string>,
-  execFile?: ExecFileSyncLike,
-) => Partial<Record<string, string>>;
-
-export const readEnvironmentFromLoginShell: ShellEnvironmentReader = (
-  shell,
-  names,
-  execFile = NodeChildProcess.execFileSync,
-) => {
-  if (names.length === 0) {
-    return {};
-  }
-
-  // Interactive startup loads PATH entries; detaching prevents job control on an
-  // inherited controlling TTY from stopping the probe while the parent waits.
-  const output = execFile(shell, ["-ilc", buildEnvironmentCaptureCommand(shell, names)], {
-    encoding: "utf8",
-    timeout: 5000,
-    killSignal: "SIGKILL",
-    detached: true,
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-
-  return extractEnvironmentValues(output, names);
-};
+export const readEnvironmentFromLoginShell = Effect.fn("shell.readEnvironmentFromLoginShell")(
+  function* (
+    shell: string,
+    names: ReadonlyArray<string>,
+    probe: PosixProbe,
+    timeout = LOGIN_SHELL_PROBE_TIMEOUT,
+  ) {
+    const output = yield* probe(
+      shell,
+      ["-ilc", buildEnvironmentCaptureCommand(shell, names)],
+      timeout,
+    );
+    return extractEnvironmentValues(output, names);
+  },
+);
 
 export type WindowsShellEnvironmentReader = (
   names: ReadonlyArray<string>,
@@ -1403,7 +1488,8 @@ const MACOS_GIT_SHIM = "/usr/bin/git";
  */
 const resolveMacosGit = Effect.fnUntraced(function* (
   env: NodeJS.ProcessEnv,
-  resolveExecutable: SpawnExecutableResolver,
+  resolverId: number,
+  probe: (command: string) => Effect.Effect<string | undefined>,
 ) {
   const locateXcodeGit = yield* XcodeGitLocation;
   const cache = yield* CommandResolutionCache;
@@ -1413,7 +1499,7 @@ const resolveMacosGit = Effect.fnUntraced(function* (
   const cwd = pathSearchCwd(pathValue, "darwin");
   const cacheKey = [
     "xcode-git",
-    String(spawnResolverCacheId(resolveExecutable)),
+    String(resolverId),
     String(spawnResolverCacheId(locateXcodeGit)),
     pathValue,
     env.DEVELOPER_DIR ?? "",
@@ -1423,19 +1509,14 @@ const resolveMacosGit = Effect.fnUntraced(function* (
   // An Xcode update or removal deletes the binary; look again instead of failing the spawn.
   if (cached !== undefined && cached.expiresAtNanos > nowNanos) {
     const cachedPath = cached.resolvedPath;
-    if (
-      cachedPath === null ||
-      (yield* Effect.promise(async () => resolveExecutable(cachedPath, "darwin", env))) !==
-        undefined
-    ) {
+    if (cachedPath === null || (yield* probe(cachedPath)) !== undefined) {
       return cachedPath ?? "git";
     }
   }
-  const pathGit = yield* Effect.promise(async () => resolveExecutable("git", "darwin", env));
+  const pathGit = yield* probe("git");
   const located = pathGit === MACOS_GIT_SHIM ? locateXcodeGit(env) : undefined;
   const realGit =
-    located !== undefined &&
-    (yield* Effect.promise(async () => resolveExecutable(located, "darwin", env))) !== undefined
+    located !== undefined && (yield* probe(located)) !== undefined
       ? located
       : // A match anchored to the cwd came through an empty PATH entry, which a child would search
         // again from its own cwd; launch the file that was checked instead of bare `git`.
@@ -1515,9 +1596,16 @@ export const resolveSpawnCommand = Effect.fnUntraced(function* (
         ? { ...hostEnvironment, ...options.env }
         : options.env;
   const resolveExecutable = yield* SpawnExecutableResolution;
+  const observe = yield* SpawnExecutableLookupObserver;
+  const probe = (candidate: string) =>
+    Effect.promise(async () => {
+      const result = resolveExecutable(candidate, platform, env);
+      if (typeof result === "object") observe?.(result);
+      return result;
+    });
   if (isMacosGit) {
     return {
-      command: yield* resolveMacosGit(env, resolveExecutable),
+      command: yield* resolveMacosGit(env, spawnResolverCacheId(resolveExecutable), probe),
       args: [...args],
       shell: false,
     };
@@ -1541,7 +1629,7 @@ export const resolveSpawnCommand = Effect.fnUntraced(function* (
   if (cached !== undefined && cached.expiresAtNanos > nowNanos) {
     resolvedExecutable = cached.resolvedPath;
   } else {
-    const found = yield* Effect.promise(async () => resolveExecutable(command, platform, env));
+    const found = yield* probe(command);
     resolvedExecutable = found === undefined ? null : preferGitForWindowsBinary(found, env);
     if (!explicitPath && resolvedExecutable !== null) {
       cacheCommandResolution(cache, cacheKey, resolvedExecutable, nowNanos);

@@ -13,15 +13,14 @@ import {
   TODO_STATUSES,
   todoDueState,
 } from "@t3tools/client-runtime/state/todos";
+import { type EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
-  ProjectId,
   TODO_NOTES_MAX_LENGTH,
   TODO_TITLE_MAX_LENGTH,
   type TodoId,
   type TodoStatus,
   TODOS_DONE_LISTED,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/todos";
 import { msg } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -41,10 +40,10 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { pickDate, showAlert } from "../../ui/uikit.ts";
-import { ActionRow, Note, SettingsPage } from "./controls.tsx";
+import { ActionRow, Note, SettingsPage, ValueRow } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import { openTodoChat } from "./openTodoChat.ts";
-import { alertFailure, FormField, ValueRow } from "./ScheduledTasksScreen.tsx";
+import { alertFailure, FormField } from "./ScheduledTasksScreen.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
 

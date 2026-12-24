@@ -1,7 +1,9 @@
-import { type ThreadNotesSubscribeInput, WS_METHODS } from "@t3tools/contracts";
+import type { ThreadNotesSubscribeInput } from "@t3tools/contracts/threadNotes";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import type { Atom } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { subscribe } from "../rpc/client.ts";

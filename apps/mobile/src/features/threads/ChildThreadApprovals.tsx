@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
 import {
   isAtomCommandInterrupted,
@@ -15,39 +16,56 @@ import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 
-function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
+export function ThreadApproval({
+  entry,
+  heading = true,
+  live = true,
+}: {
+  readonly entry: ChildThreadApproval;
+  readonly heading?: boolean;
+  readonly live?: boolean;
+}) {
   const gt = useGT();
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
-    <View className="mx-3.5 my-2 gap-2">
-      <AppText className="font-t3-bold text-sm text-foreground">
-        <T>
-          Approval from <Var>{entry.title}</Var>
-        </T>
-      </AppText>
+    <View className={heading ? "mx-3.5 my-2 gap-2" : "gap-2"}>
+      {heading ? (
+        <AppText className="font-t3-bold text-sm text-foreground">
+          <T>
+            Approval from <Var>{entry.title}</Var>
+          </T>
+        </AppText>
+      ) : null}
       <PendingApprovalCard
         environmentId={entry.thread.environmentId}
         canOperateThread={canRespond}
+        live={live}
         approval={entry.approval}
         respondingApprovalId={responding ? entry.approval.requestId : null}
         onRespond={async (requestId, decision) => {
-          if (!canRespond || responding) return;
+          if (!canRespond || !live || responding) return;
           setResponding(true);
           setError(null);
           const result = await respond({
             environmentId: entry.thread.environmentId,
             input: { threadId: entry.thread.threadId, requestId, decision },
           });
-          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-            const failure = squashAtomCommandFailure(result);
-            setError(
-              failure instanceof Error ? failure.message : gt`Failed to submit approval decision.`,
-            );
+          // An accepted answer keeps this card disabled until the request leaves.
+          // Other views keep their own state; the server stores only the first answer.
+          if (result._tag === "Failure") {
+            if (!isAtomCommandInterrupted(result)) {
+              const failure = squashAtomCommandFailure(result);
+              setError(
+                failure instanceof Error
+                  ? failure.message
+                  : gt`Failed to submit approval decision.`,
+              );
+            }
+            setResponding(false);
           }
-          setResponding(false);
           return result;
         }}
       />
@@ -78,7 +96,7 @@ export function ChildThreadApprovals({
     <Animated.View style={heightStyle} className="overflow-hidden">
       <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ flexShrink: 1 }}>
         {approvals.map((entry) => (
-          <ChildApproval
+          <ThreadApproval
             key={JSON.stringify([
               entry.thread.environmentId,
               entry.thread.threadId,

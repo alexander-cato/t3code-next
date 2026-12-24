@@ -2,10 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import type {
   DeviceHostSummary,
   DeviceSummary,
-  EnvironmentId,
   IosSimulatorCatalog,
   IosSimulatorInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/device";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react";
 import { Ellipsis, Plus } from "lucide-react";
 import { useState } from "react";

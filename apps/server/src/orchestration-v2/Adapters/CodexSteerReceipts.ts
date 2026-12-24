@@ -1,5 +1,6 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { type RunAttemptId } from "@t3tools/contracts/baseSchemas";
 
 export type CodexSteerUpdate = Extract<
   ProviderAdapter.ProviderAdapterEvent,
@@ -8,11 +9,23 @@ export type CodexSteerUpdate = Extract<
 
 export interface CodexSteerState {
   // Stop can drop a steer after acknowledgement. Only its recorded user message proves delivery.
-  pendingSteers?: Map<string, CodexSteerUpdate>;
+  pendingSteers?: Map<
+    string,
+    {
+      readonly update: CodexSteerUpdate;
+      readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
+    }
+  >;
+  lastRecordedSteer?: ProviderAdapter.ProviderAdapterTurnMessage;
   carriedSteersRecorded?: true;
 }
 
-type Turn = Pick<ProviderAdapter.ProviderAdapterTurnInput, "threadId" | "runId" | "message">;
+type Turn = Pick<
+  ProviderAdapter.ProviderAdapterTurnInput,
+  "threadId" | "runId" | "attemptId" | "message"
+>;
+
+export const codexStartClientId = (attemptId: RunAttemptId | null) => `t3-start:${attemptId}`;
 
 export function recordCodexSteers(
   context: CodexSteerState & { readonly input: Turn; readonly subagent: unknown },
@@ -22,15 +35,17 @@ export function recordCodexSteers(
   const steer = context.pendingSteers?.get(clientId);
   if (steer !== undefined) {
     context.pendingSteers?.delete(clientId);
-    return [{ ...steer, status: "completed", atPromptStart: true }];
+    // Codex reads a finished task's notice mid-turn, but the user's prompt still drives Tab suggestions.
+    if (steer.message.delegatedCompletion === undefined) context.lastRecordedSteer = steer.message;
+    return [{ ...steer.update, status: "completed", atPromptStart: true }];
   }
   // Both item/started and item/completed can report this prompt. A subagent shares its parent's input.
-  const { message, threadId, runId } = context.input;
+  const { message, threadId, runId, attemptId } = context.input;
   if (
     context.subagent !== null ||
     context.carriedSteersRecorded ||
     message.carriedSteerMessageIds === undefined ||
-    clientId !== message.messageId
+    (clientId !== message.messageId && clientId !== codexStartClientId(attemptId))
   )
     return [];
   context.carriedSteersRecorded = true;

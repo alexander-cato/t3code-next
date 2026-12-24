@@ -1,13 +1,9 @@
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  isGlobalOrchestratorThreadId,
-  isOrchestratorThreadId,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
@@ -62,6 +58,10 @@ import { ThreadTaskStageMenu } from "../orchestrator/TaskStage";
 import { ThreadOrchestratorButton } from "../orchestrator/ThreadOrchestratorButton";
 import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  isGlobalOrchestratorThreadId,
+  isOrchestratorThreadId,
+} from "@t3tools/contracts/orchestrators";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -70,8 +70,11 @@ interface ChatHeaderProps {
   activeThreadLinkOrigin?: string | null | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
-  parentThreadLink: { threadId: ThreadId; title: string } | null;
-  onOpenThread: (threadId: ThreadId) => void;
+  /** Where the thread came from: its parent, the thread it was forked from or that launched it. */
+  originTitle: string | null;
+  /** How it came from there, for the link's tooltip and accessible name. */
+  originDescription: string | null;
+  onOpenOrigin: () => void;
   rightPanelOpen: boolean;
   projectTasksOpen?: boolean | undefined;
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
@@ -121,8 +124,9 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadLinkOrigin,
   isServerThread,
   activeProject,
-  parentThreadLink,
-  onOpenThread,
+  originTitle,
+  originDescription,
+  onOpenOrigin,
   rightPanelOpen,
   projectTasksOpen,
   onNewThreadInProject,
@@ -218,7 +222,7 @@ export const ChatHeader = memo(function ChatHeader({
         toastManager.add({
           type: "error",
           title: gt`Failed to rename thread`,
-          description: error instanceof Error ? error.message : gt`An error occurred.`,
+          description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
         });
       }
     });
@@ -304,7 +308,7 @@ export const ChatHeader = memo(function ChatHeader({
         ariaLabel={gt`Thread breadcrumb`}
         className={cn(
           "@container/breadcrumb flex-1 overflow-clip [overflow-clip-margin:4px] @max-[17rem]/breadcrumb:[&>ol]:gap-1",
-          parentThreadLink ? "min-w-[min(14rem,75%)]" : "min-w-[min(12rem,60%)]",
+          originTitle !== null ? "min-w-[min(14rem,75%)]" : "min-w-[min(12rem,60%)]",
         )}
       >
         {isGlobal ? (
@@ -351,30 +355,30 @@ export const ChatHeader = memo(function ChatHeader({
             </WorkspaceBreadcrumbSeparator>
           </>
         ) : null}
-        {parentThreadLink ? (
+        {originTitle !== null ? (
           <>
             <WorkspaceBreadcrumbItem className="max-w-48 min-w-8 shrink font-normal">
               <SharedTooltipTrigger
                 render={
                   <button
                     type="button"
-                    aria-label={gt`Open parent thread: ${{ title: parentThreadLink.title }}`}
-                    onClick={() => onOpenThread(parentThreadLink.threadId)}
+                    aria-label={originDescription ?? originTitle}
+                    onClick={onOpenOrigin}
                     className={cn(
                       breadcrumbControlClass,
                       "text-muted-foreground hover:text-foreground",
                     )}
                   />
                 }
-                label={parentThreadLink.title}
+                label={originDescription ?? originTitle}
               >
                 <EllipsisIcon aria-hidden className="size-3.5 @min-[17rem]/breadcrumb:hidden" />
                 <WorkspaceBreadcrumbText
                   aria-hidden
-                  dir="auto"
+                  dir={textDirection(originTitle)}
                   className="@max-[17rem]/breadcrumb:hidden"
                 >
-                  {parentThreadLink.title}
+                  {originTitle}
                 </WorkspaceBreadcrumbText>
               </SharedTooltipTrigger>
             </WorkspaceBreadcrumbItem>

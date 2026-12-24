@@ -16,7 +16,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
-import { HttpServer, HttpServerRespondable, HttpStaticServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
+import * as HttpStaticServer from "effect/http/HttpStaticServer";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";

@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId, type ThreadId } from "@t3tools/contracts";
+import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -338,25 +339,29 @@ const assertStartupFailure = (thread: ThreadId, title: string) =>
   });
 
 describe("Regressions: Provider turn startup", () => {
-  it.effect(
-    "[#59997] a failed native resume restores prompts before the latest completed run",
-    () => {
-      const parent = Thread.ref("resume-source");
-      const thread = Thread.ref("resume-older-prompts");
+  it.effect.each([
+    { sender: "user", options: {} },
+    { sender: "agent", options: { createdBy: "agent", creationSource: "server" } },
+    { sender: "mcp", options: { createdBy: "agent", creationSource: "mcp" } },
+  ] as const)(
+    "[#59997] a failed native resume restores prompts before the latest completed run ($sender)",
+    ({ sender, options }) => {
+      const parent = Thread.ref(`resume-source-${sender}`);
+      const thread = Thread.ref(`resume-older-prompts-${sender}`);
       return Story.make({
-        name: "resume-older-prompts",
+        name: `resume-older-prompts-${sender}`,
         providers: { codex: { scriptResumeThread: true } },
       })(
         Story.runningTurn(parent, "Original constraints"),
         Story.emit(Provider.turnCompleted(parent)),
         Story.when(Thread.fork(parent, thread)),
-        Story.when(Thread.send(thread, "Keep the first decision")),
+        Story.when(Thread.send(thread, "Keep the first decision", options)),
         Story.call(Provider.forkThread, { threadId: thread }),
         Story.succeed(Provider.forkThread),
-        Story.turnStarts(thread, "Keep the first decision"),
+        Story.turnStarts(thread, /Keep the first decision/),
         Story.emit(Provider.turnCompleted(thread)),
-        Story.when(Thread.send(thread, "Keep the second decision")),
-        Story.turnStarts(thread, "Keep the second decision"),
+        Story.when(Thread.send(thread, "Keep the second decision", options)),
+        Story.turnStarts(thread, /Keep the second decision/),
         Story.emit(Provider.turnCompleted(thread)),
         Story.emit(Provider.streamEnded(thread)),
         Story.when(Thread.send(thread, "Continue here")),
@@ -381,6 +386,45 @@ describe("Regressions: Provider turn startup", () => {
       );
     },
   );
+
+  it.effect("a fresh session is told a prompt was left out when its delivery is unknown", () => {
+    const thread = Thread.ref("resume-unknown-prompt");
+    return Story.make({
+      name: "resume-unknown-prompt",
+      providers: { codex: { scriptResumeThread: true } },
+    })(
+      Story.runningTurn(thread, "Original constraints"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(
+        Thread.send(thread, "Deploy the release", {
+          createdBy: "agent",
+          creationSource: "server",
+        }),
+      ),
+      Story.call(Provider.startTurn, { threadId: thread, text: "Deploy the release" }),
+      Story.fail(Provider.startTurn, Provider.startError("connection closed before the reply")),
+      Story.runs(thread, ["completed", "failed"]),
+      Story.projection(thread, ({ attempts }) => {
+        assert.equal(attempts.at(-1)?.promptDelivery, "unconfirmed");
+      }),
+      Story.emit(Provider.streamEnded(thread)),
+      Story.when(Thread.send(thread, "Continue here")),
+      Story.call(Provider.resumeThread, { threadId: thread }),
+      Story.fail(
+        Provider.resumeThread,
+        ({ driver, providerThreadId }) =>
+          new ProviderAdapter.ProviderAdapterResumeThreadError({
+            driver,
+            providerThreadId,
+            providerSessionId: ProviderSessionId.make("missing"),
+          }),
+      ),
+      Story.turnStarts(
+        thread,
+        /^(?![\s\S]*Deploy the release)[\s\S]*Original constraints[\s\S]*left this message out[\s\S]*Continue here/,
+      ),
+    );
+  });
 
   it.effect(
     "[#16367] fails immediately without retrying when opening a session requires sign-in",
@@ -457,6 +501,27 @@ describe("Regressions: Provider turn startup", () => {
     );
   });
 
+  it.effect("[#63941] two Stops during the start keep the native session", () => {
+    const thread = Thread.ref("stopped-twice-during-start");
+    const stoppedStart = (text: string) => [
+      Story.when(Thread.send(thread, text)),
+      Story.call(Provider.startTurn, { threadId: thread }),
+      Story.when(Thread.stop(thread)),
+    ];
+    return Story.make({ name: "stopped-twice-during-start" })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      ...stoppedStart("First stopped"),
+      ...stoppedStart("Second stopped"),
+      Story.when(Thread.send(thread, "Continue here")),
+      Story.turnStarts(thread, /Continue here$/),
+      Story.projection(thread, ({ providerThreads, turnItems }) => {
+        assert.equal(providerThreads[0]?.nativeThreadRef?.nativeId, `native:codex:${thread}`);
+        assert.isFalse(turnItems.some((item) => item.type === "handoff"));
+      }),
+    );
+  });
+
   // Codex keeps a rejected input in its native thread, so every later turn on it fails too.
   it.effect.each([
     {
@@ -469,6 +534,18 @@ describe("Regressions: Provider turn startup", () => {
       code: "badRequest",
       message:
         "The audio input is too long. Please remove or replace the affected audio attachment and try again.",
+    },
+    {
+      name: "[#61812] audio data URL too long",
+      code: "other",
+      message:
+        '{"type":"error","status":400,"error":{"message":"Invalid \'input[6].content[2].audio_url\': string too long. Expected a string with maximum length 52428800, but got a string with length 52437814 instead.","type":"invalid_request_error","param":"input[6].content[2].audio_url","code":"string_above_max_length"}}',
+    },
+    {
+      name: "audio input not supported by the model",
+      code: "other",
+      message:
+        '{"error":{"code":"invalid_value","message":"Audio input is not supported by this model.","param":"input","type":"invalid_request_error"}}',
     },
   ])("leaves the native thread after Codex rejects its stored input ($name)", (row) => {
     const thread = Thread.ref("rejected-native-input");
@@ -483,9 +560,9 @@ describe("Regressions: Provider turn startup", () => {
       Story.when(Thread.send(thread, "Text only follow-up")),
       Story.turnStarts(thread, /Text only follow-up$/),
       Story.projection(thread, ({ providerThreads }) => {
-        assert.notEqual(
-          providerThreads[0]?.nativeThreadRef?.nativeId,
-          `native:codex:${thread}`,
+        assert.match(
+          providerThreads[0]?.nativeThreadRef?.nativeId ?? "",
+          new RegExp(`^native:codex:${thread}:fresh-\\d+$`),
           "the follow-up must leave the native thread that holds the rejected input",
         );
       }),

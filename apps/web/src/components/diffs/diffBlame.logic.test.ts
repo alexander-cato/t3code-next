@@ -1,5 +1,5 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
-import type { ReviewBlameResult } from "@t3tools/contracts";
+import type { ReviewBlameResult } from "@t3tools/contracts/review";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { blameForLine, blameLineFromEvent, createDiffBlameLineStore } from "./diffBlame.logic";

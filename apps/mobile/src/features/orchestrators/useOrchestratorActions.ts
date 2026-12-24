@@ -13,13 +13,11 @@ import type {
 import { projectStandingKey } from "@t3tools/client-runtime/orchestrator-presentation";
 import {
   isGlobalOrchestratorThreadId,
-  isListedThreadLineage,
   isOrchestratorThreadId,
-  linkOriginIsFenced,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrators";
+import { isListedThreadLineage, linkOriginIsFenced } from "@t3tools/contracts/orchestrationV2";
+import { type ScopedProjectRef, type ScopedThreadRef } from "@t3tools/contracts/environment";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
 
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";

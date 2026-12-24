@@ -1,25 +1,29 @@
 import { expect, it } from "@effect/vitest";
 import {
+  CommandId,
   EnvironmentId,
+  EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2Run,
-  type OrchestrationV2ServerCommand,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2TurnItem,
-  OrchestratorMcpThreadReadResult,
   ProjectId,
-  ProviderInstanceId,
   RunAttemptId,
   RunId,
-  RuntimeRequestId,
-  SECRET_REQUEST_UNSAVED_NOTE,
   ThreadId,
-  type ThreadPullRequestLink,
   TurnItemId,
-} from "@t3tools/contracts";
+  RuntimeRequestId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2ServerCommand,
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpThreadReadResult } from "@t3tools/contracts/orchestratorMcp";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SECRET_REQUEST_UNSAVED_NOTE } from "@t3tools/contracts/secretRequest";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
@@ -29,17 +33,25 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
+
+type SecretRequestRecord = Extract<
+  OrchestrationV2ServerCommand,
+  { readonly type: "secret_request.record" }
+>;
 
 const encodeThreadRead = Schema.encodeEffect(OrchestratorMcpThreadReadResult);
 const environmentId = EnvironmentId.make("environment-mcp-orchestrator-detail");
@@ -1135,6 +1147,40 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       }),
   );
 
+  it.effect("readThread names where a moved thread continues", () => {
+    const movedTo = {
+      environmentId: EnvironmentId.make("environment-destination"),
+      label: "Destination",
+      threadId: ThreadId.make("thread:import:moved"),
+    };
+    const shell: OrchestrationV2ThreadShell = {
+      ...makeShell({ threadId: childThreadId, title: "Moved", status: "completed" }),
+      handoff: { state: "departed", handoffId: "handoff:moved", ...movedTo },
+    };
+    const projection = makeProjection(shell);
+    const moved = { ...projection, thread: { ...projection.thread, handoff: shell.handoff } };
+    return Effect.gen(function* () {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const read = yield* service.readThread(
+        { ...makeScope(), thread: undefined },
+        { threadId: childThreadId },
+      );
+      const encoded = yield* encodeThreadRead(read);
+      expect(encoded.thread.movedTo).toEqual(movedTo);
+    }).pipe(
+      Effect.provide(
+        layerService({
+          getThreadRecords: () => Effect.succeed(moved),
+          getProjectThreadRecords: () => Effect.succeed(moved),
+          getThreadShell: () => Effect.succeed(shell),
+          getTimelinePage: () =>
+            Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+          getRunCount: () => Effect.succeed(0),
+        }),
+      ),
+    );
+  });
+
   it.effect("readThread and sendToThread reach threads in other projects", () =>
     Effect.gen(function* () {
       let parentShell: OrchestrationV2ThreadShell | null = null;
@@ -1144,6 +1190,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       const foreignProjectId = ProjectId.make("project-mcp-orchestrator-foreign");
       const foreignThreadId = ThreadId.make("thread-mcp-orchestrator-foreign");
       const parentBaseShell = makeShell({ threadId: parentThreadId, title: "Parent" });
+      let parentMode = parentBaseShell.runtimeMode;
       const foreignShell = (threadId: ThreadId) =>
         makeShell({ threadId, projectId: foreignProjectId, title: "Foreign" });
       const foreignProjection = (threadId: ThreadId) =>
@@ -1163,7 +1210,9 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       const layer = layerService({
         getThreadRecords: (threadId) => {
           if (threadId === parentThreadId) {
-            return Effect.sync(() => makeProjection(parentBaseShell, { runs: parentRuns }));
+            return Effect.sync(() =>
+              makeProjection({ ...parentBaseShell, runtimeMode: parentMode }, { runs: parentRuns }),
+            );
           }
           if (threadId === foreignThreadId) return Effect.succeed(foreignProjection(threadId));
           return Effect.die(`unexpected thread ${threadId}`);
@@ -1221,6 +1270,23 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           message: "hi",
         });
         expect(sent.threadId).toBe(foreignThreadId);
+
+        parentMode = "auto";
+        for (const mode of ["auto", "queue", "steer", "restart"] as const) {
+          const denied = yield* service
+            .sendToThread(makeScope(), {
+              threadId: foreignThreadId,
+              mode,
+              message: "Audit complete",
+            })
+            .pipe(Effect.flip);
+          expect(denied.code).toBe("runtime_mode_escalation_denied");
+        }
+        const deniedStop = yield* service
+          .interruptThread(makeScope(), { threadId: foreignThreadId, stop: true })
+          .pipe(Effect.flip);
+        expect(deniedStop.code).toBe("runtime_mode_escalation_denied");
+        parentMode = parentBaseShell.runtimeMode;
 
         parentRuns = [];
         yield* service.readThread(makeScope(), { threadId: foreignThreadId });
@@ -1575,6 +1641,85 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
     }),
   );
 
+  it.effect("requestSecret waits for its card without reading the thread's finished runs", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread-mcp-secret-wait");
+      const scope = { ...makeScope(), thread: { ...makeScope().thread!, threadId } };
+      const run = {
+        ...makeRun({ id: RunId.make("run-mcp-secret-wait"), ordinal: 1, status: "running" }),
+        threadId,
+        rootNodeId: taskId,
+      };
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      yield* store.apply({
+        id: EventId.make("event-mcp-secret-wait-thread"),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: idleThreadProjection(makeShell({ threadId, title: "Parent" })).thread,
+      });
+      yield* store.apply({
+        id: EventId.make("event-mcp-secret-wait-run"),
+        type: "run.created",
+        threadId,
+        occurredAt: now,
+        payload: run,
+      });
+      // A finished run that can't be decoded, so reading it fails the wait.
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+        VALUES ('run-mcp-secret-old', ${threadId}, 0, 'codex', 'completed', '1969-01-01', '{}')`;
+
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const cards = yield* Queue.unbounded<SecretRequestRecord>();
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const ask = (clientRequestId: string) =>
+          service
+            .requestSecret(scope, { label: "Secret", reason: "Test", clientRequestId })
+            .pipe(Effect.forkChild({ startImmediately: true }));
+
+        const answered = yield* ask("answered");
+        const card = yield* Queue.take(cards);
+        yield* threads.dispatch({
+          ...card,
+          commandId: CommandId.make("command-mcp-secret-wait-decline"),
+          secretStatus: "declined",
+        });
+        yield* TestClock.adjust("500 millis");
+        expect(yield* Fiber.join(answered)).toMatchObject({ status: "declined" });
+
+        const stopped = yield* ask("stopped");
+        yield* Queue.take(cards);
+        yield* store.apply({
+          id: EventId.make("event-mcp-secret-wait-run-done"),
+          type: "run.updated",
+          threadId,
+          occurredAt: now,
+          payload: { ...run, status: "completed", completedAt: now },
+        });
+        yield* TestClock.adjust("500 millis");
+        expect(yield* Fiber.join(stopped)).toMatchObject({ status: "cancelled" });
+      }).pipe(
+        Effect.provide(
+          layerService({
+            dispatch: (command) =>
+              threads
+                .dispatch(command)
+                .pipe(
+                  Effect.tap(() =>
+                    command.type === "secret_request.record" && command.secretStatus === "pending"
+                      ? Queue.offer(cards, command)
+                      : Effect.void,
+                  ),
+                ),
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect("provider-run subagents are read-only to sends; delegate_task children are not", () =>
     Effect.gen(function* () {
       const otherParentId = ThreadId.make("thread-mcp-other-parent");
@@ -1627,7 +1772,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         getTimelinePage: () =>
           Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
         getRunCount: () => Effect.succeed(1),
-        listProjectThreads: () => Effect.succeed([...threads.values()]),
+        listActiveThreadPage: () =>
+          Effect.succeed({ threads: [...threads.values()], total: threads.size }),
         getShellSnapshot: () => Effect.succeed(makeShellSnapshot([...threads.values()])),
         sendToThread: (input) => {
           sends.push(input.threadId);

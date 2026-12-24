@@ -1,12 +1,11 @@
+import type { CommandId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { isOrchestratorThreadId } from "@t3tools/contracts/orchestrators";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadReadPosition,
+} from "@t3tools/contracts/orchestrationV2";
+
 // oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- The reporter runs from viewport handlers, outside an Effect runtime.
-import {
-  type CommandId,
-  isOrchestratorThreadId,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ThreadReadPosition,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
 
 export const MESSAGE_READ_DWELL_MS = 600;
 export const MESSAGE_READ_INTERVAL_MS = 3_000;

@@ -1,11 +1,9 @@
 import { ownThreadPullRequests } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
-import type {
-  OrchestratorContextFile,
-  PullRequestState,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import type { OrchestratorContextFile } from "@t3tools/contracts/orchestrators";
+import type { PullRequestState } from "@t3tools/contracts/pullRequest";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 
 import { threadPullRequestPanelTarget } from "../pullRequest/pullRequestDetail.logic";
 

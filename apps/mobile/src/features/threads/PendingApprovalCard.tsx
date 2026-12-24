@@ -1,11 +1,10 @@
 import { Button } from "../../components/ui/Button";
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type ProviderApprovalDecision,
-  type ProviderApprovalOption,
-  type RuntimeRequestId,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProviderApprovalDecision,
+  ProviderApprovalOption,
+} from "@t3tools/contracts/providerPolicy";
 import {
   accessRequestView,
   approvalDetailNeedsExpansion,
@@ -32,6 +31,8 @@ import { useEnvironmentScope, useEnvironmentScopes } from "../../state/session";
 export interface PendingApprovalCardProps {
   readonly environmentId: EnvironmentId;
   readonly canOperateThread: boolean;
+  /** False while the thread's environment is disconnected. */
+  readonly live?: boolean;
   readonly approval: PendingApproval;
   readonly respondingApprovalId: RuntimeRequestId | null;
   readonly onRespond: (
@@ -57,15 +58,16 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
     ];
   const warning = options.find((option) => option.warning)?.warning;
   const canRespond = props.approval.responseCapability === "live";
-  const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
+  const disabled =
+    !canRespond || props.live === false || props.respondingApprovalId === props.approval.requestId;
   const [explanationOpen, setExplanationOpen] = useState(false);
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = props.approval;
   const providerDetails = pushHooks || access ? undefined : providerApprovalRows(props.approval, m);
   return (
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
-      <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
-        <T>Approval needed</T>
+      <Text className="font-t3-bold text-2xs tracking-[1.1px] text-foreground-secondary">
+        {gt`Approval needed`.toUpperCase()}
       </Text>
       <Text className="font-t3-bold text-lg text-foreground">
         {access

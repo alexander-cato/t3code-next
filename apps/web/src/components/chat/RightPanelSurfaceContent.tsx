@@ -1,28 +1,23 @@
 import { useGT } from "gt-react";
-import { AuthOrchestrationReadScope } from "@t3tools/contracts";
-import { useThreadOrchestrator } from "../../state/orchestrators";
-import { useEnvironmentScope } from "../../state/session";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { ScopedThreadRef, ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import type { IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ProjectScript } from "@t3tools/contracts/project";
 import type {
-  EditorId,
-  EnvironmentId,
-  IssueTrackerKind,
-  PreviewAnnotationPayload,
-  ProjectId,
-  ProjectScript,
-  ResolvedKeybindingsConfig,
-  ScopedProjectRef,
-  ScopedThreadRef,
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPullRequest";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { Activity, lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
-import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
+import { lazyPanel } from "../../lib/lazyPanel";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import {
   isWorkSurface,
@@ -41,34 +36,36 @@ import { PullRequestDetailGhost, PullRequestListGhost } from "../pullRequest/Pul
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
 import {
-  loadIssueDetailPanel,
+  IssueDetailPanel,
   loadPullRequestDetailPanel,
-  loadThreadPullRequestsPanel,
+  ThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
 import { loadProjectPullRequestsPanel } from "./rightPanelTabPreload";
 import { OrchestratorPanel } from "../orchestrator/OrchestratorPanel";
 import { ThreadNotesPanel } from "./ThreadNotesPanel";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { useThreadOrchestrator } from "../../state/orchestrators";
+import { useEnvironmentScope } from "../../state/session";
+import SideThreadPane from "./SideThreadPane";
 
 const ProjectTasksPanel = lazy(() => import("../orchestrator/ProjectTasksPanel"));
-const PreviewPanel = lazy(() =>
-  import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
-);
-const DiffPanel = lazy(() => import("../DiffPanel"));
+const PreviewPanel = lazyPanel(async () => ({
+  default: (await import("../preview/PreviewPanel")).PreviewPanel,
+}));
+const DiffPanel = lazyPanel(() => import("../DiffPanel"));
 const DesignPanel = lazy(() =>
   import("../design/DesignPanel").then((module) => ({ default: module.DesignPanel })),
 );
-const DevicePanel = lazy(() =>
-  import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
-);
+const DevicePanel = lazyPanel(async () => ({
+  default: (await import("../device/DevicePanel")).DevicePanel,
+}));
 const VirtualMachineTabs = lazy(() =>
   import("../vm/VirtualMachineTabs").then((module) => ({
     default: module.VirtualMachineTabs,
   })),
 );
-const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const FilePreviewPanel = lazyPanel(() => import("../files/FilePreviewPanel"));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
-const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
-const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
 
 const ProjectPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadProjectPullRequestsPanel));
 

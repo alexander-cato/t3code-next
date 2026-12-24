@@ -1,4 +1,4 @@
-import type { DesktopInstallationDataState } from "@t3tools/contracts";
+import type { DesktopInstallationDataState } from "@t3tools/contracts/ipc";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render, stubGlobal } from "../../../test/render";

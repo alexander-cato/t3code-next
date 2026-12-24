@@ -1,11 +1,7 @@
 import { IosSimulatorDialog } from "./IosSimulatorDialog";
 import { DeviceHostUpdates } from "./DeviceHostUpdates";
-import type {
-  DevicePlatform,
-  DeviceServiceState,
-  DeviceSummary,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { DevicePlatform, DeviceServiceState, DeviceSummary } from "@t3tools/contracts/device";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ArrowUpRight, CircleAlert, Play, Smartphone, Square, X } from "lucide-react";
 import { useAtomMount } from "@effect/atom-react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -497,6 +493,7 @@ export function DevicePanel(props: {
                                   <TooltipTrigger
                                     render={
                                       <span
+                                        dir="auto"
                                         tabIndex={0}
                                         className="truncate text-sm font-medium text-foreground"
                                       />
@@ -516,7 +513,7 @@ export function DevicePanel(props: {
                                   </span>
                                 ) : null}
                                 <span className="flex min-w-0 gap-1 text-xs text-muted-foreground">
-                                  <span className="truncate">
+                                  <span dir="auto" className="truncate">
                                     {state.hosts.find((host) => host.id === device.hostId)?.label}
                                   </span>
                                   <span className="shrink-0">

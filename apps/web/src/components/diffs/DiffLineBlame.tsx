@@ -1,11 +1,11 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useMessages } from "gt-react";
 import { PinIcon } from "lucide-react";
 import { type MouseEvent, useSyncExternalStore } from "react";
 
 import { useEnvironmentQuery } from "~/state/query";
 import { reviewEnvironment } from "~/state/review";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { blameForLine, type DiffBlameLineStore } from "./diffBlame.logic";
@@ -95,7 +95,7 @@ export function DiffLineBlame({
         )}
         <span className="max-w-40 shrink-0 truncate text-foreground/80">{commit.author}</span>
         <span className="shrink-0 tabular-nums">
-          {formatRelativeTimeLabel(commit.authoredAt, undefined, messages)}
+          {formatRelativeTimeLabel(commit.authoredAt, messages)}
         </span>
         <SharedTooltipTrigger
           render={<span className="min-w-0 truncate" />}

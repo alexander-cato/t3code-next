@@ -3,9 +3,10 @@ import {
   projectShelf,
   projectShelves,
   type ProjectRowStatus,
+  type ProjectStanding,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import type { OrchestratorProject } from "../../orchestratorProjects";
 
@@ -74,6 +75,8 @@ export function pickPrimaryOrchestratorRow(
 export function arrangeSidebarOrchestrators(input: {
   readonly projects: ReadonlyArray<OrchestratorProject>;
   readonly statusOf: (project: OrchestratorProject) => OrchestratorRowStatus | null;
+  /** By `projectStandingKey`. */
+  readonly standings: ReadonlyMap<string, Pick<ProjectStanding, "recentlyUsed">>;
   /** Project keys, or null for every project. */
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   /** By `threadKey`: threads the tag filter hides, and snoozed ones, which have their own shelf. */
@@ -109,15 +112,17 @@ export function arrangeSidebarOrchestrators(input: {
     };
   });
   const scoped = allRows.filter(({ key }) => input.scopedProjectKeys?.has(key) !== false);
+  const shelfOf = (row: SidebarOrchestratorRow) =>
+    projectShelf(row.status, input.standings.get(row.key), row.project);
   let quietCount = 0;
   const short = scoped.filter(
     (row) =>
-      projectShelf(row.status?.kind) !== "projects" ||
+      shelfOf(row) !== "projects" ||
       ++quietCount <= ORCHESTRATOR_PROJECT_COUNT ||
       isOrchestratorRowOpen(row, input.openThreadKey),
   );
-  const shelves = projectShelves(input.showAll ? scoped : short, ({ status }) => ({
-    shelf: projectShelf(status?.kind),
+  const shelves = projectShelves(input.showAll ? scoped : short, (row) => ({
+    shelf: shelfOf(row),
   }));
   return {
     shelves,

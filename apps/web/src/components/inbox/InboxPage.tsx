@@ -11,13 +11,10 @@ import {
   todoDueState,
 } from "@t3tools/client-runtime/state/todos";
 import { renderWikiLinks, resolveWikiLink } from "@t3tools/client-runtime/wiki-links";
-import {
-  AuthOrchestrationReadScope,
-  AuthSourceControlWriteScope,
-  type DailyRecap,
-  type EnvironmentId,
-  isGlobalOrchestratorThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import type { DailyRecap } from "@t3tools/contracts/threadNotes";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isGlobalOrchestratorThreadId } from "@t3tools/contracts/orchestrators";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages, plural, part } from "gt-react";

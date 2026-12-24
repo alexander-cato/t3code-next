@@ -1,8 +1,6 @@
-import {
-  isJsDebuggerScriptPath,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { isJsDebuggerScriptPath } from "@t3tools/contracts/jsDebugger";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT, useLocale, plural, part } from "gt-react";
 import { BugIcon, CircleXIcon, TriangleAlertIcon } from "lucide-react";
 import type * as MonacoModule from "monaco-editor";
@@ -21,7 +19,7 @@ import {
   flushFileSaveSession,
   useFileSaveSession,
 } from "../fileSaveSessions";
-import { setProjectFileQueryData } from "../projectFilesQueryState";
+import { getProjectFileContents, setProjectFileQueryData } from "../projectFilesQueryState";
 import { useJsDebuggerControl, useJsDebuggerRunState } from "./JsDebuggerPanel";
 import {
   type JsDebuggerWorkspace,
@@ -168,7 +166,10 @@ function MonacoSurface(props: MonacoFileEditorProps & { readonly monaco: Monaco 
 
   const saveEdit = useStableCallback((target: FileSaveTarget, value: string) => {
     if (readOnly) return;
-    setProjectFileQueryData(target.environmentId, target.cwd, target.relativePath, value);
+    const { environmentId, cwd, relativePath } = target;
+    // Every edit is stored as it happens, so the stored text is what this edit was made in.
+    const shown = getProjectFileContents(environmentId, cwd, relativePath) ?? "";
+    setProjectFileQueryData(environmentId, cwd, relativePath, value, shown);
     changeFileSaveSession(target, value);
   });
   const toggleBreakpoint = useStableCallback((line: number) => {

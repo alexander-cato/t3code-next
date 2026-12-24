@@ -160,6 +160,7 @@ const layerContextHandoffServiceProvided = ContextHandoffService.layer.pipe(
 const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      EffectOutbox.layer,
       layerEventSink,
       IdAllocator.layer,
       layerProviderEventIngestorProvided,
@@ -177,6 +178,7 @@ const layerProviderAuthServiceProvided = ProviderAuthService.layer.pipe(
 const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      EffectOutbox.layer,
       layerProviderSessionManagerProvided,
       DelegateLaunches.layer,
       McpAppModelContext.layer,
@@ -251,6 +253,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
       BackgroundCompactionService.layer,
       layerCheckpointServiceProvided,
       CommandPolicy.layer,
+      layerOrchestratorStoreProvided,
       layerStores,
       layerEventSink,
       layerCommandReceiptStoreProvided,
@@ -287,6 +290,9 @@ const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
 );
 
 const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImporter.pipe(
+  Layer.provide(
+    Layer.mergeAll(GitVcsDriver.layer, ProjectStore.layer, layerOrchestratorStoreProvided),
+  ),
   Layer.provide(
     Layer.mergeAll(
       layerOrchestratorProvided,
@@ -380,7 +386,9 @@ const layerThreadWorkspaceServiceProvided = ThreadWorkspaceService.layer.pipe(
   ),
 );
 const layerProviderContinuationWorkerProvided = ProviderContinuationService.layer.pipe(
-  Layer.provide(Layer.merge(layerThreadManagementProvided, IdAllocator.layer)),
+  Layer.provide(
+    Layer.mergeAll(layerThreadManagementProvided, IdAllocator.layer, EffectOutbox.layer),
+  ),
 );
 const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.layer.pipe(
   Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectStore.layer)),

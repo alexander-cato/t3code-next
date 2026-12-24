@@ -1,24 +1,25 @@
+import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import {
-  EnvironmentAuthorizationError,
   EnvironmentId,
   EventId,
   MessageId,
   NodeId,
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2GetThreadProjectionError,
-  OrchestrationV2ProjectedTurnItem,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RuntimeRequestId,
   RunId,
   ThreadId,
   TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetThreadProjectionError,
+  OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
@@ -36,7 +37,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
@@ -56,7 +58,12 @@ import {
   StoredOrchestrationThreadSnapshot,
 } from "../platform/orchestrationCache.ts";
 import * as RpcSession from "../rpc/session.ts";
-import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
+import {
+  queuedRecoveryFixture,
+  v2Now,
+  v2Projection,
+  v2ThreadId,
+} from "./orchestrationV2TestFixtures.ts";
 import { onThreadRequestsResolved, type ThreadRequestsResolved } from "./threadRequests.ts";
 import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
@@ -444,7 +451,12 @@ const questionResolved = (sequence: number): OrchestrationV2ThreadStreamItem => 
     type: "runtime-request.updated",
     threadId: THREAD_ID,
     occurredAt: v2Now,
-    payload: { ...PENDING_QUESTION, status: "resolved", resolvedAt: v2Now },
+    payload: {
+      ...PENDING_QUESTION,
+      status: "resolved",
+      resolvedAt: v2Now,
+      answers: { color: "Red" },
+    },
   },
 });
 
@@ -2271,6 +2283,15 @@ describe("EnvironmentThreads", () => {
       yield* harness.saveLatestThreadPage(() => false);
       expect(yield* Ref.get(harness.backgroundSaves)).toHaveLength(1);
 
+      // The shell can list a finished thread over HTTP before the socket is ready.
+      yield* SubscriptionRef.set(harness.supervisorSession, Option.none());
+      const early = yield* harness
+        .saveLatestThreadPage(() => true)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* harness.replaceSession;
+      yield* Fiber.join(early);
+      expect(yield* Ref.get(harness.backgroundSaves)).toHaveLength(2);
+
       // A server that does not page snapshots would answer with the whole thread.
       const unpaged = yield* makeHarness({ httpSnapshot: latestPage, completionMarker: true });
       yield* awaitSubscriptionCount(unpaged, 1);
@@ -2448,6 +2469,100 @@ describe("EnvironmentThreads", () => {
       expect(saved[0]?.snapshotSequence).toBe(5);
       expect(saved[0]?.projection.thread.title).toBe("Streaming update");
       expect(saved[0]?.projection.runs[0]?.status).toBe("running");
+    }),
+  );
+
+  it.effect.each(["replayed", "live"] as const)(
+    "checks a newly %s queue once and keeps a live start streaming",
+    (arrival) =>
+      Effect.gen(function* () {
+        const { waiting } = queuedRecoveryFixture();
+        const harness = yield* makeHarness({
+          cached: { ...waiting, runs: waiting.runs.slice(0, 1), messages: [] },
+          completionMarker: true,
+          initialConfig: Effect.succeed({
+            environment: { capabilities: { queueSettlementRetry: true } },
+          }),
+        });
+        yield* awaitSubscriptionCount(harness, 1);
+        expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+        const queued: Array<OrchestrationV2ThreadStreamItem> = [
+          {
+            kind: "event",
+            sequence: 8,
+            event: {
+              id: EventId.make("queue-run"),
+              threadId: THREAD_ID,
+              occurredAt: v2Now,
+              type: "run.created",
+              payload: waiting.runs[1]!,
+            },
+          },
+          {
+            kind: "event",
+            sequence: 9,
+            event: {
+              id: EventId.make("queue-message"),
+              threadId: THREAD_ID,
+              occurredAt: v2Now,
+              type: "message.updated",
+              payload: waiting.messages[0]!,
+            },
+          },
+        ];
+        if (arrival === "live") {
+          yield* Queue.offer(harness.inputs, synchronized());
+          yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+        }
+        yield* Queue.offerAll(
+          harness.inputs,
+          arrival === "live" ? queued : [...queued, synchronized()],
+        );
+        yield* awaitSubscriptionCount(harness, 2);
+        expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBeUndefined();
+        yield* Queue.offerAll(harness.inputs, [
+          snapshot(waiting, 9),
+          synchronized(),
+          titleUpdated("Live again", 10),
+        ]);
+        const next = yield* awaitThreadState(
+          harness.observed,
+          (value) => Option.getOrNull(value.data)?.thread.title === "Live again",
+        );
+        expect(Option.getOrThrow(next.data).runs[0]).toEqual(waiting.runs[0]);
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
+        expect(yield* Ref.get(harness.loaderCalls)).toBe(0);
+      }),
+  );
+
+  it.effect("refreshes a queued recovery even when cancellation wrote no thread event", () =>
+    Effect.gen(function* () {
+      const { attempt, ordinary: cached, waiting, settledStart } = queuedRecoveryFixture();
+      const harness = yield* makeHarness({
+        cached,
+        initialConfig: Effect.succeed({
+          environment: { capabilities: { queueSettlementRetry: true } },
+        }),
+      });
+      yield* awaitSubscriptionCount(harness, 1);
+      expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+
+      const revision = CACHED_SNAPSHOT_SEQUENCE + 1;
+      yield* Queue.offer(harness.inputs, snapshot(waiting, revision));
+      yield* awaitThreadState(
+        harness.observed,
+        (value) => Option.getOrNull(value.data)?.runs[0]?.restartContinuationOfRunId !== undefined,
+      );
+      yield* Queue.offer(harness.wakeups, "application-active");
+      yield* awaitSubscriptionCount(harness, 2);
+      expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBeUndefined();
+      yield* Queue.offer(harness.inputs, snapshot(settledStart, revision));
+      const refreshed = yield* awaitThreadState(
+        harness.observed,
+        (value) =>
+          Option.getOrNull(value.data)?.runs[0]?.cancelledStartClaim?.attemptId === attempt,
+      );
+      expect(Option.getOrThrow(refreshed.data).runs[0]).toEqual(settledStart.runs[0]);
     }),
   );
 

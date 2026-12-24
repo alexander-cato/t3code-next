@@ -1,16 +1,20 @@
+import { ServerSettingsError } from "@t3tools/contracts/settings";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
-  ProviderInstanceId,
+  MessageId,
+  ProviderSessionId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
   TurnItemId,
-  VcsProcessExitError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -39,7 +43,7 @@ import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import { makePersistenceLayers } from "../../testkit/PersistenceFixtures.ts";
+import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const threadId = ThreadId.make("thread:effect-worker-restart");
@@ -50,6 +54,7 @@ const { layerAll: layerPersistence } = makePersistenceLayers();
 function makeExecutorLayer(input: {
   readonly continueAfterRestart?: boolean;
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
+  readonly steer?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["steer"];
   readonly decorateThreads: (
     threads: ThreadManagementService.ThreadManagementService["Service"],
   ) => ThreadManagementService.ThreadManagementService["Service"];
@@ -77,13 +82,27 @@ function makeExecutorLayer(input: {
     ServerSettings.layerTest(
       input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
     ),
-    ProviderTurnControlService.layer.pipe(
+    Layer.effect(
+      ProviderTurnControlService.ProviderTurnControlServiceV2,
+      Effect.map(ProviderTurnControlService.ProviderTurnControlServiceV2, (control) => ({
+        ...control,
+        ...(input.steer === undefined ? {} : { steer: input.steer }),
+      })),
+    ).pipe(
+      Layer.provide(ProviderTurnControlService.layer),
       Layer.provide(McpAppModelContext.layer.pipe(Layer.provide(layerDatabase))),
       Layer.provide(baseRuntime),
     ),
     Layer.succeed(
       ProviderTurnStartService.ProviderTurnStartServiceV2,
       ProviderTurnStartService.ProviderTurnStartServiceV2.of({
+        settleCancelledStart: ({ runId }) =>
+          Effect.fail(
+            new ProviderTurnStartService.ProviderTurnStartError({
+              runId,
+              cause: "This executor has no cancelled start.",
+            }),
+          ),
         failStartingRun: () => Effect.void,
         start: () => Effect.void,
       }),
@@ -297,6 +316,75 @@ it.effect("settles a delegated child once its restart continuation fails for goo
   }),
 );
 
+it.effect("a steer never reads every run of the thread", () =>
+  Effect.gen(function* () {
+    const timestamp = DateTime.formatIso(yield* DateTime.now);
+    const providerTurnId = ProviderTurnId.make("provider-turn:steer");
+    const steer: EffectOutbox.OrchestrationEffectV2 = {
+      id: "effect:steer",
+      commandId: CommandId.make("command:steer"),
+      threadId,
+      request: {
+        type: "provider-turn.steer",
+        providerSessionId: ProviderSessionId.make("provider-session:steer"),
+        providerThreadId,
+        providerTurnId,
+        messageId: MessageId.make("message:steer"),
+      },
+      status: "running",
+      attemptCount: 1,
+      availableAt: timestamp,
+      leaseOwner: "test-worker",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      completedAt: null,
+      lastError: null,
+    };
+    const readsAfter = Effect.fnUntraced(function* (
+      outcome: Effect.Effect<void, ProviderTurnControlService.ProviderTurnControlError>,
+    ) {
+      const reads = yield* Ref.make<ReadonlyArray<"every run" | "narrowed">>([]);
+      yield* Effect.gen(function* () {
+        const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+        yield* Effect.exit(executor.execute(steer, { willRetry: true }));
+      }).pipe(
+        Effect.provide(
+          makeExecutorLayer({
+            steer: () => outcome,
+            decorateThreads: (threads) => ({
+              ...threads,
+              getThreadRecords: (id, fields, filter) =>
+                Ref.update(reads, (current) => [
+                  ...current,
+                  fields.some((field) => field === "runs") &&
+                  filter?.runForMessageId === undefined &&
+                  filter?.runIds === undefined
+                    ? ("every run" as const)
+                    : ("narrowed" as const),
+                ]).pipe(Effect.andThen(threads.getThreadRecords(id, fields, filter))),
+            }),
+          }),
+        ),
+      );
+      return yield* Ref.get(reads);
+    });
+
+    const accepted = yield* readsAfter(Effect.void);
+    const turnEnded = yield* readsAfter(
+      Effect.fail(
+        new ProviderTurnControlService.ProviderTurnControlError({
+          threadId,
+          operation: "steer",
+          providerTurnId,
+          turnCompleted: true,
+        }),
+      ),
+    );
+    assert.notInclude(accepted, "every run");
+    assert.notInclude(turnEnded, "every run");
+  }),
+);
+
 it.effect("keeps requeueing a failed claim while the database is locked", () =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -371,6 +459,60 @@ it.effect("keeps requeueing a failed claim while the database is locked", () =>
       assert.equal(stored.value.status, "pending");
     }
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
+);
+
+it.effect.each(["provider-runtime.continue", "provider-turn.start"] as const)(
+  "retains a %s claim when reading recovery policy fails at the retry limit",
+  (type) =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const id = "effect:policy";
+      yield* outbox.enqueue([
+        {
+          id,
+          commandId: CommandId.make("command:policy"),
+          threadId,
+          request:
+            type === "provider-turn.start"
+              ? {
+                  type,
+                  runId,
+                  recoveryAttemptId: RunAttemptId.make("attempt:policy"),
+                  policyWaits: 7,
+                }
+              : { type, sourceRunId: runId, policyWaits: 7 },
+        },
+      ]);
+      const executor = Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+        execute: (effect) =>
+          Effect.fail(
+            new EffectWorker.OrchestrationEffectExecutionError({
+              effectId: effect.id,
+              effectType: effect.request.type,
+              cause: new ServerSettingsError({
+                settingsPath: "settings.json",
+                operation: "read-file",
+              }),
+            }),
+          ),
+      });
+      yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
+        Effect.flatMap((worker) => worker.runOnce()),
+        Effect.provide(
+          EffectWorker.layerWithOptions({ workerId: "policy-worker", maxAttempts: 1 }).pipe(
+            Layer.provide(executor),
+          ),
+        ),
+      );
+      const row = Option.getOrThrow(yield* outbox.get(id));
+      assert.equal(row.status, "pending");
+      assert.equal(row.attemptCount, 0);
+      assert.equal(
+        row.availableAt,
+        DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 64 })),
+      );
+      assert.deepInclude(row.request, { type, policyWaits: 7 });
+    }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
 );
 
 it.effect("arms cancellation before the durable pre-execution check", () =>

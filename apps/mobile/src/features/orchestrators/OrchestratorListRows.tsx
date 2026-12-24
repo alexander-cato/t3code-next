@@ -1,3 +1,4 @@
+import type { OpenThread } from "../home/HostPressurePill";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -6,7 +7,8 @@ import {
   projectWaitingExactLabel,
   projectWaitingLabel,
 } from "@t3tools/client-runtime/orchestrator-presentation";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
@@ -45,6 +47,7 @@ import {
 type Pane = "screen" | "sidebar";
 
 interface OrchestratorRowActions {
+  readonly onOpenThread: OpenThread;
   readonly onArchive: (thread: EnvironmentThreadShell) => void;
   readonly onDelete: (thread: EnvironmentThreadShell) => void;
 }
@@ -230,6 +233,59 @@ function OrchestratorRow(
       : cn("font-t3-bold", selected ? selectedThreadRowColors.foregroundClassName : copy.className);
   const toggle = () => setExpanded(projectRef, !item.expanded);
   const toggleLabel = item.expanded ? gt`Hide agents` : gt`Show agents`;
+  const openThread = props.onOpenThread;
+  const working = item.global ? undefined : item.threads;
+  const first = working?.[0];
+  const label = (
+    <Text
+      className={cn(
+        "text-xs tabular-nums",
+        !selected && item.state === "needs-you" && "rounded-full bg-warning px-1.5",
+        statusClassName,
+      )}
+    >
+      {status}
+    </Text>
+  );
+  const statusControl =
+    working && first && status ? (
+      working.length === 1 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${status}, ${first.title}`}
+          className="-my-3 min-h-12 min-w-12 justify-center"
+          onLongPress={() => undefined}
+          onPress={() => openThread({ environmentId: first.environmentId, threadId: first.id })}
+        >
+          {label}
+        </Pressable>
+      ) : (
+        <Pressable
+          accessible={false}
+          focusable={false}
+          className="-my-3"
+          onLongPress={() => undefined}
+        >
+          <Menu
+            accessibilityLabel={`${status}, ${gt`Select a thread`}`}
+            actions={working.map(({ id, title }) => ({ id, title }))}
+            onPressAction={({ nativeEvent }) => {
+              const target = appAtomRegistry.get(
+                environmentThreadShells.threadShellAtom({
+                  environmentId,
+                  threadId: ThreadId.make(nativeEvent.event),
+                }),
+              );
+              if (target) openThread({ environmentId: target.environmentId, threadId: target.id });
+            }}
+          >
+            <View className="min-h-12 min-w-12 justify-center">{label}</View>
+          </Menu>
+        </Pressable>
+      )
+    ) : (
+      label
+    );
   const content = (
     <View className="min-h-6 flex-row items-center gap-2.5">
       {item.global ? (
@@ -273,15 +329,7 @@ function OrchestratorRow(
         </View>
       </View>
       {status !== null ? (
-        <Text
-          className={cn(
-            "text-xs tabular-nums",
-            !selected && item.state === "needs-you" && "rounded-full bg-warning px-1.5",
-            statusClassName,
-          )}
-        >
-          {status}
-        </Text>
+        statusControl
       ) : item.lastActiveAt !== null ? (
         <Text className={cn("text-xs tabular-nums", mutedClassName)}>
           <RelativeTime timestamp={item.lastActiveAt} />
@@ -330,17 +378,23 @@ function OrchestratorRow(
       }}
       disabled={disabled}
       accessibilityActions={[
+        ...(working ?? []).map(({ id, title }) => ({ name: `working:${id}`, label: title })),
         ...(item.hasAgents ? [{ name: "toggleAgents", label: toggleLabel }] : []),
         ...(tasks && !tasksOnly ? [{ name: "projectTasks", label: gt`Work` }] : []),
       ]}
       onAccessibilityAction={(event) => {
+        const target = working?.find(({ id }) => event.nativeEvent.actionName === `working:${id}`);
+        if (target) openThread({ environmentId: target.environmentId, threadId: target.id });
         if (event.nativeEvent.actionName === "toggleAgents") toggle();
         if (event.nativeEvent.actionName === "projectTasks" && tasks) openTasks();
       }}
       className={cn(appearance.className, disabled && "opacity-45")}
       interactionClassName={appearance.interactionClassName}
       interactionOpacity={appearance.interactionOpacity}
-      style={[appearance.cardStyle, { minHeight: 44, justifyContent: "center" }]}
+      style={[
+        appearance.cardStyle,
+        { minHeight: working?.length ? 48 : 44, justifyContent: "center" },
+      ]}
       onPress={() =>
         tasksOnly ? openTasks() : void openOrchestrator(projectRef, threadId, item.global)
       }

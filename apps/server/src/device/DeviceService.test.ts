@@ -1,16 +1,15 @@
 import { describe, expect, it } from "@effect/vitest";
+import { ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   DeviceId,
   DeviceHostId,
   DeviceOperationError,
   LOCAL_DEVICE_HOST_ID,
-  ProjectId,
-  ThreadId,
-  type DeviceSession,
   type DeviceSummary,
-  type ServerSettings as Settings,
   type SshDeviceHostConfig,
-} from "@t3tools/contracts";
+  type DeviceSession,
+} from "@t3tools/contracts/device";
+import type { ServerSettings as Settings } from "@t3tools/contracts/settings";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -36,7 +35,8 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";

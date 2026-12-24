@@ -26,8 +26,8 @@ export const ThreadLinkedPullRequest = Schema.Struct({
 export type ThreadLinkedPullRequest = typeof ThreadLinkedPullRequest.Type;
 
 /**
- * stack-dismissed hides an unlinked native stack member or branch pull request, so neither sync
- * nor the branch fallback brings it back.
+ * stack-dismissed hides an unlinked pull request so neither stack sync, tracked-repository
+ * discovery, nor the branch fallback brings it back.
  */
 export const ThreadPullRequestLinkSource = Schema.Literals([
   "manual",
@@ -110,11 +110,13 @@ export const ThreadPullRequestWatch = Schema.Struct({
   approvalObserved: Schema.optional(Schema.Boolean),
   /** Approval holds keyed by workflow run URL, or check name when no run URL is known. */
   awaitingApproval: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
-  /** The agent was told checks await approval on this head, so later ones stay quiet. */
-  approvalAnnounced: Schema.optional(Schema.Boolean),
   remarksThrough: IsoDateTime,
   /** Reported remarks at remarksThrough, so late arrivals at that timestamp still count. */
   remarkIds: Schema.Array(TrimmedNonEmptyString),
+  /** Failed pre-merge checks last reported from a CodeRabbit comment, which it repeats on edits. */
+  reportedPreMergeFailures: Schema.optional(
+    Schema.Struct({ remarkId: TrimmedNonEmptyString, digest: TrimmedNonEmptyString }),
+  ),
   conflicting: Schema.Boolean,
   rebaseRequired: Schema.optional(Schema.Boolean),
   /** Last removal seen; null after an empty read, absent before the first read. */

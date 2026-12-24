@@ -1,28 +1,33 @@
 import {
-  DEFAULT_MODEL,
-  DEFAULT_MODEL_BY_PROVIDER,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  DEFAULT_RUNTIME_MODE,
-  isRuntimeModeAbove,
   AgentSessionImportProjectChangedError,
   AgentSessionImportProjectNotFoundError,
   AgentSessionScanError,
   AgentSessionSource,
-  EventId,
-  MessageId,
-  ProjectId,
-  ProviderDriverKind,
-  ThreadId,
-  TurnItemId,
   type AgentSessionImportInput,
   type AgentSessionImportResult,
   type AgentSessionImportSource,
+} from "@t3tools/contracts/agentSessions";
+import {
+  EventId,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+  MessageId,
+} from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_MODEL, DEFAULT_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
+import {
   type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  DEFAULT_RUNTIME_MODE,
+  isRuntimeModeAbove,
+} from "@t3tools/contracts/providerPolicy";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
@@ -38,7 +43,6 @@ import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
@@ -46,13 +50,17 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ProjectService from "./ProjectService.ts";
 
-const isProjectionStoreThreadNotFoundError = Schema.is(
-  ProjectionStore.ProjectionStoreThreadNotFoundError,
-);
-
 const IMPORT_EVENT_PREFIX = "agent-session-import:v2";
+// Keeps each IN (?) query below SQLite's 32,766 bound-parameter limit.
+const THREAD_METADATA_BATCH_SIZE = 10_000;
 const CLAUDE_SESSION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+type ImportSkipReason =
+  | AgentSessionScanner.AgentSessionSkipReason
+  | "thread-diverged"
+  | "thread-deleting"
+  | "failed";
 
 class AgentSessionUnresumableSessionError extends Schema.TaggedError<AgentSessionUnresumableSessionError>()(
   "AgentSessionUnresumableSessionError",
@@ -561,22 +569,31 @@ const make = Effect.gen(function* () {
       );
     // The thread's project owns its transcripts: a linked worktree import records the worktree as cwd.
     // A deleted thread's transcripts are not imported any more, so the scan reads them again.
-    const completedSources = (yield* Effect.forEach(runtimeRows, (runtime) => {
-      const imported = AgentSessionScanner.decodeImportedTranscriptPayload(
+    const importedRows = runtimeRows.flatMap((runtime) => {
+      const sources = AgentSessionScanner.decodeImportedTranscriptPayload(
         runtime.runtimePayload,
-      ).pipe(Option.flatMapNullishOr((payload) => payload.importedTranscripts));
-      if (Option.isNone(imported) || imported.value.length === 0) return Effect.succeed([]);
-      return orchestrator.getThreadRecords(runtime.threadId, []).pipe(
-        Effect.map(({ thread }) =>
-          thread.projectId === input.projectId && thread.deletedAt === null ? imported.value : [],
-        ),
-        Effect.catch((cause) =>
-          isProjectionStoreThreadNotFoundError(cause.cause)
-            ? Effect.succeed([])
-            : Effect.fail(new AgentSessionScanError({ operation: "read-projects", cause })),
-        ),
+      ).pipe(
+        Option.flatMapNullishOr((payload) => payload.importedTranscripts),
+        Option.getOrElse(() => []),
       );
-    })).flat();
+      return sources.length === 0 ? [] : [{ threadId: runtime.threadId, sources }];
+    });
+    const completedSources: Array<(typeof importedRows)[number]["sources"][number]> = [];
+    for (let offset = 0; offset < importedRows.length; offset += THREAD_METADATA_BATCH_SIZE) {
+      const batch = importedRows.slice(offset, offset + THREAD_METADATA_BATCH_SIZE);
+      const threads = yield* orchestrator
+        .getThreadLinkMetadata(batch.map(({ threadId }) => threadId))
+        .pipe(
+          Effect.mapError(
+            (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
+          ),
+        );
+      for (const { threadId, sources } of batch) {
+        if (threads[threadId]?.projectId === input.projectId) {
+          for (const source of sources) completedSources.push(source);
+        }
+      }
+    }
     const outcomes = scanner.recentThreads(
       project.workspaceRoot,
       completedSources,
@@ -588,6 +605,11 @@ const make = Effect.gen(function* () {
     let conflictedCount = 0;
     let remainingCount = 0;
     let truncated = false;
+    const skipped = new Map<ImportSkipReason, number>();
+    const skip = (reason: ImportSkipReason) => {
+      skippedCount += 1;
+      skipped.set(reason, (skipped.get(reason) ?? 0) + 1);
+    };
 
     yield* Stream.runForEach(outcomes, (outcome) =>
       Effect.gen(function* () {
@@ -600,7 +622,7 @@ const make = Effect.gen(function* () {
           return;
         }
         if (outcome._tag === "Skipped") {
-          skippedCount += 1;
+          skip(outcome.reason);
           return;
         }
         const source = outcome.source;
@@ -674,23 +696,20 @@ const make = Effect.gen(function* () {
               // Pi resumes by session file path; its session UUID only names the thread.
               const nativeThreadId =
                 thread.source === "pi" ? source.filePath : thread.providerSessionId;
-              const persistRuntime = runtimes.upsert(
-                {
-                  threadId,
-                  providerName: driver,
-                  providerInstanceId: thread.providerInstanceId,
-                  adapterKey: driver,
-                  runtimeMode,
-                  status: "stopped",
-                  lastSeenAt: thread.updatedAt,
-                  resumeCursor:
-                    thread.source === "claudeAgent"
-                      ? { threadId, resume: thread.providerSessionId }
-                      : { threadId: nativeThreadId },
-                  runtimePayload: { cwd: outcome.worktree?.path ?? project.workspaceRoot },
-                },
-                { onConflict: "ignore" },
-              );
+              const persistRuntime = runtimes.upsert({
+                threadId,
+                providerName: driver,
+                providerInstanceId: thread.providerInstanceId,
+                adapterKey: driver,
+                runtimeMode,
+                status: "stopped",
+                lastSeenAt: thread.updatedAt,
+                resumeCursor:
+                  thread.source === "claudeAgent"
+                    ? { threadId, resume: thread.providerSessionId }
+                    : { threadId: nativeThreadId },
+                runtimePayload: { cwd: outcome.worktree?.path ?? project.workspaceRoot },
+              });
               const existing = yield* Effect.option(orchestrator.getThreadRecords(threadId, []));
               if (Option.isSome(existing)) {
                 if (existing.value.thread.projectId !== input.projectId) {
@@ -914,7 +933,7 @@ const make = Effect.gen(function* () {
                     });
                   });
               const committed = yield* commit;
-              if (committed === null) return false;
+              if (committed === null) return "thread-deleting" as const;
               if (committed.length === 0) return null;
               yield* persistRuntime;
               if (outcome.fullMessages !== undefined) {
@@ -930,7 +949,7 @@ const make = Effect.gen(function* () {
                 provider: outcome.thread.source,
                 sessionId: outcome.thread.providerSessionId,
                 cause,
-              }).pipe(Effect.as(false)),
+              }).pipe(Effect.as("failed" as const)),
             ),
           );
         if (imported === "conflict" || imported === "backfilledWithConflict") {
@@ -941,12 +960,18 @@ const make = Effect.gen(function* () {
           importedCount += 1;
         } else if (imported === "conflict") {
           outcome.releaseFullHistorySlot?.();
-        } else if (imported === false) {
+        } else if (imported === false || imported === "failed" || imported === "thread-deleting") {
           outcome.releaseFullHistorySlot?.();
-          skippedCount += 1;
+          skip(imported === false ? "thread-diverged" : imported);
         }
       }),
     );
+    if (skippedCount > 0) {
+      yield* Effect.logWarning("Skipped agent sessions during import", {
+        projectId: input.projectId,
+        skipped: Object.fromEntries(skipped),
+      });
+    }
 
     return {
       importedCount,

@@ -1,4 +1,5 @@
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { setOrchestratorAgents } from "../../orchestratorActions";
 import { formatEnvironmentQueryError } from "../../state/query";
@@ -15,13 +16,13 @@ import {
   orchestratorChatStatusLabel,
   orchestratorRequestRowCopy,
   type OrchestratorAgentState,
+  type OrchestratorRequestRow,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
-import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { CheckIcon, GitBranchIcon, MinusIcon, PanelRightOpenIcon, PlusIcon } from "lucide-react";
@@ -40,7 +41,10 @@ import {
 import { orchestratorRequestRowsAtom } from "../../state/threads";
 import { revealThreadPopout } from "../../threadPopoutStore";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { formatRelativeTime } from "../../timestampFormat";
+import {
+  formatCompactRelativeTime,
+  formatRelativeTimeLabel,
+} from "@t3tools/client-runtime/relative-time";
 import { jumpToRequestItem } from "../chat/requestTimelineJump";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
@@ -156,10 +160,10 @@ export function RelativeTime({
   const gt = useGT();
   const messages = useMessages();
   const nowMinute = useNowMinute();
-  const time = formatRelativeTime(at, Date.parse(`${nowMinute}:00.000Z`), messages);
-  if (time === null) return null;
-  if (updated) return gt`Updated ${{ time: time.label }}`;
-  return time.suffix === null ? gt({ context: "relative time" })`now` : time.value;
+  const nowMs = Date.parse(`${nowMinute}:00.000Z`);
+  if (!updated) return formatCompactRelativeTime(at, messages, nowMs) || null;
+  const time = formatRelativeTimeLabel(at, messages, nowMs);
+  return time === "" ? null : gt`Updated ${{ time }}`;
 }
 
 /** Compact pull-request pill that opens the PR inside the orchestrator's right panel. */
@@ -213,7 +217,7 @@ export function ChatPullRequestChip({
   );
 }
 
-function useOrchestratorChatTrigger(
+export function useOrchestratorChatTrigger(
   hostRef: ScopedThreadRef,
   threadRef: ScopedThreadRef,
   onOpen?: () => void,
@@ -457,6 +461,86 @@ export function useManagedChatActions(
   };
 }
 
+function managedChatControl(
+  actions: ReturnType<typeof useManagedChatActions>,
+  threadRef: ScopedThreadRef,
+  leadRef: ScopedThreadRef | undefined,
+  chat: EnvironmentThreadShell,
+) {
+  const { ownerByThreadKey, ownedThreadTitleByKey, canSetAgent, canSettle, handleSettle } = actions;
+  const ref = scopeThreadRef(threadRef.environmentId, chat.id);
+  const ownChat = chat.id === threadRef.threadId || chat.id === leadRef?.threadId;
+  const owner = ownerByThreadKey.get(threadKey(ref));
+  const isAgent = owner !== undefined && owner.threadId === leadRef?.threadId;
+  return {
+    isAgent,
+    ownChat,
+    ownerTitle: ownedThreadTitleByKey.get(threadKey(ref)) ?? null,
+    canSettle: canSettle && !ownChat,
+    canToggleAgent:
+      !!leadRef &&
+      chat.id !== leadRef.threadId &&
+      canSetAgent &&
+      (isAgent || (!owner && canBeOrchestratorAgent(chat))),
+    settle: () => void handleSettle(ref),
+    toggleAgent: () =>
+      void setOrchestratorAgents([
+        { ref, orchestratorThreadId: isAgent ? null : leadRef!.threadId },
+      ]),
+  };
+}
+
+/** The managed chat card's actions as labelled buttons, for an opened Work row. */
+export function ManagedChatControls({
+  actions,
+  threadRef,
+  leadRef,
+  chat,
+  needsYou,
+}: {
+  readonly actions: ReturnType<typeof useManagedChatActions>;
+  readonly threadRef: ScopedThreadRef;
+  readonly leadRef: ScopedThreadRef | undefined;
+  readonly chat: EnvironmentThreadShell;
+  readonly needsYou: boolean;
+}) {
+  const gt = useGT();
+  const control = managedChatControl(actions, threadRef, leadRef, chat);
+  const settleable = control.canSettle && !needsYou && !isThreadWorking(chat);
+  return (
+    <>
+      {control.ownChat ? null : (
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          aria-label={gt`Peek ${{ title: chat.title }} in right panel`}
+          onClick={() => useRightPanelStore.getState().openThread(threadRef, chat.id)}
+        >
+          <PanelRightOpenIcon aria-hidden />
+          {gt`Peek beside`}
+        </Button>
+      )}
+      {settleable ? (
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          aria-label={gt`Settle ${{ title: chat.title }}`}
+          onClick={control.settle}
+        >
+          <CheckIcon aria-hidden />
+          {gt`Settle`}
+        </Button>
+      ) : null}
+      {control.canToggleAgent ? (
+        <Button size="xs" variant="ghost-muted" onClick={control.toggleAgent}>
+          {control.isAgent ? <MinusIcon aria-hidden /> : <PlusIcon aria-hidden />}
+          {control.isAgent ? gt`Remove from orchestrator` : gt`Add to orchestrator`}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
 export function ManagedChat({
   actions,
   threadRef,
@@ -472,33 +556,18 @@ export function ManagedChat({
   readonly state: OpenChatState;
   readonly children?: ReactNode;
 }) {
-  const { environmentId } = threadRef;
-  const { ownerByThreadKey, ownedThreadTitleByKey, canSetAgent, canSettle, handleSettle } = actions;
-  const ref = scopeThreadRef(environmentId, chat.id);
-  const ownChat = chat.id === threadRef.threadId || chat.id === leadRef?.threadId;
-  const owner = ownerByThreadKey.get(threadKey(ref));
-  const isAgent = owner !== undefined && owner.threadId === leadRef?.threadId;
-  const eligible =
-    !!leadRef &&
-    chat.id !== leadRef.threadId &&
-    canSetAgent &&
-    (isAgent || (!owner && canBeOrchestratorAgent(chat)));
+  const control = managedChatControl(actions, threadRef, leadRef, chat);
   return (
     <OrchestratorChatCard
       hostRef={threadRef}
       chat={chat}
       state={state}
-      isAgent={isAgent}
-      ownerTitle={ownedThreadTitleByKey.get(threadKey(ref)) ?? null}
-
-      canSettle={canSettle && !ownChat}
-      canToggleAgent={eligible}
-      onSettle={() => void handleSettle(ref)}
-      onToggleAgent={() =>
-        void setOrchestratorAgents([
-          { ref, orchestratorThreadId: isAgent ? null : leadRef!.threadId },
-        ])
-      }
+      isAgent={control.isAgent}
+      ownerTitle={control.ownerTitle}
+      canSettle={control.canSettle}
+      canToggleAgent={control.canToggleAgent}
+      onSettle={control.settle}
+      onToggleAgent={control.toggleAgent}
     >
       {children}
     </OrchestratorChatCard>
@@ -569,10 +638,10 @@ function OrchestratorChatCard({
         </OpenChatButton>
 
         <div className="grid shrink-0 items-center justify-items-end">
-          <span className="col-start-1 row-start-1 text-muted-foreground text-xs tabular-nums transition-opacity pointer-coarse:hidden group-hover/chat-card:invisible group-hover/chat-card:opacity-0 group-focus-within/chat-card:invisible group-focus-within/chat-card:opacity-0">
+          <span className="col-start-1 row-start-1 text-muted-foreground text-xs tabular-nums pointer-coarse:hidden group-hover/chat-card:invisible group-hover/chat-card:opacity-0 group-focus-within/chat-card:invisible group-focus-within/chat-card:opacity-0">
             <RelativeTime at={activityAt} />
           </span>
-          <div className="col-start-1 row-start-1 flex items-center gap-0.5 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover/chat-card:opacity-100 group-focus-within/chat-card:opacity-100">
+          <div className="col-start-1 row-start-1 flex items-center gap-0.5 opacity-0 pointer-coarse:opacity-100 group-hover/chat-card:opacity-100 group-focus-within/chat-card:opacity-100">
             {ownChat ? null : <PeekChatButton hostRef={hostRef} chat={chat} />}
             {showSettle ? (
               <SharedTooltipTrigger
@@ -695,10 +764,7 @@ export function OrchestratorRequestDetails({
   /** Where answering is the point of the list: the first request takes the main action style. */
   readonly primary?: boolean;
 }) {
-  const gt = useGT();
   const messages = useMessages();
-  const router = useRouter();
-  const trigger = useSideThreadTrigger();
   const requests = useAtomValue(orchestratorRequestRowsAtom(chat));
 
   if (requests.length === 0) {
@@ -712,19 +778,10 @@ export function OrchestratorRequestDetails({
   return (
     <ul className="grid min-w-0 divide-y divide-border/60">
       {requests.map((request, index) => {
-        const { source, status, detail, timelineItemId } = request;
+        const { source, status, detail } = request;
         const ref = scopeThreadRef(source.environmentId, source.id);
-        const inEnvironment = hostRef.environmentId === ref.environmentId;
-        const ownChat = inEnvironment && hostRef.threadId === ref.threadId;
         const sourceIsChild = source.environmentId !== chat.environmentId || source.id !== chat.id;
-        const { action, kind, count } = orchestratorRequestRowCopy(request, messages);
-        const pullRequest =
-          status.phase === "ci-approval" ? chatPullRequestPill(source, status.pr) : null;
-        const openPullRequest = () => {
-          if (pullRequest === null) return;
-          onOpen?.();
-          useRightPanelStore.getState().openPullRequest(hostRef, pullRequest.target);
-        };
+        const { kind, count } = orchestratorRequestRowCopy(request, messages);
         return (
           <li key={threadKey(ref)} className="grid min-w-0 gap-1.5 py-2 first:pt-0 last:pb-0">
             {sourceIsChild && (
@@ -745,53 +802,95 @@ export function OrchestratorRequestDetails({
                   {detail}
                 </p>
               )}
-            <Button
-              size="sm-multiline"
-              variant={primary && index === 0 && !request.questions.length ? "default" : "outline"}
-              className="max-w-full justify-self-start"
-              aria-label={gt`${{ action }} in ${{ chat: source.title }}`}
-              {...(pullRequest !== null
-                ? { onClick: openPullRequest }
-                : trigger(
-                    (intent) => {
-                      onOpen?.();
-                      let requestDestination: ScopedThreadRef | "popout" | null = null;
-                      const navigate = (target: ScopedThreadRef) => {
-                        if (revealThreadPopout(target)) {
-                          requestDestination = "popout";
-                          return;
-                        }
-                        void router.navigate({
-                          to: "/$environmentId/$threadId",
-                          params: buildThreadRouteParams(target),
-                        });
-                      };
-                      if (ownChat) {
-                        useRightPanelStore.getState().close(hostRef);
-                        if (revealThreadPopout(ref)) requestDestination = "popout";
-                      } else if (
-                        openSideThread({
-                          threadRef: ref,
-                          panelRef: hostRef,
-                          intent: sourceIsChild ? intent : orchestratorChatIntent(ref, intent),
-                          navigate,
-                        }) === "panel"
-                      ) {
-                        requestDestination = rightPanelHostRef(hostRef);
-                      }
-                      if (timelineItemId !== null) {
-                        jumpToRequestItem(ref, timelineItemId, requestDestination);
-                      }
-                    },
-                    { panel: inEnvironment && !ownChat },
-                  ))}
-            >
-              <span className="min-w-0 wrap-anywhere">{action}</span>
-            </Button>
+            <OrchestratorRequestAction
+              hostRef={hostRef}
+              chat={chat}
+              request={request}
+              onOpen={onOpen}
+              primary={primary && index === 0 && !request.questions.length}
+            />
           </li>
         );
       })}
     </ul>
+  );
+}
+
+/** Opens a request where it can be answered: its chat at the request, or its pull request. */
+export function OrchestratorRequestAction({
+  hostRef,
+  chat,
+  request,
+  onOpen,
+  primary = false,
+}: {
+  readonly hostRef: ScopedThreadRef;
+  readonly chat: EnvironmentThreadShell;
+  readonly request: OrchestratorRequestRow;
+  readonly onOpen?: (() => void) | undefined;
+  readonly primary?: boolean;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const router = useRouter();
+  const trigger = useSideThreadTrigger();
+  const { source, status, timelineItemId } = request;
+  const ref = scopeThreadRef(source.environmentId, source.id);
+  const inEnvironment = hostRef.environmentId === ref.environmentId;
+  const ownChat = inEnvironment && hostRef.threadId === ref.threadId;
+  const sourceIsChild = source.environmentId !== chat.environmentId || source.id !== chat.id;
+  const { action } = orchestratorRequestRowCopy(request, messages);
+  const pullRequest =
+    status.phase === "ci-approval" ? chatPullRequestPill(source, status.pr) : null;
+  const openPullRequest = () => {
+    if (pullRequest === null) return;
+    onOpen?.();
+    useRightPanelStore.getState().openPullRequest(hostRef, pullRequest.target);
+  };
+  return (
+    <Button
+      size="sm-multiline"
+      variant={primary ? "default" : "outline"}
+      className="max-w-full justify-self-start"
+      aria-label={gt`${{ action }} in ${{ chat: source.title }}`}
+      {...(pullRequest !== null
+        ? { onClick: openPullRequest }
+        : trigger(
+            (intent) => {
+              onOpen?.();
+              let requestDestination: ScopedThreadRef | "popout" | null = null;
+              const navigate = (target: ScopedThreadRef) => {
+                if (revealThreadPopout(target)) {
+                  requestDestination = "popout";
+                  return;
+                }
+                void router.navigate({
+                  to: "/$environmentId/$threadId",
+                  params: buildThreadRouteParams(target),
+                });
+              };
+              if (ownChat) {
+                useRightPanelStore.getState().close(hostRef);
+                if (revealThreadPopout(ref)) requestDestination = "popout";
+              } else if (
+                openSideThread({
+                  threadRef: ref,
+                  panelRef: hostRef,
+                  intent: sourceIsChild ? intent : orchestratorChatIntent(ref, intent),
+                  navigate,
+                }) === "panel"
+              ) {
+                requestDestination = rightPanelHostRef(hostRef);
+              }
+              if (timelineItemId !== null) {
+                jumpToRequestItem(ref, timelineItemId, requestDestination);
+              }
+            },
+            { panel: inEnvironment && !ownChat },
+          ))}
+    >
+      <span className="min-w-0 wrap-anywhere">{action}</span>
+    </Button>
   );
 }
 

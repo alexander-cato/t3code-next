@@ -11,7 +11,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -32,7 +32,6 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import {
-  makePersistenceLayers,
   makeProviderSession,
   makeProviderThread,
   makeRun,
@@ -43,6 +42,7 @@ import {
   TEST_PROVIDER_INSTANCE_ID,
   threadCreatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
+import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 
 const { layerDatabase, layerEffectOutbox, layerAll: layerTest } = makePersistenceLayers();
 const layerIsolatedOutbox = Layer.fresh(EffectOutbox.layer.pipe(Layer.provideMerge(layerDatabase)));
@@ -353,6 +353,47 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
     }).pipe(Effect.provide(layerIsolatedOutbox)),
   );
 
+  it.effect("keeps a cancelled retry's receipt while its failed start has no other record", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      const old = DateTime.formatIso(
+        DateTime.subtractDuration(
+          yield* DateTime.now,
+          Duration.sum(EffectOutbox.SETTLED_EFFECT_RETENTION, Duration.minutes(1)),
+        ),
+      );
+      for (const [index, [run, status, effect]] of (
+        [
+          ["failed", "failed", "cancelled"],
+          ["retried", "failed", "succeeded"],
+          ["stopped", "cancelled", "cancelled"],
+          ["rescued", "failed", "cancelled"],
+        ] as const
+      ).entries()) {
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
+          (run_id, thread_id, ordinal, provider, provider_instance_id, status, requested_at, payload_json)
+          VALUES (${run}, 'thread:receipts', ${index}, 'codex', 'codex', ${status}, ${old}, '{}')`;
+        yield* sql`INSERT INTO orchestration_v2_effect_outbox
+          (effect_id, command_id, thread_id, effect_type, payload_json, status,
+           available_at, created_at, updated_at, completed_at)
+          VALUES (${`effect:restart-continuation:${run}`}, 'retry', 'thread:receipts',
+            'provider-runtime.continue', ${JSON.stringify({ type: "provider-runtime.continue", sourceRunId: run })},
+            ${effect}, ${old}, ${old}, ${old}, ${old})`;
+      }
+      // The rescued start's cancelled retry is redundant once any successor run exists:
+      // the durable run rows already exclude the failed start from cleanup's holds.
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, provider_instance_id, status, requested_at, payload_json)
+        VALUES ('successor', 'thread:receipts', 4, 'codex', 'codex', 'succeeded', ${old},
+          ${JSON.stringify({ restartContinuationOfRunId: "rescued" })})`;
+      assert.equal(yield* outbox.pruneSettled, 3);
+      assert.deepEqual(yield* sql`SELECT effect_id FROM orchestration_v2_effect_outbox`, [
+        { effect_id: "effect:restart-continuation:failed" },
+      ]);
+    }).pipe(Effect.provide(layerIsolatedOutbox)),
+  );
+
   it.effect("wakes claimers when cancellation unblocks same-thread work", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -393,6 +434,60 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       const unblocked = Option.getOrThrow(yield* outbox.claimNext({ workerId: "wakeup-worker" }));
       assert.equal(unblocked.request.type, "terminal.cleanup");
       yield* outbox.succeed({ effectId: unblocked.id, workerId: "wakeup-worker" });
+    }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
+  );
+
+  it.effect("a delegated result waits for a paused resume's next try, not for the pause", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const workerId = "paused-resume-worker";
+      const threadId = ThreadId.make("thread:outbox-paused-resume");
+      const commandId = CommandId.make("command:outbox-paused-resume");
+      const sourceRunId = RunId.make("run:outbox-paused-resume");
+      const pause = Effect.gen(function* () {
+        const resume = Option.getOrThrow(yield* outbox.claimNext({ workerId }));
+        assert.equal(resume.id, "effect:outbox-paused-resume");
+        yield* outbox.retry({
+          effectId: resume.id,
+          workerId,
+          error: "Settings cannot be read.",
+          delayMs: 3_600_000,
+          policyWaits: 7,
+        });
+      });
+      yield* outbox.enqueue([
+        {
+          id: "effect:outbox-paused-resume",
+          commandId,
+          threadId,
+          request: { type: "provider-runtime.continue", sourceRunId },
+        },
+        {
+          id: "effect:outbox-paused-resume:reservation",
+          commandId,
+          threadId,
+          request: {
+            type: "provider-runtime.continue",
+            sourceRunId,
+            cleanup: {
+              driver: TEST_PROVIDER_DRIVER,
+              attemptId: RunAttemptId.make("attempt:outbox-paused-resume"),
+              providerSessionId: ProviderSessionId.make("session:outbox-paused-resume"),
+              providerThreadId: ProviderThreadId.make("provider-thread:outbox-paused-resume"),
+              nativeThreadId: "native",
+              workKeys: [],
+            },
+          },
+        },
+      ]);
+      yield* pause;
+      const result = yield* outbox
+        .awaitRestartContinuations(threadId)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Effect.yieldNow;
+      assert.isUndefined(result.pollUnsafe(), "the cut turn gets its place first");
+      yield* pause;
+      yield* Fiber.join(result);
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
   );
 

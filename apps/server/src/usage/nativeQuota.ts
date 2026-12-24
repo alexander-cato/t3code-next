@@ -1,11 +1,11 @@
-import {
-  ForwardCompatibleArray,
-  type NativeQuotaProvider,
-  type ServerProviderUsageWindow,
-} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { ForwardCompatibleArray } from "@t3tools/contracts/baseSchemas";
+import {
+  type NativeQuotaProvider,
+  type ServerProviderUsageWindow,
+} from "@t3tools/contracts/providerUsageLimits";
 
 const optionalNumber = Schema.optional(Schema.Number);
 const minimaxResponse = Schema.Struct({

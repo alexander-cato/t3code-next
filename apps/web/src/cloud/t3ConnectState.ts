@@ -1,8 +1,8 @@
-import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
+import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
 import {
-  isManagedEndpointProviderKind,
   type RelayManagedEndpoint,
   type RelayManagedEndpointProviderKind,
+  isManagedEndpointProviderKind,
 } from "@t3tools/contracts/relay";
 import { parseUrl } from "@t3tools/shared/url";
 

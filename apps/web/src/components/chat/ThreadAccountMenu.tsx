@@ -1,4 +1,5 @@
-import type { ProviderInstanceId, ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import { windowLimitsModel } from "@t3tools/shared/usageLimits";
 import { useGT } from "gt-react";
 import { CheckIcon, ChevronDownIcon, GaugeIcon } from "lucide-react";

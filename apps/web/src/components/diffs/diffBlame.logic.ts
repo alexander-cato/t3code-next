@@ -1,5 +1,5 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
-import type { ReviewBlameResult } from "@t3tools/contracts";
+import type { ReviewBlameResult } from "@t3tools/contracts/review";
 
 export type DiffBlameLineResult =
   | { readonly kind: "commit"; readonly commit: ReviewBlameResult["commits"][number] }

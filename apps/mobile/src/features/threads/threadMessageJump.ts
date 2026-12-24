@@ -1,4 +1,4 @@
-import type { MessageId, TurnItemId } from "@t3tools/contracts";
+import type { MessageId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 
 // The destination consumes a palette or request-card jump when it finds the
 // item. The expiry prevents an abandoned jump from affecting a later visit.

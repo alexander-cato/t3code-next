@@ -9,12 +9,12 @@ import {
   projectStandingKey,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import {
-  AuthSourceControlWriteScope,
   isGlobalOrchestratorThreadId,
   type OrchestratorAgent,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrators";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 

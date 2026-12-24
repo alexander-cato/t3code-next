@@ -1,9 +1,9 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
-  EnvironmentId,
-  ProviderInstanceId,
   ServerProviderReleaseNote,
   ServerProviderReleaseNotes,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { ExternalLinkIcon, ScrollTextIcon } from "lucide-react";
 import type { ReactNode } from "react";

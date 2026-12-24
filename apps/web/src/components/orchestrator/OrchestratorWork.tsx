@@ -22,17 +22,15 @@ import {
   type OrchestratorWorkItem,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { AuthOrchestrationReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import type { ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationReadScope,
-  AuthSourceControlWriteScope,
-  type ThreadId,
   isGlobalOrchestratorThreadId,
   isOrchestratorThreadId,
   type OrchestratorHistoryItem,
-  type ProjectId,
   type ProjectTaskState,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrators";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import {

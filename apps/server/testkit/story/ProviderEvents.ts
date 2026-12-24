@@ -1,23 +1,25 @@
 import {
   MessageId,
-  type ModelSelection,
   NodeId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2PendingBackgroundTask,
-  type OrchestrationV2ProviderFailure,
-  type OrchestrationV2ProviderRetry,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
   PlanId,
   ProviderThreadId,
   ProviderTurnId,
   RuntimeRequestId,
-  type ProviderInstanceId,
-  type ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2PendingBackgroundTask,
+  OrchestrationV2ProviderFailure,
+  OrchestrationV2ProviderRetry,
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2RuntimeRequest,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
@@ -335,7 +337,12 @@ export const ProviderEvents = {
 
   approvalRequest: (
     threadId: ThreadId,
-    input: { readonly id: string; readonly supportsFeedback?: boolean },
+    input: {
+      readonly id: string;
+      readonly supportsFeedback?: boolean;
+      /** Asked by background work, so it belongs to the session and not to the latest turn. */
+      readonly background?: true;
+    },
   ) =>
     builder(
       threadId,
@@ -349,9 +356,62 @@ export const ProviderEvents = {
             ? {}
             : { supportsFeedback: input.supportsFeedback }),
         };
+        const now = yield* DateTime.now;
+        const request = runtimeRequest(turn, requestId, "command", capability, now);
+        if (input.background !== true || request.type !== "runtime_request.updated") {
+          return { events: [request], ingested: runtimeRequestIs(turn, requestId) };
+        }
+        const nodeId = NodeId.make(`node:${input.id}`);
+        const itemId = TurnItemId.make(`item:${input.id}`);
+        const shared = {
+          threadId: turn.threadId,
+          runId: null,
+          providerThreadId: turn.providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          status: "waiting" as const,
+          startedAt: now,
+          completedAt: null,
+        };
         return {
-          events: [runtimeRequest(turn, requestId, "command", capability, yield* DateTime.now)],
-          ingested: runtimeRequestIs(turn, requestId),
+          events: [
+            {
+              type: "node.updated",
+              driver: turn.driver,
+              node: {
+                ...shared,
+                id: nodeId,
+                parentNodeId: turn.rootNodeId,
+                rootNodeId: turn.rootNodeId,
+                kind: "approval_request",
+                countsForRun: false,
+                runtimeRequestId: requestId,
+                checkpointScopeId: null,
+              },
+            },
+            {
+              ...request,
+              runtimeRequest: { ...request.runtimeRequest, nodeId, providerTurnId: null },
+            },
+            {
+              type: "turn_item.updated",
+              driver: turn.driver,
+              turnItem: {
+                ...shared,
+                id: itemId,
+                nodeId,
+                parentItemId: null,
+                ordinal: 1,
+                title: null,
+                updatedAt: now,
+                type: "approval_request",
+                requestId,
+                requestKind: "command",
+                prompt: "rm -rf build",
+              },
+            },
+          ],
+          ingested: turnItemIs(turn, itemId),
         };
       }),
     ),
@@ -541,6 +601,7 @@ export const ProviderEvents = {
       readonly code?: string;
       readonly resetInMs?: number;
       readonly childTurnsContinue?: boolean;
+      readonly promptDropped?: true;
       /** The provider's last retry before giving up, which started this long ago. */
       readonly retry?: OrchestrationV2ProviderRetry & { readonly startedMsAgo: number };
     },
@@ -573,6 +634,7 @@ export const ProviderEvents = {
                       ),
                     }),
               },
+              ...(input.promptDropped === true ? { promptDropped: true } : {}),
               ...(input.retry === undefined
                 ? {}
                 : {
@@ -979,6 +1041,50 @@ export const ProviderEvents = {
             event.type === "provider-thread.updated" &&
             event.payload.id === turn.providerThreadId &&
             (event.payload.pendingBackgroundTasks ?? []).length === tasks.length,
+        };
+      }),
+    ),
+
+  /** The query process ended between turns, taking its session-only tasks with it. */
+  queryLost: (
+    threadId: ThreadId,
+    tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+    endedTaskIds: ReadonlyArray<string>,
+  ) =>
+    builder(
+      threadId,
+      `query lost with [${tasks.map((task) => task.taskId).join(", ")}]`,
+      Effect.fn("Story.Provider.queryLost")(function* (turn, ctx) {
+        const { providerThreads, runs } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const native = providerThreads.find((pt) => pt.id === turn.providerThreadId);
+        const run = runs.find((candidate) => candidate.id === turn.runId);
+        if (native?.nativeThreadRef?.nativeId == null || run?.activeAttemptId == null) {
+          return yield* new StepFailed({ message: "Provider.queryLost: no settled native turn" });
+        }
+        return {
+          events: [
+            {
+              type: "background_work.lost",
+              driver: turn.driver,
+              threadId: turn.threadId,
+              providerThreadId: turn.providerThreadId,
+              tasks,
+              query: {
+                sequence: 1,
+                runId: run.id,
+                attemptId: run.activeAttemptId,
+                nativeThreadId: native.nativeThreadRef.nativeId,
+                bufferedTaskIds: [],
+                endedTaskIds,
+              },
+            },
+          ],
+          ingested: (event) =>
+            event.type === "provider-thread.updated" &&
+            event.payload.id === turn.providerThreadId &&
+            (event.payload.pendingBackgroundTasks ?? []).every(
+              (task) => !endedTaskIds.includes(task.taskId),
+            ),
         };
       }),
     ),

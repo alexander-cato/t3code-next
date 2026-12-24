@@ -1,13 +1,8 @@
-import {
-  NATIVE_QUOTA_PROVIDERS,
-  type EnvironmentId,
-  type NativeQuotaProvider,
-  type UnifiedSettings,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { T, useGT, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
-
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { textDirection } from "../../textDirection";
 import {
@@ -24,6 +19,10 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { AddUsageLimitSourceDialog } from "./AddUsageLimitSourceDialog";
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  NATIVE_QUOTA_PROVIDERS,
+  type NativeQuotaProvider,
+} from "@t3tools/contracts/providerUsageLimits";
 
 const CLI_PROXY_NAME = "CLI Proxy";
 

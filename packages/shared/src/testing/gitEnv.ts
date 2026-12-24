@@ -8,6 +8,11 @@ for (const name of Object.keys(inherited)) {
   delete process.env[name];
 }
 
+// Hooks, URL rewrites and excludes in the developer's global or system config would reach every fixture.
+// Git for Windows special-cases the literal "/dev/null", so it is safer there than `NUL` or `os.devNull`.
+process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+process.env.GIT_CONFIG_NOSYSTEM = "1";
+
 // A contributor's global config may sign commits with a key that is locked or prompts, which fails
 // or hangs every fixture commit. Environment config outranks the config files without editing them.
 const unsigned = ["commit.gpgsign", "tag.gpgsign"];

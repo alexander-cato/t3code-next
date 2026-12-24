@@ -1,5 +1,5 @@
 import { scopeProjectRef, scopedProjectKey } from "@t3tools/client-runtime/environment";
-import type { BrowserImportSource } from "@t3tools/contracts";
+import type { BrowserImportSource } from "@t3tools/contracts/browserImport";
 import { T, useGT } from "gt-react";
 import { useId, useState } from "react";
 import { importBrowserHistoryForProject } from "~/browserHistoryStore";

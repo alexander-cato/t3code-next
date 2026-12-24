@@ -3,7 +3,8 @@ import {
   orchestratorSubscriptions,
   type OrchestratorSubscription,
 } from "@t3tools/client-runtime/orchestrator-presentation";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT, useMessages } from "gt-react";
 import { CalendarClockIcon } from "lucide-react";
 import { useState } from "react";

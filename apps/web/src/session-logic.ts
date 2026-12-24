@@ -1,22 +1,27 @@
 import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import { mSource, msg, plural, part } from "gt-react";
-import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
-  type AssetResource,
-  type OrchestrationV2Checkpoint,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2PlanArtifact,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2RunAttempt,
-  type OrchestrationV2TurnItem,
-  type RunId,
-  type ToolActivitySurface,
-  type ToolActivityIcon,
-  type ToolActivitySource,
-  type ThreadId,
-  type TurnItemId,
-  type OrchestrationV2RunStatus,
-} from "@t3tools/contracts";
+  deriveRewindTargets,
+  isRunOpeningIntent,
+  type RewindTimelineRow,
+} from "@t3tools/client-runtime/state/thread-rewind";
+import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Checkpoint,
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2PlanArtifact,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2RunAttempt,
+  OrchestrationV2TurnItem,
+  OrchestrationV2RunStatus,
+} from "@t3tools/contracts/orchestrationV2";
+import type {
+  ToolActivitySurface,
+  ToolActivityIcon,
+  ToolActivitySource,
+} from "@t3tools/contracts/providerRuntime";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
@@ -31,6 +36,7 @@ import {
 } from "@t3tools/shared/toolOutput";
 import {
   contextCompactionLabel,
+  providerErrorPresentation,
   workEntryIndicatesToolFailure,
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
@@ -70,7 +76,7 @@ export type WorkLogToolLifecycleStatus =
   | "stopped";
 
 export interface WorkLogEntry {
-  readonly questionAnswer?: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
+  readonly questionAnswer?: import("@t3tools/contracts/providerPolicy").UserInputAttachmentAnswerPayload;
   readonly id: string;
   readonly createdAt: string;
   readonly runId?: RunId | null;
@@ -263,7 +269,9 @@ const TASK_LIST_LIVE_RUN_STATUSES = new Set<OrchestrationV2RunStatus>([
 // The server never closes a todo list when its run ends, so a step of an ended run that was
 // still running is shown as not started. A later turn can update a list an earlier run wrote;
 // lists from older servers do not name that run, so they count as live while any run is.
-export function findLatestTaskList(projection: ThreadStructure | null): TaskListPlan | null {
+export function findLatestTaskList(
+  projection: Pick<ThreadStructure, "runs" | "plans"> | null,
+): TaskListPlan | null {
   if (projection === null) return null;
   const runOrdinals = new Map<RunId | null, number>(
     projection.runs.map((run) => [run.id, run.ordinal]),
@@ -362,73 +370,6 @@ function projectedWorkEntryTone(item: OrchestrationV2TurnItem): WorkLogEntry["to
     default:
       return "info";
   }
-}
-
-function providerErrorPresentation(
-  item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
-  resolve: MessageResolver = mSource,
-  locale?: string,
-): { readonly label: string; readonly detail: string } {
-  if (item.retry === undefined) {
-    return {
-      label:
-        item.failure.class === "usage_limit"
-          ? resolve(msg("Usage limit reached"))
-          : item.title?.trim() || resolve(msg("Provider error")),
-      detail: item.failure.message,
-    };
-  }
-  const progress =
-    item.retry.maxAttempts === null
-      ? `${item.retry.attempt}`
-      : `${item.retry.attempt}/${item.retry.maxAttempts}`;
-  const counts = { progress, attempt: item.retry.attempt };
-  const label =
-    item.status === "running"
-      ? resolve(msg`Retrying provider (${{ progress }})`)
-      : item.status === "completed"
-        ? resolve(
-            msg`${plural(
-              { attempt: counts.attempt },
-              {
-                one: part`Provider recovered (${{ progress: counts.progress }} retries)`,
-                other: part`Provider recovered (${{ progress: counts.progress }} retries)`,
-              },
-            )}`,
-          )
-        : item.status === "failed"
-          ? item.failure.class === "usage_limit"
-            ? resolve(
-                msg`${plural(
-                  { attempt: counts.attempt },
-                  {
-                    one: part`Usage limit reached after ${{ progress: counts.progress }} retries`,
-                    other: part`Usage limit reached after ${{ progress: counts.progress }} retries`,
-                  },
-                )}`,
-              )
-            : resolve(
-                msg`${plural(
-                  { attempt: counts.attempt },
-                  {
-                    one: part`Provider error after ${{ progress: counts.progress }} retries`,
-                    other: part`Provider error after ${{ progress: counts.progress }} retries`,
-                  },
-                )}`,
-              )
-          : resolve(msg`Provider retry stopped (${{ progress }})`);
-  const retryDelay =
-    item.status === "running" && item.retry.retryDelayMs !== null && item.retry.retryDelayMs > 0
-      ? item.retry.retryDelayMs < 1_000
-        ? ` ${resolve(msg`Retrying in ${{ delay: item.retry.retryDelayMs }}ms.`)}`
-        : ` ${resolve(
-            msg`Retrying in ${{ delay: new Intl.NumberFormat(locale ?? "en-US", { maximumFractionDigits: 1, useGrouping: false }).format(item.retry.retryDelayMs / 1_000) }}s.`,
-          )}`
-      : "";
-  return {
-    label,
-    detail: `${item.failure.message}${retryDelay}`,
-  };
 }
 
 function projectedWorkEntry(
@@ -1217,7 +1158,6 @@ export function deriveTimelineEntriesFromVisibleTurnItemsWithState(
   };
 }
 
-// Run ordinals keep increasing after a rewind; only visible local runs define predecessors.
 export function deriveRevertTurnCountByUserMessageId(input: {
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   readonly checkpoints: ReadonlyArray<ThreadCheckpointSummary>;
@@ -1226,62 +1166,44 @@ export function deriveRevertTurnCountByUserMessageId(input: {
   readonly availableRevertTurnCounts?: ReadonlyMap<RunId | null, number> | undefined;
   readonly unsettledRunId?: RunId | null;
 }): Map<ChatMessage["id"], number> {
-  const turnCountByRunId =
-    input.availableRevertTurnCounts ??
-    new Map(
-      input.checkpoints
-        .filter(isRewindableCheckpoint)
-        .map((checkpoint) => [checkpoint.runId, checkpoint.checkpointTurnCount]),
-    );
-  const targetByRunId = new Map<RunId, number | undefined>();
-  const byUserMessageId = new Map<ChatMessage["id"], number>();
-  const historyGaps = input.historyGaps ?? [];
-  let nextGap = 0;
-  let previousRunId: RunId | null = null;
-  for (const entry of input.timelineEntries) {
-    // Inherited history belongs to the source thread, not our checkpoint scope.
-    if (entry.kind !== "message" && entry.kind !== "work") continue;
-    const projectedItem =
-      entry.kind === "message" ? entry.projectedItem : entry.entry.projectedItem;
-    if (projectedItem?.visibility === "inherited") continue;
-    const ordinal = projectedItem?.item.ordinal;
-    if (
-      ordinal !== undefined &&
-      nextGap < historyGaps.length &&
-      ordinal >= historyGaps[nextGap]!.ordinal
-    ) {
-      while (nextGap < historyGaps.length && ordinal >= historyGaps[nextGap]!.ordinal) nextGap += 1;
-      previousRunId = null;
-      targetByRunId.clear();
+  return deriveRewindTargets({
+    rows: rewindTimelineRows(input.timelineEntries),
+    turnCountByRunId:
+      input.availableRevertTurnCounts ??
+      new Map(
+        input.checkpoints
+          .filter(isRewindableCheckpoint)
+          .map((checkpoint) => [checkpoint.runId, checkpoint.checkpointTurnCount]),
+      ),
+    historyGaps: input.historyGaps,
+    threadStartAvailable:
+      input.threadStartCheckpointAvailable && (input.availableRevertTurnCounts?.has(null) ?? true),
+    unsettledRunId: input.unsettledRunId,
+  });
+}
+
+function* rewindTimelineRows(entries: ReadonlyArray<TimelineEntry>): Generator<RewindTimelineRow> {
+  for (const entry of entries) {
+    if (entry.kind === "message") {
+      const { message, projectedItem } = entry;
+      if (projectedItem?.visibility === "inherited") continue;
+      yield {
+        ordinal: projectedItem?.item.ordinal,
+        runId: message.runId,
+        openingMessageId:
+          message.role === "user" && isRunOpeningIntent(message.inputIntent)
+            ? message.id
+            : undefined,
+      };
+    } else if (entry.kind === "work") {
+      const { itemType, projectedItem, runId } = entry.entry;
+      if (projectedItem?.visibility === "inherited") continue;
+      yield {
+        ordinal: projectedItem?.item.ordinal,
+        runId: itemType === "notification" ? runId : null,
+      };
     }
-    const runId =
-      entry.kind === "message"
-        ? entry.message.runId
-        : entry.entry.itemType === "notification"
-          ? entry.entry.runId
-          : null;
-    if (runId == null) continue;
-    if (!targetByRunId.has(runId)) {
-      targetByRunId.set(
-        runId,
-        previousRunId === null
-          ? nextGap === 0 &&
-            input.threadStartCheckpointAvailable &&
-            (input.availableRevertTurnCounts?.has(null) ?? true)
-            ? 0
-            : undefined
-          : turnCountByRunId.get(previousRunId),
-      );
-      previousRunId = runId;
-    }
-    if (entry.kind !== "message") continue;
-    const { message } = entry;
-    if (message.role !== "user" || message.runId === input.unsettledRunId) continue;
-    if (message.inputIntent !== "turn_start" && message.inputIntent !== "queued_turn") continue;
-    const target = targetByRunId.get(runId);
-    if (target !== undefined) byUserMessageId.set(message.id, target);
   }
-  return byUserMessageId;
 }
 
 // A missing or failed snapshot (no git, a side chat, a capture error) still pins a
