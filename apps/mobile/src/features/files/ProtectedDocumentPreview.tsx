@@ -24,6 +24,7 @@ export function ProtectedDocumentPreview(props: {
   readonly uri: string;
   readonly kind: ProtectedDocumentKind;
   readonly title: string;
+  readonly onLoad?: (() => void) | undefined;
   readonly onLoadError?: (() => void) | undefined;
 }) {
   const gt = useGT();
@@ -57,6 +58,7 @@ export function ProtectedDocumentPreview(props: {
       onMessage={(event) => {
         if (event.nativeEvent.data === "unavailable") setFailed(true);
       }}
+      onLoad={() => props.onLoad?.()}
       onError={() => setFailed(true)}
       style={{ flex: 1, backgroundColor: "transparent" }}
     />

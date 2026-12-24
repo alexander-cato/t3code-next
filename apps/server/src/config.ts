@@ -90,6 +90,12 @@ export class ServerConfig extends Context.Service<
     readonly host: string | undefined;
     /** Set when the host was defaulted to a private-network listener for the service. */
     readonly privateNetworkOnly?: boolean | undefined;
+    /**
+     * `--lan` or `T3CODE_LAN=true` on a loopback server: while T3 Connect is on, its devices may
+     * also reach this server directly on private networks. A host flag or `T3CODE_HOST` turns
+     * that off.
+     */
+    readonly loopbackByDefault?: boolean | undefined;
     readonly cwd: string;
     readonly baseDir: string;
     readonly staticDir: string | undefined;

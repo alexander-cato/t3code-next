@@ -13,7 +13,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   gatewayOffImpact,
   matchesMcpServerSearch,
-  offersSignIn,
+  offersMcpSignIn,
 } from "@t3tools/client-runtime/tools-settings";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { T3_TOOLS_TITLE, alwaysAllowedCount } from "@t3tools/client-runtime/state/shared-settings";
@@ -395,7 +395,7 @@ function AddedServerSignIn({
   useEffect(() => {
     if (handled.current || status === undefined) return;
     handled.current = true;
-    if (offersSignIn(status)) onSignIn();
+    if (offersMcpSignIn(status)) onSignIn();
   }, [status, onSignIn]);
   return null;
 }

@@ -5,7 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
-import { makePersistenceLayers, makeThread } from "../../testkit/PersistenceFixtures.ts";
+import { makeThread } from "../../testkit/PersistenceFixtures.ts";
+import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ThreadNotes from "./ThreadNotes.ts";
 

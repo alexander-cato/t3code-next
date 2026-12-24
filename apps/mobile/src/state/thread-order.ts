@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isNestedInOrchestrators } from "@t3tools/client-runtime/state/thread-list";
 import { createPendingThreadOrderHold } from "@t3tools/client-runtime/state/thread-order-hold";
 import { Atom } from "effect/reactivity";
 
-import { isNestedInOrchestrators } from "../features/orchestrators/orchestratorSectionItems";
 import { appAtomRegistry } from "./atom-registry";
 import { orchestratorEnvironment } from "./orchestrators";
 import { environmentServerConfigsAtom } from "./server";

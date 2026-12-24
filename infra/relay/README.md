@@ -147,7 +147,10 @@ Use a separate Alchemy stage such as `fork`. Each stage needs its own database a
 1. Migrate an empty relay database with `vp run --filter t3code-relay migrate:postgres`. Supply
    `RELAY_DATABASE_URL` in the command environment through your secret manager, using a database
    role with schema permissions. Run migrations once per database at a time and before upgrading
-   the Worker. Use a separate runtime role with read/write access to the relay tables.
+   the Worker. Use a separate runtime role with read/write access to the relay tables. The Worker
+   queries new columns as soon as it runs, so an upgrade that skips this step fails: for example,
+   `20261222070621_managed_endpoint_connector_token` and
+   `20261222110928_agent_activity_proof_window` must be applied before the Worker that uses them.
 2. Point a Hyperdrive configuration in your Cloudflare account at that database with caching
    disabled. Set `RELAY_HYPERDRIVE_ID` to its configuration ID in the relay's deployment env.
    Alchemy looks up this binding and leaves the database and Hyperdrive lifecycle with the operator.

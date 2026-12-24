@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
+import { TelemetrySettings } from "./TelemetrySettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import {
@@ -82,7 +83,6 @@ import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettin
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
-import { useServerConfigs } from "../../state/entities";
 import {
   getTextGenerationModelOptionsByInstance,
   resolveAppModelSelectionState,
@@ -1354,6 +1354,10 @@ export function GeneralSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      <SettingsSection id="privacy" title={gt`Privacy & telemetry`}>
+        <TelemetrySettings />
+      </SettingsSection>
     </SettingsPageContainer>
   );
 }
@@ -2203,6 +2207,7 @@ export function ThreadsSettingsPanel() {
             <DraftInput
               size="sm"
               className="w-full sm:w-72"
+              dir="ltr"
               value={mixedAddProjectBaseDirectory ? "" : settings.addProjectBaseDirectory}
               onCommit={(next) => updateSettings({ addProjectBaseDirectory: next })}
               normalizeDraft={resolvePastedPath}
@@ -2784,8 +2789,6 @@ export function MaintenanceSettingsPanel() {
 
       <StorageCleanupSections />
 
-      <UsageDataSection />
-
       <SettingsSection id="diagnostics-section" title={gt`Diagnostics`}>
         <AgentFeedbackRow />
         <SettingsRow
@@ -2809,44 +2812,6 @@ export function MaintenanceSettingsPanel() {
         />
       </SettingsSection>
     </SettingsPageContainer>
-  );
-}
-
-/** Deliberately left out of "restore defaults": restoring must never turn sharing back on. */
-function UsageDataSection() {
-  const setting = useSearchableSetting();
-  const gt = useGT();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const { scope } = useSettingsScope();
-  const serverConfigs = useServerConfigs();
-  const blockedBy = scope.environmentIds
-    .map((environmentId) => serverConfigs.get(environmentId)?.observability.telemetryBlockedBy)
-    .find((reason) => reason !== undefined);
-  const description =
-    blockedBy === "policy"
-      ? gt`Off. Your organization's policy turned off usage data and diagnostics.`
-      : blockedBy === "environment"
-        ? gt`Off. The server was started with DO_NOT_TRACK or T3CODE_TELEMETRY_ENABLED=false, or on a CI runner.`
-        : gt`Send pseudonymous usage data and connection diagnostics to the receivers this server is set up with. A server without its own receiver sends nothing. Prompts, code, file paths, and credentials are never included. Turning this off also discards data not yet sent.`;
-  return (
-    <SettingsSection id="privacy" title={gt`Privacy`}>
-      <SettingsRow
-        serverScoped
-        settingKeys={["telemetryEnabled"]}
-        {...setting("usage-and-diagnostics")}
-        description={description}
-        control={
-          <ScopedSwitch
-            settingKeys={["telemetryEnabled"]}
-            checked={settings.telemetryEnabled && blockedBy === undefined}
-            disabled={blockedBy !== undefined}
-            onCheckedChange={(checked) => updateSettings({ telemetryEnabled: Boolean(checked) })}
-            aria-label={gt`Share usage and diagnostics`}
-          />
-        }
-      />
-    </SettingsSection>
   );
 }
 

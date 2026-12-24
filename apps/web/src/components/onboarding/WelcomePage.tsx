@@ -120,6 +120,7 @@ import type { SettingsRow } from "../settings/settingsLayout";
 import { getProviderSummary } from "../settings/providerStatus";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
+import { useTelemetryLockedOffMessage } from "../settings/TelemetrySettings";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import {
@@ -466,7 +467,9 @@ function WelcomeHeadline({
  */
 function TelemetryNotice({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const messages = useMessages();
-  const telemetryOff = managedTelemetryOffMessage(useManagedPolicy(environmentId), messages);
+  const lockedOff = useTelemetryLockedOffMessage();
+  const telemetryOff =
+    managedTelemetryOffMessage(useManagedPolicy(environmentId), messages) ?? lockedOff;
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const optedOut =
     config?.observability.telemetryBlockedBy !== undefined ||
@@ -484,7 +487,7 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
           Usage data and diagnostics leave this computer only if whoever builds or runs your CCode
           server set up their own receiver, and never include prompts, code, or file paths. Turn
           them off in{" "}
-          <Link className={linkClassName} to="/settings/maintenance">
+          <Link className={linkClassName} to="/settings/general" hash="telemetry">
             Privacy settings
           </Link>
           .

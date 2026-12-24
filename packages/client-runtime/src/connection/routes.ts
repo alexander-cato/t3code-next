@@ -494,6 +494,7 @@ function withNetwork(route: ConnectionRoute, tailscale: boolean): ConnectionRout
         wsBaseUrl: profile.wsBaseUrl,
         ...(profile.learned === undefined ? {} : { learned: profile.learned }),
         ...(profile.authorization === undefined ? {} : { authorization: profile.authorization }),
+        ...(profile.transport === undefined ? {} : { transport: profile.transport }),
         ...(tailscale ? { network: "tailscale" as const } : {}),
         ...(profile.pairedOver === undefined ? {} : { pairedOver: profile.pairedOver }),
       }),

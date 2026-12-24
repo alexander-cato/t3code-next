@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -10,342 +11,580 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientError from "effect/http/HttpClientError";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import {
+  sendingTelemetryTier,
+  type ManagedPolicyDocument,
+  type ServerSettings as Settings,
+} from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { getTelemetryIdentity } from "./Identify.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
-
-interface RecordedBatchBody {
-  readonly batch: ReadonlyArray<{
-    readonly event?: string;
-    readonly properties?: {
-      readonly index?: number;
-      readonly clientType?: string;
-      readonly serverOs?: string;
-      readonly serverArch?: string;
-      readonly serverAppVersion?: string;
-      readonly serverMode?: string;
-      readonly t3CodeVersion?: string;
-      readonly wsl?: string;
-      readonly serverWslDistro?: string;
-    };
-  }>;
-}
 
 const SentBatch = Schema.fromJsonString(
   Schema.Struct({
+    api_key: Schema.Literal("phc_test_key"),
     batch: Schema.Array(
       Schema.Struct({
         uuid: Schema.String,
         event: Schema.String,
         distinct_id: Schema.String,
-        properties: Schema.Struct({
-          telemetryChannel: Schema.String,
-          installId: Schema.optionalKey(Schema.String),
-          serverOs: Schema.optionalKey(Schema.String),
-          ownerSource: Schema.optionalKey(Schema.String),
-          observedBy: Schema.optionalKey(Schema.String),
-        }),
+        timestamp: Schema.String,
+        properties: Schema.Record(Schema.String, Schema.Unknown),
       }),
     ),
   }),
 );
-const decodeSentBatch = Schema.decodeEffect(SentBatch);
-type SentEvent = (typeof SentBatch.Type)["batch"][number];
-type Respond = (
-  request: HttpClientRequest.HttpClientRequest,
-) => Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError>;
-
-const respondWithStatus =
-  (status: number): Respond =>
-  (request) =>
-    Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status })));
-
-const recordTwentyEvents = Effect.gen(function* () {
-  const analytics = yield* AnalyticsService.AnalyticsService;
-  for (let index = 0; index < 20; index += 1) {
-    yield* analytics.record("test.retry", { index });
-  }
-});
+type SentBatch = typeof SentBatch.Type;
+const decodeSentBatch = Schema.decodeSync(SentBatch);
 
 const TEST_INGEST_HOST = "http://127.0.0.1:4319";
-const TEST_BATCH_URL = `${TEST_INGEST_HOST}/batch/`;
 
-interface AnalyticsFixtureOptions {
-  readonly policy?: ManagedPolicyDocument;
-  readonly hostEnvironment?: NodeJS.ProcessEnv;
-  readonly telemetryConfig?: {
-    readonly T3CODE_TELEMETRY_ENABLED?: boolean;
-    readonly T3CODE_TELEMETRY_KEY?: string | null;
-    readonly T3CODE_TELEMETRY_HOST?: string | null;
-    readonly WSL_DISTRO_NAME?: string;
-  };
-}
-
-const analyticsLayerWith = (
-  client: HttpClient.HttpClient,
-  {
-    policy,
-    hostEnvironment = {},
-    telemetryConfig = { T3CODE_TELEMETRY_ENABLED: true },
-  }: AnalyticsFixtureOptions = {},
-) =>
-  AnalyticsService.layer.pipe(
-    Layer.provideMerge(
-      ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-retry-" }),
-    ),
-    Layer.provide(
-      ConfigProvider.layer(
-        ConfigProvider.fromUnknown({
-          T3CODE_TELEMETRY_KEY: "phc_test_key",
-          T3CODE_TELEMETRY_HOST: TEST_INGEST_HOST,
-          ...telemetryConfig,
-        }),
-      ),
-    ),
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.succeed(HostProcess.Platform, "linux"),
-        Layer.succeed(HostProcess.Architecture, "arm64"),
-        Layer.succeed(HostProcess.Environment, hostEnvironment),
-        Layer.succeed(HttpClient.HttpClient, client),
-        ManagedPolicy.layerTest(policy),
-      ),
-    ),
+// The host and install properties every linked event carries besides its own.
+const CONTEXT_KEYS = new Set([
+  "installId",
+  "$process_person_profile",
+  "platform",
+  "wsl",
+  "arch",
+  "t3CodeVersion",
+  "telemetryChannel",
+  "clientType",
+  "serverOs",
+  "serverArch",
+  "serverWslDistro",
+  "serverAppVersion",
+  "serverMode",
+]);
+const ownProperties = (event: SentBatch["batch"][number] | undefined) =>
+  Object.fromEntries(
+    Object.entries(event?.properties ?? {}).filter(([key]) => !CONTEXT_KEYS.has(key)),
   );
 
-/**
- * Runs `record` (20 events by default), then lets `minutes` of background
- * flushes run against a client that answers every send with `respond`.
- * Returns the sent batches.
- */
-const sendFor = (
-  minutes: number,
-  respond: Respond,
-  record: Effect.Effect<
-    void,
-    never,
-    AnalyticsService.AnalyticsService | Effect.Services<typeof getTelemetryIdentity>
-  > = recordTwentyEvents,
-  options?: AnalyticsFixtureOptions,
+interface Harness {
+  readonly env?: NodeJS.ProcessEnv;
+  readonly policy?: ManagedPolicyDocument;
+  readonly settings?: Partial<
+    Pick<Settings, "telemetryTier" | "telemetryTierUpdatedAt" | "telemetryEnabled">
+  >;
+  /** Null leaves the variable unset. */
+  readonly destination?: { readonly host?: string | null; readonly key?: string | null };
+  /** The status the endpoint answers each send with, in order; the last one repeats. */
+  readonly statuses?: ReadonlyArray<number>;
+  /** The first send waits for this before the endpoint answers it. */
+  readonly holdFirstSend?: Effect.Effect<void>;
+}
+
+/** Runs `program` against the service and returns every batch it posted. */
+const sentBy = <E>(
+  program: (
+    analytics: AnalyticsService.AnalyticsService["Service"],
+  ) => Effect.Effect<void, E, never>,
+  {
+    env = {},
+    policy,
+    settings = {},
+    statuses = [204],
+    holdFirstSend,
+    destination = {},
+  }: Harness = {},
 ) =>
   Effect.gen(function* () {
-    const batches: Array<ReadonlyArray<SentEvent>> = [];
+    const requests: Array<HttpClientRequest.HttpClientRequest> = [];
     const client = HttpClient.make((request) =>
       Effect.gen(function* () {
-        assert.equal(request.method, "POST");
-        assert.equal(request.url, TEST_BATCH_URL);
-        if (request.body._tag === "Uint8Array") {
-          const body = yield* decodeSentBatch(new TextDecoder().decode(request.body.body)).pipe(
-            Effect.orDie,
-          );
-          batches.push(body.batch);
-        }
-        return yield* respond(request);
+        const index = requests.length;
+        requests.push(request);
+        if (index === 0 && holdFirstSend !== undefined) yield* holdFirstSend;
+        const status = statuses[Math.min(index, statuses.length - 1)]!;
+        return HttpClientResponse.fromWeb(request, new Response(null, { status }));
       }),
     );
-    const runtimeLayer = analyticsLayerWith(client, options);
-
-    yield* Effect.gen(function* () {
-      yield* record;
-      for (let second = 0; second < minutes * 60; second += 1) {
-        yield* TestClock.adjust("1 second");
-      }
-    }).pipe(Effect.provide(runtimeLayer));
-    return batches;
+    yield* Effect.flatMap(AnalyticsService.AnalyticsService, program).pipe(
+      Effect.provide(
+        AnalyticsService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-" }),
+              ConfigProvider.layer(
+                ConfigProvider.fromUnknown({
+                  T3CODE_TELEMETRY_HOST: TEST_INGEST_HOST,
+                  T3CODE_TELEMETRY_KEY: "phc_test_key",
+                  ...(destination.host === undefined
+                    ? {}
+                    : { T3CODE_TELEMETRY_HOST: destination.host }),
+                  ...(destination.key === undefined
+                    ? {}
+                    : { T3CODE_TELEMETRY_KEY: destination.key }),
+                  // A name its user chose; only the family may leave the machine.
+                  WSL_DISTRO_NAME: "Acme-Client-Secret-Ubuntu",
+                }),
+              ),
+              Layer.succeed(HostProcess.Environment, env),
+              Layer.succeed(HostProcess.Platform, "linux"),
+              Layer.succeed(HostProcess.Architecture, "arm64"),
+              Layer.succeed(HttpClient.HttpClient, client),
+              ManagedPolicy.layerTest(policy),
+              ServerSettings.layerTest(settings),
+            ),
+          ),
+        ),
+      ),
+    );
+    // Decode outside the sender so best-effort delivery cannot hide an unexpected request.
+    return requests.map(({ url, body, method }) => {
+      assert.equal(method, "POST");
+      assert.equal(url, `${TEST_INGEST_HOST}/batch/`);
+      if (body._tag !== "Uint8Array") assert.fail("Expected a JSON body");
+      return decodeSentBatch(new TextDecoder().decode(body.body));
+    });
   });
 
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService test", (it) => {
-  it.effect("only sends product events with a complete fork-owned destination", () =>
+const eventNames = (batch: SentBatch) => batch.batch.map((event) => event.event);
+
+// A provider turn with fields only Full may send.
+const TURN = {
+  provider: "codex",
+  model: "custom:codex",
+  rawModel: "acme-internal-model",
+  commandExecutionCount: 3,
+  toolNameCounts: { Read: 2, "t3.delegate_task": 1, "mcp__acme-internal__deploy": 4 },
+  providerCliVersion: "2.1.34",
+  repo: "never listed, so never sent",
+  prompt: "never listed, so never sent",
+};
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService", (it) => {
+  it.effect("Minimal keeps only the listed fields and drains every batch", () =>
+    Effect.gen(function* () {
+      const batches = yield* sentBy((analytics) =>
+        Effect.gen(function* () {
+          for (let index = 0; index < 45; index += 1) {
+            yield* analytics.record("provider.turn.completed", { ...TURN, inputTokens: index });
+          }
+          assert.isFalse(yield* analytics.record("not.a.listed.event", { index: 1 }));
+          assert.isFalse(yield* analytics.record("perf.signal", { kind: "event_loop_stall" }));
+          yield* analytics.flush;
+        }),
+      );
+      assert.deepEqual(
+        batches.map((batch) => batch.batch.length),
+        [20, 20, 5],
+      );
+      assert.deepEqual(ownProperties(batches[0]?.batch[3]), {
+        provider: "codex",
+        model: "custom:codex",
+        inputTokens: 3,
+      });
+      const [event] = batches[0]?.batch ?? [];
+      assert.match(event?.distinct_id ?? "", /^[0-9a-f]{64}$/);
+      assert.deepInclude(event?.properties, {
+        installId: event?.distinct_id,
+        $process_person_profile: false,
+        serverOs: "Linux",
+        serverArch: "arm64",
+        serverWslDistro: "other",
+        serverMode: "web",
+        clientType: "cli-web-client",
+      });
+      assert.notInclude(JSON.stringify(batches), "Acme-Client-Secret-Ubuntu");
+    }),
+  );
+
+  it.effect("sends only to a complete receiver that is not upstream's", () =>
     Effect.gen(function* () {
       for (const [host, key] of [
         [null, null],
         [null, "fork-key"],
         [TEST_INGEST_HOST, null],
         ["https://INGEST.T3.CODES./", "fork-key"],
-        [TEST_INGEST_HOST, "fork-key"],
       ] as const) {
-        const queued = host === TEST_INGEST_HOST && key !== null;
-        const batches = yield* sendFor(
-          0,
-          respondWithStatus(204),
-          Effect.gen(function* () {
-            const analytics = yield* AnalyticsService.AnalyticsService;
-            assert.equal(yield* analytics.record("test.fork"), queued);
-            yield* analytics.flush;
-          }),
-          {
-            telemetryConfig: {
-              T3CODE_TELEMETRY_ENABLED: true,
-              T3CODE_TELEMETRY_HOST: host,
-              T3CODE_TELEMETRY_KEY: key,
-            },
-          },
+        const batches = yield* sentBy(
+          (analytics) =>
+            Effect.gen(function* () {
+              assert.isFalse(yield* analytics.record("feature.used", { feature: "terminal.open" }));
+              assert.isFalse(
+                yield* analytics.recordError({
+                  runtime: "server",
+                  source: "defect",
+                  errorTag: "TypeError",
+                }),
+              );
+              yield* analytics.flush;
+              // The level still saves, so it holds once a receiver is set up.
+              const status = yield* analytics.setTier({ tier: "off" });
+              assert.equal(status.effectiveTier, "off");
+            }),
+          { destination: { host, key }, settings: { telemetryTier: "full" } },
         );
-        assert.lengthOf(batches, queued ? 1 : 0);
+        assert.deepEqual(batches, []);
       }
     }),
   );
 
-  it.effect.each([true, false])("refreshes the cached desktop telemetry setting %s", (cached) =>
+  it.effect("the older switch keeps telemetry off until the user picks a level", () =>
     Effect.gen(function* () {
-      const env: NodeJS.ProcessEnv = {
-        T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
-        T3CODE_TELEMETRY_ENABLED: String(cached),
-      };
-      const batches = yield* sendFor(
-        0,
-        respondWithStatus(204),
-        Effect.gen(function* () {
-          const analytics = yield* AnalyticsService.AnalyticsService;
-          yield* analytics.record("test.before-discovery");
-          yield* analytics.flush;
-          env.T3CODE_TELEMETRY_ENABLED = "false";
-          delete env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
-          yield* analytics.record("test.opted-out");
-          yield* analytics.flush;
-          delete env.T3CODE_TELEMETRY_ENABLED;
-          yield* analytics.record("test.allowed");
-          yield* analytics.flush;
-        }),
-        { hostEnvironment: env, telemetryConfig: { T3CODE_TELEMETRY_ENABLED: cached } },
+      const batches = yield* sentBy(
+        (analytics) =>
+          Effect.gen(function* () {
+            const feature = (name: string) => analytics.record("feature.used", { feature: name });
+            assert.equal((yield* analytics.status).effectiveTier, "off");
+            assert.isFalse(yield* feature("before"));
+            yield* analytics.setTier({ tier: "minimal", raise: true });
+            assert.isTrue(yield* feature("after"));
+            yield* analytics.flush;
+          }),
+        {
+          settings: { telemetryTier: "full", telemetryEnabled: false },
+          env: { T3CODE_TELEMETRY_ENABLED: "true" },
+        },
       );
       assert.deepEqual(
-        batches.flat().map((event) => event.event),
-        ["test.allowed"],
+        batches.flatMap((batch) => batch.batch.map((event) => event.properties.feature)),
+        ["after"],
       );
     }),
   );
 
-  it.effect("sends nothing after the user turns off usage data", () =>
-    Effect.gen(function* () {
-      const sent: Array<string> = [];
-      const client = HttpClient.make((request) =>
-        Effect.gen(function* () {
-          if (request.body._tag === "Uint8Array") {
-            const body = yield* decodeSentBatch(new TextDecoder().decode(request.body.body)).pipe(
-              Effect.orDie,
-            );
-            sent.push(...body.batch.map((event) => event.event));
-          }
-          return yield* respondWithStatus(204)(request);
-        }),
-      );
-      yield* Effect.gen(function* () {
-        const analytics = yield* AnalyticsService.AnalyticsService;
-        yield* analytics.record("test.opted-out");
-        yield* TestClock.adjust("30 seconds");
-        yield* analytics.flush;
-        assert.isFalse(yield* analytics.record("test.after-load"));
-      }).pipe(
-        Effect.provide(
-          analyticsLayerWith(client).pipe(
-            Layer.provide(
-              ServerSettings.ServerSettingsService.layerTest({ telemetryEnabled: false }),
-            ),
-          ),
-        ),
-      );
-      assert.deepEqual(sent, []);
-    }),
-  );
-
-  it.effect("saves DO_NOT_TRACK as a usage data opt-out", () =>
-    Effect.gen(function* () {
-      const settings = yield* Effect.gen(function* () {
-        yield* TestClock.adjust("10 seconds");
-        return yield* (yield* ServerSettings.ServerSettingsService).getSettings;
-      }).pipe(
-        Effect.provide(
-          analyticsLayerWith(HttpClient.make(respondWithStatus(204)), {
-            hostEnvironment: { DO_NOT_TRACK: "1" },
-          }).pipe(Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest())),
-        ),
-      );
-      assert.isFalse(settings.telemetryEnabled);
-    }),
-  );
-
-  it.effect("sends nothing while DO_NOT_TRACK is set", () =>
+  it.effect("saves DO_NOT_TRACK as an opt-out that outlives the variable", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { DO_NOT_TRACK: "1" };
-      const batches = yield* sendFor(
-        0,
-        respondWithStatus(204),
-        Effect.gen(function* () {
-          const analytics = yield* AnalyticsService.AnalyticsService;
-          yield* analytics.record("test.do-not-track");
-          yield* analytics.flush;
-          env.DO_NOT_TRACK = "0";
-          yield* analytics.record("test.allowed");
-          yield* analytics.flush;
-        }),
-        { hostEnvironment: env },
+      const batches = yield* sentBy(
+        (analytics) =>
+          Effect.gen(function* () {
+            yield* TestClock.adjust("10 seconds");
+            delete env.DO_NOT_TRACK;
+            const status = yield* analytics.status;
+            assert.equal(status.effectiveTier, "off");
+            assert.isUndefined(status.lockedBy);
+            assert.isFalse(yield* analytics.record("feature.used", { feature: "terminal.open" }));
+            yield* analytics.flush;
+          }),
+        { env },
       );
-      assert.deepEqual(
-        batches.flat().map((event) => event.event),
-        ["test.allowed"],
-      );
+      assert.deepEqual(batches, []);
     }),
   );
 
-  it.effect("sends an anonymous event under its own id and without the install id", () =>
+  it.effect("a drop from Full to Minimal removes the Full fields of queued events", () =>
     Effect.gen(function* () {
-      const batches = yield* sendFor(
-        0,
-        respondWithStatus(204),
-        Effect.gen(function* () {
-          const analytics = yield* AnalyticsService.AnalyticsService;
-          yield* analytics.record("test.linked");
-          yield* analytics.record("test.anonymous", {}, { anonymous: true });
-          yield* analytics.flush;
-        }),
+      const batches = yield* sentBy(
+        (analytics) =>
+          Effect.gen(function* () {
+            yield* analytics.record("provider.turn.completed", TURN);
+            yield* analytics.recordError({
+              runtime: "server",
+              source: "defect",
+              errorTag: "TypeError",
+            });
+            yield* analytics.setTier({ tier: "minimal" });
+            yield* analytics.flush;
+          }),
+        { settings: { telemetryTier: "full" } },
       );
-      assert.equal(batches.length, 2);
-      const [linked, anonymous] = batches.map(([event]) => event);
+      assert.deepEqual(batches.map(eventNames), [["provider.turn.completed"]]);
+      assert.deepEqual(ownProperties(batches[0]?.batch[0]), {
+        provider: "codex",
+        model: "custom:codex",
+      });
+    }),
+  );
 
-      assert.isDefined(linked?.properties.installId);
-      assert.isDefined(linked?.properties.serverOs);
-      assert.equal(anonymous?.distinct_id, anonymous?.uuid);
-      assert.notEqual(anonymous?.distinct_id, linked?.distinct_id);
-      assert.isUndefined(anonymous?.properties.installId);
-      assert.isUndefined(anonymous?.properties.serverOs);
+  it.effect("Full sends the Full fields and one error report per fingerprint", () =>
+    Effect.gen(function* () {
+      const batches = yield* sentBy(
+        (analytics) =>
+          Effect.gen(function* () {
+            yield* analytics.record("provider.turn.completed", TURN);
+            const report = {
+              runtime: "server",
+              source: "defect",
+              errorTag: "TypeError",
+              appFrames: ["apps/server/src/ws.ts:12", "/home/someone/secret.ts:1"],
+              rawModel: "https://user:pw@models.internal/v1",
+            } as const;
+            assert.isTrue(yield* analytics.recordError(report));
+            assert.isFalse(yield* analytics.recordError(report));
+            yield* analytics.recordError({ ...report, errorTag: "user@private.example" });
+            yield* analytics.flush;
+          }),
+        { settings: { telemetryTier: "full" } },
+      );
+      const [turn, error, unsafeName] = batches[0]?.batch ?? [];
+      assert.equal(unsafeName?.properties.errorTag, "Error");
+      assert.deepInclude(turn?.properties, {
+        rawModel: "acme-internal-model",
+        commandExecutionCount: 3,
+        // A tool name outside the closed list never leaves the device.
+        toolNameCounts: { Read: 2, "t3.delegate_task": 1 },
+        providerCliVersion: "2.1.34",
+      });
+      assert.isUndefined(turn?.properties.repo);
+      assert.isUndefined(turn?.properties.prompt);
+      assert.deepEqual(
+        { ...ownProperties(error), fingerprint: undefined },
+        {
+          runtime: "server",
+          source: "defect",
+          errorTag: "TypeError",
+          appFrames: ["apps/server/src/ws.ts:12"],
+          fingerprint: undefined,
+        },
+      );
     }),
   );
 
   it.effect(
-    "sends nothing when a managed policy turns telemetry off, despite the environment",
+    "Off sends no event and discards queued events and retries even after re-enabling",
     () =>
       Effect.gen(function* () {
-        const policy = { schemaVersion: 1, organization: "Example Corp" } as const;
-        const allowed = yield* sendFor(1, respondWithStatus(204), recordTwentyEvents, {
-          policy: { ...policy, limits: { telemetry: true } },
-        });
-        assert.equal(allowed.length, 1);
-        const denied = yield* sendFor(1, respondWithStatus(204), recordTwentyEvents, {
-          policy: { ...policy, limits: { telemetry: false } },
-        });
-        assert.deepEqual(denied, []);
+        const batches = yield* sentBy(
+          (analytics) =>
+            Effect.gen(function* () {
+              // Leave one batch waiting for a retry and another event in the queue.
+              yield* analytics.record("provider.turn.completed", TURN);
+              yield* analytics.flush;
+              yield* analytics.recordOwners(
+                [{ source: "device", ownerId: "a".repeat(64) }],
+                "client",
+              );
+              const status = yield* analytics.setTier({ tier: "off" });
+              assert.equal(status.effectiveTier, "off");
+              assert.isFalse(yield* analytics.record("provider.turn.completed", TURN));
+              yield* TestClock.adjust("1 hour");
+              yield* analytics.flush;
+              yield* analytics.setTier({ tier: "minimal", raise: true });
+              yield* analytics.record("feature.used", { feature: "terminal.open" });
+              yield* analytics.flush;
+            }),
+          { settings: { telemetryTier: "full" }, statuses: [503, 204] },
+        );
+        assert.deepEqual(batches.map(eventNames), [["provider.turn.completed"], ["feature.used"]]);
       }),
   );
 
-  it.effect("sends nothing on a CI runner unless the environment opts in", () =>
+  it.effect.each([
+    { during: ["off", "full"], name: "turned off and on again" },
+    { during: ["minimal", "full"], name: "lowered and raised again" },
+  ] as const)("a send that fails after telemetry was $name is not tried again", ({ during }) =>
     Effect.gen(function* () {
-      const onCi = (telemetryConfig: NonNullable<AnalyticsFixtureOptions["telemetryConfig"]>) =>
-        sendFor(1, respondWithStatus(204), recordTwentyEvents, {
-          telemetryConfig,
-          hostEnvironment: { GITHUB_ACTIONS: "true" },
+      const sendStarted = yield* Deferred.make<void>();
+      const answer = yield* Deferred.make<void>();
+      const batches = yield* sentBy(
+        (analytics) =>
+          Effect.gen(function* () {
+            yield* analytics.record("provider.turn.completed", TURN);
+            const flushing = yield* analytics.flush.pipe(Effect.forkChild);
+            yield* Deferred.await(sendStarted);
+            // Consent ends and returns while the request waits for its answer.
+            for (const tier of during) yield* analytics.setTier({ tier, raise: true });
+            yield* Deferred.succeed(answer, undefined);
+            yield* Fiber.join(flushing);
+            yield* TestClock.adjust("1 hour");
+            yield* analytics.flush;
+            // Sending still works for what is recorded after the choice.
+            yield* analytics.record("feature.used", { feature: "terminal.open" });
+            yield* analytics.flush;
+          }),
+        {
+          settings: { telemetryTier: "full" },
+          statuses: [503, 204],
+          holdFirstSend: Deferred.succeed(sendStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(answer)),
+          ),
+        },
+      );
+      assert.deepEqual(batches.map(eventNames), [["provider.turn.completed"], ["feature.used"]]);
+    }),
+  );
+
+  it.effect("turning telemetry on again observes connected clients afresh", () =>
+    Effect.gen(function* () {
+      const batches = yield* sentBy((analytics) =>
+        Effect.gen(function* () {
+          yield* analytics.watchOwners([{ source: "device", ownerId: "a".repeat(64) }], "client");
+          yield* analytics.flush;
+          yield* analytics.setTier({ tier: "off" });
+          yield* analytics.setTier({ tier: "minimal", raise: true });
+          yield* analytics.flush;
+        }).pipe(Effect.scoped),
+      );
+      assert.deepEqual(batches.map(eventNames), [
+        ["install.owner_observed"],
+        ["install.owner_observed"],
+      ]);
+      assert.notEqual(batches[0]?.batch[0]?.uuid, batches[1]?.batch[0]?.uuid);
+    }),
+  );
+
+  it.effect("another device's choice only lowers, and loses to a newer choice saved here", () =>
+    sentBy(
+      (analytics) =>
+        Effect.gen(function* () {
+          const sync = (tier: "off" | "minimal" | "full", updatedAt: string) =>
+            analytics
+              .setTier({ tier, updatedAt, source: "fleet_sync" })
+              .pipe(Effect.map((status) => status.configuredTier));
+          assert.equal(yield* sync("full", "2030-01-01T00:00:00.000Z"), "minimal");
+          assert.equal(yield* sync("off", "2026-01-01T00:00:00.000Z"), "minimal");
+          assert.equal(yield* sync("off", "2026-06-01T00:00:00.000Z"), "off");
+          // A stale choice made for this host cannot raise it again.
+          const stale = yield* analytics.setTier({
+            tier: "full",
+            updatedAt: "2026-03-01T00:00:00.000Z",
+            raise: true,
+          });
+          assert.equal(stale.configuredTier, "off");
+          // Nor can a newer write to Minimal that the user did not review as a raise: this host
+          // went to Off after that client planned a reduction.
+          const newer = { tier: "minimal", updatedAt: "2026-09-01T00:00:00.000Z" } as const;
+          assert.equal((yield* analytics.setTier(newer)).configuredTier, "off");
+          assert.equal(
+            (yield* analytics.setTier({ ...newer, raise: true })).configuredTier,
+            "minimal",
+          );
+          // A stale reduction still lowers this host and keeps the newer saved time, so a raise
+          // older than that time stays stale.
+          const explicit = (tier: "off" | "full", updatedAt: string) =>
+            analytics
+              .setTier({ tier, updatedAt, raise: true })
+              .pipe(Effect.map((status) => status.configuredTier));
+          assert.equal(yield* explicit("off", "2026-01-01T00:00:00.000Z"), "off");
+          assert.equal(yield* explicit("full", "2026-03-01T00:00:00.000Z"), "off");
+        }),
+      { settings: { telemetryTierUpdatedAt: "2026-02-01T00:00:00.000Z" } },
+    ),
+  );
+
+  it.effect("a lock refuses a saved choice", () =>
+    Effect.gen(function* () {
+      const batches = yield* sentBy(
+        (analytics) =>
+          Effect.gen(function* () {
+            const error = yield* Effect.flip(analytics.setTier({ tier: "full" }));
+            assert.equal(error._tag, "TelemetryLockedError");
+            assert.deepInclude(yield* analytics.status, {
+              effectiveTier: "off",
+              lockedBy: "environment",
+              lockDetail: "DO_NOT_TRACK",
+            });
+            yield* analytics.record("provider.turn.completed", TURN);
+            yield* analytics.flush;
+          }),
+        { env: { DO_NOT_TRACK: "1" }, settings: { telemetryTier: "full" } },
+      );
+      assert.deepEqual(batches, []);
+    }),
+  );
+
+  // The desktop starts the server with the setting its last login shell gave, cached. Only the
+  // current shell's answer counts, whichever way the cached value points.
+  it.effect.each([undefined, "true", "false"])(
+    "waits for the desktop shell and honors an opt-out it brings (cached %s)",
+    (cached) =>
+      Effect.gen(function* () {
+        const env: NodeJS.ProcessEnv = {
+          T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
+          ...(cached === undefined ? {} : { T3CODE_TELEMETRY_ENABLED: cached }),
+        };
+        const feature = (name: string) => ({ feature: name });
+        const batches = yield* sentBy(
+          (analytics) =>
+            Effect.gen(function* () {
+              // Paused, or Off when the cached value says so: nothing is sent either way.
+              assert.equal(sendingTelemetryTier(yield* analytics.status), "off");
+              yield* analytics.record("feature.used", feature("before_discovery"));
+              yield* analytics.flush;
+              env.T3CODE_TELEMETRY_ENABLED = "false";
+              delete env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
+              yield* analytics.record("feature.used", feature("opted_out"));
+              yield* analytics.flush;
+              delete env.T3CODE_TELEMETRY_ENABLED;
+              yield* analytics.record("feature.used", feature("allowed"));
+              yield* analytics.flush;
+            }),
+          { env },
+        );
+        assert.deepEqual(
+          batches.flatMap((batch) => batch.batch.map((event) => event.properties.feature)),
+          ["allowed"],
+        );
+      }),
+  );
+
+  it.effect("sends feedback alone, without the install id or host context", () =>
+    Effect.gen(function* () {
+      const batches = yield* sentBy((analytics) =>
+        Effect.gen(function* () {
+          yield* analytics.record("feature.used", { feature: "terminal.open" });
+          // An automatic report never carries text, whatever the caller attaches.
+          yield* analytics.record("agent.feedback", {
+            kind: "bug",
+            subject: "general",
+            userRequested: false,
+            expected: "private text",
+            trace: { turns: 1, entries: [{ turn: 1, type: "user", text: "private text" }] },
+          });
+          yield* analytics.record("feature.used", { feature: "preview.open" });
+          yield* analytics.flush;
+        }),
+      );
+      assert.deepEqual(batches.map(eventNames), [
+        ["feature.used"],
+        ["agent.feedback"],
+        ["feature.used"],
+      ]);
+      const [feedback] = batches[1]?.batch ?? [];
+      assert.equal(feedback?.distinct_id, feedback?.uuid);
+      const { t3CodeVersion, telemetryChannel, ...properties } = feedback?.properties ?? {};
+      assert.isString(t3CodeVersion);
+      assert.isString(telemetryChannel);
+      assert.deepEqual(properties, {
+        kind: "bug",
+        subject: "general",
+        userRequested: false,
+        trace: null,
+        $process_person_profile: false,
+      });
+    }),
+  );
+
+  it.effect("sends nothing when a managed policy or CI turns it off", () =>
+    Effect.gen(function* () {
+      const record = (analytics: AnalyticsService.AnalyticsService["Service"]) =>
+        analytics
+          .record("feature.used", { feature: "terminal.open" })
+          .pipe(Effect.andThen(analytics.flush));
+      const denied = yield* sentBy(record, {
+        env: { T3CODE_TELEMETRY_ENABLED: "true" },
+        policy: { schemaVersion: 1, organization: "Example Corp", limits: { telemetry: false } },
+      });
+      assert.deepEqual(denied, []);
+      const ci = yield* sentBy(record, { env: { CI: "true" } });
+      assert.deepEqual(ci, []);
+      assert.lengthOf(
+        yield* sentBy(record, { env: { CI: "true", T3CODE_TELEMETRY_TIER: "full" } }),
+        1,
+      );
+    }),
+  );
+
+  it.effect("retries a failed batch, and drops one the endpoint rejects", () =>
+    Effect.gen(function* () {
+      const record = (analytics: AnalyticsService.AnalyticsService["Service"]) =>
+        Effect.gen(function* () {
+          yield* analytics.record("feature.used", { feature: "terminal.open" });
+          for (let second = 0; second < 120; second += 1) yield* TestClock.adjust("1 second");
         });
-      assert.deepEqual(yield* onCi({}), []);
-      assert.equal((yield* onCi({ T3CODE_TELEMETRY_ENABLED: true })).length, 1);
+      const retried = yield* sentBy(record, { statuses: [503, 204] });
+      assert.lengthOf(retried, 2);
+      assert.equal(retried[0]?.batch[0]?.uuid, retried[1]?.batch[0]?.uuid);
+      assert.lengthOf(yield* sentBy(record, { statuses: [400] }), 1);
     }),
   );
 
@@ -353,103 +592,37 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
     Effect.gen(function* () {
       const scope = yield* Scope.make();
       const context = yield* Layer.buildWithScope(
-        analyticsLayerWith(HttpClient.make(() => Effect.never)),
+        AnalyticsService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-" }),
+              ConfigProvider.layer(
+                ConfigProvider.fromUnknown({
+                  T3CODE_TELEMETRY_HOST: TEST_INGEST_HOST,
+                  T3CODE_TELEMETRY_KEY: "phc_test_key",
+                }),
+              ),
+              Layer.succeed(HostProcess.Environment, {}),
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() => Effect.never),
+              ),
+              ManagedPolicy.layerTest(),
+            ),
+          ),
+        ),
         scope,
       );
-      yield* recordTwentyEvents.pipe(Effect.provide(context));
+      yield* Effect.flatMap(AnalyticsService.AnalyticsService, (analytics) =>
+        analytics.record("feature.used", { feature: "terminal.open" }),
+      ).pipe(
+        Effect.tap((queued) => Effect.sync(() => assert.isTrue(queued))),
+        Effect.provide(context),
+      );
 
       const shutdown = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
       yield* TestClock.adjust("1 second");
       yield* Fiber.join(shutdown);
-    }),
-  );
-
-  it.effect("flush drains all buffered events across multiple batches", () =>
-    Effect.gen(function* () {
-      const batches: Array<RecordedBatchBody> = [];
-      const client = HttpClient.make((request) =>
-        Effect.sync(() => {
-          assert.equal(request.method, "POST");
-          assert.equal(request.url, TEST_BATCH_URL);
-          if (request.body._tag !== "Uint8Array") {
-            throw new Error("Expected a serialized JSON batch");
-          }
-          batches.push(
-            JSON.parse(new TextDecoder().decode(request.body.body)) as RecordedBatchBody,
-          );
-          return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }));
-        }),
-      );
-      const layerRuntime = analyticsLayerWith(client, {
-        telemetryConfig: {
-          T3CODE_TELEMETRY_ENABLED: true,
-          WSL_DISTRO_NAME: "Acme-Client-Secret-Ubuntu",
-        },
-      });
-
-      yield* Effect.gen(function* () {
-        const { distinctId } = yield* getTelemetryIdentity;
-        assert.equal(distinctId !== null, true);
-        const analytics = yield* AnalyticsService.AnalyticsService;
-
-        for (let index = 0; index < 45; index += 1) {
-          yield* analytics.record("test.flush.drain", { index });
-        }
-
-        yield* analytics.flush;
-      }).pipe(Effect.provide(layerRuntime));
-
-      assert.equal(batches.length, 3);
-      const deliveredIndexes = batches.flatMap(({ batch }) =>
-        batch
-          .filter((event) => event.event === "test.flush.drain")
-          .map((event) => event.properties?.index)
-          .filter((index): index is number => typeof index === "number"),
-      );
-
-      const sorted = deliveredIndexes.toSorted((a, b) => a - b);
-      assert.equal(sorted.length, 45);
-      assert.deepEqual(
-        sorted,
-        Array.from({ length: 45 }, (_, index) => index),
-      );
-      assert.equal(
-        batches.every(({ batch }) =>
-          batch.every((event) => event.properties?.clientType === "cli-web-client"),
-        ),
-        true,
-      );
-      assert.equal(
-        batches.every(({ batch }) =>
-          batch.every(
-            (event) =>
-              event.properties?.serverOs === "Linux" &&
-              event.properties.serverArch === "arm64" &&
-              event.properties.serverAppVersion === event.properties.t3CodeVersion &&
-              event.properties.serverMode === "web" &&
-              event.properties.wsl === "other" &&
-              event.properties.serverWslDistro === "other",
-          ),
-        ),
-        true,
-      );
-      assert.equal(JSON.stringify(batches).includes("Acme-Client-Secret-Ubuntu"), false);
-    }),
-  );
-
-  it.effect("does not send batch requests when telemetry is disabled", () =>
-    Effect.gen(function* () {
-      const batches = yield* sendFor(
-        0,
-        respondWithStatus(204),
-        Effect.gen(function* () {
-          const analytics = yield* AnalyticsService.AnalyticsService;
-          assert.isFalse(yield* analytics.record("test.disabled", { index: 1 }));
-          yield* analytics.flush;
-        }),
-        { telemetryConfig: { T3CODE_TELEMETRY_ENABLED: false } },
-      );
-      assert.deepEqual(batches, []);
     }),
   );
 });

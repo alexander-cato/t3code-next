@@ -32,7 +32,6 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import {
-  makePersistenceLayers,
   makeProviderSession,
   makeProviderThread,
   makeRun,
@@ -43,6 +42,7 @@ import {
   TEST_PROVIDER_INSTANCE_ID,
   threadCreatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
+import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 
 const { layerDatabase, layerEffectOutbox, layerAll: layerTest } = makePersistenceLayers();
 const layerIsolatedOutbox = Layer.fresh(EffectOutbox.layer.pipe(Layer.provideMerge(layerDatabase)));
@@ -434,6 +434,60 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       const unblocked = Option.getOrThrow(yield* outbox.claimNext({ workerId: "wakeup-worker" }));
       assert.equal(unblocked.request.type, "terminal.cleanup");
       yield* outbox.succeed({ effectId: unblocked.id, workerId: "wakeup-worker" });
+    }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
+  );
+
+  it.effect("a delegated result waits for a paused resume's next try, not for the pause", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const workerId = "paused-resume-worker";
+      const threadId = ThreadId.make("thread:outbox-paused-resume");
+      const commandId = CommandId.make("command:outbox-paused-resume");
+      const sourceRunId = RunId.make("run:outbox-paused-resume");
+      const pause = Effect.gen(function* () {
+        const resume = Option.getOrThrow(yield* outbox.claimNext({ workerId }));
+        assert.equal(resume.id, "effect:outbox-paused-resume");
+        yield* outbox.retry({
+          effectId: resume.id,
+          workerId,
+          error: "Settings cannot be read.",
+          delayMs: 3_600_000,
+          policyWaits: 7,
+        });
+      });
+      yield* outbox.enqueue([
+        {
+          id: "effect:outbox-paused-resume",
+          commandId,
+          threadId,
+          request: { type: "provider-runtime.continue", sourceRunId },
+        },
+        {
+          id: "effect:outbox-paused-resume:reservation",
+          commandId,
+          threadId,
+          request: {
+            type: "provider-runtime.continue",
+            sourceRunId,
+            cleanup: {
+              driver: TEST_PROVIDER_DRIVER,
+              attemptId: RunAttemptId.make("attempt:outbox-paused-resume"),
+              providerSessionId: ProviderSessionId.make("session:outbox-paused-resume"),
+              providerThreadId: ProviderThreadId.make("provider-thread:outbox-paused-resume"),
+              nativeThreadId: "native",
+              workKeys: [],
+            },
+          },
+        },
+      ]);
+      yield* pause;
+      const result = yield* outbox
+        .awaitRestartContinuations(threadId)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Effect.yieldNow;
+      assert.isUndefined(result.pollUnsafe(), "the cut turn gets its place first");
+      yield* pause;
+      yield* Fiber.join(result);
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
   );
 

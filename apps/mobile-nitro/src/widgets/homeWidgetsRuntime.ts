@@ -1,8 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { isUnknownRpcFailure } from "@t3tools/client-runtime/errors";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { appAtomRegistry } from "../state/registry.ts";
 
@@ -31,16 +30,6 @@ export interface HomeWidgetSources {
   readonly environments: ReadonlyArray<EnvironmentHomeWidgets>;
 }
 
-/** A server older than Home Screen widgets rejects the method with this defect (effect RpcServer). */
-export function isUnsupportedServer(cause: Cause.Cause<unknown>): boolean {
-  return cause.reasons.some((reason) => {
-    if (!Cause.isDieReason(reason)) return false;
-    const defect = reason.defect;
-    const message = Predicate.hasProperty(defect, "message") ? defect.message : defect;
-    return typeof message === "string" && message.startsWith("Unknown request tag");
-  });
-}
-
 export const homeWidgetSourcesAtom = Atom.make((get): HomeWidgetSources => {
   const catalog = new Set<EnvironmentId>();
   const environments: EnvironmentHomeWidgets[] = [];
@@ -52,7 +41,7 @@ export const homeWidgetSourcesAtom = Atom.make((get): HomeWidgetSources => {
       ? result.value.widgets
       : // Only a server without the method (an unknown-tag defect) means it has no widgets;
         // a dropped connection or a typed error keeps the cached list.
-        AsyncResult.isFailure(result) && isUnsupportedServer(result.cause)
+        AsyncResult.isFailure(result) && isUnknownRpcFailure(result.cause)
         ? []
         : null;
     environments.push({ environmentId, label: presentation.entry.target.label, widgets });

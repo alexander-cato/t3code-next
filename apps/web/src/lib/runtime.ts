@@ -15,7 +15,7 @@ import {
 import * as Dpop from "../cloud/dpop";
 import * as ManagedRelayLayer from "../cloud/managedRelayLayer";
 import {
-  relayTelemetryEnabled,
+  relayTracingConsent,
   resolveCloudPublicConfig,
   resolveRelayTracingConfig,
 } from "../cloud/publicConfig";
@@ -35,7 +35,7 @@ const layerRelayTracing = RelayTracing.layer(
     serviceInstanceId: ClientTracer.serviceInstanceId,
     client: typeof window !== "undefined" && window.desktopBridge ? "desktop" : "web",
   },
-  { isEnabled: () => relayTelemetryEnabled() === true },
+  { consent: relayTracingConsent },
 ).pipe(Layer.provide(layerHttpClient));
 
 type RuntimeLayerSource =

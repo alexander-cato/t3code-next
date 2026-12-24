@@ -65,7 +65,7 @@ No. CCode focuses on frontier coding agents.
 
 No. Code and prompts go directly from your machine to your chosen provider. With CCloud, traffic travels over a Cloudflare tunnel (`cloudflared` on your machine); the CCloud relay coordinates the link without proxying your HTTP/WebSocket sessions. By default T3 Tools, which makes the upstream T3 Code, operates that relay. See [Who runs CCloud](./remote-access.md#who-runs-ccloud).
 
-Usage events leave your machine only if whoever builds or runs your server set up their own receiver; this fork has no default destination. They hold provider, model, and token totals, never prompts or file contents. Turn them off in **Settings → Maintenance → Privacy**, or with `T3CODE_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1`. See [Product usage data](./telemetry.md).
+Usage events leave your machine only if whoever builds or runs your server set up their own receiver; this fork has no default destination. They hold hashed IDs, provider and model names, token counts and timings, never prompts or file contents, and a custom model name is replaced by a label. Choose **Off**, **Minimal** or **Full** in **Settings → General → Privacy & telemetry** in the web or desktop app, or set `T3CODE_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1` on the host. The mobile app's own crash reports and connection traces, which also need a receiver, have separate switches in **Settings → About CCode → Diagnostics**. See [Product usage data](./telemetry.md).
 
 ## Worktrees are eating my disk. How do I clean them up?
 

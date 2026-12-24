@@ -1,3 +1,6 @@
+import * as Cause from "effect/Cause";
+import * as Predicate from "effect/Predicate";
+
 import { NETWORK_BLOCKING_HINT, UNRESPONSIVE_HOST_HINT } from "./network.ts";
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -30,6 +33,16 @@ export function isTransportConnectionErrorMessage(message: string | null | undef
   }
 
   return TRANSPORT_ERROR_PATTERNS.some((pattern) => pattern.test(normalizedMessage));
+}
+
+/** A server from before a method existed rejects it with this defect (effect RpcServer). */
+export function isUnknownRpcFailure(cause: Cause.Cause<unknown>): boolean {
+  return cause.reasons.some((reason) => {
+    if (!Cause.isDieReason(reason)) return false;
+    const defect = reason.defect;
+    const message = Predicate.hasProperty(defect, "message") ? defect.message : defect;
+    return typeof message === "string" && message.startsWith("Unknown request tag");
+  });
 }
 
 export function sanitizeThreadErrorMessage(message: string | null | undefined): string | null {

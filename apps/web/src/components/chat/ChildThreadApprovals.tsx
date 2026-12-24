@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@t3tools/contracts";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
 import {
   accessRequestView,
@@ -18,19 +23,24 @@ import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads
 import { useAtomCommand } from "../../state/use-atom-command";
 import { AccessRequestDetails } from "./AccessRequestDetails";
 import { ApprovalText } from "./ApprovalText";
+import { InlineButton } from "../ui/button";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { ProviderApprovalDetails } from "./ProviderApprovalDetails";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
+
+type OpenThread = (threadId: ThreadId, environmentId?: EnvironmentId) => void;
 
 /** `heading` names the chat asking; leave it out where its title already shows above. */
 export function ApprovalCard({
   entry,
   heading = true,
+  onOpenThread,
   live = true,
   onResponding,
 }: {
   entry: ChildThreadApproval;
   heading?: boolean;
+  onOpenThread?: OpenThread;
   live?: boolean;
   /** Runs before the buttons disable, which would drop their focus, and when they return. */
   onResponding?: () => void;
@@ -47,6 +57,14 @@ export function ApprovalCard({
   const access = accessRequestView(approval, canAllow, messages);
   const providerDetails =
     approval.pushHooks || access ? undefined : providerApprovalRows(approval, messages);
+  const childLink =
+    onOpenThread === undefined ? (
+      entry.title
+    ) : (
+      <InlineButton onClick={() => onOpenThread(entry.thread.threadId, entry.thread.environmentId)}>
+        {entry.title}
+      </InlineButton>
+    );
   return (
     <section
       aria-label={gt`Approval from ${{ title: entry.title }}`}
@@ -55,7 +73,7 @@ export function ApprovalCard({
       {heading ? (
         <p className="mb-2 font-medium">
           <T>
-            Approval needed from <Var>{entry.title}</Var>
+            Approval needed from <Var>{childLink}</Var>
           </T>
         </p>
       ) : null}
@@ -126,7 +144,13 @@ export function ApprovalCard({
   );
 }
 
-export function ChildThreadApprovals({ threadRef }: { threadRef: ScopedThreadRef | null }) {
+export function ChildThreadApprovals({
+  threadRef,
+  onOpenThread,
+}: {
+  threadRef: ScopedThreadRef | null;
+  onOpenThread: OpenThread;
+}) {
   const approvals = useAtomValue(childThreadApprovalsAtom(threadRef));
   if (approvals.length === 0) return null;
   return (
@@ -139,6 +163,7 @@ export function ChildThreadApprovals({ threadRef }: { threadRef: ScopedThreadRef
             entry.approval.requestId,
           ])}
           entry={entry}
+          onOpenThread={onOpenThread}
         />
       ))}
     </div>

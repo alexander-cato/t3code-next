@@ -38,6 +38,7 @@ import { formatBytes } from "../../lib/formatBytes";
 import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
 import { canMoveThreadsAtom, openThreadHandoffDialog } from "../../state/threadHandoff";
+import { textDirection } from "../../textDirection";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { ThreadDetailsMachineLoad } from "../chat/ThreadDetailsMachineLoad";
 import { useForceStopThread } from "../chat/useForceStopThread";
@@ -212,7 +213,9 @@ function MachinesDetails(props: {
       <KindExplanations kinds={kinds} pressure={null} machineName={null} />
       {props.strained.map((entry) => (
         <section key={entry.environmentId} className="mt-3 border-t border-border/60 pt-2">
-          <p className="truncate text-xs font-medium">{entry.label}</p>
+          <p dir="auto" className="truncate text-xs font-medium">
+            {entry.label}
+          </p>
           {kinds.length > 1 ? (
             <p className="mt-0.5 text-2xs text-muted-foreground">
               {entry.kinds.map((kind) => m(hostPressureTitle(kind, null))).join(" · ")}
@@ -348,7 +351,7 @@ function HostPressureProcessRow(props: {
   return (
     <li className="flex min-w-0 items-start gap-2 text-xs">
       <div className="min-w-0 flex-1">
-        <p className="truncate">
+        <p dir={textDirection(name)} className="truncate">
           {threadRef === null ? (
             name
           ) : (
@@ -362,7 +365,9 @@ function HostPressureProcessRow(props: {
                 });
               }}
             >
-              <span className="truncate">{name}</span>
+              <span dir={textDirection(name)} className="truncate">
+                {name}
+              </span>
             </InlineButton>
           )}
         </p>

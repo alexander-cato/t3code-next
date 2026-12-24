@@ -591,7 +591,10 @@ export const make = Effect.fnUntraced(function* (
           AND json_extract(notice.payload_json,'$.delivery')='async') AS asyncAfter, (i.node_id IS NULL OR i.node_id=json_extract(r.payload_json,'$.rootNodeId')
         OR EXISTS (SELECT 1 FROM orchestration_v2_projection_nodes n
           WHERE n.node_id=i.node_id AND n.run_id=i.run_id AND n.thread_id=i.thread_id
-          AND n.kind='assistant_message' AND n.parent_node_id=json_extract(r.payload_json,'$.rootNodeId'))) AS root
+          AND n.kind='assistant_message' AND n.parent_node_id=json_extract(r.payload_json,'$.rootNodeId'))
+        -- StepRetention drops a finished step's node; its item stands for it.
+        OR (i.type='assistant_message' AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_nodes n WHERE n.node_id=i.node_id))) AS root
       FROM orchestration_v2_projection_turn_items i JOIN orchestration_v2_projection_runs r ON r.run_id=i.run_id
       WHERE i.thread_id=${threadId} AND i.run_id=${runId} AND i.ordinal>${afterOrdinal}
         AND i.type NOT IN ('checkpoint','reasoning')

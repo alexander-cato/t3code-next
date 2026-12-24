@@ -7,20 +7,38 @@ import { useContentBottomInset, useContentTopInset } from "../../components/ui/u
 import { isPinnedTlsAddress } from "../../native/pinnedTlsAddress";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { ProtectedDocumentPreview } from "./ProtectedDocumentPreview";
+import { useCutWebViewLoad } from "../../lib/useCutWebViewLoad";
 import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 
-export function EpubFilePreview(props: { readonly uri: string | null; readonly name: string }) {
+export function EpubFilePreview(props: {
+  readonly uri: string | null;
+  readonly name: string;
+  readonly onLoad?: () => void;
+  readonly onLoadError?: () => void;
+}) {
   const gt = useGT();
   const header = useContentTopInset();
   const bottom = useContentBottomInset();
   const pinned = props.uri !== null && isPinnedTlsAddress(props.uri);
   const url = props.uri && !pinned ? epubPreviewUrl(props.uri, props.name) : null;
   const [failed, setFailed] = useState(false);
+  const handleLoadError = () => {
+    setFailed(true);
+    props.onLoadError?.();
+  };
+  const cutLoad = useCutWebViewLoad(handleLoadError);
   if (!props.uri) return <FilePreviewLoading message={gt`Loading file...`} />;
   if (pinned) {
     return (
       <View className="flex-1 bg-sheet" style={{ paddingTop: header, paddingBottom: bottom }}>
-        <ProtectedDocumentPreview key={props.uri} uri={props.uri} kind="epub" title={props.name} />
+        <ProtectedDocumentPreview
+          key={props.uri}
+          uri={props.uri}
+          kind="epub"
+          title={props.name}
+          onLoad={props.onLoad}
+          onLoadError={props.onLoadError}
+        />
       </View>
     );
   }
@@ -62,9 +80,13 @@ export function EpubFilePreview(props: { readonly uri: string | null; readonly n
         onOpenWindow={(event) => {
           void tryOpenWebLink(event.nativeEvent.targetUrl, "file-preview");
         }}
-        onError={() => setFailed(true)}
+        onLoadStart={cutLoad.handleLoadStart}
+        onLoadProgress={cutLoad.handleLoadProgress}
+        onLoad={(event) => void (event.nativeEvent.loading || props.onLoad?.())}
+        onLoadEnd={cutLoad.handleLoadEnd}
+        onError={handleLoadError}
         onHttpError={(event) => {
-          if (event.nativeEvent.url.split("#", 1)[0] === page) setFailed(true);
+          if (event.nativeEvent.url.split("#", 1)[0] === page) handleLoadError();
         }}
         startInLoadingState
         renderLoading={() => <FilePreviewLoading message={gt`Loading file...`} />}

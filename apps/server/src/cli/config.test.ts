@@ -682,10 +682,18 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       const baseDir = join(NodeOS.tmpdir(), "t3-cli-config-service-host");
       const resolveHost = (input: {
         readonly connected: boolean;
+        readonly mode?: "web" | "desktop";
         readonly env?: Record<string, string>;
       }) =>
-        resolveServerConfig(minimalWebFlags(baseDir), Option.none()).pipe(
-          Effect.map(({ host, privateNetworkOnly }) => ({ host, privateNetworkOnly })),
+        resolveServerConfig(
+          { ...minimalWebFlags(baseDir), mode: Option.some(input.mode ?? "web") },
+          Option.none(),
+        ).pipe(
+          Effect.map(({ host, privateNetworkOnly, loopbackByDefault }) => ({
+            host,
+            privateNetworkOnly,
+            loopbackByDefault,
+          })),
           Effect.provide(
             Layer.mergeAll(
               ConfigProvider.layer(ConfigProvider.fromEnv({ env: input.env ?? {} })),
@@ -710,26 +718,48 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       expect(yield* resolveHost({ connected: true })).toEqual({
         host: "0.0.0.0",
         privateNetworkOnly: true,
+        loopbackByDefault: undefined,
       });
       // `service.env` reaches the server as its environment.
       expect(yield* resolveHost({ connected: true, env: { T3CODE_HOST: "127.0.0.1" } })).toEqual({
         host: "127.0.0.1",
         privateNetworkOnly: undefined,
+        loopbackByDefault: undefined,
       });
+      // An update must not open a listener on a service that never asked for one.
       expect(yield* resolveHost({ connected: true, env: { T3CODE_LAN: "false" } })).toEqual({
         host: undefined,
         privateNetworkOnly: undefined,
+        loopbackByDefault: undefined,
       });
       expect(yield* resolveHost({ connected: false, env: { T3CODE_LAN: "true" } })).toEqual({
         host: "0.0.0.0",
         privateNetworkOnly: true,
+        loopbackByDefault: undefined,
       });
       // Without the launcher's IPC channel the context was inherited, e.g. by
       // `t3 serve` started from an agent inside the service.
       expect(yield* resolveHost({ connected: false })).toEqual({
         host: undefined,
         privateNetworkOnly: undefined,
+        loopbackByDefault: undefined,
       });
+
+      // The desktop app's own server stays on loopback unless the user asks.
+      const desktop = (env?: Record<string, string>) =>
+        resolveHost({ connected: false, mode: "desktop", ...(env === undefined ? {} : { env }) });
+      const loopback = {
+        host: "127.0.0.1",
+        privateNetworkOnly: undefined,
+        loopbackByDefault: undefined,
+      };
+      expect(yield* desktop()).toEqual(loopback);
+      expect(yield* desktop({ T3CODE_LAN: "false" })).toEqual(loopback);
+      expect(yield* desktop({ T3CODE_LAN: "true" })).toEqual({
+        ...loopback,
+        loopbackByDefault: true,
+      });
+      expect(yield* desktop({ T3CODE_LAN: "true", T3CODE_HOST: "127.0.0.1" })).toEqual(loopback);
     }),
   );
 });
