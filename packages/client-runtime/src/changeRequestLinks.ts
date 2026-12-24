@@ -12,8 +12,13 @@ import { sourceControlClients } from "./sourceControlClients.ts";
 
 interface ChangeRequestProject {
   readonly id: ProjectId;
+  readonly isScratch?: boolean | undefined;
   readonly environmentId: EnvironmentId;
   readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
+}
+
+function isSourceFolder(project: ChangeRequestProject, projectId: ProjectId | undefined) {
+  return project.id === projectId && !project.isScratch && !project.repositoryIdentity;
 }
 
 /** The project whose own repository holds the change request, not just one on its host. */
@@ -95,7 +100,7 @@ export function resolveChangeRequestLinkTarget<Project extends ChangeRequestProj
       ? (findProjectOnChangeRequestHost(candidates, link) ??
         // A folder of several repositories has no remote of its own; the server reads its
         // pull requests through its tracked folders.
-        candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity))
+        candidates.find((candidate) => isSourceFolder(candidate, projectId)))
       : undefined);
   if (project === undefined || !configLoaded(project.environmentId)) return null;
   return {
@@ -125,7 +130,7 @@ export function resolvePullRequestPreviewTarget({
   const candidates = projects.filter((candidate) => candidate.environmentId === environmentId);
   const project =
     findProjectForChangeRequest(candidates, parsed) ??
-    candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity);
+    candidates.find((candidate) => isSourceFolder(candidate, projectId));
   if (project === undefined) return null;
   return {
     environmentId,
