@@ -24,3 +24,9 @@ db6180544eba07c1310f190a6684511005a812ae:packages/source-control-gitlab/src/shar
 7f5da8bcfba3579650a450ed8810728130e77b9f:evals/mcp-tool-use/cases/orchestrators.ndjson:generic-api-key:19
 7f5da8bcfba3579650a450ed8810728130e77b9f:evals/mcp-tool-use/cases/orchestrators.ndjson:generic-api-key:25
 7f5da8bcfba3579650a450ed8810728130e77b9f:evals/mcp-tool-use/cases/orchestrators.ndjson:generic-api-key:28
+
+# generic-api-key: the 16-hex catalog key of the usage page label "Tokens by type", the same in
+# every language file, beside a translation that starts with "Tokens", not a credential.
+6bee9cfa022327c41ac9422ca7cc2ec9e433c6b9:apps/web/src/i18n/translations/de.json:generic-api-key:12207
+6bee9cfa022327c41ac9422ca7cc2ec9e433c6b9:apps/web/src/i18n/translations/en.json:generic-api-key:11431
+6bee9cfa022327c41ac9422ca7cc2ec9e433c6b9:apps/web/src/i18n/translations/pt-BR.json:generic-api-key:11920

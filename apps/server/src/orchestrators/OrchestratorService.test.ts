@@ -70,6 +70,7 @@ import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { deletedWorkMark } from "../orchestration-v2/StepRetention.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts";
 import OrchestratorAgentsMigration from "../persistence/ForkMigrations/127_OrchestratorAgents.ts";
@@ -1587,6 +1588,9 @@ it.effect(
         const quiet = ThreadId.make("thread:quiet");
         yield* insertThread(quiet, { projectId });
         put(quiet, finished("run:conversation"));
+        const cleaned = ThreadId.make("thread:cleaned");
+        yield* insertThread(cleaned, { projectId, title: "Cleaned up" });
+        put(cleaned, finished("run:cleaned"));
         yield* insertThread(lead, { projectId });
         yield* insertThread(ann, { projectId, title: "Migration in progress" });
         put(ann, working("run:active", { stage: "testing" }));
@@ -1606,6 +1610,18 @@ it.effect(
         yield* insertThread(bob, { projectId: "another", title: "Migration elsewhere" });
         put(bob, working("run:other"));
         const input = { projectId, query: "" };
+        // The chat worked, and only the mark says so once its old steps are deleted.
+        const cleanedUp = service.projectTasks({ ...input, query: "Cleaned up" });
+        expect((yield* cleanedUp).items).toEqual([]);
+        yield* sql`INSERT INTO orchestration_v2_projection_metadata ${sql.insert({
+          projection_name: deletedWorkMark(cleaned),
+          schema_version: 1,
+          last_sequence: 0,
+          updated_at: "2026-01-01T00:00:00.000Z",
+        })}`;
+        expect((yield* cleanedUp).items).toMatchObject([{ threadId: cleaned }]);
+        yield* sql`DELETE FROM orchestration_v2_projection_metadata
+          WHERE projection_name = ${deletedWorkMark(cleaned)}`;
         const first = yield* service.projectTasks(input);
         expect(first.items).toHaveLength(40);
         const second = yield* service.projectTasks({ ...input, cursor: first.nextCursor! });
@@ -4027,11 +4043,14 @@ it.effect("Global can read and acknowledge a report the thread reader withholds"
     const fixture = yield* setup;
     const { layer, put } = fixture;
     yield* Effect.gen(function* () {
-      const { host, assign, start, item, finish, mailbox } = yield* reportFixture(fixture);
+      const { sql, host, assign, start, item, finish, mailbox } = yield* reportFixture(fixture);
       const { key } = yield* assign("dialog");
       yield* mailbox.report(yield* start("return"), key);
       const secret = "Verified the dialog with computer_screenshot";
       const itemId = yield* item("return", secret, undefined, "final_answer");
+      // Labs cleanup drops the node of a finished answer.
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET node_id='node:dropped'
+        WHERE turn_item_id=${itemId}`;
       yield* finish("return");
       put(lead, finished("return", { runtimeMode: "auto" }));
       const page = (text: string) =>

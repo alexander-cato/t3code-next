@@ -212,14 +212,13 @@ final class KeyboardInsetHostView: UIView {
     }
   }
 
-  /// A card above the composer shrinks for the keyboard only after UIKit scrolled its focused field
-  /// into view, and a growing draft lengthens its content, so reveal the field after each resize.
+  /// UIKit does not scroll a list's focused field into view. A card above the composer shrinks for
+  /// the keyboard only after UIKit scrolled its field, and a growing draft lengthens the content of
+  /// both, so reveal the field after each resize.
   @objc private func fieldDidBeginEditing(_ notification: Notification) {
-    guard let field = notification.object as? UIView, let composer = observedComposer,
-      field.isDescendant(of: composer)
-    else { return }
+    guard let field = notification.object as? UIView, field.isDescendant(of: self) else { return }
     var ancestor = field.superview
-    while let view = ancestor, view !== composer, !(view is UIScrollView) {
+    while let view = ancestor, view !== self, !(view is UIScrollView) {
       ancestor = view.superview
     }
     guard let scrollView = ancestor as? UIScrollView else { return }
@@ -254,7 +253,9 @@ final class KeyboardInsetHostView: UIView {
       {
         rect = input.caretRect(for: end)
       }
-      scrollView.scrollRectToVisible(field.convert(rect, to: scrollView), animated: false)
+      // Room for the border drawn around the field.
+      scrollView.scrollRectToVisible(
+        field.convert(rect, to: scrollView).insetBy(dx: 0, dy: -8), animated: false)
     }
   }
 
@@ -311,6 +312,7 @@ final class KeyboardInsetHostView: UIView {
     let pinned = (scrollView as? EndAnchoredList)?.isPinnedToEnd ?? false
     scrollView.contentInset.bottom += delta
     scrollView.verticalScrollIndicatorInsets.bottom += indicatorDelta
+    if focusedField?.isDescendant(of: scrollView) == true { revealFocusedField(in: scrollView) }
     // A chat list pinned to its end keeps it in view itself as the inset changes.
     if pinned { return }
     let minY = -scrollView.adjustedContentInset.top

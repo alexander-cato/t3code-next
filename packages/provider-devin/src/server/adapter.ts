@@ -76,7 +76,7 @@ export const makeDevinAcpRuntime = Effect.fn("makeDevinAcpRuntime")(function* (
 ): Effect.fn.Return<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
   EffectAcpErrors.AcpError,
-  ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
+  ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
 > {
   const { settings, environment, ...runtimeOptions } = input;
   const context = yield* Layer.build(

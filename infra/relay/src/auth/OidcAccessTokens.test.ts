@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts/relay";
 import { oidcAccountId } from "@t3tools/shared/oidc";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
@@ -98,6 +99,7 @@ describe("OIDC relay authentication", () => {
         relayIssuer,
         apns: null,
         apnsDeliveryJobSigningSecret: Redacted.make("unused"),
+        managedEndpointConnectorTokenKey: Redacted.make("unused"),
         cloudMintPrivateKey: Redacted.make(mintKeys.cloudMintPrivateKey),
         cloudMintPublicKey: mintKeys.cloudMintPublicKey,
         managedEndpointBaseDomain: undefined,
@@ -127,6 +129,7 @@ describe("OIDC relay authentication", () => {
         Layer.provide(RelayConfiguration.layer(settings)),
         Layer.provide(Signature.layerWebCrypto),
         Layer.provide(SecureRandom.layerWebCrypto),
+        Layer.provide(Digest.layerWebCrypto),
       );
       const layer = HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.token)).pipe(
         Layer.provide(RelayHttpApi.layerTokenApi),

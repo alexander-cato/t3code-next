@@ -33,6 +33,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
@@ -303,6 +304,11 @@ it("opens Edit on the first destination prompt and only offers a conversation re
   const entries = runs.map((runId) => message(runId, { runId, inputIntent: "turn_start" }, runId));
   const onConfirm = vi.fn();
   const resend = vi.fn(async () => {});
+  const finished = (ids: ReadonlyArray<RunId>) => ({
+    data: Option.some({ runs: ids.map((id, ordinal) => ({ id, ordinal, status: "completed" })) }),
+  });
+  const thread = Atom.make(finished(runs)).pipe(Atom.keepAlive);
+  vi.spyOn(environmentThreadDetails, "stateAtom").mockReturnValue(thread as never);
   const capturedAt = DateTime.makeUnsafe(CREATED_AT);
   const projection = {
     checkpointScopes: [],
@@ -333,7 +339,11 @@ it("opens Edit on the first destination prompt and only offers a conversation re
         onEditAndResend={resend}
         availableRevertTurnCounts={new Map(runs.map((id, index) => [id, index + 1]))}
         onRevertToTurnCount={(turnCount, messageId) =>
-          openRevertConfirm(props.routeThreadKey, { turnCount, messageId })
+          openRevertConfirm(props.routeThreadKey, {
+            turnCount,
+            messageId,
+            lastFinishedRunId: runs[2]!,
+          })
         }
       />
       <RevertConfirmHost
@@ -357,6 +367,8 @@ it("opens Edit on the first destination prompt and only offers a conversation re
   await expect.element(editor).toHaveAttribute("aria-invalid", "true");
   await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
   expect(resend).not.toHaveBeenCalled();
+  // Finished by another device behind the open editor.
+  appAtomRegistry.set(thread, finished([...runs, RunId.make("unseen")]));
   await editor.fill("destination");
   await userEvent.keyboard(" revised{Enter}");
   const dialog = page.getByRole("alertdialog");
@@ -368,13 +380,21 @@ it("opens Edit on the first destination prompt and only offers a conversation re
   await editor.fill(`${atLimit}\n`);
   await userEvent.keyboard("{Enter}");
   await dialog.getByRole("button", { name: "Edit and resend" }).click();
-  expect(resend).toHaveBeenCalledExactlyOnceWith(1, MessageId.make("destination"), atLimit);
+  expect(resend).toHaveBeenCalledExactlyOnceWith(
+    1,
+    MessageId.make("destination"),
+    atLimit,
+    runs[2],
+  );
   const edits = screen.getByRole("button", { name: "Edit from here" });
   await expect.element(edits.nth(1)).toBeEnabled();
   await edits.first().click();
   await expect.element(page.getByRole("button", { name: "Revert files too" })).toBeDisabled();
   await page.getByRole("button", { name: "Revert and keep changes" }).click();
-  expect(onConfirm).toHaveBeenCalledWith(1, MessageId.make("destination"), false);
+  expect(onConfirm).toHaveBeenCalledWith(
+    { turnCount: 1, messageId: MessageId.make("destination"), lastFinishedRunId: runs[2] },
+    false,
+  );
 });
 
 describe("MessagesTimeline work rows", () => {
@@ -1951,23 +1971,24 @@ describe("MessagesTimeline agent messages", () => {
     expect(bubbles).toHaveLength(1);
     expect(bubbles[0]?.textContent).toContain("[Triggered by schedule task: Daily]");
     expect(screen.button(/^Sent by CCode/).textContent).toContain("Server wake");
-    const row = screen.button(/^Agent/);
-    expect(row.textContent).toContain("Review finished");
+    // The sender's name opens its thread in one click, without unfolding the message.
+    await click(screen.button("Agent"));
+    expect(onOpenThread).toHaveBeenLastCalledWith(SENDER_THREAD_ID, ENVIRONMENT_ID, "primary");
+    // The linked sender shows the title it sent; the opener decides how to reach it.
+    await click(screen.button("Release lead"));
+    expect(onOpenThread).toHaveBeenLastCalledWith(
+      SENDER_THREAD_ID,
+      EnvironmentId.make("environment-linked"),
+      "primary",
+    );
+    const row = screen.button("Review finished");
     expect(row.getAttribute("aria-expanded")).toBe("false");
     expect(screen.text()).not.toContain("drops the index");
-    expect(screen.buttons("Open thread")).toHaveLength(0);
 
     await click(row);
     expect(screen.text()).toContain("The migration drops the index before backfilling it.");
-    await click(screen.button("Open thread"));
-    expect(onOpenThread).toHaveBeenCalledWith(SENDER_THREAD_ID, ENVIRONMENT_ID, "primary");
-
-    await click(screen.button(/^Agent/));
+    await click(row);
     expect(screen.text()).not.toContain("drops the index");
-
-    // The linked sender shows the title it sent, and its thread cannot be opened from here.
-    await click(screen.button(/^Release lead/));
-    expect(screen.buttons("Open thread")).toHaveLength(0);
   });
 
   it("truncates a right-to-left folded preview from its end", async () => {
@@ -1978,9 +1999,9 @@ describe("MessagesTimeline agent messages", () => {
         senderThreadId: SENDER_THREAD_ID,
       }),
     ]);
-    const [label, summary] = screen.button(/^Agent/).querySelectorAll("span");
+    const [summary] = screen.button("הסקירה הסתיימה").querySelectorAll("span");
     expect(summary?.getAttribute("dir")).toBe("rtl");
-    expect(label?.hasAttribute("dir")).toBe(false);
+    expect(screen.button("Agent").hasAttribute("dir")).toBe(false);
   });
 
   it("reveals a find match inside a folded agent message", async () => {
@@ -1995,7 +2016,7 @@ describe("MessagesTimeline agent messages", () => {
       },
     );
     await vi.waitFor(() =>
-      expect(screen.button(/^Agent/).getAttribute("aria-expanded")).toBe("true"),
+      expect(screen.button("Checked the next file.").getAttribute("aria-expanded")).toBe("true"),
     );
     const { range } = collectThreadFindRanges(screen.container, "drops the index")[0]!;
     const body = screen.container.querySelector("[data-user-message-body]")!;

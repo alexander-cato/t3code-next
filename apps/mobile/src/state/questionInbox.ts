@@ -20,10 +20,9 @@ import type { MessageResolver } from "../i18n/messages";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
 import {
-  appendComposerDraftText,
   composerDraftsAtom,
-  getComposerDraftSnapshot,
   questionAttachmentDraftsAtom,
+  recoverComposerText,
 } from "./use-composer-drafts";
 import {
   questionAttachmentDraftKey,
@@ -54,8 +53,7 @@ export const questionInbox = createQuestionInbox(
 
     prepare: prepareMobileAnswer,
     recoverText(ref, text) {
-      const key = scopedThreadKey(ref.environmentId, ref.threadId);
-      appendComposerDraftText(key, (getComposerDraftSnapshot(key).text ? "\n\n" : "") + text);
+      recoverComposerText(scopedThreadKey(ref.environmentId, ref.threadId), text);
     },
     setAside(ref, request, question) {
       const key = questionAttachmentDraftKey(

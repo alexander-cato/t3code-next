@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   listMcpServerEntries,
+  mcpFailuresInScope,
+  projectCheckouts,
   projectMcpServerConfigs,
 } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
@@ -32,23 +34,15 @@ export function useMcpServerEntries(
     projectId === undefined
       ? (settings?.mcpServers ?? {})
       : projectMcpServerConfigs(settings, projectId);
-  const failures =
-    useAtomValue(mcpFailuresByEnvironmentAtom)
-      .find((entry) => entry.environmentId === environmentId)
-      ?.failures.filter(
-        (failure) =>
-          projectId === undefined || failure.projectId === null || failure.projectId === projectId,
-      ) ?? [];
-  const checkouts = new Map<ProjectId, { label: string; workspaceRoot: string }>();
-  for (const group of groups) {
-    const local = group.memberProjects.filter((member) => member.environmentId === environmentId);
-    for (const { id, workspaceRoot } of local) {
-      checkouts.set(id, {
-        label: local.length > 1 ? workspaceRoot : group.displayName,
-        workspaceRoot,
-      });
-    }
-  }
+  const failures = mcpFailuresInScope(
+    useAtomValue(mcpFailuresByEnvironmentAtom),
+    environmentId,
+    projectId === undefined ? null : [projectId],
+  );
+  const checkouts = projectCheckouts(
+    environmentId,
+    groups.map((group) => ({ label: group.displayName, projects: group.memberProjects })),
+  );
   const gatewayQuery = useEnvironmentQuery(
     serverEnvironment.mcpGatewayServers({ environmentId, input }),
     m,

@@ -125,9 +125,9 @@ export const resolveClaudeSdkExecutablePath = Effect.fn("resolveClaudeSdkExecuta
 );
 
 /**
- * Returns an effect reading the real path of the installed Claude binary.
- * Updates repoint the installed link to a new version file, so comparing this
- * detects when a live CLI process was started from an older version.
+ * Returns an effect reading the identity of the installed Claude program.
+ * Updates repoint the installed link to a new version file, or on Windows swap
+ * the file in place, so the identity covers both the real path and the file.
  */
 export const claudeProgramReader = Effect.fn("claudeProgramReader")(function* (
   binaryPath: string,
@@ -138,7 +138,10 @@ export const claudeProgramReader = Effect.fn("claudeProgramReader")(function* (
   return Effect.promise(async () => {
     try {
       const resolved = await resolveExecutable(binaryPath, platform, environment);
-      return resolved === undefined ? undefined : await NodeFSP.realpath(resolved);
+      if (resolved === undefined) return undefined;
+      const program = await NodeFSP.realpath(resolved);
+      const { ino, size, mtimeMs } = await NodeFSP.stat(program);
+      return [program, ino, size, mtimeMs].join("\0");
     } catch {
       return undefined;
     }
@@ -147,7 +150,7 @@ export const claudeProgramReader = Effect.fn("claudeProgramReader")(function* (
 
 /**
  * Reports whether an update replaced the program a live CLI process started
- * from. An unreadable path on either side reports no update.
+ * from. An unreadable program on either side reports no update.
  */
 export const claudeProgramWasReplaced = (
   startedFrom: string | undefined,

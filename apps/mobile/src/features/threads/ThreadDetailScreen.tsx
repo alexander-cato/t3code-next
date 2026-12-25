@@ -151,6 +151,7 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
+import { EditableThreadContext } from "./EditSentMessageSheet";
 import { scheduleOnUI } from "react-native-worklets";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import {
@@ -1271,6 +1272,21 @@ function ThreadDetailBody(
     props.queuedRunEdit === null &&
     props.activePendingApproval === null &&
     props.activePendingUserInput === null;
+  const editingProvider = props.serverConfig?.providers.find(
+    (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
+  );
+  const editableThread =
+    canRunThreadCommand &&
+    !isProviderSubagent &&
+    !props.activeThreadBusy &&
+    !props.missingWorkspace &&
+    props.queuedMessages.length === 0 &&
+    props.connectionStateLabel === "connected" &&
+    props.serverConfig?.environment.capabilities.guardedRewind === true &&
+    editingProvider !== undefined &&
+    editingProvider.supportsConversationRollback !== false
+      ? props.selectedThreadDetailRef
+      : null;
   const { fork, busy: forking } = useForkFromRun(props.environmentId, props.selectedThread.title);
   const forkTargetAtom = environmentThreadDetails.latestForkTargetAtom(
     canRunThreadCommand ? props.selectedThreadDetailRef : null,
@@ -1339,6 +1355,8 @@ function ThreadDetailBody(
   const decisionsReplaceCards = decisionsOpen && decisionCount > 0;
   const composerSlotHidden =
     activeUserInputRequestId !== null ||
+    // Its reply field would sit right above the composer, two alike text boxes.
+    decisionsReplaceCards ||
     props.creationState?.kind === "failed" ||
     threadHandoffClosesComposer(props.selectedThread.handoff);
   const pendingMessageEditBlocked =
@@ -1449,12 +1467,14 @@ function ThreadDetailBody(
     const overlay = measure(composerOverlayRef);
     if (overlay === null) return;
     const row = measure(composerRowRef);
+    // The composer fills this in after its first frame; until then the measured row is right.
+    const rowTarget = composerRowHeight.get();
     // The feed inset adds the question's space itself, so a collapse can reveal the feed at once.
     const questionSpace = userInputCoverageApplies ? measure(questionSpaceRef) : null;
     contentInsetEndAdjustment.set(
       overlay.height -
         (questionSpace?.height ?? 0) +
-        (row === null ? 0 : composerRowHeight.get() - row.height),
+        (row === null || rowTarget === 0 ? 0 : rowTarget - row.height),
     );
   };
   useAnimatedReaction(
@@ -1522,6 +1542,16 @@ function ThreadDetailBody(
     }),
     flexGrow: 0,
   }));
+  const decisionsMaxHeight = useDerivedValue(() => {
+    const available = derivePendingUserInputMaxHeight({
+      windowHeight: screenAreaHeight,
+      keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
+      // The work rows below the header grow with the text size.
+      navigationHeaderHeight: navigationHeaderHeight + panelHeight,
+      composerOverlapHeight: decisionsReplaceCards ? composerBottomInset : composerOverlapHeight,
+    });
+    return decisionsReplaceCards ? available : Math.min(screenAreaHeight * 0.4, available);
+  });
   // The usage panel stacks with the composer and any approval card, so it gets
   // whatever room they leave below the header. Measured only while it is open
   // so typing in the composer does not re-render the screen.
@@ -2068,14 +2098,16 @@ function ThreadDetailBody(
             <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
               <ColumnWidth width={columnWidth}>
                 <McpServerIconsProvider environmentId={props.environmentId}>
-                  {props.selectedThreadFeed !== undefined ? (
-                    <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
-                  ) : (
-                    <ThreadTimelineFeed
-                      {...feedProps}
-                      pendingCreationMessage={props.pendingCreationMessage ?? null}
-                    />
-                  )}
+                  <EditableThreadContext value={editableThread}>
+                    {props.selectedThreadFeed !== undefined ? (
+                      <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
+                    ) : (
+                      <ThreadTimelineFeed
+                        {...feedProps}
+                        pendingCreationMessage={props.pendingCreationMessage ?? null}
+                      />
+                    )}
+                  </EditableThreadContext>
                 </McpServerIconsProvider>
               </ColumnWidth>
             </WorkspaceMutationIdProvider>
@@ -2368,21 +2400,21 @@ function ThreadDetailBody(
                         previousVisit={readWindow.since}
                         canOperate={props.canOperateThread}
                         open={decisionsOpen}
+                        maxHeight={decisionsMaxHeight}
                         onOpenChange={
                           props.activePendingApproval === null
-                            ? (open) => setDecisionsThreadKey(open ? selectedThreadKey : null)
+                            ? (open) => {
+                                Keyboard.dismiss();
+                                setDecisionsThreadKey(open ? selectedThreadKey : null);
+                              }
                             : null
                         }
                         onInputFocusChange={handleOwnedInputFocusChange}
                       />
                     )}
                     {decisionsReplaceCards ? (
-                      // An open question hides the composer, which otherwise clears the bottom edge.
-                      <View
-                        style={{
-                          height: activeUserInputRequestId !== null ? composerBottomInset : 0,
-                        }}
-                      />
+                      // The hidden composer otherwise clears the bottom edge.
+                      <View style={{ height: composerBottomInset }} />
                     ) : props.activePendingApproval || props.activePendingUserInput ? (
                       <Animated.View
                         className={

@@ -214,15 +214,32 @@ function ThreadRowContext({
     { key: "environment", label: item.threadSearch.environmentLabel },
   ].flatMap(({ key, label }) => (label && label !== item.matchHint?.text ? [{ key, label }] : []));
   return parts.length > 0 ? (
-    <span className="ms-2 max-w-[45%] min-w-0 shrink truncate text-xs text-muted-foreground/70">
+    <span className="ms-2 flex max-w-[45%] min-w-0 shrink gap-1 overflow-hidden text-xs text-muted-foreground/70">
       {parts.map(({ key, label }, index) => (
         <Fragment key={key}>
-          {index > 0 ? " · " : null}
-          <bdi dir={textDirection(label)}>{label}</bdi>
+          {index > 0 ? <span>·</span> : null}
+          {/* The environment shrinks first, so the project name stays readable. */}
+          <bdi
+            className={cn("truncate", index === 0 && "max-w-full shrink-0")}
+            dir={textDirection(label)}
+          >
+            {label}
+          </bdi>
         </Fragment>
       ))}
     </span>
   ) : null;
+}
+
+function PrefixedTitle({ prefix, name }: { prefix: string; name: string }) {
+  return (
+    <span className="flex min-w-0 flex-1" dir={textDirection(prefix)}>
+      <span className="max-w-full shrink-0 truncate whitespace-pre">{prefix}</span>
+      <bdi className="truncate" dir={textDirection(name)}>
+        {name}
+      </bdi>
+    </span>
+  );
 }
 
 function CommandPaletteResultContent({
@@ -259,12 +276,16 @@ function CommandPaletteResultContent({
       title={
         <>
           {item.titleLeadingContent}
-          <span
-            className="min-w-0 flex-1 truncate"
-            dir={typeof title === "string" ? textDirection(title) : undefined}
-          >
-            {title}
-          </span>
+          {typeof title === "string" && item.titlePrefix ? (
+            <PrefixedTitle prefix={item.titlePrefix} name={title.slice(item.titlePrefix.length)} />
+          ) : (
+            <span
+              className="min-w-0 flex-1 truncate"
+              dir={typeof title === "string" ? textDirection(title) : undefined}
+            >
+              {title}
+            </span>
+          )}
           {inlineDescription ? (
             <span
               className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs"

@@ -1058,6 +1058,36 @@ export const make = Effect.gen(function* () {
             resolvedAt: now,
           },
         });
+        // A run this pass cuts ends its own cards below. A background subagent's belong to no run.
+        const inCutRun = (runId: RunId | null) => runs.some((run) => run.id === runId);
+        const node = projection.nodes.find((candidate) => candidate.id === request.nodeId);
+        if (node !== undefined && !inCutRun(node.runId)) {
+          events.push({
+            id: yield* allocateEventId(),
+            type: "node.updated",
+            threadId: projection.thread.id,
+            ...(node.runId === null ? {} : { runId: node.runId }),
+            nodeId: node.id,
+            occurredAt: now,
+            payload: { ...node, status: "cancelled", completedAt: now },
+          });
+        }
+        const card = projection.turnItems.find(
+          (item) =>
+            (item.type === "approval_request" || item.type === "user_input_request") &&
+            item.requestId === request.id,
+        );
+        if (card !== undefined && !inCutRun(card.runId)) {
+          events.push({
+            id: yield* allocateEventId(),
+            type: "turn-item.updated",
+            threadId: projection.thread.id,
+            ...(card.runId === null ? {} : { runId: card.runId }),
+            ...(card.nodeId === null ? {} : { nodeId: card.nodeId }),
+            occurredAt: now,
+            payload: cancelledItem(card, now),
+          });
+        }
       }
       for (const run of runs) {
         // A prompt cut off while sending may already be with the provider. That is uncertain
@@ -1076,7 +1106,17 @@ export const make = Effect.gen(function* () {
         ) {
           ambiguous.add(run.id);
         }
-        const status = ambiguous.has(run.id) ? ("failed" as const) : ("cancelled" as const);
+        // A cancelled run is skipped by the next send. Keep an unbound worktree setup
+        // retryable like Stop does, or that send would start in the project checkout.
+        const unboundWorktree =
+          run.status === "preparing" &&
+          run.workspacePreparation?.type === "worktree" &&
+          projection.thread.worktreePath === null;
+        const status = ambiguous.has(run.id)
+          ? ("failed" as const)
+          : unboundWorktree
+            ? ("interrupted" as const)
+            : ("cancelled" as const);
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -1191,7 +1231,17 @@ export const make = Effect.gen(function* () {
             ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: cancelledItem(item, now),
+            payload:
+              status === "interrupted" && item.type === "command_execution"
+                ? {
+                    ...item,
+                    status,
+                    title: "Workspace preparation interrupted",
+                    output: detail,
+                    completedAt: now,
+                    updatedAt: now,
+                  }
+                : cancelledItem(item, now),
           });
         }
         // Queued runs and unsent resumes leave no visible turn behind, so there is nothing to explain.
@@ -1205,10 +1255,6 @@ export const make = Effect.gen(function* () {
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
           payload: {
-            id: ids.derive.runSignalTurnItem({
-              runId: run.id,
-              signal: cancelledBeforeOffer.has(run.id) ? "recovery-cancelled" : "server-recovery",
-            }),
             threadId: projection.thread.id,
             runId: run.id,
             nodeId: run.rootNodeId,
@@ -1221,24 +1267,41 @@ export const make = Effect.gen(function* () {
             startedAt: now,
             completedAt: now,
             updatedAt: now,
-            ...(status === "failed"
+            ...(status === "interrupted"
               ? {
-                  type: "error" as const,
-                  status: "failed" as const,
-                  title: "Automatic resend paused",
-                  failure: {
-                    class: "validation_error" as const,
-                    code: RESTART_PROMPT_UNCONFIRMED,
-                    retryable: false,
-                    message:
-                      "The provider may already have received this request. Check the previous turn and any actions it started before continuing.",
-                  },
+                  // Clients offer Retry on the row Stop writes, so a retryable setup needs it too.
+                  id: ids.derive.runSignalTurnItem({ runId: run.id, signal: "interrupt-result" }),
+                  type: "run_interrupt_result" as const,
+                  status,
+                  title: "Interrupted",
+                  message: `The server ${trigger === "startup" ? "restarted" : "shut down"} during worktree setup.`,
                 }
               : {
-                  status: "completed" as const,
-                  type: "system_notice" as const,
-                  title: trigger === "startup" ? "Server restarted" : "Server shut down",
-                  message: detail,
+                  id: ids.derive.runSignalTurnItem({
+                    runId: run.id,
+                    signal: cancelledBeforeOffer.has(run.id)
+                      ? "recovery-cancelled"
+                      : "server-recovery",
+                  }),
+                  ...(status === "failed"
+                    ? {
+                        type: "error" as const,
+                        status: "failed" as const,
+                        title: "Automatic resend paused",
+                        failure: {
+                          class: "validation_error" as const,
+                          code: RESTART_PROMPT_UNCONFIRMED,
+                          retryable: false,
+                          message:
+                            "The provider may already have received this request. Check the previous turn and any actions it started before continuing.",
+                        },
+                      }
+                    : {
+                        status: "completed" as const,
+                        type: "system_notice" as const,
+                        title: trigger === "startup" ? "Server restarted" : "Server shut down",
+                        message: detail,
+                      }),
                 }),
           },
         });

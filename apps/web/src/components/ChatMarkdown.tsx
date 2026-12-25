@@ -54,6 +54,7 @@ import {
   type EditorId,
   type EnvironmentId,
   type OrchestrationV2MessageMediaSizes,
+  type ProjectId,
   type ServerConfig,
   type ScopedThreadRef,
   type ThreadPullRequestKey,
@@ -98,8 +99,7 @@ import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
 import { Link } from "@tanstack/react-router";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
-import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
-import { configuredHostedAppUrl } from "../hostedPairing";
+import { MarkdownThreadLink, threadLinkOrigins } from "./chat/MarkdownThreadLink";
 import { artifactTemplateFromHastProperties } from "@t3tools/shared/codexArtifactTemplates";
 import {
   decodeMarkdownLinkEscapes,
@@ -158,7 +158,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
-import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+import { ISSUES_PANEL_REF, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { findLatestTurnChangingFile } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { useOpenIssueLink } from "../lib/openIssueLink";
@@ -270,6 +270,13 @@ import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
 
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
+export interface MarkdownPreviewHost {
+  readonly threadRef: ScopedThreadRef | null;
+  readonly projectId: ProjectId;
+  readonly isCurrent: () => boolean;
+  readonly reveal: () => void;
+}
+
 interface ChatMarkdownProps {
   renderInsights?: boolean;
   liveTaskLinks?: boolean;
@@ -285,6 +292,8 @@ interface ChatMarkdownProps {
    */
   agentDirectories?: (() => ReadonlyArray<AgentDirectoryGroup>) | undefined;
   threadRef?: ScopedThreadRef | undefined;
+  /** A standalone document can send browser tabs to a visible chat without hosting other links there. */
+  previewHost?: MarkdownPreviewHost | undefined;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
   environmentId?: EnvironmentId | undefined;
   onTaskListChange?: ((input: { markerOffset: number; checked: boolean }) => void) | undefined;
@@ -377,7 +386,7 @@ function CodexArtifactTemplateCard(props: {
           <Icon aria-hidden className="size-5" />
         </span>
         <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-foreground">
+          <div dir="auto" className="truncate text-sm font-medium text-foreground">
             {props.template.displayName}
           </div>
           <div className="text-xs text-muted-foreground">{presentationLabel}</div>
@@ -482,13 +491,8 @@ function safeUrl(value: string): string {
     : "";
 }
 
-// A thread route on this page's origin, the configured hosted app, or the message's own server.
 const parseChatThreadLinkHref = (href: string, environmentId: EnvironmentId | null) =>
-  parseThreadLinkHref(href, [
-    window.location.origin,
-    configuredHostedAppUrl(),
-    ...(environmentId ? [readPreparedConnection(environmentId)?.httpBaseUrl ?? ""] : []),
-  ]);
+  parseThreadLinkHref(href, threadLinkOrigins(environmentId));
 
 function markdownUrlTransform(href: string) {
   if (parseAssistantCitationHref(href)) return href;
@@ -776,6 +780,7 @@ function useChatMarkdownState(
     cwd,
     agentDirectories,
     threadRef,
+    previewHost,
     pullRequestPanelRef,
     environmentId: explicitEnvironmentId,
     onTaskListChange,
@@ -1014,10 +1019,17 @@ function useChatMarkdownState(
         : payload.html,
     );
   };
-  const openChangeRequestLink = useOpenChangeRequestLink(threadRef, pullRequestPanelRef);
+  const openChangeRequestLink = useOpenChangeRequestLink(
+    threadRef,
+    pullRequestPanelRef,
+    previewHost?.projectId,
+  );
   const startDeferredLinkOpen = () =>
     startDeferredChangeRequestLinkOpen(pullRequestPanelRef ?? threadRef);
-  const openIssueLink = useOpenIssueLink(threadRef, pullRequestPanelRef);
+  const openIssueLink = useOpenIssueLink(
+    threadRef,
+    previewHost ? ISSUES_PANEL_REF : pullRequestPanelRef,
+  );
   const openDeferredMarkdownLink = useOpenLink(threadRef);
   const openInSystemBrowser = useOpenInSystemBrowser(environmentId);
   const openExternalLink = (href: string) =>
@@ -1063,8 +1075,18 @@ function useChatMarkdownState(
     if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
     await pullRequestLinking.changeLink(threadRef, href, linked);
   };
+  const previewRef = previewHost?.threadRef ?? threadRef;
+  const canOpenInPreview =
+    canOperatePreview &&
+    previewRef !== undefined &&
+    previewRef.environmentId === environmentId &&
+    isPreviewAvailableFor(previewRef.environmentId);
   const openExternalLinkInPreview = (url: string) => {
-    if (!threadRef || !canOperatePreview) {
+    if (
+      !previewRef ||
+      !canOpenInPreview ||
+      rightPanelHostRef(previewRef).environmentId !== environmentId
+    ) {
       return Promise.resolve(
         AsyncResult.failure<void, BrowserPreviewUnavailableError>(
           Cause.fail(
@@ -1075,22 +1097,30 @@ function useChatMarkdownState(
         ),
       );
     }
-    return openUrlInPreview({ threadRef, url, openPreview }).then((result) => {
-      if (result._tag === "Success") recordVisitForThread(threadRef, url);
-      else if (!isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
-        if (isBrowserSettingsReadError(error)) {
-          toastManager.add(
-            stackedThreadToast({
-              type: "error",
-              title: gt`Unable to open link in browser`,
-              description: error.message,
-            }),
-          );
+    const shouldReveal = previewHost
+      ? () => markdownRef.current?.isConnected === true && previewHost.isCurrent()
+      : undefined;
+    return openUrlInPreview({ threadRef: previewRef, url, openPreview, shouldReveal }).then(
+      (result) => {
+        if (shouldReveal && !shouldReveal()) return AsyncResult.failure(Cause.interrupt());
+        if (result._tag === "Success") {
+          recordVisitForThread(previewRef, url);
+          previewHost?.reveal();
+        } else if (!isAtomCommandInterrupted(result)) {
+          const error = squashAtomCommandFailure(result);
+          if (isBrowserSettingsReadError(error)) {
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: gt`Unable to open link in browser`,
+                description: error.message,
+              }),
+            );
+          }
         }
-      }
-      return result;
-    });
+        return result;
+      },
+    );
   };
   const openMarkdownFileInPreview = (path: string) => {
     const preparedConnection = threadRef ? readPreparedConnection(threadRef.environmentId) : null;
@@ -1357,7 +1387,8 @@ function useChatMarkdownState(
   const componentState = {
     agentDirectories,
     canOperateHost,
-    canOperatePreview,
+    canOpenInPreview,
+    sourceProjectId: previewHost?.projectId,
     cwd,
     diffThemeName,
     environmentId,
@@ -1601,7 +1632,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const gt = useGT();
     const {
       canOperateHost,
-      canOperatePreview,
+      canOpenInPreview,
+      sourceProjectId,
       cwd,
       environmentId,
       homeDirectory,
@@ -1704,13 +1736,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
         confirmBeforeOpen && href
           ? sourceControlClients.changeRequestUrlFromReferenceAutolink(href)
           : href;
+      const projectId =
+        sourceProjectId ?? (threadRef ? readThreadShell(threadRef)?.projectId : undefined);
       const pullRequestPreviewTarget = pullRequestCandidateUrl
         ? resolvePullRequestPreviewTarget({
             environmentId,
             projects,
             pullRequestsEnabled,
             url: pullRequestCandidateUrl,
-            projectId: threadRef ? readThreadShell(threadRef)?.projectId : undefined,
+            projectId,
           })
         : null;
       const issueTarget =
@@ -1739,15 +1773,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
                   const target = pullRequestLinkPanelTarget({
                     url: pullRequestCandidateUrl,
                     environmentId: environmentId ?? undefined,
-                    projectId: threadRef ? readThreadShell(threadRef)?.projectId : undefined,
+                    projectId,
                     primaryEnvironmentId: appAtomRegistry.get(primaryEnvironmentIdAtom),
-                    lendHostProject: threadRef !== undefined,
+                    lendHostProject: threadRef !== undefined || sourceProjectId !== undefined,
                   });
                   if (target !== null) preloadPullRequestDetailPanel();
                 }
               : undefined;
-      const canOpenInPreview =
-        canOperatePreview && Boolean(threadRef && isPreviewAvailableFor(threadRef.environmentId));
       const linkChildren = <MarkdownLinkContext value>{children}</MarkdownLinkContext>;
       const ordinaryLinkContent =
         faviconHost && hasText && !isPullRequestAutolink ? (
@@ -2391,7 +2423,7 @@ function parseOptions(
 ): MarkdownParseOptions {
   let byFlags = markdownOptions.get(extensions);
   if (!byFlags) markdownOptions.set(extensions, (byFlags = new Map()));
-  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.speechOffsets}`;
+  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.questions}${+flags.speechOffsets}`;
   let options = byFlags.get(key);
   if (!options) byFlags.set(key, (options = { ...flags, extensions }));
   return options;
@@ -2615,6 +2647,7 @@ function ChatMarkdown({
     breaks: lineBreaks,
     escapeHtml: !parseRawHtml,
     insights: false,
+    questions: false,
     speechOffsets: false,
   });
   const splitOptions: SplitMarkdownBlocksOptions = {
@@ -2643,6 +2676,7 @@ function ChatMarkdown({
     breaks: lineBreaks,
     escapeHtml: !parseRawHtml,
     speechOffsets,
+    questions: renderInsights,
     insights:
       renderInsights &&
       (streamingBlocks !== null

@@ -193,7 +193,7 @@ export const layerFromProjectStore: Layer.Layer<
         if (input.includeWorkspace === false)
           return ProviderAdapter.ProviderAdapterRuntimePolicy.make(policy);
         // The turn can still run in its own cwd, as a single-folder thread does.
-        const workspace = yield* workspaceFolders
+        const readWorkspace = workspaceFolders
           .forThread({
             projectId: input.thread.projectId,
             worktreePath: input.thread.worktreePath,
@@ -206,18 +206,27 @@ export const layerFromProjectStore: Layer.Layer<
             ),
           );
         // A GitHub token set on the provider instance itself names who that agent is.
-        const instanceSetsToken = yield* serverSettings.getSettings.pipe(
+        const readEnvironment = serverSettings.getSettings.pipe(
           Effect.map((settings) =>
             (settings.providerInstances[input.modelSelection.instanceId]?.environment ?? []).some(
               (variable) => variable.name === "GH_TOKEN" || variable.name === "GITHUB_TOKEN",
             ),
           ),
           Effect.orElseSucceed(() => false),
+          Effect.flatMap((instanceSetsToken) =>
+            instanceSetsToken ? Effect.succeed({}) : agentEnvironment.forCheckout(cwd),
+          ),
         );
-        const environment = instanceSetsToken ? {} : yield* agentEnvironment.forCheckout(cwd);
-        const sharedRoots = Option.isSome(orchestrators)
-          ? yield* orchestrators.value.sharedRoots(input.thread.id)
-          : [];
+        const [workspace, environment, sharedRoots] = yield* Effect.all(
+          [
+            readWorkspace,
+            readEnvironment,
+            Option.isSome(orchestrators)
+              ? orchestrators.value.sharedRoots(input.thread.id)
+              : Effect.succeed([]),
+          ],
+          { concurrency: 3 },
+        );
         return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
           ...((workspace === undefined || workspace.folders.length === 0) &&

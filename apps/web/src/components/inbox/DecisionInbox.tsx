@@ -1,10 +1,11 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { delegatedWorkerAttentionTitle } from "@t3tools/client-runtime/state/delegated-worker-attention";
 import { reconcileQuestionQueue } from "@t3tools/client-runtime/state/question-inbox";
-import { useRouter } from "@tanstack/react-router";
+import { useLocation, useRouter } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { useThreadRouteRef } from "../../hooks/useThreadRouteTarget";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { NEEDS_YOU_REASON_LABELS, type NeedsYouEntry } from "../../needsYou";
 import { type CommandHandler, registerCommands } from "../../shortcuts/dispatcher";
@@ -12,6 +13,7 @@ import { useProjects, useThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { decisionInboxOpen, openDecisionInbox } from "../../state/questionInbox";
 import { environmentThreadDetails } from "../../state/threads";
+import { isThreadPoppedOut, useThreadPopout } from "../../threadPopoutStore";
 import { openNeedsYouEntry, openThread } from "../../workspaceActions";
 import { ApprovalCard } from "../chat/ChildThreadApprovals";
 import { QuestionAnswer } from "../orchestrator/NextActions";
@@ -22,6 +24,7 @@ import { type NeedsYouItem, useNeedsYouInbox } from "./useNeedsYouInbox";
 
 export function DecisionInbox() {
   const [open, setOpen] = useAtom(decisionInboxOpen);
+  const [resumeKey, setResumeKey] = useState<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the global inbox shortcut
   useEffect(() => {
     const openInbox: CommandHandler = (event) => {
@@ -35,8 +38,14 @@ export function DecisionInbox() {
     });
   }, []);
   return (
-    <Dialog open={open} onOpenChange={(next) => setOpen(next)}>
-      {open ? <DecisionQueue /> : null}
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setResumeKey(null);
+        setOpen(next);
+      }}
+    >
+      {open ? <DecisionQueue resumeKey={resumeKey} onFollowLink={setResumeKey} /> : null}
     </Dialog>
   );
 }
@@ -133,7 +142,13 @@ function InboxApprovalCard({ item }: { item: Extract<NeedsYouItem, { kind: "appr
   );
 }
 
-function DecisionQueue() {
+function DecisionQueue({
+  resumeKey,
+  onFollowLink,
+}: {
+  readonly resumeKey: string | null;
+  readonly onFollowLink: (key: string) => void;
+}) {
   const gt = useGT();
   const messages = useMessages();
   const router = useRouter();
@@ -156,7 +171,9 @@ function DecisionQueue() {
   const { environments } = useEnvironments();
   const [previous, setPrevious] = useState<InboxSelection>({ keys: [], current: null });
   const queue = reconcileInbox(previous, items);
-  if (queue !== previous) setPrevious(queue);
+  if (!previous.picked && resumeKey && queue.keys.includes(resumeKey)) {
+    setPrevious({ keys: queue.keys, current: resumeKey, picked: resumeKey });
+  } else if (queue !== previous) setPrevious(queue);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- time the item swap so a click aimed at the old one is ignored
   useLayoutEffect(() => {
     if (shownKey.current !== null) gesture.current.changedAt = performance.now();
@@ -164,6 +181,35 @@ function DecisionQueue() {
   }, [queue.current]);
   const byKey = new Map(items.map((item) => [item.key, item]));
   const current = queue.current === null ? undefined : byKey.get(queue.current);
+  const active = useThreadRouteRef();
+  const location = useLocation();
+  const linkClick = useRef<MouseEvent | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- wait for the route started by this link to finish
+  useEffect(() => {
+    if (!queue.current) return;
+    const key = queue.current;
+    let destination: string | undefined;
+    const started = router.subscribe("onBeforeLoad", ({ toLocation }) => {
+      const click = linkClick.current;
+      destination = click && click.eventPhase !== Event.NONE ? toLocation.href : undefined;
+    });
+    const resolved = router.subscribe("onResolved", ({ toLocation }) => {
+      if (destination !== toLocation.href) return;
+      destination = undefined;
+      if (
+        router.state.matches.some(
+          (match) => match.status === "error" || match.status === "notFound",
+        )
+      )
+        return;
+      onFollowLink(key);
+      setOpen(false);
+    });
+    return () => {
+      started();
+      resolved();
+    };
+  }, [queue.current, onFollowLink, router, setOpen]);
   const index = current ? queue.keys.indexOf(current.key) : -1;
   const select = (key: string) => setPrevious({ keys: queue.keys, current: key, picked: key });
   const move = (delta: number) => {
@@ -171,6 +217,10 @@ function DecisionQueue() {
     if (key) select(key);
   };
   const ref = current ? (current.kind === "chat" ? current.entry.ref : current.ref) : null;
+  const activePopout = useThreadPopout(active);
+  const sourcePopout = useThreadPopout(ref);
+  const visibleHost = !activePopout && active?.environmentId === ref?.environmentId ? active : null;
+  const previewRef = visibleHost ?? (sourcePopout ? null : ref);
   const source = useThreadShell(ref);
   const project = projects.find(
     (item) => item.environmentId === source?.environmentId && item.id === source?.projectId,
@@ -199,6 +249,10 @@ function DecisionQueue() {
         gesture.current.inputAt = performance.now();
       }}
       onClickCapture={(event) => {
+        linkClick.current =
+          event.target instanceof Element && event.target.closest("[data-decision-links]")
+            ? event.nativeEvent
+            : null;
         const now = performance.now();
         const { touch, inputAt, changedAt, clickedKey } = gesture.current;
         if (event.detail <= 1) gesture.current.clickedKey = queue.current;
@@ -298,7 +352,24 @@ function DecisionQueue() {
                 </Button>
               </div>
               {current.kind === "question" ? (
-                <QuestionAnswer threadRef={current.ref} request={current.request} shortcuts />
+                <QuestionAnswer
+                  threadRef={current.ref}
+                  request={current.request}
+                  shortcuts
+                  inboxPreview={{
+                    threadRef: previewRef,
+                    projectId: current.source.projectId,
+                    isCurrent: () =>
+                      router.state.location === location &&
+                      !!previewRef &&
+                      !isThreadPoppedOut(previewRef),
+                    reveal: () => {
+                      onFollowLink(current.key);
+                      setOpen(false);
+                      if (!visibleHost) openThread(router, current.ref);
+                    },
+                  }}
+                />
               ) : current.kind === "approval" ? (
                 <InboxApprovalCard item={current} />
               ) : (

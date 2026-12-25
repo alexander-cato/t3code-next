@@ -31,6 +31,7 @@ import {
   deriveThreadCheckpointSummaries,
   type ThreadCheckpointSummary,
 } from "./threadCheckpoints.ts";
+import { deriveEditableMessages, type EditableMessages } from "./threadRewind.ts";
 import type {
   EnvironmentThread,
   EnvironmentThreadStructure,
@@ -1085,6 +1086,20 @@ export function createEnvironmentThreadDetailAtoms<E>(
     ),
   );
 
+  const editableMessagesAtomFamily = Atom.family((key: string) =>
+    Atom.make((get): EditableMessages =>
+      deriveEditableMessages(
+        get(quietThreadAtomFamily(key))?.projection ?? null,
+        get(quietVisibleTurnItemsAtomFamily(key)),
+        get(historyAtomFamily(key)),
+      ),
+    ).pipe(
+      Atom.withEquality(sameData),
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-thread-editable-messages:${key}`),
+    ),
+  );
+
   const workspaceMutationIdAtomFamily = Atom.family((key: string) =>
     Atom.make((get) =>
       deriveWorkspaceMutationId(
@@ -1116,6 +1131,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
     threadAtom: (ref: ScopedThreadRef) => threadAtomFamily(threadKey(ref)),
     latestForkTargetAtom: (ref: ScopedThreadRef | null) =>
       ref === null ? NO_FORK : latestForkTargetAtomFamily(threadKey(ref)),
+    editableMessagesAtom: (ref: ScopedThreadRef) => editableMessagesAtomFamily(threadKey(ref)),
     quietThreadAtom: (ref: ScopedThreadRef) => quietThreadAtomFamily(threadKey(ref)),
     orchestratorThreadAtom: (ref: ScopedThreadRef | null) =>
       ref && isOrchestratorThreadId(ref.threadId)

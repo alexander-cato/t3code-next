@@ -15,6 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   messageActivityLabel,
+  resolveUserMessageDelivery,
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
@@ -67,6 +68,7 @@ import {
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
@@ -81,6 +83,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
 } from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -139,6 +142,7 @@ import {
   ThreadModelSwitchNote,
   ThreadMovedDivider,
 } from "./ThreadHandoffRow.tsx";
+import { openEditSentMessageSheet } from "./EditSentMessageSheet.tsx";
 import { ViewedImages } from "./ViewedImages.tsx";
 import {
   AttachmentFileCard,
@@ -170,6 +174,7 @@ export interface TimelineActions {
   readonly loadEarlier: (gapSeamItemId?: string) => void;
   readonly registerReadCell: (id: string, view: NativeView | null) => void;
   readonly markMessageUnread: ((itemId: TurnItemId) => void) | null;
+  readonly canEditMessages: boolean;
 }
 
 export const TimelineContext = createContext<TimelineActions | null>(null);
@@ -477,8 +482,11 @@ function getTimelineThemeStyles(theme: Theme): TimelineThemeStyles {
 export const CopyButton = memo(function CopyButton(props: {
   readonly text: string;
   readonly size?: number;
+  /** Opens on long press; a tap still copies. */
+  readonly menu?: Pick<ComponentProps<typeof MenuOverlay>, "items" | "onSelect">;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const copied = copiedText === props.text && props.text.length > 0;
   const size = props.size ?? 28;
@@ -493,24 +501,67 @@ export const CopyButton = memo(function CopyButton(props: {
             alignItems: "center" as const,
             justifyContent: "center" as const,
           };
+  const copy = () => {
+    const text = props.text;
+    if (text.length === 0) return;
+    copyText(text);
+    setCopiedText(text);
+    setTimeout(
+      () => setCopiedText((current) => (current === text ? null : current)),
+      COPY_FEEDBACK_MS,
+    );
+  };
+  const icon = (
+    <Icon name={copied ? "checkmark" : "doc.on.doc"} size={13} color={theme.iconSubtle} />
+  );
+  if (props.menu) {
+    return (
+      <View layout={layout}>
+        {icon}
+        <MenuOverlay {...props.menu} onPress={copy} accessibilityTitle={m(msg("Copy message"))} />
+      </View>
+    );
+  }
   return (
-    <Pressable
-      onPress={() => {
-        const text = props.text;
-        if (text.length === 0) return;
-        copyText(text);
-        setCopiedText(text);
-        setTimeout(
-          () => setCopiedText((current) => (current === text ? null : current)),
-          COPY_FEEDBACK_MS,
-        );
-      }}
-      layout={layout}
-    >
-      <Icon name={copied ? "checkmark" : "doc.on.doc"} size={13} color={theme.iconSubtle} />
+    <Pressable onPress={copy} layout={layout}>
+      {icon}
     </Pressable>
   );
 });
+
+/** Copy, plus a pencil and a long-press menu while the message can be replaced. */
+function UserMessageActions(props: {
+  readonly messageId: MessageId;
+  readonly text: string;
+  readonly copied: string;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { threadRef, canEditMessages } = useActions();
+  const editable = useAtomValue(
+    environmentThreadDetails.editableMessagesAtom(threadRef),
+    (turnCounts) => canEditMessages && turnCounts[props.messageId] !== undefined,
+  );
+  if (!editable) return <CopyButton text={props.copied} />;
+  const label = m(msg("Edit message"));
+  const edit = () =>
+    openEditSentMessageSheet({ threadRef, messageId: props.messageId, text: props.text });
+  return (
+    <>
+      <View layout={COPY_LAYOUT_28}>
+        <Icon name="pencil" size={13} color={theme.iconSubtle} />
+        <MenuOverlay items={[]} onSelect={edit} onPress={edit} accessibilityTitle={label} />
+      </View>
+      <CopyButton
+        text={props.copied}
+        menu={{
+          items: [{ id: "edit", title: label, group: "edit", on: false, systemImage: "pencil" }],
+          onSelect: edit,
+        }}
+      />
+    </>
+  );
+}
 
 export function automationRowId(messageId: string): string {
   return `automation:${messageId}`;
@@ -637,6 +688,33 @@ function UserMessageBubbleContent(props: {
   );
 }
 
+/** Says that a message was not delivered, or, in a conversation, that it is still unread. */
+function MessageDeliveryNote(props: {
+  readonly message: Extract<ThreadFeedEntry, { type: "message" }>["message"];
+  readonly showUnread: boolean;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const state = resolveUserMessageDelivery({
+    intent: props.message.inputIntent,
+    status: props.message.projectedItem?.item.status,
+    // Grouping only hides the labels of delivered and unread steers, and each unread one says so.
+    continuesSteer: false,
+  })?.state;
+  if (state === "failed" || state === "cancelled") {
+    return (
+      <Text fontSize={11} fontWeight="medium" color={theme.danger}>
+        {state === "failed" ? m(msg("Not sent")) : m(msg({ context: "steer status" })`Cancelled`)}
+      </Text>
+    );
+  }
+  return state === "unread" && props.showUnread ? (
+    <Text fontSize={11} color={theme.muted}>
+      {m(msg("Waiting to be read"))}
+    </Text>
+  ) : null;
+}
+
 /** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
 const AutomationMessage = memo(function AutomationMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
@@ -680,6 +758,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   return (
     <View>
       <View layout={USER_OUTER_LAYOUT}>
+        <MessageDeliveryNote message={message} showUnread={false} />
         <View
           layout={
             props.expanded ? AUTOMATION_BUBBLE_EXPANDED_LAYOUT : AUTOMATION_BUBBLE_COLLAPSED_LAYOUT
@@ -859,15 +938,12 @@ const UserMessage = memo(function UserMessage(props: {
   return (
     <View>
       <View layout={label ? ACTIVITY_LAYOUT : USER_OUTER_LAYOUT}>
-        {isOrchestratorThreadId(threadRef.threadId) &&
-        message.createdBy === "user" &&
-        !label &&
-        (message.inputIntent === "steer" || message.inputIntent === "promoted_queued_to_steer") &&
-        message.projectedItem?.item.status === "pending" ? (
-          <Text fontSize={11} color={theme.muted}>
-            {m(msg("Waiting to be read"))}
-          </Text>
-        ) : null}
+        <MessageDeliveryNote
+          message={message}
+          showUnread={
+            isOrchestratorThreadId(threadRef.threadId) && message.createdBy === "user" && !label
+          }
+        />
         {activity ? (
           <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             {presentation.scheduledTaskId && message.visibility === "local" ? (
@@ -969,7 +1045,9 @@ const UserMessage = memo(function UserMessage(props: {
             <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
               {formatMessageTime(message.createdAt)}
             </Text>
-            {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
+            {copied.trim().length > 0 ? (
+              <UserMessageActions messageId={message.id} text={message.text} copied={copied} />
+            ) : null}
           </View>
         ) : null}
       </View>
@@ -996,6 +1074,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   );
   const onCite = useCiteSelection(message.id);
   const text = liveText ?? message.text;
+  const shownText = useMemo(() => blankCodexQuestionFences(text), [text]);
   const attachments = message.attachments ?? [];
   const hasText = text.trim().length > 0;
   if (!hasText && attachments.length === 0) return null;
@@ -1005,7 +1084,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
         <MessageMarkdown
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
-          text={text}
+          text={shownText}
           streaming={message.streaming}
           mediaSizes={message.mediaSizes}
           onCite={onCite}

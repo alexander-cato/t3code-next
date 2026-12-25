@@ -18,6 +18,7 @@ import {
   type OrchestrationV2WorkflowOrigin,
   type OrchestrationV2LinkOrigin,
   type OrchestrationV2LinkedSender,
+  type OrchestrationV2ThreadReference,
   type OrchestrationV2ProviderThreadNativeMetadata,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadLaunchInput,
@@ -145,6 +146,8 @@ export interface ThreadLaunchInput {
   readonly linkOrigin?: OrchestrationV2LinkOrigin;
   /** The parent there, when that environment's agent delegated this as a task. */
   readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
+  /** The thread whose agent asked for this launch. */
+  readonly launchedFrom?: OrchestrationV2ThreadReference;
   /** The workflow run this thread is an agent step of. */
   readonly workflowRun?: OrchestrationV2WorkflowOrigin;
 }
@@ -826,6 +829,14 @@ const make = Effect.gen(function* () {
     },
     Effect.orElseSucceed(() => false),
   );
+
+  const releaseCommandId = (commandId: CommandId) => CommandId.make(`${commandId}:release`);
+  // The receipt commits with the release, so a stop that got in first never reads as released.
+  const turnReleased = (commandId: CommandId) =>
+    receipts.getByCommandId(releaseCommandId(commandId)).pipe(
+      Effect.map((receipt) => Option.isSome(receipt) && receipt.value.status === "accepted"),
+      Effect.orElseSucceed(() => false),
+    );
 
   const prepareInBackground = Effect.fn("ThreadLaunchService.prepareInBackground")(function* (
     input: PreparationInput,
@@ -1599,19 +1610,11 @@ const make = Effect.gen(function* () {
           return false;
         if (runId === null) return !abandoned;
         const run = current.runs.find((candidate) => candidate.id === runId);
-        return (
-          !abandoned &&
-          run !== undefined &&
-          run.activeAttemptId === attemptId &&
-          (run.status === "preparing" ||
-            // Async setup can outlast the turn it was released with; only a stopped turn drops it.
-            (released &&
-              (run.status === "starting" ||
-                run.status === "running" ||
-                run.status === "waiting" ||
-                run.status === "completed" ||
-                run.status === "failed")))
-        );
+        // Once the turn is released, async setup belongs to the worktree, whatever the turn does.
+        const owned =
+          (run?.activeAttemptId === attemptId && run.status === "preparing") ||
+          (yield* turnReleased(input.commandId));
+        return owned && !abandoned;
       }).pipe(Effect.orElseSucceed(() => false));
       const setup =
         worktreePath === null || (yield* projectCommandsNow) !== "permitted"
@@ -1754,7 +1757,7 @@ const make = Effect.gen(function* () {
           yield* threads
             .dispatch({
               type: "prepared-run.release",
-              commandId: CommandId.make(`${input.commandId}:release`),
+              commandId: releaseCommandId(input.commandId),
               threadId,
               runId,
             })
@@ -1939,6 +1942,12 @@ const make = Effect.gen(function* () {
                 event.payload.id === runId &&
                 (event.payload.status === "interrupted" || event.payload.status === "cancelled")),
           ),
+          // Stopping a released turn leaves its worktree's async setup running.
+          Stream.filterEffect(({ event }) =>
+            event.type === "run.updated"
+              ? Effect.map(turnReleased(input.commandId), (released) => !released)
+              : Effect.succeed(true),
+          ),
           Stream.runHead,
           Effect.flatMap((event) => (Option.isSome(event) ? Effect.interrupt : Effect.never)),
         );
@@ -2112,6 +2121,7 @@ const make = Effect.gen(function* () {
                 : { importedNativeThread: input.importedNativeThread }),
               ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
               ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+              ...(input.launchedFrom === undefined ? {} : { launchedFrom: input.launchedFrom }),
               ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
               createdBy: input.createdBy,
               creationSource: input.creationSource,

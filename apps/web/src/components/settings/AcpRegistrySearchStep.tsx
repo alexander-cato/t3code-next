@@ -347,9 +347,11 @@ function AgentRow({
             acpRegistryIconUrl={iconUrl}
             iconClassName="size-6 rounded-md text-muted-foreground"
           />
-          <h4 className="min-w-0 truncate text-sm font-medium text-foreground">{name}</h4>
+          <h4 dir="auto" className="min-w-0 truncate text-sm font-medium text-foreground">
+            {name}
+          </h4>
           {description ? (
-            <p className="col-start-2 mt-0.5 truncate text-xs text-muted-foreground">
+            <p dir="auto" className="col-start-2 mt-0.5 truncate text-xs text-muted-foreground">
               {description}
             </p>
           ) : null}

@@ -886,11 +886,17 @@ export const Host = {
       readonly alert?: Pick<RelayRunAlert, "result"> & { runId: string } & Partial<
           Pick<RelayRunAlert, "title" | "completedAt">
         >;
+      /** Publishes `null`, which removes the thread. */
+      readonly removed?: boolean;
+      /** How far the host's clock is from the relay's when it signs. */
+      readonly clockOffsetSeconds?: number;
+      /** Keeps this request under a name for `replayActivity`. */
+      readonly captureAs?: string;
     },
   ): Runner.StoryStep =>
     step(
       "host",
-      `${host.id} publishes ${options?.alert ? `${options.alert.result} alert with ` : ""}${options?.phase ?? "running"} activity on ${threadId}`,
+      `${host.id} publishes ${options?.alert ? `${options.alert.result} alert with ` : ""}${options?.removed ? "removed" : (options?.phase ?? "running")} activity on ${threadId}`,
       (state) =>
         Effect.gen(function* () {
           const hostIdentity = state.ensureHost(host);
@@ -902,17 +908,21 @@ export const Host = {
             overrideBodyAlert,
             jti,
             alert: alertOptions,
+            removed,
+            clockOffsetSeconds,
+            captureAs,
             ...stateOverrides
           } = options ?? {};
-          const activity = Crypto.makeActivityState(host.id, threadId, {
+          const published = Crypto.makeActivityState(host.id, threadId, {
             updatedAt: nowIso,
             ...stateOverrides,
           });
+          const activity = removed ? null : published;
           const alert: RelayRunAlert | undefined = alertOptions && {
             completedAt: nowIso,
-            threadTitle: activity.threadTitle,
-            projectTitle: activity.projectTitle,
-            deepLink: activity.deepLink,
+            threadTitle: published.threadTitle,
+            projectTitle: published.projectTitle,
+            deepLink: published.deepLink,
             ...alertOptions,
             runId: RunId.make(alertOptions.runId),
           };
@@ -921,26 +931,34 @@ export const Host = {
             threadId,
             state: activity,
             ...(alert === undefined ? {} : { alert }),
-            nowSeconds: Math.floor(nowMs / 1_000),
+            nowSeconds: Math.floor(nowMs / 1_000) + (clockOffsetSeconds ?? 0),
             ...(jti === undefined ? {} : { jti }),
           });
-          yield* state.http(
-            "POST",
-            `/v1/environments/${host.id}/threads/${encodeURIComponent(threadId)}/agent-activity`,
-            {
-              headers: {
-                authorization: `Bearer ${linked.environmentCredential}`,
-                "content-type": "application/json",
-              },
-              body: encodeJson({
-                state: overrideBodyState ?? activity,
-                ...(alert === undefined ? {} : { alert: overrideBodyAlert ?? alert }),
-                proof,
-              }),
+          const request = {
+            url: `/v1/environments/${host.id}/threads/${encodeURIComponent(threadId)}/agent-activity`,
+            headers: {
+              authorization: `Bearer ${linked.environmentCredential}`,
+              "content-type": "application/json",
             },
-          );
+            body: encodeJson({
+              state: overrideBodyState ?? activity,
+              ...(alert === undefined ? {} : { alert: overrideBodyAlert ?? alert }),
+              proof,
+            }),
+          };
+          if (captureAs !== undefined) state.capturedPublishes.set(captureAs, request);
+          yield* state.http("POST", request.url, request);
         }),
     ),
+
+  /** Sends a request captured by `publishActivity` again, byte for byte. */
+  replayActivity: (name: string): Runner.StoryStep =>
+    step("host", `replays captured publish "${name}"`, (state) => {
+      const request = state.capturedPublishes.get(name);
+      return request === undefined
+        ? Effect.die(new Error(`No captured publish "${name}"`))
+        : state.http("POST", request.url, request).pipe(Effect.asVoid);
+    }),
 
   requestEnrollment: (
     host: Runner.HostRef,

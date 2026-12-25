@@ -64,13 +64,23 @@ const {
   keepUnsentMessage,
   readComposerDraft,
   restoreComposerDraft,
+  saveUnsentMessage,
   setComposerDraftText,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
   watchEnvironmentRemoval,
 } = await import("./composerDrafts.ts");
-// Loaded here, not in its test: this brings in most of the app, which can outlast a test's timeout.
-const { beginQueuedRunEdit, composerDraftKey } = await import("./threadRun.ts");
+// Loading these inside a test would count their whole module graph against its timeout, and a test
+// below resets modules, which would give later imports another copy of the drafts.
+const { appAtomRegistry } = await import("./registry.ts");
+const { beginQueuedRunEdit, composerDraftKey, installMovedThreadDrafts } =
+  await import("./threadRun.ts");
+const {
+  addReviewComment,
+  pendingReviewCommentsAtom,
+  takeReviewComments,
+  waitForReviewCommentsLoaded,
+} = await import("./reviewComments.ts");
 
 it("sends the renamed thread's record for a chip written before the rename", () => {
   const before = threadContextRecord(ref, "Old title");
@@ -92,7 +102,6 @@ it("does not send a record whose chip sits inside a fenced code block", () => {
 });
 
 it("keeps an earlier failure separate even after the newer draft is sent", async () => {
-  const { appAtomRegistry } = await import("./registry.ts");
   const key = "two-sends";
   const record = threadContextRecord(ref, "First");
   const first = {
@@ -140,6 +149,29 @@ it("keeps an earlier failure separate even after the newer draft is sent", async
   await reopened.flushComposerDrafts();
   expect(reopened.composerDraftContext(key, first.text)).toEqual([record]);
   expect(JSON.parse(writeCacheFile.mock.lastCall?.[1] ?? "{}").failed?.[key]).toBeUndefined();
+});
+
+it("saves an edit before its message is removed, and reports when it cannot", async () => {
+  const key = "interrupted-edit";
+  const savedText = () => JSON.parse(writeCacheFile.mock.lastCall?.[1] ?? "{}").drafts[key]?.text;
+  setComposerDraftText(key, "Separate draft");
+  const release = await saveUnsentMessage(key, "Edited message");
+  expect(savedText()).toBe("Edited message\n\nSeparate draft");
+  expect(readComposerDraft(key).text).toBe("Separate draft");
+  release?.();
+  await flushComposerDrafts();
+  expect(savedText()).toBe("Separate draft");
+
+  // Another try at an edit already recovered in the composer adds the text only once.
+  setComposerDraftText(key, "Separate draft\n\nEdited message");
+  (await saveUnsentMessage(key, "Edited message"))?.();
+  expect(savedText()).toBe("Separate draft\n\nEdited message");
+  setComposerDraftText(key, "Separate draft");
+
+  writeCacheFile.mockRejectedValueOnce(new Error("disk full"));
+  expect(await saveUnsentMessage(key, "Edited message")).toBeNull();
+  await flushComposerDrafts();
+  expect(savedText()).toBe("Separate draft");
 });
 
 it("drops every deleted chip kind from the persistent draft while keeping live undo", async () => {
@@ -208,7 +240,6 @@ it("keeps sent messages in the file, ahead of the next text, until they have lef
 });
 
 it("removes only the environment's own new chat and failed draft files", async () => {
-  const { appAtomRegistry } = await import("./registry.ts");
   const target = {
     environmentId: EnvironmentId.make("removed"),
     threadId: ThreadId.make("unsent"),
@@ -343,8 +374,7 @@ it("does not switch drafts or cancel dictation while a recording or its send is 
   }
 });
 
-it("keeps a queued message's existing mention when the run starts during the edit", async () => {
-  const { appAtomRegistry } = await import("./registry.ts");
+it("keeps a queued message's existing mention when the run starts during the edit", () => {
   const record = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Release");
   const text = `Read ${formatComposerContextReference(record)}`;
   const target = { ...ref, threadId: ThreadId.make("queued-thread") };
@@ -372,17 +402,6 @@ const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }
 });
 
 it("moves the unsent review note with the draft to the other machine", async () => {
-  const { appAtomRegistry } = await import("./registry.ts");
-  const { installMovedThreadDrafts } = await import("./threadRun.ts");
-  // An earlier test resets modules, so take the drafts from the same module graph as threadRun.
-  const { readComposerDraft, setComposerDraftText, waitForComposerDraftsLoaded } =
-    await import("./composerDrafts.ts");
-  const {
-    addReviewComment,
-    pendingReviewCommentsAtom,
-    takeReviewComments,
-    waitForReviewCommentsLoaded,
-  } = await import("./reviewComments.ts");
   await Promise.all([waitForComposerDraftsLoaded(), waitForReviewCommentsLoaded()]);
   const to = { environmentId: EnvironmentId.make("destination"), threadId: ThreadId.make("moved") };
   const stop = installMovedThreadDrafts();

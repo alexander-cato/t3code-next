@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { draftHoldsText } from "@t3tools/client-runtime/state/thread-rewind";
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   type ComposerContextRecord,
@@ -431,6 +432,15 @@ export function keepUnsentMessage(
   };
 }
 
+/** Like `keepUnsentMessage`, but resolves once the text is in the file; null when it could not be. */
+export async function saveUnsentMessage(key: string, text: string): Promise<(() => void) | null> {
+  const release = keepUnsentMessage(key, text, []);
+  await flushComposerDrafts();
+  if (!writeFailed) return release;
+  release();
+  return null;
+}
+
 /** Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. */
 export function moveComposerDraft(from: string, to: string): void {
   const draft = readComposerDraft(from);
@@ -486,7 +496,9 @@ function putAhead(
   return {
     ...draft,
     text:
-      text === "" || draft.text === text
+      text === "" ||
+      draft.text === text ||
+      (records.length === 0 && draftHoldsText(draft.text, text))
         ? draft.text
         : draft.text === ""
           ? text

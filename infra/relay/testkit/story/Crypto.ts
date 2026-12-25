@@ -341,7 +341,7 @@ export const makeActivityState = (
 export const signActivityPublishProof = (input: {
   readonly host: TestHostIdentity;
   readonly threadId: string;
-  readonly state: RelayAgentActivityState;
+  readonly state: RelayAgentActivityState | null;
   readonly alert?: RelayRunAlert;
   readonly nowSeconds: number;
   readonly jti?: string;

@@ -178,10 +178,23 @@ describe("Spec: quiet agent results, Live Activity preferences, and pinned TLS",
       // The response is lost, so the host sends the same alert again. Nothing is delivered until
       // the run's quiet result, a queued run and that run's own completion have replaced the row.
       Story.advance("1 minute"),
-      Story.Host.publishActivity(box, "thread-1", { phase: "completed", alert: notify }),
+      Story.Host.publishActivity(box, "thread-1", {
+        phase: "completed",
+        alert: notify,
+        captureAs: "alert",
+      }),
       Story.response("the alert is accepted by run", (res) => {
         expect(res.body).toMatchObject({ acceptedAlertRunId: "run-1" });
       }),
+      Story.Host.replayActivity("alert"),
+      Story.status(401, { reason: "replayed_nonce" }),
+      Story.expect("the alert leaves the thread's stored state alone", ({ ctx }) =>
+        Effect.promise(() => ctx.db.select().from(RelaySchema.relayAgentActivityRows)).pipe(
+          Effect.map((rows) => {
+            expect(rows.map((row) => row.stateJson?.phase)).toEqual(["running"]);
+          }),
+        ),
+      ),
       Story.Host.publishActivity(box, "thread-1", { phase: "completed", alert: notify }),
       Story.ok(),
       Story.Host.publishActivity(box, "thread-1", { phase: "completed", suppressAlert: true }),

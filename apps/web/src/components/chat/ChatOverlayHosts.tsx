@@ -2,6 +2,7 @@ import type {
   EnvironmentId,
   MessageId,
   OrchestrationV2ThreadProjection,
+  RunId,
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
@@ -202,9 +203,10 @@ export function BranchRestoreConfirmHost(props: {
   );
 }
 
-interface PendingRevert {
+export interface PendingRevert {
   readonly turnCount: number;
   readonly messageId: MessageId;
+  readonly lastFinishedRunId: RunId | null;
 }
 
 const revertConfirmAtom = makeThreadOverlayAtom<PendingRevert>("revert-confirm");
@@ -223,7 +225,7 @@ export function RevertConfirmHost(props: {
     "checkpoints" | "checkpointScopes"
   > | null;
   readonly worktreePath: string | null;
-  readonly onConfirm: (turnCount: number, messageId: MessageId, restoreFiles: boolean) => void;
+  readonly onConfirm: (pending: PendingRevert, restoreFiles: boolean) => void;
 }) {
   const pending = useThreadOverlay(revertConfirmAtom, props.threadKey);
   const checkpoint =
@@ -249,7 +251,7 @@ export function RevertConfirmHost(props: {
   const confirm = (restoreFiles: boolean) => {
     if (pending === null || (restoreFiles && fileRestore === null)) return;
     closeThreadOverlay(revertConfirmAtom);
-    props.onConfirm(pending.turnCount, pending.messageId, restoreFiles);
+    props.onConfirm(pending, restoreFiles);
   };
   return (
     <AlertDialog
