@@ -467,6 +467,25 @@ export function mergeUsage(
     );
     if (buckets.length > 0) contributingEnvironments.push(environment.environmentId);
 
+    for (const source of environment.summary.sources) {
+      const overlap = source.copilotSessionOverlap;
+      if (
+        !overlap ||
+        source.fingerprint.provider !== "copilot" ||
+        ownerScanByFingerprint.get(sourceKey(source.fingerprint))?.source !== source
+      )
+        continue;
+      const peer = environment.summary.sources.find(
+        ({ fingerprint }) =>
+          fingerprint.provider === "githubCopilot" &&
+          fingerprint.resolvedHomePath === overlap.transcriptPath,
+      );
+      if (!peer) continue;
+      const owner = ownerScanByFingerprint.get(sourceKey(peer.fingerprint));
+      if (owner?.source === peer)
+        sessions -= Math.min(overlap.count, source.distinctSessions, peer.distinctSessions);
+    }
+
     for (const [providerKind, providerSessions] of sessionsByProvider) {
       sessions += providerSessions;
       if (providerSessions === 0) continue;

@@ -5,7 +5,10 @@ import { assert, describe, it } from "@effect/vitest";
 import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
 
 import {
+  PULL_REQUEST_ENDED_CLOSING,
   PULL_REQUEST_WATCH_WAKE_LIMIT,
+  combinePullRequestWatchWakes,
+  pullRequestWatchEndMessage,
   evaluatePullRequestWatch as evaluate,
   pullRequestWatchMessage,
 } from "./pullRequestWatch.ts";
@@ -1246,6 +1249,24 @@ describe("evaluatePullRequestWatch", () => {
 });
 
 describe("pullRequestWatchMessage", () => {
+  it("keeps reopen advice on close and gives settlement guidance only for merges", () => {
+    const end = (state: "merged" | "closed", number: number) =>
+      pullRequestWatchEndMessage({
+        number,
+        url: `https://github.com/acme/app/pull/${number}`,
+        detail: { state, baseBranch: "main" },
+      });
+    const closed = end("closed", 42);
+    assert.include(closed.text, "If it is reopened");
+    assert.notInclude(closed.text, "settle");
+    const merged = end("merged", 43);
+    assert.include(merged.text, "A merged PR can settle");
+    const mixed = combinePullRequestWatchWakes([merged, closed, end("merged", 44)]);
+    assert.include(mixed.text, "If it is reopened");
+    assert.lengthOf(mixed.text.split(PULL_REQUEST_ENDED_CLOSING), 2);
+    assert.strictEqual(mixed.notification.outcome, "updated");
+  });
+
   it("is never offered back as a Tab suggestion", () => {
     const { text } = pullRequestWatchMessage({
       number: 42,

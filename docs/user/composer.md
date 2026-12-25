@@ -58,7 +58,7 @@ Mobile keeps local copies of draft attachments so you can preview them and queue
 ## Custom models and defaults
 
 - **Remembered defaults**: CCode remembers your last provider, model, and options for new threads. A project's configured model overrides this. Leaving reasoning level or service tier unset uses the provider's default.
-- **Custom models**: Add unlisted models in **Settings → Providers → Models** (web and desktop; not supported for Antigravity, which uses its account catalog).
+- **Custom models**: Add unlisted models under **Models** on a provider's page in **Settings → Providers** (not supported for Antigravity, which uses its account catalog).
 - **Rename a built-in model across all clients**: Add an entry in the server's `userdata/settings.json`:
 
 ```json
@@ -75,7 +75,8 @@ Mobile keeps local copies of draft attachments so you can preview them and queue
 ## Quote an assistant response
 
 - On **web and desktop**, select text in an assistant message or an expanded proposed plan and type an optional comment. **Cite** adds the quote to your current draft. Press **Tab** or **Shift+Tab** to switch destinations. On desktop, **Cmd+1**, **Cmd+2**, and **Cmd+3** (**Ctrl** on Windows and Linux) select **Cite**, **Ask in side chat**, and **New chat** when available. Browsers may reserve these number shortcuts for their own tabs. Press **Enter** to add the quote to the chosen draft, **Shift+Enter** for a new line, or **Esc** to cancel. Press **F6** to move from the comment to actions such as **Copy quote** and **Read from here**, then press **F6** again to return. **Cmd+C** (**Ctrl+C**) copies the quote while the comment is empty. Click the pencil on a saved quote chip to edit its comment, or click the chip to jump back to the source.
-- **Mobile**: Long-press an assistant response or proposed plan, select text, and tap **Cite**. Tap a quote chip to edit its comment, remove it, or jump to the source.
+- In an HTML preview in chat, select text and choose **Cite** to add it to your draft.
+- **Mobile**: Long-press an assistant response or proposed plan, select text, and tap **Cite**. In an HTML preview in the chat, select text and tap the **Cite** button that appears. Tap a quote chip to edit its comment, remove it, or jump to the source.
 
 Quoted text and comments count toward the message length limit and are preserved across copy/paste and [stashed prompts](#prompt-stash).
 

@@ -640,6 +640,10 @@ const WATCHING_CLOSING =
 const WATCHING_CLOSING_PLURAL =
   "Look into each item and act on it as your task requires. Each PR CCode still watches stays linked and watched, so do not link, watch, or list them again. End your turn when you are done, and CCode wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request for each first so the thread returns to their inbox.";
 
+/** Only the agent knows whether its reply leaves something open once the thread can settle. */
+export const PULL_REQUEST_ENDED_CLOSING =
+  "A merged PR can settle this thread and hide your question. If you need the user's answer or approval, call t3_thread_organize with action unsettle BEFORE asking. Do the same before ending with requested work unfinished. Otherwise let it settle. Follow explicit user directions. Recheck after each wake.";
+
 export interface PullRequestWatchWake {
   readonly text: string;
   readonly notification: OrchestrationV2Notification;
@@ -650,15 +654,20 @@ export function combinePullRequestWatchWakes(
   wakes: readonly [PullRequestWatchWake, ...ReadonlyArray<PullRequestWatchWake>],
 ): PullRequestWatchWake {
   if (wakes.length === 1) return wakes[0];
-  const closing = `\n\n${WATCHING_CLOSING}`;
-  const watching = wakes.some((wake) => wake.text.endsWith(closing));
+  const closings = [
+    [`\n\n${PULL_REQUEST_ENDED_CLOSING}`, PULL_REQUEST_ENDED_CLOSING],
+    [`\n\n${WATCHING_CLOSING}`, WATCHING_CLOSING_PLURAL],
+  ] as const;
   const outcomes = wakes.map((wake) => wake.notification.outcome);
   return {
     text: [
-      ...wakes.map((wake) =>
-        wake.text.endsWith(closing) ? wake.text.slice(0, -closing.length) : wake.text,
+      ...wakes.map(({ text }) => {
+        const closing = closings.find(([single]) => text.endsWith(single));
+        return closing ? text.slice(0, -closing[0].length) : text;
+      }),
+      ...closings.flatMap(([single, combined]) =>
+        wakes.some(({ text }) => text.endsWith(single)) ? [combined] : [],
       ),
-      ...(watching ? [WATCHING_CLOSING_PLURAL] : []),
     ].join("\n\n"),
     notification: {
       source: { kind: "monitor" },
@@ -689,8 +698,10 @@ export function pullRequestWatchEndMessage(input: {
   return {
     text: [
       `Pull request #${input.number} (${input.url}) ${how}, so CCode stopped watching it.`,
-      ...(merged ? [] : ["If it is reopened, call watch_pull_request to watch it again."]),
-    ].join(" "),
+      merged
+        ? PULL_REQUEST_ENDED_CLOSING
+        : "If it is reopened, call watch_pull_request to watch it again.",
+    ].join(merged ? "\n\n" : " "),
     notification: {
       source: { kind: "monitor" },
       outcome: merged ? "completed" : "updated",

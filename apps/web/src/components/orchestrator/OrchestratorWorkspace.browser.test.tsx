@@ -18,6 +18,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
@@ -36,6 +37,15 @@ import {
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { PreviewSessionLookupError, type PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -48,6 +58,11 @@ import {
   selectActiveRightPanelSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
+import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
+import { readThreadPreviewState } from "../../previewStateStore";
+import { ensureLocalApi } from "../../localApi";
+import { decisionInboxOpen, openDecisionInbox } from "../../state/questionInbox";
+import { DecisionInbox } from "../inbox/DecisionInbox";
 import { ToastProvider } from "../ui/toast";
 import { act, render, stubGlobal } from "../../../test/render";
 import {
@@ -158,6 +173,8 @@ const contextFiles: ReadonlyArray<OrchestratorContextFile> = [
 ];
 
 interface WorkspaceOptions {
+  readonly previewOpen?: RpcAnswer<typeof WS_METHODS.previewOpen>;
+  readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
   readonly list?: OrchestratorList;
   readonly taskPage?: RpcAnswer<typeof WS_METHODS.orchestratorsProjectTasks>;
   readonly threads?: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -171,6 +188,8 @@ interface WorkspaceOptions {
 async function connectWorkspace({
   list: initialList = { orchestrators: [makeOwner()] },
   threads = projectThreads,
+  projects = [],
+  previewOpen,
   taskPage,
   details = [],
   history: historyItems = [],
@@ -204,10 +223,16 @@ async function connectWorkspace({
     () => Effect.void,
   );
   const environment = await connectTestEnvironment({
-    capabilities: { orchestrators: true },
+    capabilities: {
+      orchestrators: true,
+      issues: projects.length > 0,
+      serverBrowser: previewOpen !== undefined,
+    },
+    projects,
     threads,
     ...(scopes ? { scopes } : {}),
     answers: {
+      ...(previewOpen ? { [WS_METHODS.previewOpen]: previewOpen } : {}),
       [WS_METHODS.orchestratorsSubscribe]: () => list.changes,
       [WS_METHODS.orchestratorsHistory]: history,
       ...(taskPage ? { [WS_METHODS.orchestratorsProjectTasks]: taskPage } : {}),
@@ -303,6 +328,7 @@ const turnItemBase = (id: string, threadId: ThreadId, ordinal: number) => ({
 function askingDecisions(
   questions: ReadonlyArray<string>,
   approval = false,
+  links = [{ label: "#108", url: "https://github.com/acme/t3code/pull/108" }],
 ): OrchestrationV2ThreadProjection {
   const request = (id: string) => ({
     id: RuntimeRequestId.make(id),
@@ -349,7 +375,7 @@ function askingDecisions(
       responseMode: "message" as const,
       decisionCard: {
         recommended: "Wait",
-        links: [{ label: "#108", url: "https://github.com/acme/t3code/pull/108" }],
+        links,
       },
     })),
   });
@@ -640,6 +666,271 @@ describe("OrchestratorWorkspace", () => {
     workspace.publishDetail(askingDecisions([]));
     workspace.publishThreads([host, idleAgent]);
     await expect.element(needs.getByText("Release now?")).not.toBeInTheDocument();
+  });
+
+  it.each(["mouse", "Enter"])("returns to the same unanswered decision via %s", async (input) => {
+    const links = [
+      { label: "Page", url: "https://example.test/demo?v=6#playground" },
+      { label: "Offline", url: "http://localhost:4321/demo?v=6#playground" },
+      { label: "Source", url: `t3-thread://v1/${idleAgent.id}` },
+      { label: "#108", url: "https://github.com/acme/t3code/pull/108" },
+      { label: "Sibling", url: "https://github.com/acme/sibling/pull/109" },
+      { label: "Issue", url: "https://github.com/acme/t3code/issues/110" },
+    ];
+    await using workspace = await connectWorkspace({
+      projects: [
+        {
+          id: projectId,
+          title: "Demo",
+          workspaceRoot: "/workspace",
+          repositoryIdentity: {
+            canonicalKey: "github.com/acme/t3code",
+            provider: SourceControlProviderKind.make("github"),
+            displayName: "acme/t3code",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "https://github.com/acme/t3code.git",
+            },
+          },
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: DateTime.formatIso(ASKED_AT),
+          updatedAt: DateTime.formatIso(ASKED_AT),
+        },
+      ],
+      threads: [hostAsking(2), idleAgent],
+      details: [askingDecisions(["Release now?", "Update notes?"], false, links)],
+    });
+    using external = vi.spyOn(ensureLocalApi().shell, "openExternal").mockResolvedValue(undefined);
+    await using screen = await render(
+      inApp(
+        <ToastProvider>
+          <DecisionInbox />
+        </ToastProvider>,
+      ),
+    );
+    const dialog = page.getByRole("dialog", { name: /Needs you/ });
+    const current = dialog.getByRole("button", { name: /Update notes\?/ });
+    try {
+      await act(openDecisionInbox);
+      await userEvent.click(current);
+      await userEvent.fill(dialog.getByRole("textbox", { name: "Custom answer" }), "Keep this");
+      await act(() => screen.router!.navigate({ to: "/settings" }));
+      await expect.element(current).toHaveAttribute("aria-current", "true");
+      // Repeat each in-app destination while already there.
+      for (const link of links.flatMap((link) =>
+        link.label === "Page" || link.label === "Offline" ? [link] : [link, link],
+      )) {
+        const target = dialog.getByRole("link", {
+          name: link.label === "Source" ? new RegExp(idleAgent.title) : link.label,
+        });
+        await expect.element(target).toBeVisible();
+        const anchor = target.element();
+        const outbound = vi.fn((event: MouseEvent) => {
+          const allowed = !event.defaultPrevented;
+          event.preventDefault();
+          return allowed;
+        });
+        if (link.label === "Page") {
+          expect(anchor.getAttribute("href")).toBe(link.url);
+          expect(anchor.getAttribute("target")).toBe("_blank");
+          window.addEventListener("click", outbound, { once: true });
+        }
+        if (input === "Enter") {
+          anchor.focus();
+          await userEvent.keyboard("{Enter}");
+        } else {
+          await userEvent.click(target);
+        }
+        if (link.label === "Page") {
+          expect(outbound).toHaveReturnedWith(true);
+        } else if (link.label === "Offline") {
+          await expect
+            .element(page.getByText(/localhost:4321 runs on another machine/).first())
+            .toBeVisible();
+          expect(external).not.toHaveBeenCalled();
+          await expect.element(dialog).toBeVisible();
+        } else {
+          await expect.element(dialog).not.toBeInTheDocument();
+          if (link.label === "Source") {
+            await vi.waitFor(() =>
+              expect(screen.router?.state.location.pathname).toBe(
+                `/${workspace.environmentId}/${idleAgent.id}`,
+              ),
+            );
+          } else if (link.label === "Issue") {
+            await vi.waitFor(() =>
+              expect(screen.router?.state.location).toMatchObject({
+                pathname: "/issues",
+                search: {
+                  key: "110",
+                  selectedEnvironmentId: workspace.environmentId,
+                  selectedProjectId: projectId,
+                },
+              }),
+            );
+          } else {
+            await vi.waitFor(() =>
+              expect(screen.router?.state.location).toMatchObject({
+                pathname: "/pull-requests",
+                search: {
+                  number: link.label === "Sibling" ? 109 : 108,
+                  repository: link.label === "Sibling" ? "acme/sibling" : "acme/t3code",
+                  selectedProjectId: projectId,
+                  selectedEnvironmentId: workspace.environmentId,
+                },
+              }),
+            );
+          }
+          await act(openDecisionInbox);
+        }
+        await expect.element(current).toHaveAttribute("aria-current", "true");
+        await expect.element(dialog.getByRole("textbox")).toHaveValue("Keep this");
+        expect(workspace.dispatched("runtime-request.respond")).toHaveLength(0);
+        expect(workspace.dispatched("thread.user-input.dismiss")).toHaveLength(0);
+      }
+    } finally {
+      await act(() => appAtomRegistry.set(decisionInboxOpen, false));
+    }
+  });
+
+  it.each(
+    ["question", "chat", "reopen", "popout", "remote"].flatMap((change) =>
+      ["success", "failure"].map((result) => ({ change, result })),
+    ),
+  )("ignores a late $result after $change", async ({ change, result }) => {
+    const url = "https://example.test/demo?v=6#playground";
+    const pending = pendingAnswer<PreviewSessionSnapshot, PreviewSessionLookupError>();
+    using external = vi.spyOn(ensureLocalApi().shell, "openExternal").mockResolvedValue(undefined);
+    const previewOpen = vi.fn<RpcAnswer<typeof WS_METHODS.previewOpen>>(() => pending.answer);
+    await using workspace = await connectWorkspace({
+      previewOpen,
+      threads: [hostAsking(2), idleAgent, otherProjectChat],
+      details: [
+        askingDecisions(["Release now?", "Update notes?"], false, [{ label: "Demo", url }]),
+      ],
+    });
+    const settings = getClientSettings();
+    __setClientSettingsForTests({ ...settings, browserLinkTarget: "app" });
+    try {
+      await using remote =
+        change === "remote" ? await connectTestEnvironment({ threads: [otherProjectChat] }) : null;
+      const active = scopeThreadRef(workspace.environmentId, idleAgent.id);
+      const visible =
+        change === "chat" || remote
+          ? scopeThreadRef(remote?.environmentId ?? workspace.environmentId, otherProjectChat.id)
+          : active;
+      const root = createRootRoute({ component: DecisionInbox });
+      const thread = createRoute({ getParentRoute: () => root, path: "/$environmentId/$threadId" });
+      const router = createRouter({
+        routeTree: root.addChildren([thread]),
+        history: createMemoryHistory({
+          initialEntries: [`/${workspace.environmentId}/${idleAgent.id}`],
+        }),
+      });
+      await using _screen = await render(inApp(<RouterProvider router={router} />), {
+        router: false,
+      });
+      await act(openDecisionInbox);
+      const dialog = page.getByRole("dialog", { name: /Needs you/ });
+      const demo = dialog.getByRole("link", { name: "Demo" });
+      await expect.element(demo).toBeVisible();
+      await userEvent.fill(dialog.getByRole("textbox"), "Draft");
+      demo.element().focus();
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() =>
+        expect(previewOpen).toHaveBeenCalledWith(
+          expect.objectContaining({ threadId: idleAgent.id, url }),
+        ),
+      );
+      const next = dialog.getByRole("button", { name: /Update notes\?/ });
+      if (change === "question") await userEvent.click(next);
+      if (visible !== active)
+        await act(() =>
+          router.navigate({
+            to: "/$environmentId/$threadId",
+            params: visible,
+          }),
+        );
+      if (change === "popout") {
+        const popouts = [active, workspace.orchestratorRef].map((threadRef) => ({
+          key: scopedThreadKey(threadRef),
+          name: "demo-window",
+          threadRef,
+          ChatView: () => null,
+          window,
+          chat: document.createElement("div"),
+          popups: document.createElement("div"),
+          stopMirroringStyles: () => {},
+        }));
+        await act(() => useThreadPopoutStore.setState({ popouts }));
+        const outbound = vi.fn((event: MouseEvent) => {
+          const allowed = !event.defaultPrevented;
+          event.preventDefault();
+          return allowed;
+        });
+        window.addEventListener("click", outbound, { once: true });
+        demo.element().focus();
+        await userEvent.keyboard("{Enter}");
+        expect(outbound).toHaveReturnedWith(true);
+        expect(previewOpen).toHaveBeenCalledTimes(1);
+        await act(() => useThreadPopoutStore.setState({ popouts: popouts.slice(0, 1) }));
+      }
+      if (change === "reopen") {
+        await userEvent.keyboard("{Escape}");
+        await expect.element(dialog).not.toBeInTheDocument();
+        await act(openDecisionInbox);
+      }
+      const snapshot: PreviewSessionSnapshot = {
+        threadId: idleAgent.id,
+        tabId: "delayed",
+        navStatus: { _tag: "Loading", url, title: "" },
+        canGoBack: false,
+        canGoForward: false,
+        updatedAt: "2026-12-08T14:30:00.000Z",
+      };
+      if (result === "failure") {
+        pending.settle(
+          Effect.fail(new PreviewSessionLookupError({ threadId: idleAgent.id, tabId: "closed" })),
+        );
+      } else {
+        pending.settle(Effect.succeed(snapshot));
+        await vi.waitFor(() =>
+          expect(readThreadPreviewState(active).sessions.delayed).toBeDefined(),
+        );
+        expect(
+          selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, active)?.id,
+        ).not.toBe("browser:delayed");
+      }
+      await expect.element(next).toHaveAttribute("aria-current", String(change === "question"));
+      expect(router.state.location.pathname).toBe(`/${visible.environmentId}/${visible.threadId}`);
+      if (change === "question")
+        await userEvent.click(dialog.getByRole("button", { name: /Release now\?/ }));
+      await expect.element(dialog.getByRole("textbox")).toHaveValue("Draft");
+      const target = change === "popout" || remote ? workspace.orchestratorRef : visible;
+      previewOpen.mockReturnValue(
+        Effect.succeed({ ...snapshot, threadId: target.threadId, tabId: "current" }),
+      );
+      demo.element().focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(
+        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, target)?.id,
+      ).toBe("browser:current");
+      await vi.waitFor(() =>
+        expect(decodeURIComponent(router.state.location.pathname)).toBe(
+          `/${target.environmentId}/${target.threadId}`,
+        ),
+      );
+      expect(external).not.toHaveBeenCalled();
+      expect(workspace.dispatched("runtime-request.respond")).toHaveLength(0);
+      expect(workspace.dispatched("thread.user-input.dismiss")).toHaveLength(0);
+    } finally {
+      useThreadPopoutStore.setState({ popouts: [] });
+      __setClientSettingsForTests(settings);
+      appAtomRegistry.set(decisionInboxOpen, false);
+    }
   });
 
   it("shows one inline decision at a time without counting it again or losing its draft", async () => {

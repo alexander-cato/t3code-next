@@ -167,6 +167,7 @@ function environment(environmentId: string, label: string) {
         sidebarAutoSettleOnMerge: false,
       },
       environment: {
+        platform: { os: "darwin", arch: "arm64", machine: "laptop" },
         capabilities: { projectSettingsOverrides: true, threadAutoSettlement: true },
       },
       observability: {} as Pick<ServerObservability, "telemetryBlockedBy">,

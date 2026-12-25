@@ -15,10 +15,11 @@ import { environmentSession } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { selectOnlySettingsEnvironment } from "./EnvironmentPicker.tsx";
 import { ProvidersSection, RoutesSection, ServerUpdateSection } from "./EnvironmentSections.tsx";
 import { ConnectionEnvironmentRow, setEnvironmentPinned } from "./EnvironmentRows.tsx";
 
-/** apps/mobile's environment detail page: connection, routes, T3 Code updates and providers. */
+/** apps/mobile's environment detail page: connection, routes, CCode updates and providers. */
 export function EnvironmentScreen() {
   const theme = useTheme();
   const m = useMessages();
@@ -85,9 +86,12 @@ export function EnvironmentScreen() {
         <GroupedRow
           icon="person.2"
           title={m(msg("Sharing & access"))}
-          subtitle={m(msg("Pairing links and the clients that can connect."))}
+          subtitle={m(msg("Clients and pairing links"))}
           chevron
-          onPress={() => navigation.push("AccessEnvironment", { environmentId })}
+          onPress={() => {
+            selectOnlySettingsEnvironment(environmentId);
+            navigation.push("Access");
+          }}
         />
       </GroupedSection>
       {outdated ? (

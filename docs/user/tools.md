@@ -12,14 +12,14 @@ it to more environments. A server's saved secrets stay on the environment that h
 to another one asks for them again.
 
 **Found in your agents** lists the servers Claude, Codex, Grok Build, Kiro,
-Antigravity and fx load from their own config files on that environment. **Add** copies one
+GitHub Copilot, Antigravity and fx load from their own config files on that environment. **Add** copies one
 into CCode's list, so every agent gets it. `${NAME}` references come along; keys and other values
 written into the agent's config don't, so the form asks for them again. CCode never changes those
 files. A server that signs in with OAuth needs signing in again in CCode.
 
 Open a row to change one copy. **Turn off** keeps a server out of CCode's sessions, and its row then
 offers **Turn on**. For a server from an agent's own config, it is in that copy's menu. It works for
-Claude and Codex, goes by name, and leaves the agent's config as it is. **Add to CCode**, in a copy's menu, gives the server to
+Claude, Codex and GitHub Copilot, goes by name, and leaves the agent's config as it is. **Add to CCode**, in a copy's menu, gives the server to
 every agent. CCode preserves environment variable references and asks you to re-enter values written
 in the agent's config.
 
@@ -134,7 +134,7 @@ Set `"enabled": false` on a server to switch it off without removing it. The nam
 `t3-code-direct` are taken by CCode's own servers.
 
 These servers come on top of the ones each agent loads from its own config, which CCode never
-edits. Claude, Codex, Grok Build, OpenCode and the ACP agents (such as Kiro and Antigravity) get
+edits. Claude, Codex, Grok Build, OpenCode, GitHub Copilot and the ACP agents (such as Kiro and Antigravity) get
 them. An ACP agent that doesn't support URL servers gets only the command ones, plus the servers
 routed through the MCP gateway. OpenCode 1.x gets them when CCode starts the OpenCode server. Muse Code and Pi aren't
 supported yet.
@@ -142,7 +142,7 @@ supported yet.
 ## Skills
 
 `"disabledSkills": ["grill-me"]` hides those skills from agents on the environment. Use each skill's
-exact name. Only Claude, Codex and OpenCode apply it; other agents have no way to hide one skill, so they
+exact name. Only Claude, Codex, OpenCode and GitHub Copilot apply it; other agents have no way to hide one skill, so they
 can still use it.
 
 ## Per project

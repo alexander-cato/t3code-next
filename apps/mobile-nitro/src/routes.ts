@@ -1,3 +1,4 @@
+import type { TextGeneratorSelection } from "@t3tools/client-runtime/text-generators";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
@@ -164,6 +165,7 @@ export type DetailRoutes = AddProjectRoutes & {
   };
   /** An agent's HTML render full screen. */
   HtmlRender: {
+    readonly citeItemId?: TurnItemId;
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly attachmentId: string;
@@ -331,11 +333,10 @@ export type SettingsRoutes = {
   Settings: undefined;
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };
-  /** `side` is the list it shows; the page opens without one, on Environments. */
-  Access: { readonly side?: "environments" | "clients" } | undefined;
-  AccessEnvironment: { readonly environmentId: EnvironmentId };
-  /** One client, by its row's key. */
-  AccessClient: { readonly clientKey: string };
+  Access: undefined;
+  AccessPermissions: undefined;
+  /** One client, by its row's key; `everywhere` shows it past the Settings filter. */
+  AccessClient: { readonly clientKey: string; readonly everywhere?: boolean };
   PairingLink: { readonly environmentId: EnvironmentId };
   /** `pairingUrl` (from a pairing link) fills in the address and code. */
   AddEnvironment: { readonly pairingUrl?: string; readonly mode?: "direct" } | undefined;
@@ -355,7 +356,21 @@ export type SettingsRoutes = {
   /** One provider account on several environments, by the keys of its row. */
   ProviderEnvironments: { readonly accountKeys: ReadonlyArray<string> };
   Provider: { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId };
+  ProviderModels: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+  };
+  /** The custom model form and its pages, on the draft `startCustomModel` made. */
+  CustomModel: undefined;
+  CustomModelOption: { readonly optionKey: string };
+  CustomModelChoice: { readonly optionKey: string; readonly choiceKey: string };
+  CustomModelCopy: undefined;
   /** Forms over the Provider page, which holds the instance they save to. */
+  ProviderSessions: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+    readonly projectId?: ProjectId;
+  };
   ProviderSecret: {
     readonly environmentId: EnvironmentId;
     readonly instanceId: ProviderInstanceId;
@@ -367,6 +382,12 @@ export type SettingsRoutes = {
     /** Null adds one. */
     readonly name: string | null;
   };
+  /** One place quotas are read from, by its row's key. */
+  UsageSource: { readonly sourceKey: string };
+  AddUsageSource: undefined;
+  TextGenerator: TextGeneratorSelection;
+  TextGeneratorForm: undefined;
+  TextGeneratorModels: TextGeneratorSelection;
   /** The Add provider sheet and its pages, on the form `startAddProvider` made. */
   AddProvider: undefined;
   AddProviderEnvironments: undefined;

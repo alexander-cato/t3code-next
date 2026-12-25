@@ -336,6 +336,7 @@ export const ChatHeader = memo(function ChatHeader({
                         breadcrumbControlClass,
                         "gap-1.5 text-muted-foreground hover:text-foreground",
                       )}
+                      data-abandons-rename
                     />
                   }
                   label={
@@ -368,6 +369,7 @@ export const ChatHeader = memo(function ChatHeader({
                       breadcrumbControlClass,
                       "text-muted-foreground hover:text-foreground",
                     )}
+                    data-abandons-rename
                   />
                 }
                 label={originDescription ?? originTitle}
@@ -400,9 +402,10 @@ export const ChatHeader = memo(function ChatHeader({
               defaultValue={renamingTitle}
               onBlur={(event) => {
                 if (renameCommittedRef.current) return;
+                // Leaving by a breadcrumb button abandons an unfinished title; every other blur saves it.
                 if (
                   event.relatedTarget instanceof HTMLElement &&
-                  event.relatedTarget.closest("button")
+                  event.relatedTarget.closest("[data-abandons-rename]")
                 ) {
                   setRenaming(null);
                   return;

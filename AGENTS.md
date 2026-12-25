@@ -2,7 +2,7 @@
 
 CCode is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code), maintained in `alexander-cato/t3code-next`. CCloud is its name for the hosted sign-in, relay, and tunnels, which upstream calls T3 Connect and T3 Tools operates by default. Most of this file comes from upstream.
 
-CCode is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Devin, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
+CCode is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Devin, Pi, Muse Code, fx, GitHub Copilot) and serves web, desktop, and mobile clients.
 
 You can think of CCode as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
 

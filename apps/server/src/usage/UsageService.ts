@@ -1100,6 +1100,7 @@ export const make = Effect.gen(function* () {
   const SAFE_USAGE_ENV_KEYS = new Set([
     "CLAUDE_CONFIG_DIR",
     "CODEX_HOME",
+    "COPILOT_HOME",
     "HOME",
     "USERPROFILE",
     "PI_CODING_AGENT_DIR",
@@ -1109,7 +1110,6 @@ export const make = Effect.gen(function* () {
     "XDG_DATA_HOME",
     "ANTIGRAVITY_DATA_DIR",
     "MUSE_HOME",
-    "COPILOT_HOME",
     "APPDATA",
   ]);
 
@@ -1126,6 +1126,16 @@ export const make = Effect.gen(function* () {
         const normalizeEnvName = (name: string) =>
           hostPlatform === "win32" ? name.toUpperCase() : name;
         const safeEnvMap = new Map<string, string | null>();
+        const usageDriver = usageDriverForInstance(instance);
+        if (
+          (usageDriver === "githubCopilot" || usageDriver === "copilot") &&
+          hostEnvironment.COPILOT_HOME
+        ) {
+          safeEnvMap.set(
+            "COPILOT_HOME",
+            `sha256:${hashCacheDiscriminator(hostEnvironment.COPILOT_HOME)}`,
+          );
+        }
         for (const variable of instance.environment ?? []) {
           const normalizedName = normalizeEnvName(variable.name);
           if (!SAFE_USAGE_ENV_KEYS.has(normalizedName)) continue;
@@ -1160,7 +1170,7 @@ export const make = Effect.gen(function* () {
               : null;
         return [
           id,
-          usageDriverForInstance(instance),
+          usageDriver,
           usageInstanceEnabled(instance),
           instance.usageAccess ?? null,
           typeof instanceConfig?.["setupMode"] === "string" ? instanceConfig["setupMode"] : null,
@@ -2062,6 +2072,7 @@ export const make = Effect.gen(function* () {
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
     const sources: UsageSource[] = [];
+    const copilotSessions = new Map<string, { transcriptPath: string; ids: ReadonlySet<string> }>();
     const isDaily = input.resolution !== "hour";
 
     // Deleted transcripts' saved usage still aggregates and deduplicates normally.
@@ -2485,6 +2496,23 @@ export const make = Effect.gen(function* () {
         }
       }
 
+      // Transcripts precede database scans. The stores share sessions, but a SQLite row ID
+      // and JSONL event ID cannot establish that two calls with equal counters are the same.
+      let copilotSessionOverlap: UsageSource["copilotSessionOverlap"];
+      if (provider === "githubCopilot" && sessionIds.size > 0) {
+        copilotSessions.set(path.dirname(dir), { transcriptPath: dir, ids: sessionIds });
+      } else if (provider === "copilot" && sessionIds.size > 0 && copilotSessions.size > 0) {
+        const home = yield* fileSystem
+          .realPath(dir)
+          .pipe(Effect.orElseSucceed(() => path.resolve(dir)));
+        const sdk = copilotSessions.get(home);
+        if (sdk) {
+          let count = 0;
+          for (const id of sessionIds) if (sdk.ids.has(id)) count++;
+          if (count > 0) copilotSessionOverlap = { transcriptPath: sdk.transcriptPath, count };
+        }
+      }
+
       const sourceMessage =
         message ?? (files === null ? "No transcript directory on this environment." : null);
       sources.push({
@@ -2507,6 +2535,7 @@ export const make = Effect.gen(function* () {
         skippedFiles,
         malformedRecords,
         distinctSessions: sessionIds.size,
+        ...(copilotSessionOverlap ? { copilotSessionOverlap } : {}),
         message:
           malformedRecords > 0
             ? [sourceMessage, formatMalformedUsageWarning(malformedRecords)]

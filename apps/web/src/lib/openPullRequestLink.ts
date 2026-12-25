@@ -127,7 +127,7 @@ export function useOpenChangeRequestLink(
           projectId ??
           commitThread?.projectId,
         primaryEnvironmentId,
-        lendHostProject: resolvedPanelRef !== undefined,
+        lendHostProject: resolvedPanelRef !== undefined || projectId !== undefined,
       });
       if (target === null) return false;
       const { project, repository, number, host } = target;

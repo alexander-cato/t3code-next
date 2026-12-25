@@ -1,6 +1,7 @@
+import { usageSourceKindLabel } from "@t3tools/client-runtime/usage-sources";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
@@ -24,8 +25,6 @@ import {
   type NativeQuotaProvider,
 } from "@t3tools/contracts/providerUsageLimits";
 
-const CLI_PROXY_NAME = "CLI Proxy";
-
 export function UsageProviderSettings({
   environmentId,
   environmentLabel,
@@ -38,6 +37,7 @@ export function UsageProviderSettings({
   readonly readOnly: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const searchableSetting = useSearchableSetting();
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const [adding, setAdding] = useState<"cliproxy" | "http" | NativeQuotaProvider | null>(null);
@@ -80,8 +80,7 @@ export function UsageProviderSettings({
         ) : (
           entries.map(([id, source]) => {
             const preset = source.nativeProvider && NATIVE_QUOTA_PROVIDERS[source.nativeProvider];
-            const kindLabel =
-              preset?.label ?? (source.kind === "http" ? gt`HTTP quota source` : CLI_PROXY_NAME);
+            const kindLabel = preset?.label ?? usageSourceKindLabel(source.kind, m);
             const label = source.label?.trim() || preset?.label || source.url;
             return (
               <SettingsRow

@@ -84,19 +84,20 @@ Install from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude
 
 Open **Settings → Providers**, select the environment, and enable the providers you use. Installation and sign-in always happen on the **environment's machine**. The mobile app lists each account once for all your environments: tap one, then an environment, to turn it on, sign in, or change its settings and environment variables. **Add provider** adds another account or provider to the environments you choose. If Codex, Claude or Antigravity is missing on an environment, you can install it there as you sign in. The same page updates a provider that is behind, or shows the command to run when CCode can't update that installation.
 
-| Provider         | Install and authenticate                                                                                                                | Guide                                     |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| **Codex**        | **Set up** on the Welcome page installs [Codex CLI](https://developers.openai.com/codex/cli) and signs in, or run `codex login`.        | [Codex](./providers-codex.md)             |
-| **Claude**       | **Set up** on the Welcome page installs [Claude Code](https://claude.com/product/claude-code) and signs in, or run `claude auth login`. | [Claude](./providers-claude.md)           |
-| **Grok Build**   | Enable Grok Build and sign in in Settings, or set `CURSOR_API_KEY`.                                                                     | [Grok Build](./providers-grok.md)         |
-| **Antigravity**  | **Set up** on the Welcome page installs Google's CLI (or the managed runtime) and signs in with Google.                                 | [Antigravity](./providers-antigravity.md) |
-| **Devin**        | Install [Devin CLI](https://docs.devin.ai/cli) and sign in in Settings.                                                                 | [Devin](./providers-devin.md)             |
-| **OpenCode**     | Install [OpenCode](https://opencode.ai) and connect a model provider in Settings.                                                       | [OpenCode](./providers-opencode.md)       |
-| **Kiro**         | Install [Kiro CLI](https://kiro.dev/docs/cli/) and sign in in Settings.                                                                 | [Kiro](./providers-kiro.md)               |
-| **Pi**           | Install [Pi](./providers-pi.md) (Node.js 22.19+) and sign in in Settings (Pi 1.5.1+), or run `pi` → `/login`.                           | [Pi](./providers-pi.md)                   |
-| **Muse Code**    | Install [Muse Code](https://dev.meta.ai/docs/muse-code) and sign in in Settings.                                                        | [Muse Code](./providers-muse.md)          |
-| **fx**           | Install [fx](https://fx.sh) and sign in in Settings.                                                                                    | [fx](./providers-fx.md)                   |
-| **ACP Registry** | Add GitHub Copilot and other agents in **Settings → Providers → Add provider → Show more**.                                             | [ACP](./providers-acp.md)                 |
+| Provider           | Install and authenticate                                                                                                                | Guide                                     |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| **Codex**          | **Set up** on the Welcome page installs [Codex CLI](https://developers.openai.com/codex/cli) and signs in, or run `codex login`.        | [Codex](./providers-codex.md)             |
+| **Claude**         | **Set up** on the Welcome page installs [Claude Code](https://claude.com/product/claude-code) and signs in, or run `claude auth login`. | [Claude](./providers-claude.md)           |
+| **Grok Build**     | Enable Grok Build and sign in in Settings, or set `CURSOR_API_KEY`.                                                                     | [Grok Build](./providers-grok.md)         |
+| **Antigravity**    | **Set up** on the Welcome page installs Google's CLI (or the managed runtime) and signs in with Google.                                 | [Antigravity](./providers-antigravity.md) |
+| **Devin**          | Install [Devin CLI](https://docs.devin.ai/cli) and sign in in Settings.                                                                 | [Devin](./providers-devin.md)             |
+| **OpenCode**       | Install [OpenCode](https://opencode.ai) and connect a model provider in Settings.                                                       | [OpenCode](./providers-opencode.md)       |
+| **Kiro**           | Install [Kiro CLI](https://kiro.dev/docs/cli/) and sign in in Settings.                                                                 | [Kiro](./providers-kiro.md)               |
+| **Pi**             | Install [Pi](./providers-pi.md) (Node.js 22.19+) and sign in in Settings (Pi 1.5.1+), or run `pi` → `/login`.                           | [Pi](./providers-pi.md)                   |
+| **Muse Code**      | Install [Muse Code](https://dev.meta.ai/docs/muse-code) and sign in in Settings.                                                        | [Muse Code](./providers-muse.md)          |
+| **GitHub Copilot** | Install the [Copilot CLI](./providers-copilot.md) (`npm install -g @github/copilot`) and run `copilot login`.                           | [GitHub Copilot](./providers-copilot.md)  |
+| **fx**             | Install [fx](https://fx.sh) and sign in in Settings.                                                                                    | [fx](./providers-fx.md)                   |
+| **ACP Registry**   | Add GitHub Copilot and other agents in **Settings → Providers → Add provider → Show more**.                                             | [ACP](./providers-acp.md)                 |
 
 - **Binary path**: If a CLI isn't on the server's `PATH` (common with version managers), set **Binary path** in the provider's settings.
 - **Install CLI**: If OpenCode is missing and npm is available on the environment, open the provider's settings and click **Install CLI**. This installs the official package using that machine's npm configuration. On Windows, install OpenCode from the standalone download.

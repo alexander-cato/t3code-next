@@ -643,10 +643,10 @@ const fixture = Effect.fn("fixture")(function* (
         return HttpClientResponse.fromWeb(request, yield* options.helper);
       }
       if (request.url.endsWith("/grid/api/start")) {
-        return HttpClientResponse.fromWeb(
-          request,
-          options.onAttach ? yield* options.onAttach : Response.json({ ok: true }),
-        );
+        if (options.onAttach) return HttpClientResponse.fromWeb(request, yield* options.onAttach);
+        return devices.some((device) => device.platform === "ios")
+          ? HttpClientResponse.fromWeb(request, Response.json({ ok: true }))
+          : HttpClientResponse.fromWeb(request, Response.json({ ok: false }, { status: 500 }));
       }
       if (request.url.includes("/vendor/serve-emu/health")) {
         return HttpClientResponse.fromWeb(
@@ -904,51 +904,54 @@ describe("device setup consent", () => {
       }),
   );
 
-  it.effect(
-    "interrupts stalled local discovery and lets the next listing refresh stale devices",
-    () =>
-      Effect.gen(function* () {
-        const entered = yield* Deferred.make<void>();
-        let stalled = false;
-        const { service, devices } = yield* fixture(
-          Effect.void,
-          undefined,
-          false,
-          undefined,
-          false,
-          undefined,
-          {
-            onPlatformAvailability: Effect.suspend(() =>
-              stalled
-                ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
-                : Effect.void,
-            ),
-          },
-        );
-        const before = yield* service.configure({ enabled: true });
-        stalled = true;
-        const listing = yield* Effect.forkChild(service.list);
-        yield* Deferred.await(entered);
-        yield* TestClock.adjust("15 seconds");
-        const failed = yield* Fiber.join(listing);
-        expect(failed.hostStatuses.local).toMatchObject({
-          status: "failed",
-          detail: expect.stringContaining("timed out"),
-        });
-        expect(failed.devices).toEqual(before.devices);
-        stalled = false;
-        devices.push({
-          id: DeviceId.make("sim"),
-          name: "iPhone",
-          version: "27",
-          platform: "ios",
-          physical: false,
-          booted: true,
-        });
-        const recovered = yield* service.list;
-        expect(recovered.hostStatuses.local?.status).toBe("ready");
-        expect(recovered.devices.some((device) => device.id === "sim")).toBe(true);
-      }),
+  it.effect("interrupts stalled local discovery and refreshes stale devices on direct open", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      let stalled = false;
+      const { service, devices } = yield* fixture(
+        Effect.void,
+        undefined,
+        false,
+        undefined,
+        false,
+        undefined,
+        {
+          onPlatformAvailability: Effect.suspend(() =>
+            stalled
+              ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
+              : Effect.void,
+          ),
+        },
+      );
+      devices.push({
+        id: DeviceId.make("sim"),
+        name: "iPhone",
+        version: "27",
+        platform: "ios",
+        physical: false,
+        booted: true,
+      });
+      yield* service.configure({ enabled: true });
+      stalled = true;
+      const listing = yield* Effect.forkChild(service.list);
+      yield* Deferred.await(entered);
+      yield* TestClock.adjust("15 seconds");
+      const failed = yield* Fiber.join(listing);
+      expect(failed.hostStatuses.local).toMatchObject({
+        status: "failed",
+        detail: expect.stringContaining("timed out"),
+      });
+      expect(failed.devices.find((device) => device.id === "sim")?.stale).toBe(true);
+      stalled = false;
+      yield* service.open({
+        threadId: ThreadId.make("recover"),
+        deviceId: DeviceId.make("sim"),
+        platform: "ios",
+      });
+      const recovered = yield* service.state;
+      expect(recovered.hostStatuses.local?.status).toBe("ready");
+      expect(recovered.devices.some((device) => device.id === "sim")).toBe(true);
+    }),
   );
 
   it.effect("a stalled inventory cannot mark a newer successful listing stale", () =>
@@ -1064,6 +1067,49 @@ describe("device setup consent", () => {
       const state = yield* service.state;
       expect(state.devices.map((device) => device.id)).toEqual(["emulator-5554"]);
       expect(state.bootingDevices).toEqual([]);
+    }),
+  );
+
+  it.effect("opens a listed simulator without listing again and names one that is gone", () =>
+    Effect.gen(function* () {
+      const { service, devices, listing, requests } = yield* fixture();
+      const simulator = {
+        id: DeviceId.make("iphone"),
+        name: "iPhone",
+        platform: "ios",
+        version: "iOS 26",
+        booted: false,
+        physical: false,
+      } as const;
+      devices.push(simulator);
+      yield* service.configure({ enabled: true });
+      const oldListingReady = yield* Deferred.make<void>();
+      const releaseOldListing = yield* Deferred.make<void>();
+      listing.afterNextResult = Deferred.succeed(oldListingReady, undefined).pipe(
+        Effect.andThen(Deferred.await(releaseOldListing)),
+      );
+      const oldList = yield* Effect.forkChild(service.list);
+      yield* Deferred.await(oldListingReady);
+      requests.length = 0;
+      const open = service.open({
+        threadId: ThreadId.make("listed-simulator"),
+        deviceId: simulator.id,
+        platform: "ios",
+      });
+      yield* open;
+      expect(requests.map((url) => new URL(url).pathname)).toEqual([
+        "/api/devices/boot",
+        "/vendor/serve-sim/grid/api/start",
+      ]);
+      // The listing under way saw the simulator off.
+      yield* Deferred.succeed(releaseOldListing, undefined);
+      yield* Fiber.join(oldList);
+      expect(
+        (yield* service.state).devices.find((device) => device.id === simulator.id)?.booted,
+      ).toBe(true);
+
+      devices.length = 0;
+      expect((yield* open.pipe(Effect.flip))._tag).toBe("DeviceNotFoundError");
     }),
   );
 
@@ -2766,6 +2812,7 @@ describe("locating a device id across hosts", () => {
             daemonCloses++;
           }),
         devices: {
+          fixedIdPlatforms: ["ios"],
           list: Effect.sync(() => ({
             iosDiscoveryIncomplete: partial,
             iosSimulatorDataPaths: new Map(

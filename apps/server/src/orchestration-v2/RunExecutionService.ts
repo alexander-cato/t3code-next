@@ -224,7 +224,10 @@ function streamedThreadId(event: ProviderAdapter.ProviderAdapterEvent): ThreadId
 }
 
 function childTurnsContinue(terminal: ProviderTerminalEvent): boolean {
-  return terminal.status === "failed" && terminal.childTurnsContinue === true;
+  return (
+    (terminal.status === "failed" || terminal.status === "interrupted") &&
+    terminal.childTurnsContinue === true
+  );
 }
 
 function emptyOpenRunOwnedSubagentProjection(): OpenRunOwnedSubagentProjection {
@@ -773,6 +776,10 @@ export interface RunExecutionServiceV2StartRootRunInput {
     ReadonlyArray<InheritedBackgroundTurnItemRoute>,
     unknown
   >;
+  /** Work can end between the snapshot in `providerThread` and the turn's start. */
+  readonly loadPendingBackgroundTasks?: () => Effect.Effect<
+    OrchestrationV2ProviderThread["pendingBackgroundTasks"]
+  >;
   readonly relatedThreadIds?: ReadonlyArray<ThreadId>;
   readonly relatedProviderThreadIds?: ReadonlyArray<ProviderThreadId>;
   readonly readLatestProviderTurnOrdinal?: ProviderAdapter.ProviderAdapterTurnInput["readLatestProviderTurnOrdinal"];
@@ -933,6 +940,7 @@ export const layer: Layer.Layer<
           readonly startClaim?: EventSink.StartClaim;
           readonly activeAttemptId: RunAttemptId;
           readonly expectedStatus: OrchestrationV2Run["status"];
+          readonly keepStoredBackgroundTasks?: boolean;
           readonly unlessInterruptRequested?: boolean;
         };
       }) {
@@ -1283,6 +1291,9 @@ export const layer: Layer.Layer<
             }),
             activeAttemptId: input.writeIfRunCurrent.activeAttemptId,
             expectedStatus: input.writeIfRunCurrent.expectedStatus,
+            ...(input.writeIfRunCurrent.keepStoredBackgroundTasks && {
+              keepStoredBackgroundTasks: true,
+            }),
             ...(input.writeIfRunCurrent.unlessInterruptRequested === true
               ? {
                   unlessInterruptRequested: {
@@ -1410,6 +1421,11 @@ export const layer: Layer.Layer<
           status: "failed",
           failure,
           threadDisposition: "reusable",
+        });
+        const loadProviderThread = Effect.gen(function* () {
+          if (input.loadPendingBackgroundTasks === undefined) return input.providerThread;
+          const pendingBackgroundTasks = yield* input.loadPendingBackgroundTasks();
+          return { ...input.providerThread, pendingBackgroundTasks };
         });
         let deliveryAttempt = input.attempt;
         const attemptWrites = yield* Semaphore.make(1);
@@ -1616,12 +1632,13 @@ export const layer: Layer.Layer<
                 runId: input.run.id,
                 cause,
               });
+              const providerThread = yield* loadProviderThread;
               yield* retainTerminalWrite(
                 writeFinalRunEvents({
                   run: input.run,
                   rootNode: input.rootNode,
                   checkpointScope: input.checkpointScope,
-                  providerThread: input.providerThread,
+                  providerThread,
                   attempt: input.attempt,
                   terminal: makeFailedTerminalEvent(
                     makeProviderFailure({
@@ -1635,6 +1652,7 @@ export const layer: Layer.Layer<
                   refreshAfterTurn,
                   writeIfRunCurrent: {
                     ...(input.startClaim && { startClaim: input.startClaim }),
+                    keepStoredBackgroundTasks: true,
                     activeAttemptId: input.attemptId,
                     expectedStatus: "running",
                     unlessInterruptRequested: true,
@@ -1660,7 +1678,7 @@ export const layer: Layer.Layer<
                                 run: input.run,
                                 rootNode: input.rootNode,
                                 checkpointScope: input.checkpointScope,
-                                providerThread: input.providerThread,
+                                providerThread,
                                 attempt: input.attempt,
                                 terminal: {
                                   type: "turn.terminal",
@@ -1676,6 +1694,7 @@ export const layer: Layer.Layer<
                                 refreshAfterTurn,
                                 writeIfRunCurrent: {
                                   ...(input.startClaim && { startClaim: input.startClaim }),
+                                  keepStoredBackgroundTasks: true,
                                   activeAttemptId: input.attemptId,
                                   expectedStatus: "running",
                                 },
@@ -3169,13 +3188,17 @@ export const layer: Layer.Layer<
                   ? Exit.succeed(true)
                   : yield* Effect.exit(input.shouldStartProviderTurn());
               if (Exit.isSuccess(shouldStart) && !shouldStart.value) return null;
-              return { providerEventFiber, appContext, shouldStart };
+              const providerThread = yield* loadProviderThread;
+              yield* Ref.update(latestProviderThread, (latest) =>
+                latest === input.providerThread ? providerThread : latest,
+              );
+              return { providerEventFiber, appContext, providerThread, shouldStart };
             }),
           (fiber, exit) =>
             Exit.isFailure(exit) || exit.value === null ? Fiber.interrupt(fiber) : Effect.void,
         );
         if (startup === null) return;
-        const { providerEventFiber, appContext, shouldStart } = startup;
+        const { providerEventFiber, appContext, providerThread, shouldStart } = startup;
         const turnInput = {
           ...(protectedPrompt ? { beforePrompt } : {}),
           appThread: input.appThread,
@@ -3193,7 +3216,7 @@ export const layer: Layer.Layer<
               }),
           attemptId: input.attemptId,
           rootNodeId: input.rootNode.id,
-          providerThread: input.providerThread,
+          providerThread,
           message: input.message,
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,
@@ -3348,6 +3371,7 @@ export const layer: Layer.Layer<
                             attempt: delivery.attempt,
                             writeIfRunCurrent: {
                               ...(input.startClaim && { startClaim: input.startClaim }),
+                              keepStoredBackgroundTasks: true,
                               activeAttemptId: input.attempt.id,
                               expectedStatus: "running",
                               unlessInterruptRequested: true,
@@ -3396,6 +3420,7 @@ export const layer: Layer.Layer<
                                           ...(input.startClaim && {
                                             startClaim: input.startClaim,
                                           }),
+                                          keepStoredBackgroundTasks: true,
                                           activeAttemptId: input.attempt.id,
                                           expectedStatus: "running",
                                         },

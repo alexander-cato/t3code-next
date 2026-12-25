@@ -712,7 +712,10 @@ const make = Effect.gen(function* () {
               });
               const existing = yield* Effect.option(orchestrator.getThreadRecords(threadId, []));
               if (Option.isSome(existing)) {
-                if (existing.value.thread.projectId !== input.projectId) {
+                if (
+                  existing.value.thread.deletedAt === null &&
+                  existing.value.thread.projectId !== input.projectId
+                ) {
                   return yield* new AgentSessionThreadProjectConflictError({
                     threadId,
                     expectedProjectId: input.projectId,

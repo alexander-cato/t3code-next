@@ -26,6 +26,7 @@ import * as Schedule from "effect/Schedule";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -33,6 +34,7 @@ import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { adoptStepTurn } from "../workflows/WorkflowStore.ts";
 import {
   monitorCleanup,
   authorizedMonitorCleanup,
@@ -202,6 +204,7 @@ export const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
   const outbox = yield* EffectOutbox.EffectOutboxV2;
+  const sql = yield* SqlClient.SqlClient;
   // Turn publication can lag native acceptance. Rewind only after checking
   // durable turn history and the identity recorded before a protected send.
   const rewindUnacceptedRuns = Effect.fn("ProviderRuntimeRecoveryService.rewindUnacceptedRuns")(
@@ -719,6 +722,16 @@ export const make = Effect.gen(function* () {
           )
           .map((message) => message.id),
       );
+      const systemMessageIds = new Set(
+        queuedMessages
+          .filter(
+            (message) =>
+              message.createdBy === "system" &&
+              message.creationSource === "server" &&
+              message.scheduledTaskId === undefined,
+          )
+          .map((message) => message.id),
+      );
       // Unknown policy keeps the original start pending behind a fresh delivery check.
       const resendCandidates =
         continueAfterRestart !== false
@@ -744,6 +757,7 @@ export const make = Effect.gen(function* () {
                   message.delegatedCompletion === undefined &&
                   (message.scheduledTaskId !== undefined ||
                     message.creationSource === "mcp" ||
+                    (continueAfterRestart === true && systemMessageIds.has(message.id)) ||
                     (message.createdBy === "agent" &&
                       message.creationSource === "server" &&
                       isDelegatedWorkerRestart({
@@ -847,6 +861,25 @@ export const make = Effect.gen(function* () {
           });
           continue;
         }
+        if (
+          systemMessageIds.has(run.userMessageId) &&
+          !(yield* adoptStepTurn({
+            messageId: run.userMessageId,
+            threadId: projection.thread.id,
+            turnId: run.id,
+          }).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "reconcile",
+                  threadId: projection.thread.id,
+                  cause,
+                }),
+            ),
+          ))
+        )
+          continue;
         resentRuns.push(run);
         const verification = verifications.get(attempt.id);
         resends.push({

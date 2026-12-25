@@ -60,6 +60,23 @@ describe("resolveChangeRequestLinkTarget", () => {
   const loaded = () => true;
   const url = "https://github.com/acme/app/pull/7";
 
+  it("borrows a same-host project for scratch chats or leaves the link to the browser", () => {
+    const scratch = { id: ProjectId.make("scratch"), environmentId: local, isScratch: true };
+    const input = {
+      url,
+      projects: [scratch, elsewhere],
+      environmentId: local,
+      projectId: scratch.id,
+      configLoaded: loaded,
+      lendHostProject: true,
+    };
+    expect(resolveChangeRequestLinkTarget(input)).toBeNull();
+    expect(resolvePullRequestPreviewTarget({ ...input, pullRequestsEnabled: true })).toBeNull();
+    expect(
+      resolveChangeRequestLinkTarget({ ...input, projects: [...input.projects, sibling] })?.project,
+    ).toBe(sibling);
+  });
+
   it("opens a mirror's link in its own environment under a project on the link's host", () => {
     expect(
       resolveChangeRequestLinkTarget({
