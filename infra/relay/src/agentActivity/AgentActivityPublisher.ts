@@ -6,6 +6,7 @@ import type {
   RelayAgentActivityState,
   RelayDeliveryResult,
   RelayPublishResponse,
+  RelayRunAlert,
 } from "@t3tools/contracts/relay";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
@@ -22,6 +23,7 @@ import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as LiveActivities from "./LiveActivities.ts";
 import * as ApnsDeliveries from "./ApnsDeliveries.ts";
 import * as FcmDeliveries from "./FcmDeliveries.ts";
+import type { RunAlertDelivery } from "./runAlerts.ts";
 
 export type AgentActivityPublishError =
   | FcmDeliveries.FcmDeliveryError
@@ -68,6 +70,7 @@ export class AgentActivityPublisher extends Context.Service<
       readonly environmentPublicKey: string;
       readonly threadId: string;
       readonly state: RelayAgentActivityState | null;
+      readonly alert: RelayRunAlert | null;
       readonly proofJti: string;
     }) => Effect.Effect<RelayPublishResponse, AgentActivityPublishError>;
     readonly replayForLiveActivityRegistration: (input: {
@@ -121,6 +124,49 @@ const make = Effect.gen(function* () {
       { concurrency: 4 },
     );
   });
+
+  const publishRunAlert = Effect.fn("relay.agent_activity_publisher.publish_run_alert")(
+    function* (input: {
+      readonly environmentPublicKey: string;
+      readonly runAlert: RunAlertDelivery;
+    }) {
+      const { runAlert } = input;
+      const deliveryTargets = yield* liveActivities.listDeliveryTargetsForEnvironment({
+        environmentId: runAlert.environmentId,
+        environmentPublicKey: input.environmentPublicKey,
+      });
+      const nowMs = (yield* DateTime.now).epochMilliseconds;
+      return yield* Effect.forEach(
+        deliveryTargets.filter(({ deliveryUser }) => deliveryUser.notificationsEnabled),
+        Effect.fnUntraced(function* ({ deliveryUser, targets }) {
+          const ringsThroughCard =
+            deliveryUser.liveActivitiesEnabled &&
+            targets.some(
+              (target) =>
+                target.platform !== "android" && !target.push_token && target.activity_push_token,
+            );
+          const aggregate = ringsThroughCard
+            ? makeAggregateState({
+                activeStates: yield* rows.listForUser({ userId: deliveryUser.userId }),
+                terminalState: null,
+                nowMs,
+              })
+            : null;
+          return yield* Effect.forEach(
+            targets,
+            Effect.fnUntraced(function* (target) {
+              if (target.platform === "android") {
+                return yield* fcmDeliveries.enqueue({ target, state: null, runAlert });
+              }
+              return yield* apnsDeliveries.sendRunAlert({ target, runAlert, aggregate, nowMs });
+            }),
+            { concurrency: 4 },
+          );
+        }),
+        { concurrency: 4 },
+      ).pipe(Effect.map((deliveries) => deliveries.flat()));
+    },
+  );
 
   return AgentActivityPublisher.of({
     replayForLiveActivityRegistration: Effect.fn(
@@ -215,14 +261,31 @@ const make = Effect.gen(function* () {
         "relay.environment_id": input.environmentId,
         "relay.thread_id": input.threadId,
         "relay.agent_activity.phase": input.state?.phase ?? "deleted",
+        ...(input.alert ? { "relay.run_alert.result": input.alert.result } : {}),
       });
       // Retain terminal rows until cron pruning so completed threads remain visible alongside active ones.
-      const applied = yield* rows.write(input);
+      const applied = yield* rows.write({ ...input, proofOnly: input.alert !== null });
       if (!applied) {
         return yield* new AgentActivityPublishReplayed({
           environmentId: input.environmentId,
           threadId: input.threadId,
         });
+      }
+      // The environment sends the state on its own once this relay has accepted the alert.
+      if (input.alert) {
+        const { environmentId, environmentPublicKey, threadId, alert } = input;
+        const deliveries =
+          alert.result === "silent"
+            ? []
+            : yield* publishRunAlert({
+                environmentPublicKey,
+                runAlert: { environmentId, threadId, alert },
+              });
+        return {
+          ok: true,
+          deliveries: deliveries.filter((delivery) => delivery !== null),
+          acceptedAlertRunId: alert.runId,
+        };
       }
 
       const deliveryTargets = yield* liveActivities.listDeliveryTargetsForEnvironment({
@@ -247,6 +310,7 @@ const make = Effect.gen(function* () {
         deliveries: deliveries.filter(
           (delivery): delivery is RelayDeliveryResult => delivery !== null,
         ),
+        acceptedAlertRunId: null,
       };
     }),
   });

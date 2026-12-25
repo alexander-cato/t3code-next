@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse, HttpServer, type HttpClientRequest } from "effect/http";
@@ -145,6 +146,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
       readonly address?: HttpServer.HttpServer["Service"]["address"];
       readonly env?: Readonly<Record<string, string>>;
       readonly forgetAwarenessLink?: Effect.Effect<void>;
+      readonly endSavedRunAlerts?: Effect.Effect<void, SqlError.SqlError>;
       readonly wrapStore?: (
         store: ServerSecretStore.ServerSecretStore["Service"],
       ) => ServerSecretStore.ServerSecretStore["Service"];
@@ -243,6 +245,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
       const layerCloudLink = CloudLink.layerWithAwarenessCatchUp(
         undefined,
         options.forgetAwarenessLink,
+        options.endSavedRunAlerts,
       ).pipe(
         Layer.provide(EnvironmentKeys.layer),
         Layer.provide(layerManagedPolicy),
@@ -777,6 +780,54 @@ describe("releaseManagedTunnelOnShutdown", () => {
       storageFails = false;
       yield* link.applyRelayConfig(config);
       expect(yield* link.linkState()).toMatchObject({ linked: true, relayUrl: config.relayUrl });
+    }).pipe(run);
+  });
+
+  it.effect.each([
+    { name: "another account after an unlink", linkedUserId: null, ends: true },
+    { name: "the same account again", linkedUserId: "user-456", ends: false },
+  ])("ends saved run alerts before linking $name: $ends", ({ linkedUserId, ends }) => {
+    const credentialsWhenEnding: Array<string> = [];
+    let databaseFails = true;
+    const { values, run } = makeReleaseHarness(
+      [
+        [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "old-credential"],
+        ...(linkedUserId === null ? [] : [[CLOUD_LINKED_USER_ID, linkedUserId] as const]),
+      ],
+      {
+        endSavedRunAlerts: Effect.suspend(() => {
+          credentialsWhenEnding.push(credential());
+          return databaseFails
+            ? Effect.fail(
+                new SqlError.SqlError({
+                  reason: new SqlError.UnknownError({ cause: new Error("database is locked") }),
+                }),
+              )
+            : Effect.void;
+        }),
+      },
+    );
+    const credential = () =>
+      new TextDecoder().decode(values.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET));
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const apply = link.applyRelayConfig({
+        relayUrl: "https://relay.example.test",
+        cloudUserId: "user-456",
+        environmentCredential: "fresh-credential",
+        cloudMintPublicKey:
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqZ2u2LjMoAyG2QTHXmITJ9w6RzZtVUAv394XCcPV0zE=\n-----END PUBLIC KEY-----",
+        endpointRuntime: null,
+      });
+      if (ends) {
+        expect(yield* Effect.flip(apply)).toBeInstanceOf(CloudLink.CloudLinkInternalError);
+        expect(credential()).toBe("old-credential");
+        expect(values.has(CLOUD_LINKED_USER_ID)).toBe(false);
+      }
+      databaseFails = false;
+      yield* apply;
+      expect(credential()).toBe("fresh-credential");
+      expect(credentialsWhenEnding).toEqual(ends ? ["old-credential", "old-credential"] : []);
     }).pipe(run);
   });
 

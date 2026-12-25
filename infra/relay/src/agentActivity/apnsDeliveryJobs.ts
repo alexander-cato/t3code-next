@@ -2,6 +2,7 @@ import {
   RelayAgentActivityAggregateState,
   RelayAgentAwarenessPhase,
 } from "@t3tools/contracts/relay";
+import { RunAlertDelivery } from "./runAlerts.ts";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as Mac from "effect/crypto/Mac";
 import * as DateTime from "effect/DateTime";
@@ -60,6 +61,8 @@ export const ApnsDeliveryJobPayload = Schema.Struct({
   aggregate: Schema.NullOr(RelayAgentActivityAggregateState),
   notification: Schema.NullOr(ApnsNotificationPayload),
   alert: Schema.optional(Schema.NullOr(ApnsLiveActivityAlert)),
+  /** Set when the job delivers a finished run's alert instead of a state change. */
+  runAlert: Schema.optional(RunAlertDelivery),
   createdAt: Schema.String,
   expiresAt: Schema.String,
 });
@@ -235,6 +238,7 @@ export function makeApnsDeliveryJobPayload(input: {
   readonly aggregate: ApnsDeliveryJobPayload["aggregate"];
   readonly notification?: ApnsNotificationPayload | null;
   readonly alert?: ApnsLiveActivityAlert | null | undefined;
+  readonly runAlert?: RunAlertDelivery | undefined;
   readonly createdAt: string;
   readonly expiresAt: string;
   readonly jobId: string;
@@ -254,6 +258,7 @@ export function makeApnsDeliveryJobPayload(input: {
     notification: input.notification ?? null,
     // Omit absent fields to preserve signatures from older relay builds.
     ...(input.alert ? { alert: input.alert } : {}),
+    ...(input.runAlert ? { runAlert: input.runAlert } : {}),
     createdAt: input.createdAt,
     expiresAt: input.expiresAt,
   };

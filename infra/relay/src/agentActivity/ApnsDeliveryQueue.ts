@@ -1,5 +1,7 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Hex from "effect/encoding/Hex";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Mac from "effect/crypto/Mac";
@@ -23,6 +25,7 @@ import {
   type ApnsDeliveryJobPayload,
   type SignedApnsDeliveryJob,
 } from "./apnsDeliveryJobs.ts";
+import { type RunAlertDelivery, runAlertId } from "./runAlerts.ts";
 import * as RelayConfiguration from "../Config.ts";
 
 export class ApnsDeliveryQueueSendError extends Schema.TaggedError<ApnsDeliveryQueueSendError>()(
@@ -64,6 +67,7 @@ export class ApnsDeliveryQueue extends Context.Service<
       readonly apsEnvironment?: "sandbox" | "production" | null;
       readonly aggregate: ApnsDeliveryJobPayload["aggregate"];
       readonly alert?: ApnsDeliveryJobPayload["alert"];
+      readonly runAlert?: RunAlertDelivery;
     }) => Effect.Effect<RelayDeliveryResult, ApnsDeliveryQueueError>;
     readonly enqueuePushNotification: (input: {
       readonly userId: string;
@@ -72,6 +76,7 @@ export class ApnsDeliveryQueue extends Context.Service<
       readonly bundleId?: string | null;
       readonly apsEnvironment?: "sandbox" | "production" | null;
       readonly notification: NonNullable<ApnsDeliveryJobPayload["notification"]>;
+      readonly runAlert?: RunAlertDelivery;
     }) => Effect.Effect<RelayDeliveryResult, ApnsDeliveryQueueError>;
   }
 >()("t3code-relay/agentActivity/ApnsDeliveryQueue") {}
@@ -79,8 +84,40 @@ export class ApnsDeliveryQueue extends Context.Service<
 const make = Effect.gen(function* () {
   const sender = yield* ApnsDeliveryQueueSender;
   const random = yield* SecureRandom.SecureRandom;
+  const digest = yield* Digest.Digest;
   const config = yield* RelayConfiguration.RelayConfiguration;
   const mac = yield* Mac.Mac;
+
+  const makeJobId = (input: {
+    readonly kind: ApnsDeliveryJobPayload["kind"];
+    readonly userId: string;
+    readonly deviceId: string;
+    readonly runAlert?: RunAlertDelivery;
+  }) =>
+    (input.runAlert
+      ? // The stored id holds 64 characters, which a SHA-256 in hex fills exactly.
+        digest
+          .digest(
+            Digest.sha256,
+            new TextEncoder().encode(
+              JSON.stringify([input.userId, input.deviceId, runAlertId(input.runAlert)]),
+            ),
+          )
+          .pipe(Effect.map(Hex.encode))
+      : random.uuidV4()
+    ).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ApnsDeliveryQueueSendError({
+            operation: "generate-job-id",
+            jobId: null,
+            kind: input.kind,
+            userId: input.userId,
+            deviceId: input.deviceId,
+            cause,
+          }),
+      ),
+    );
 
   return ApnsDeliveryQueue.of({
     enqueueLiveActivity: Effect.fn("relay.apns_delivery_queue.enqueue_live_activity")(
@@ -90,19 +127,7 @@ const make = Effect.gen(function* () {
           "relay.delivery.kind": input.kind,
         });
         const now = yield* DateTime.now;
-        const jobId = yield* random.uuidV4().pipe(
-          Effect.mapError(
-            (cause) =>
-              new ApnsDeliveryQueueSendError({
-                operation: "generate-job-id",
-                jobId: null,
-                kind: input.kind,
-                userId: input.userId,
-                deviceId: input.deviceId,
-                cause,
-              }),
-          ),
-        );
+        const jobId = yield* makeJobId({ ...input, kind: input.kind });
         yield* Effect.annotateCurrentSpan({ "relay.delivery.job_id": jobId });
         const payload = makeApnsDeliveryJobPayload({
           ...input,
@@ -149,19 +174,7 @@ const make = Effect.gen(function* () {
           "relay.thread_id": input.notification.threadId,
         });
         const now = yield* DateTime.now;
-        const jobId = yield* random.uuidV4().pipe(
-          Effect.mapError(
-            (cause) =>
-              new ApnsDeliveryQueueSendError({
-                operation: "generate-job-id",
-                jobId: null,
-                kind: "push_notification",
-                userId: input.userId,
-                deviceId: input.deviceId,
-                cause,
-              }),
-          ),
-        );
+        const jobId = yield* makeJobId({ ...input, kind: "push_notification" });
         yield* Effect.annotateCurrentSpan({ "relay.delivery.job_id": jobId });
         const payload = makeApnsDeliveryJobPayload({
           kind: "push_notification",
@@ -172,6 +185,7 @@ const make = Effect.gen(function* () {
           apsEnvironment: input.apsEnvironment,
           aggregate: null,
           notification: sanitizeApnsNotificationPayload(input.notification),
+          runAlert: input.runAlert,
           jobId,
           createdAt: DateTime.formatIso(now),
           expiresAt: expiresAtForJob(now.epochMilliseconds),

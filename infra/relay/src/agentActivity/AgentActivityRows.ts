@@ -60,7 +60,8 @@ export class AgentActivityRows extends Context.Service<
   {
     /**
      * Stores a published state, or a tombstone for `null`. False when the proof was already
-     * applied to the thread, in which case nothing is written.
+     * applied to the thread, in which case nothing is written. `proofOnly` records the proof and
+     * leaves the thread's stored state as it was.
      */
     readonly write: (input: {
       readonly environmentId: string;
@@ -68,6 +69,7 @@ export class AgentActivityRows extends Context.Service<
       readonly threadId: string;
       readonly state: RelayAgentActivityState | null;
       readonly proofJti: string;
+      readonly proofOnly: boolean;
     }) => Effect.Effect<boolean, AgentActivityRowUpsertPersistenceError>;
     /** Deletes finished rows after a short grace and any row the read side already treats as expired. */
     readonly prune: Effect.Effect<void, AgentActivityRowPrunePersistenceError>;
@@ -109,10 +111,11 @@ const make = Effect.gen(function* () {
           cause,
         });
       const now = yield* DateTime.now;
+      const state = input.proofOnly ? null : input.state;
       const stateJson =
-        input.state === null
+        state === null
           ? sql`'null'::jsonb`
-          : yield* encodeRelayAgentActivityStateJson(input.state).pipe(
+          : yield* encodeRelayAgentActivityStateJson(state).pipe(
               Effect.flatMap(decodeJsonString),
               Effect.map(Function.cast<unknown, RelayAgentActivityState>),
               Effect.mapError(persistenceError),
@@ -127,7 +130,7 @@ const make = Effect.gen(function* () {
             environmentPublicKey: input.environmentPublicKey,
             threadId: input.threadId,
             stateJson,
-            updatedAt: input.state?.updatedAt ?? DateTime.formatIso(now),
+            updatedAt: state?.updatedAt ?? DateTime.formatIso(now),
             createdAt: DateTime.formatIso(now),
             proofWindowStart: Math.floor(now.epochMilliseconds / 1_000),
             proofJtis: [input.proofJti],
@@ -137,8 +140,12 @@ const make = Effect.gen(function* () {
           .onConflictDoUpdate({
             target: [row.environmentId, row.environmentPublicKey, row.threadId],
             set: {
-              stateJson: sql`excluded.state_json`,
-              updatedAt: sql`excluded.updated_at`,
+              ...(input.proofOnly
+                ? {}
+                : {
+                    stateJson: sql`excluded.state_json`,
+                    updatedAt: sql`excluded.updated_at`,
+                  }),
               proofWindowStart: sql`case when ${inWindow} then ${row.proofWindowStart} else excluded.proof_window_start end`,
               proofJtis: sql`case when ${inWindow} then ${row.proofJtis} || excluded.proof_jtis else excluded.proof_jtis end`,
               previousProofJtis: sql`case when ${inWindow} then ${row.previousProofJtis} else ${row.proofJtis} end`,

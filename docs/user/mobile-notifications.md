@@ -16,5 +16,6 @@ Get push alerts, Live Activities, and home-screen widgets on iOS and Android whe
 
 ## Notes
 
+- **Scheduled tasks**: A run alerts you when its agent reports a result worth a look or when it fails, even if the next run has already started. **Silent** results do not alert. If your host is offline when a run ends, the alert arrives if it reconnects within 15 minutes. This needs an up-to-date CCloud relay; an older one alerts from the thread's status instead.
 - Ordinary alerts are muted while the mobile app is in the foreground, though viewing a thread on another device does not silence your phone.
 - Force-stopping CCode in Android system Settings pauses push delivery until you reopen the app.

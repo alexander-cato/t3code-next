@@ -53,6 +53,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
+import type * as SqlError from "effect/sql/SqlError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -552,6 +553,7 @@ export class CloudLink extends Context.Service<
 const make = Effect.fn("CloudLink.make")(function* (options?: {
   readonly requestAwarenessCatchUp?: () => Effect.Effect<void>;
   readonly forgetAwarenessLink?: Effect.Effect<void>;
+  readonly endSavedRunAlerts?: Effect.Effect<void, SqlError.SqlError>;
 }) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const environment = yield* ServerEnvironment.ServerEnvironment;
@@ -564,6 +566,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   const httpServer = yield* HttpServer.HttpServer;
   const requestAwarenessCatchUp = options?.requestAwarenessCatchUp ?? (() => Effect.void);
   const forgetAwarenessLink = options?.forgetAwarenessLink ?? Effect.void;
+  const endSavedRunAlerts = options?.endSavedRunAlerts ?? Effect.void;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const mintKeys = yield* CloudMintKeys.CloudMintKeys;
@@ -872,6 +875,11 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         );
       }
       yield* validateLinkedCloudUser(payload.cloudUserId);
+      // Without a linked user, the saved alerts may be another account's. Failing here keeps the
+      // new credential out until they are ended, however the last link was dropped.
+      if (Option.isNone(yield* secrets.get(CLOUD_LINKED_USER_ID))) {
+        yield* endSavedRunAlerts.pipe(Effect.catch(internalError("persist-relay-config")));
+      }
       const endpointRuntimeJson = payload.endpointRuntime
         ? yield* encodeEndpointRuntimeConfigJson(payload.endpointRuntime)
         : null;
@@ -1966,6 +1974,7 @@ export const layer = Layer.effect(
     make({
       requestAwarenessCatchUp: awarenessRelay.requestCatchUp,
       forgetAwarenessLink: awarenessRelay.forgetLink,
+      endSavedRunAlerts: awarenessRelay.endSavedRunAlerts,
     }),
   ),
 ).pipe(Layer.provide(CloudMintKeys.layer));
@@ -1973,7 +1982,9 @@ export const layer = Layer.effect(
 export const layerWithAwarenessCatchUp = (
   requestAwarenessCatchUp: () => Effect.Effect<void> = () => Effect.void,
   forgetAwarenessLink: Effect.Effect<void> = Effect.void,
+  endSavedRunAlerts: Effect.Effect<void, SqlError.SqlError> = Effect.void,
 ) =>
-  Layer.effect(CloudLink, make({ requestAwarenessCatchUp, forgetAwarenessLink })).pipe(
-    Layer.provide(CloudMintKeys.layer),
-  );
+  Layer.effect(
+    CloudLink,
+    make({ requestAwarenessCatchUp, forgetAwarenessLink, endSavedRunAlerts }),
+  ).pipe(Layer.provide(CloudMintKeys.layer));

@@ -1,7 +1,8 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
   RelayAccessTokenType,
   type RelayAgentActivityState,
+  type RelayRunAlert,
   RelayDpopTokenExchangeGrantType,
   RelayEnvironmentConnectScope,
   RelayEnvironmentStatusScope,
@@ -880,7 +881,11 @@ export const Host = {
     threadId: string,
     options?: Partial<RelayAgentActivityState> & {
       readonly overrideBodyState?: RelayAgentActivityState;
+      readonly overrideBodyAlert?: RelayRunAlert;
       readonly jti?: string;
+      readonly alert?: Pick<RelayRunAlert, "result"> & { runId: string } & Partial<
+          Pick<RelayRunAlert, "title" | "completedAt">
+        >;
       /** Publishes `null`, which removes the thread. */
       readonly removed?: boolean;
       /** How far the host's clock is from the relay's when it signs. */
@@ -891,7 +896,7 @@ export const Host = {
   ): Runner.StoryStep =>
     step(
       "host",
-      `${host.id} publishes ${options?.removed ? "removed" : (options?.phase ?? "running")} activity on ${threadId}`,
+      `${host.id} publishes ${options?.alert ? `${options.alert.result} alert with ` : ""}${options?.removed ? "removed" : (options?.phase ?? "running")} activity on ${threadId}`,
       (state) =>
         Effect.gen(function* () {
           const hostIdentity = state.ensureHost(host);
@@ -900,22 +905,32 @@ export const Host = {
           const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
           const {
             overrideBodyState,
+            overrideBodyAlert,
             jti,
+            alert: alertOptions,
             removed,
             clockOffsetSeconds,
             captureAs,
             ...stateOverrides
           } = options ?? {};
-          const activity = removed
-            ? null
-            : Crypto.makeActivityState(host.id, threadId, {
-                updatedAt: nowIso,
-                ...stateOverrides,
-              });
+          const published = Crypto.makeActivityState(host.id, threadId, {
+            updatedAt: nowIso,
+            ...stateOverrides,
+          });
+          const activity = removed ? null : published;
+          const alert: RelayRunAlert | undefined = alertOptions && {
+            completedAt: nowIso,
+            threadTitle: published.threadTitle,
+            projectTitle: published.projectTitle,
+            deepLink: published.deepLink,
+            ...alertOptions,
+            runId: RunId.make(alertOptions.runId),
+          };
           const proof = yield* Crypto.signActivityPublishProof({
             host: hostIdentity,
             threadId,
             state: activity,
+            ...(alert === undefined ? {} : { alert }),
             nowSeconds: Math.floor(nowMs / 1_000) + (clockOffsetSeconds ?? 0),
             ...(jti === undefined ? {} : { jti }),
           });
@@ -925,7 +940,11 @@ export const Host = {
               authorization: `Bearer ${linked.environmentCredential}`,
               "content-type": "application/json",
             },
-            body: encodeJson({ state: overrideBodyState ?? activity, proof }),
+            body: encodeJson({
+              state: overrideBodyState ?? activity,
+              ...(alert === undefined ? {} : { alert: overrideBodyAlert ?? alert }),
+              proof,
+            }),
           };
           if (captureAs !== undefined) state.capturedPublishes.set(captureAs, request);
           yield* state.http("POST", request.url, request);

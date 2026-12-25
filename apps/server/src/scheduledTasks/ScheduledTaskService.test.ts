@@ -1812,6 +1812,15 @@ it.effect.each([
         runs.map((run) => run.result && [run.result.decision, run.result.title, run.result.stop]),
         [["silent", "Deploy finished", true]],
       );
+
+      // A run that asked for the user keeps that result, whatever it reports afterwards.
+      const report = (decision: "notify" | "silent", title: string) =>
+        service.reportRunResult({ threadId, decision, title, summary: "Done.", stop: false });
+      yield* report("notify", "Build 42 is failing");
+      yield* report("silent", "Nothing to add");
+      const [latest] = (yield* service.listRuns({ id })).runs;
+      assert.include(latest?.result, { decision: "notify", title: "Build 42 is failing" });
+      assert.deepEqual(yield* Ref.get(settled), settles ? [threadId] : []);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

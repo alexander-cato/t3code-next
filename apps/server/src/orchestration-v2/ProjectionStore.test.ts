@@ -28,6 +28,7 @@ import {
   RuntimeRequestId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
   isLiveSubagentShell,
@@ -45,6 +46,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import { historicalMessage, limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
@@ -52,6 +54,7 @@ import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ScheduledRunAlerts from "../scheduledTasks/ScheduledRunAlerts.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import {
@@ -3278,6 +3281,138 @@ it.effect("limits PR backfill after filtering and retries only pending settled t
       ["b", "active", "linked"],
     );
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("saves one alert for each scheduled run that ends with a result for the user", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const alerts = yield* ScheduledRunAlerts.ScheduledRunAlerts;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:scheduled-alerts");
+    const owned = ThreadId.make("thread:scheduled-owned");
+    yield* store.apply(recordsThreadCreated(threadId));
+    yield* store.apply(recordsThreadCreated(owned));
+    yield* sql`INSERT INTO orchestrator_agents (thread_id, orchestrator_thread_id, added_by, added_at)
+      VALUES (${owned}, 'orchestrator:lead', 'orchestrator', ${DateTime.formatIso(recordsAt(0))})`;
+    let ordinal = 0;
+    const endRun = Effect.fnUntraced(function* (input: {
+      readonly name: string;
+      readonly status: "completed" | "failed" | "interrupted";
+      readonly decision: "notify" | "silent" | null;
+      readonly thread?: ThreadId;
+      readonly joined?: boolean;
+      readonly stopped?: boolean;
+    }) {
+      const index = ++ordinal;
+      const thread = input.thread ?? threadId;
+      const runId = RunId.make(`run:${input.name}`);
+      const messageId = MessageId.make(`message:${input.name}`);
+      const scheduledTaskId = ScheduledTaskId.make("scheduled:check");
+      const message = (id: MessageId, scheduled: boolean) =>
+        store.apply({
+          id: EventId.make(`event:${id}`),
+          type: "message.updated",
+          threadId: thread,
+          occurredAt: recordsAt(index),
+          payload: {
+            id,
+            threadId: thread,
+            runId,
+            nodeId: null,
+            role: "user",
+            createdBy: "user",
+            creationSource: "web",
+            ...(scheduled ? { scheduledTaskId } : {}),
+            text: "Check the build",
+            attachments: [],
+            streaming: false,
+            createdAt: recordsAt(index),
+            updatedAt: recordsAt(index),
+          },
+        });
+      yield* message(messageId, true);
+      if (input.joined) yield* message(MessageId.make(`${messageId}:person`), false);
+      if (input.stopped) {
+        yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+          VALUES (${`stop:${input.name}`}, ${thread}, ${runId}, 1, 'run_interrupt_request', 'completed',
+            ${DateTime.formatIso(recordsAt(index))}, '{}')`;
+      }
+      yield* sql`INSERT INTO scheduled_task_runs
+        (task_id, started_at, trigger, status, message_id, result_decision, result_title)
+        VALUES (${scheduledTaskId}, '2026-01-01', 'manual', 'running', ${messageId},
+          ${input.decision}, ${input.decision && "Build is red"})`;
+      const write = store.apply({
+        id: EventId.make(`event:${input.name}:ended`),
+        type: "run.updated",
+        threadId: thread,
+        occurredAt: recordsAt(index),
+        payload: {
+          id: runId,
+          threadId: thread,
+          ordinal: index,
+          providerInstanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: messageId,
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: input.status,
+          requestedAt: recordsAt(index),
+          startedAt: recordsAt(index),
+          completedAt: recordsAt(index),
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+      yield* write;
+      // A one-time task deletes its history, and a later checkpoint rewrites the run.
+      yield* sql`DELETE FROM scheduled_task_runs WHERE message_id = ${messageId}`;
+      yield* write;
+    });
+    yield* endRun({ name: "notify", status: "completed", decision: "notify" });
+    yield* endRun({ name: "silent", status: "completed", decision: "silent" });
+    yield* endRun({ name: "failed", status: "failed", decision: "silent" });
+    yield* endRun({ name: "unreported", status: "completed", decision: null });
+    yield* endRun({ name: "interrupted", status: "interrupted", decision: "notify" });
+    yield* endRun({ name: "stopped", status: "completed", decision: "notify", stopped: true });
+    yield* endRun({ name: "joined", status: "completed", decision: "notify", joined: true });
+    yield* endRun({ name: "owned", status: "completed", decision: "notify", thread: owned });
+
+    assert.deepEqual(
+      (yield* alerts.forThread(threadId)).map((alert) => [alert.runId, alert.result, alert.title]),
+      [
+        ["run:notify", "notify", "Build is red"],
+        ["run:silent", "silent", "Build is red"],
+        ["run:failed", "failed", null],
+      ],
+    );
+    assert.deepEqual(yield* alerts.forThread(owned), []);
+
+    yield* TestClock.setTime(recordsAt(10).epochMilliseconds);
+    assert.deepEqual(yield* alerts.pendingThreadIds, [threadId]);
+    const [notify, , failed] = yield* alerts.forThread(threadId);
+    yield* alerts.markAccepted(notify!);
+    yield* TestClock.adjust("16 minutes");
+    assert.deepEqual(yield* alerts.pendingThreadIds, []);
+    const accepted = (yield* alerts.forThread(threadId)).map((alert) => alert.acceptedAt);
+    yield* alerts.markAllAccepted;
+    const now = DateTime.formatIso(yield* DateTime.now);
+    assert.deepEqual(
+      (yield* alerts.forThread(threadId)).map((alert) => alert.acceptedAt),
+      accepted.map((acceptedAt) => acceptedAt ?? now),
+    );
+
+    // Retrying a failed workspace setup ends the same run again.
+    yield* endRun({ name: "failed", status: "completed", decision: "notify" });
+    yield* alerts.markAccepted(failed!);
+    assert.deepInclude((yield* alerts.forThread(threadId)).at(-1), {
+      runId: RunId.make("run:failed"),
+      result: "notify",
+      title: "Build is red",
+      acceptedAt: null,
+    });
+  }).pipe(Effect.provide(ScheduledRunAlerts.layer.pipe(Layer.provideMerge(layerTest)))),
 );
 
 it.effect("projects quiet managed outcomes without removing the thread or its activity", () =>

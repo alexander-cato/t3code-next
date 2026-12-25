@@ -1,7 +1,9 @@
-import type {
-  RelayAgentActivityAggregateRow,
-  RelayAgentActivityAggregateState,
-  RelayAgentAwarenessPreferences,
+import {
+  RELAY_RUN_ALERT_MAX_AGE_MS,
+  type RelayAgentActivityAggregateRow,
+  type RelayAgentActivityAggregateState,
+  type RelayAgentAwarenessPreferences,
+  type RelayRunAlert,
 } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -13,11 +15,13 @@ export interface AgentActivityAlert {
 
 const TERMINAL_NOTIFICATION_FRESHNESS_MS = 2 * 60 * 1_000;
 
-function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean {
+function isFreshTerminalNotification(
+  updatedAt: string,
+  nowMs: number,
+  maxAgeMs = TERMINAL_NOTIFICATION_FRESHNESS_MS,
+): boolean {
   const timestamp = Option.getOrNull(DateTime.make(updatedAt));
-  return (
-    timestamp !== null && nowMs - timestamp.epochMilliseconds <= TERMINAL_NOTIFICATION_FRESHNESS_MS
-  );
+  return timestamp !== null && nowMs - timestamp.epochMilliseconds <= maxAgeMs;
 }
 
 type TransitionInput = {
@@ -162,5 +166,23 @@ export function shouldAlertForActivity(input: {
     alertAllowedForPhase(input.preferences, input.phase) &&
     ((input.phase !== "completed" && input.phase !== "failed") ||
       isFreshTerminalNotification(input.updatedAt, input.nowMs))
+  );
+}
+
+export function runAlertPhase(alert: Pick<RelayRunAlert, "result">) {
+  return alert.result === "failed" ? ("failed" as const) : ("completed" as const);
+}
+
+// A run alert was saved until this relay had it, so it may be older than a state's own alert.
+export function shouldRingForRun(input: {
+  readonly alert: Pick<RelayRunAlert, "result" | "completedAt">;
+  readonly preferences: RelayAgentAwarenessPreferences | null;
+  readonly nowMs: number;
+}): boolean {
+  return (
+    input.alert.result !== "silent" &&
+    input.preferences?.notificationsEnabled === true &&
+    alertAllowedForPhase(input.preferences, runAlertPhase(input.alert)) &&
+    isFreshTerminalNotification(input.alert.completedAt, input.nowMs, RELAY_RUN_ALERT_MAX_AGE_MS)
   );
 }
