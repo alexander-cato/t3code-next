@@ -1,6 +1,6 @@
 # ACP providers
 
-CCode can run any coding agent from the official [ACP Registry](https://agentclientprotocol.com/get-started/registry) or any local ACP-compatible command. Enable built-in providers such as Codex, Claude, Grok Build, OpenCode, Pi, and Antigravity directly in **Settings → Providers**.
+CCode can run any coding agent from the official [ACP Registry](https://agentclientprotocol.com/get-started/registry) or any local ACP-compatible command. Enable built-in providers such as Codex, Claude, Grok Build, OpenCode, Pi, GitHub Copilot, and Antigravity directly in **Settings → Providers**.
 
 Choose **Cursor** from the ACP Registry when you want to run the Cursor CLI. The built-in Cursor provider uses the Cursor SDK.
 
@@ -8,8 +8,8 @@ CCode negotiates ACP v2 preview when supported and falls back to ACP v1 automati
 
 ## Add an agent
 
-- **From the ACP Registry**: Open **Settings → Providers → Add provider → Show more**, search for an agent compatible with your server, click **Add**, and complete sign-in. Registry agents are third-party code—review an agent's source and license before adding it.
-- **Local ACP command**: Under **Show more → Local ACP command**, enter the executable path/name, literal arguments (one per row—no shell expansion; e.g., `dsh` with `--profile` and `acp`), and a display name.
+- **From the ACP Registry**: Open **Settings → Providers → Add provider → Show more**, search for an agent compatible with your server, click **Add**, and complete sign-in. Registry agents are third-party code—review an agent's source and license before adding it. On mobile, choose **Add provider → ACP Registry**; the agent is downloaded onto each environment you chose when you add it.
+- **Local ACP command**: Under **Show more → Local ACP command**, enter the executable path/name, literal arguments (one per row—no shell expansion; e.g., `dsh` with `--profile` and `acp`), and a display name. On mobile, choose **Add provider → Enter manually** and set **ACP source** to **Local command**.
 
 ## Factory Droid and Oh My Pi
 
@@ -36,7 +36,7 @@ Credentials stay in the agent's own store; changing a shared login stops running
 
 - **Models & options**: Reported automatically by the agent in the model picker. Add unlisted model IDs under **Custom models**.
 - **Commands & skills**: Agent slash commands appear under **Provider** in `/`; `$`-prefixed commands appear in the `$` skill menu.
-- **Native sessions**: When supported by the agent, expand its provider card, choose a project, and select **List sessions** to import existing sessions into CCode threads.
+- **Native sessions**: When supported by the agent, expand its provider card, choose a project, and select **List sessions** to import existing sessions into CCode threads. On mobile, open the agent in **Settings → Providers** and tap **Native sessions**.
 - **Text generation**: Select an ACP model in **Settings → Threads → Text generation model** to generate titles, commit messages, and PR descriptions.
 
 ## Permissions and terminals

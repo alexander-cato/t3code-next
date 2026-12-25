@@ -5,13 +5,13 @@ import {
   TEMPORARY_VM_HOURS,
   VirtualMachineError,
   VirtualMachineName,
-  type EnvironmentId,
-  type ScopedThreadRef,
   type VirtualMachineProvisionInput,
   type VirtualMachineInventoryEntry,
   type VirtualMachineInventoryTarget,
   type VirtualMachinePolicyInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/virtualMachine";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import {

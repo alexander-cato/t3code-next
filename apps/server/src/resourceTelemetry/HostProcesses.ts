@@ -1,12 +1,13 @@
-import type { HostPressureProcess } from "@t3tools/contracts";
-import { ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
+import { HostPressureProcess } from "@t3tools/contracts/resourceTelemetry";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 const HEAVIEST_PROCESS_COUNT = 5;
 const MIN_CORES = 0.25;

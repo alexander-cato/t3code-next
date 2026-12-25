@@ -1,13 +1,11 @@
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type { ServerTelemetryStatus } from "@t3tools/contracts/server";
 import {
   isTelemetryTierBelow,
-  type ServerTelemetryStatus,
+  CLIENT_LABS_SETTING_KEYS,
+  isTelemetryTier,
   type TelemetryTier,
-} from "@t3tools/contracts";
-import { CLIENT_LABS_SETTING_KEYS, isTelemetryTier } from "@t3tools/contracts/settings";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
-
+} from "@t3tools/contracts/settings";
 import { setClientLabsReader, setClientTelemetryTier } from "~/cloud/publicConfig";
 import {
   getClientSettings,
@@ -21,7 +19,6 @@ import { environmentPresentations } from "~/state/presentation";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession } from "~/state/session";
-
 import {
   createTelemetryFleet,
   type LocalTelemetryChoice,
@@ -29,6 +26,9 @@ import {
   telemetryHostsAtom,
   telemetryHostWriter,
 } from "./telemetryFleet.logic";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import * as Option from "effect/Option";
+import * as Atom from "effect/reactivity/Atom";
 
 /** This browser's saved choice. `null` until the settings load, and while they cannot be read. */
 function readLocalTelemetryChoice(): LocalTelemetryChoice {

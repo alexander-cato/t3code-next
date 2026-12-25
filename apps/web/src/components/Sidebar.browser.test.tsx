@@ -1,5 +1,6 @@
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { arrangeOrchestrators } from "@t3tools/client-runtime/orchestrator-presentation";
-import appCss from "../index.css?inline";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -17,29 +18,19 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
-import * as shelfHooks from "../state/olderSettledShelf";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  EnvironmentId,
-  IssueTrackerKind,
-  type LocalApi,
-  ProjectId,
-  ProviderInstanceId,
-  SourceControlProviderKind,
-  RunId,
-  ThreadId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
-
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
@@ -72,11 +63,17 @@ import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
-import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { SidebarProvider } from "./ui/sidebar";
+import type { LocalApi } from "@t3tools/contracts/ipc";
+import appCss from "../index.css?inline";
+import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
+import * as shelfHooks from "../state/olderSettledShelf";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+
+import Sidebar from "./Sidebar";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
   const actual = await original();
@@ -257,6 +254,49 @@ it("offers a way back when the environment filter hides every project", async ()
   await screen.getByRole("button", { name: "Show all environments" }).click();
   await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
   expect(useUiStateStore.getState().sidebarExcludedEnvironmentIds).toEqual([]);
+});
+
+// regression: #33251 opening a thread outside the project filter reset it to All projects
+it("keeps unrelated projects filtered out when a thread outside the filter opens", async () => {
+  using stack = new DisposableStack();
+  const ui = useUiStateStore.getState();
+  stack.defer(() => useUiStateStore.setState(ui, true));
+  const [filtered, opened, unrelated] = [project("web"), project("api"), project("docs")];
+  useUiStateStore.setState({
+    sidebarProjectScopeKeys: [`local:${filtered.workspaceRoot}`],
+    sidebarExcludedEnvironmentIds: [],
+  });
+  const openedThread = threadShell(opened.id, 1);
+  vi.mocked(useProjects).mockReturnValue([filtered, opened, unrelated]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    threadShell(filtered.id, 0),
+    openedThread,
+    threadShell(unrelated.id, 2),
+  ]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  stack.defer(() => vi.mocked(useProjects).mockRestore());
+  stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+  stack.defer(() => vi.mocked(useThreadRouteTarget).mockRestore());
+  const routeReveal = { observedKey: null, pendingKey: null };
+  const sidebar = () => (
+    <SidebarProvider>
+      <Sidebar routeReveal={routeReveal} />
+    </SidebarProvider>
+  );
+
+  await using screen = await render(sidebar());
+  await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
+  await expect.element(screen.getByText("Thread 1")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Thread 2")).not.toBeInTheDocument();
+
+  vi.mocked(useThreadRouteTarget).mockReturnValue({
+    kind: "server",
+    threadRef: scopeThreadRef(openedThread.environmentId, openedThread.id),
+  });
+  await screen.rerender(sidebar());
+  await expect.element(screen.getByText("Thread 1").first()).toBeInTheDocument();
+  expect(useUiStateStore.getState().sidebarProjectScopeKeys).not.toEqual([]);
+  await expect.element(screen.getByText("Thread 2")).not.toBeInTheDocument();
 });
 
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
@@ -1716,7 +1756,10 @@ describe("sidebar project orchestrator integration", () => {
       .element(screen.getByRole("button", { name: "owner-project", exact: true }))
       .toBeVisible();
     await expect.element(workerRow).not.toBeInTheDocument();
-    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([]);
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
+      ...scope,
+      `${owner.environmentId}:${ownerProject.workspaceRoot}`,
+    ]);
     await act(() => vi.advanceTimersToNextFrame());
     expect(routeReveal.pendingKey).toBeNull();
   });

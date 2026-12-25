@@ -3,33 +3,11 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import {
-  type EnvironmentId,
-  isGlobalOrchestratorThreadId,
-  isOrchestratorThreadId,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
-import { projectStandingKey } from "@t3tools/client-runtime/orchestrator-presentation";
-// Orchestrators key threads their own way; the sidebar's keys are scopedThreadKey.
-import { threadKey as orchestratorThreadKey } from "@t3tools/client-runtime/state/entities";
-import {
-  ensureOrchestrator,
-  readOrchestratorMenu,
-  runOrchestratorMenuAction,
-} from "../orchestratorActions";
-import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "./ui/dialog";
-import { useOrchestratorArrangement, useOrchestratorListPending } from "../state/orchestrators";
-import {
-  SidebarActiveOrchestrators,
-  useSidebarOrchestrators,
-} from "./sidebar/SidebarOrchestrators";
-import {
-  isOrchestratorRowOpen,
-  isOrchestratorRowPressing,
-  pickPrimaryOrchestratorRow,
-  type SidebarOrchestratorRow,
-} from "./sidebar/SidebarOrchestrators.logic";
-import { buildOrchestratorMenuItems } from "./threadOrchestratorMenu.logic";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ContextMenuSource } from "@t3tools/contracts/ipc";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   dropThreadContext,
   endThreadContextDrag,
@@ -38,9 +16,6 @@ import {
 import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { requestCustomSnooze } from "./customSnoozeDialogStore";
 import { useAtomValue } from "@effect/atom-react";
-import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
-import * as Schema from "effect/Schema";
 import {
   DndContext,
   useSensor,
@@ -104,16 +79,7 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  type ContextMenuSource,
-  type ScopedThreadRef,
-  type ThreadGroup,
-  type ThreadId,
-} from "@t3tools/contracts";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
-
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import {
   lazy,
@@ -132,7 +98,6 @@ import {
 import { flushSync } from "react-dom";
 import { useStore } from "zustand";
 import { type AnyRouter, type HistoryState, useMatches, useRouter } from "@tanstack/react-router";
-
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -149,15 +114,15 @@ import {
   threadTraversalDirectionFromCommand,
 } from "../keybindings";
 import { isModelPickerOpen } from "../modelPickerVisibility";
-import { isMacPlatform } from "~/lib/utils";
+import { isMacPlatform, cn } from "~/lib/utils";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
-  isSubfolderOfRepositoryGroup,
   pickableProjectGroups,
   selectProjectGroupingSettings,
+  isSubfolderOfRepositoryGroup,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
@@ -233,7 +198,6 @@ import {
 } from "../threadRoutes";
 import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
-import { cn } from "~/lib/utils";
 import {
   buildDraftActionMenuItems,
   buildGroupMenuItems,
@@ -352,6 +316,33 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
+import {
+  isGlobalOrchestratorThreadId,
+  isOrchestratorThreadId,
+} from "@t3tools/contracts/orchestrators";
+import { projectStandingKey } from "@t3tools/client-runtime/orchestrator-presentation";
+import { threadKey as orchestratorThreadKey } from "@t3tools/client-runtime/state/entities";
+import {
+  ensureOrchestrator,
+  readOrchestratorMenu,
+  runOrchestratorMenuAction,
+} from "../orchestratorActions";
+import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "./ui/dialog";
+import { useOrchestratorArrangement, useOrchestratorListPending } from "../state/orchestrators";
+import {
+  SidebarActiveOrchestrators,
+  useSidebarOrchestrators,
+} from "./sidebar/SidebarOrchestrators";
+import {
+  isOrchestratorRowOpen,
+  isOrchestratorRowPressing,
+  pickPrimaryOrchestratorRow,
+  type SidebarOrchestratorRow,
+} from "./sidebar/SidebarOrchestrators.logic";
+import { buildOrchestratorMenuItems } from "./threadOrchestratorMenu.logic";
+import * as Option from "effect/Option";
+import * as Atom from "effect/reactivity/Atom";
+import * as Schema from "effect/Schema";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -1195,6 +1186,7 @@ export default function Sidebar({
   const [optimisticDrop, setOptimisticDrop] = useState<SidebarOptimisticDrop | null>(null);
   const threadSearchInputRef = useRef<HTMLInputElement>(null);
   const clearSearchHistoryRef = useRef<HTMLButtonElement>(null);
+  const projectScopeTriggerRef = useRef<HTMLButtonElement>(null);
   const [searchFocused, setSearchFocused] = useState(false);
   const [threadSearchQuery, setThreadSearchQuery] = useState("");
   const recentSearches = useSearchQueryHistoryStore((state) => state.queries);
@@ -1278,16 +1270,14 @@ export default function Sidebar({
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
   const scopeGroups = pickableProjectGroups(projectGroups);
-  const {
-    projectScopeKeys: chosenProjectScopeKeys,
-    projectGroups: chosenProjectGroups,
-    scopedProjectKeys: chosenScopeProjectKeys,
-  } = resolveSidebarProjectScope({
-    groups: projectGroups,
-    keys: persistedProjectScopeKeys,
-    settings: projectGroupingSettings,
-    canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
-  });
+  const resolveProjectScope = (keys: readonly string[]) =>
+    resolveSidebarProjectScope({
+      groups: projectGroups,
+      keys,
+      settings: projectGroupingSettings,
+      canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
+    });
+  const chosenProjectScope = resolveProjectScope(persistedProjectScopeKeys);
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const showRecentSearches = searchFocused && !isSearchingThreads && recentSearches.length > 0;
   const showThreadList = !isSearchingThreads && !showRecentSearches;
@@ -1347,12 +1337,12 @@ export default function Sidebar({
   // scrolled away; a remount starts at the top, so each mount scrolls to the open
   // thread once. Render decides the widening, so the first frame of the new route
   // already lists the row; the active row's ref callback scrolls to it.
-  const { widensScope: revealWidensScope } = resolveSidebarRouteReveal({
+  const { hiddenThread: revealHiddenThread } = resolveSidebarRouteReveal({
     reveal: routeReveal,
     routeKey: routeRevealKey,
     routeKeyInPlace,
     isSearching: !showThreadList,
-    scopedProjectKeys: chosenScopeProjectKeys,
+    scopedProjectKeys: chosenProjectScope.scopedProjectKeys,
     delegatedUnderParent,
     // An unsent draft's key names no thread, so it never scans the list.
     findTarget: (key) => {
@@ -1362,12 +1352,35 @@ export default function Sidebar({
         const { environmentId, projectId } = projectRevealOwner;
         const projectKey = `${environmentId}:${projectId}` as const;
         const project = projectByKey.get(projectKey);
-        return project && !project.isScratch ? { projectKey } : undefined;
+        return project && !project.isScratch ? { projectKey, environmentId, projectId } : undefined;
       }
       return threads.find((candidate) => threadShellKey(candidate) === key);
     },
   });
-  const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
+  const revealProjectGroup =
+    revealHiddenThread === null
+      ? undefined
+      : scopeGroups.find((group) =>
+          group.memberProjectRefs.some(
+            (ref) =>
+              ref.environmentId === revealHiddenThread.environmentId &&
+              ref.projectId === revealHiddenThread.projectId,
+          ),
+        );
+  // A thread of an archived or missing project has no scope to add, so all projects show.
+  const widenedProjectScopeKeys =
+    revealHiddenThread === null
+      ? null
+      : revealProjectGroup === undefined
+        ? []
+        : [...persistedProjectScopeKeys, revealProjectGroup.projectKey];
+  const {
+    projectScopeKeys,
+    projectGroups: scopedProjectGroups,
+    scopedProjectKeys,
+  } = widenedProjectScopeKeys === null
+    ? chosenProjectScope
+    : resolveProjectScope(widenedProjectScopeKeys);
   const projectScopeKey = JSON.stringify([projectScopeKeys, excludedIds]);
   const changeEnvironmentFilter = useStableCallback((next: ReadonlySet<EnvironmentId>) => {
     const keys = filterSidebarProjectScopeKeysByEnvironment({
@@ -1405,10 +1418,10 @@ export default function Sidebar({
   // navigation handler can make the write.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes a route reveal's widened project scope back to the persisted sidebar scope and clears selection
   useEffect(() => {
-    if (!revealWidensScope) return;
+    if (widenedProjectScopeKeys === null) return;
     clearSelection();
-    setPersistedProjectScopeKeys([]);
-  }, [clearSelection, revealWidensScope, setPersistedProjectScopeKeys]);
+    setPersistedProjectScopeKeys(widenedProjectScopeKeys);
+  }, [clearSelection, widenedProjectScopeKeys, setPersistedProjectScopeKeys]);
   const revealActiveRow = useActiveRowReveal(routeReveal, routeRevealKey, routeKeyInPlace);
   const [departingThreadKey, setDepartingThreadKey] = useState<string | null>(null);
   if (departingThreadKey !== null && departingThreadKey !== routeThreadKey) {
@@ -1419,9 +1432,7 @@ export default function Sidebar({
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
-  const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
-  const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
   const searchEnvironmentLabels =
     environmentLabelById.size > 1
       ? Object.fromEntries(
@@ -4071,6 +4082,7 @@ export default function Sidebar({
                   hasProjects={projects.length > 0 || excludedIds.length > 0}
                   projectScope={
                     <SidebarProjectScopeMenu
+                      triggerRef={projectScopeTriggerRef}
                       environments={environments}
                       excludedEnvironmentIds={excludedEnvironmentIds}
                       onChangeEnvironmentFilter={changeEnvironmentFilter}
@@ -4242,7 +4254,10 @@ export default function Sidebar({
                       </span>
                       <button
                         type="button"
-                        onClick={() => setProjectScopeKeys([])}
+                        onClick={(event) => {
+                          setProjectScopeKeys([]);
+                          if (event.detail === 0) projectScopeTriggerRef.current?.focus();
+                        }}
                         className="inline-flex min-h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-3 text-xs font-medium text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       >
                         <T>Show all projects</T>

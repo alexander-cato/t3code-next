@@ -1,9 +1,8 @@
-import {
-  ThreadId,
-  type OrchestratorTask,
-  type TaskStage,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestratorTask } from "@t3tools/contracts/orchestrators";
+import type { TaskStage } from "@t3tools/contracts/taskStage";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+
 import { describe, expect, it } from "vite-plus/test";
 
 import { deliveryFacts, resolveTaskStages, taskStagePosition } from "./taskStages.ts";

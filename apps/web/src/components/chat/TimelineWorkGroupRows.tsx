@@ -5,8 +5,8 @@ import {
   workEntryIconName,
 } from "@t3tools/client-runtime/work-log/entry-icon";
 import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
-import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
-import { type ToolActivityIcon } from "@t3tools/contracts";
+import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
+import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import {
   liveThoughtLine,
   resolveViewedImageAsset,
@@ -23,7 +23,6 @@ import { T, useGT, useMessages, plural, part } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
-import ChatMarkdown from "../ChatMarkdown";
 import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
 import { ChevronDownIcon, ChevronRightIcon, Minimize2Icon, XIcon } from "lucide-react";
@@ -41,7 +40,7 @@ import { Spinner } from "../ui/spinner";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { cn } from "~/lib/utils";
 import { textDirection, type TextDirection } from "~/textDirection";
-import { type TimestampFormat } from "@t3tools/contracts/settings";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   TimelineRowCtx,
   TimelineRowActivityCtx,
@@ -71,6 +70,7 @@ import {
 } from "./TimelineWorkEntryRow.logic";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 import { useMcpServerIcon } from "./McpServerIconsContext";
+import ChatMarkdown from "../ChatMarkdown";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
   anchorKey,
@@ -546,6 +546,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
         )
       }
       active={live}
+      shimmer={live}
     />
   );
   const { groupId } = row;
@@ -570,6 +571,7 @@ function LiveActivityRow({
   toolIcon,
   failed = false,
   active = false,
+  shimmer = false,
 }: {
   label: ReactNode;
   /** The direction of a label the agent wrote. */
@@ -580,8 +582,10 @@ function LiveActivityRow({
   toolIcon?: ToolActivityIcon | undefined;
   failed?: boolean;
   active?: boolean;
+  shimmer?: boolean;
 }) {
   const animated = active && !failed;
+  const showShimmer = animated && shimmer;
   return (
     <div
       ref={animated ? observeVisibleAnimation : undefined}
@@ -595,8 +599,9 @@ function LiveActivityRow({
         toolIcon={toolIcon}
         failed={failed}
         announceFailure={failed}
+        active={animated && !shimmer}
       />
-      {animated ? (
+      {showShimmer ? (
         <ActivityShimmerOverlay>
           <LiveActivityContent
             label={label}
@@ -620,6 +625,7 @@ function LiveActivityContent({
   toolIcon,
   failed = false,
   announceFailure = false,
+  active = false,
   highlighted = false,
 }: {
   label: ReactNode;
@@ -666,8 +672,18 @@ function LiveActivityContent({
         ) : null
       }
       label={
-        <span className={cn("block truncate", highlighted && "text-foreground")} dir={dir}>
+        <span
+          className={cn(
+            "block truncate",
+            highlighted && "text-foreground",
+            active && "live-tool-shine relative",
+          )}
+          dir={dir}
+        >
           {label}
+          {active ? (
+            <ActivityShimmerOverlay className="truncate">{label}</ActivityShimmerOverlay>
+          ) : null}
         </span>
       }
       trailing={

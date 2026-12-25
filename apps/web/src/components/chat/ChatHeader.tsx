@@ -1,11 +1,6 @@
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  isGlobalOrchestratorThreadId,
-  isOrchestratorThreadId,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -63,6 +58,10 @@ import { ThreadTaskStageMenu } from "../orchestrator/TaskStage";
 import { ThreadOrchestratorButton } from "../orchestrator/ThreadOrchestratorButton";
 import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  isGlobalOrchestratorThreadId,
+  isOrchestratorThreadId,
+} from "@t3tools/contracts/orchestrators";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -337,6 +336,7 @@ export const ChatHeader = memo(function ChatHeader({
                         breadcrumbControlClass,
                         "gap-1.5 text-muted-foreground hover:text-foreground",
                       )}
+                      data-abandons-rename
                     />
                   }
                   label={
@@ -369,6 +369,7 @@ export const ChatHeader = memo(function ChatHeader({
                       breadcrumbControlClass,
                       "text-muted-foreground hover:text-foreground",
                     )}
+                    data-abandons-rename
                   />
                 }
                 label={originDescription ?? originTitle}
@@ -401,9 +402,10 @@ export const ChatHeader = memo(function ChatHeader({
               defaultValue={renamingTitle}
               onBlur={(event) => {
                 if (renameCommittedRef.current) return;
+                // Leaving by a breadcrumb button abandons an unfinished title; every other blur saves it.
                 if (
                   event.relatedTarget instanceof HTMLElement &&
-                  event.relatedTarget.closest("button")
+                  event.relatedTarget.closest("[data-abandons-rename]")
                 ) {
                   setRenaming(null);
                   return;

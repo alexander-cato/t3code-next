@@ -3,8 +3,10 @@ import {
   projectStandingKey,
   type ProjectShelf,
 } from "@t3tools/client-runtime/orchestrator-presentation";
-import { AuthSourceControlWriteScope, type ScopedProjectRef } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import { type ScopedProjectRef } from "@t3tools/contracts/environment";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useMemo } from "react";
 
 import { useProjects } from "../../state/entities";

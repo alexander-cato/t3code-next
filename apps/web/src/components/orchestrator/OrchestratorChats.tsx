@@ -1,4 +1,5 @@
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { setOrchestratorAgents } from "../../orchestratorActions";
 import { formatEnvironmentQueryError } from "../../state/query";
@@ -22,7 +23,6 @@ import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
-import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { CheckIcon, GitBranchIcon, MinusIcon, PanelRightOpenIcon, PlusIcon } from "lucide-react";

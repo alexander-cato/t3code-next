@@ -15,17 +15,15 @@ import {
   type WorkPrompt,
 } from "@t3tools/client-runtime/project-work";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type EnvironmentId,
-  type ProviderInstanceId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveTaskStages } from "@t3tools/shared/taskStages";
 import { Link } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { type ReactNode, useId, useState } from "react";
 
 import { cn } from "../../lib/utils";

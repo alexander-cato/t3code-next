@@ -1,18 +1,17 @@
 import {
   CommandId,
   type EnvironmentId,
-  type ModelSelection,
-  type RunId,
-  type ScopedThreadRef,
   type ThreadId,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-} from "@t3tools/contracts";
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   wasBootstrapThreadDeleted,
   wasBootstrapThreadNotCreated,
   thrownErrorMessage,
 } from "@t3tools/client-runtime/errors";
-import { Atom } from "effect/reactivity";
 import { type M, getMessages, msg, plural, part } from "gt-react";
 import {
   squashAtomCommandFailure,
@@ -27,10 +26,9 @@ import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-check
 import { rewindThread } from "@t3tools/client-runtime/state/thread-rewind";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentThreadDetails } from "../../state/threads";
-import { type ChatMessage } from "../../types";
-import { randomUUID } from "~/lib/utils";
+import type { ChatMessage } from "../../types";
+import { randomUUID, newThreadId } from "~/lib/utils";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { newThreadId } from "~/lib/utils";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -66,6 +64,7 @@ import {
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import * as Atom from "effect/reactivity/Atom";
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.

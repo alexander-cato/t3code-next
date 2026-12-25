@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import { ConnectorToolkit } from "./toolkits/connectors/tools.ts";
@@ -8,6 +8,7 @@ import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
+import * as McpSchema from "effect/ai/McpSchema";
 
 it("drops JSON noise, merges tagged unions, and keeps null where it is required", () => {
   const Every = Schema.Struct({ ms: Schema.Int });

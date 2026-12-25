@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 
 // Appended to these chats' own turns only, so no other chat's context grows.
 

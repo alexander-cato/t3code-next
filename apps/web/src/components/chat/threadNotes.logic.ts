@@ -1,9 +1,6 @@
-import {
-  THREAD_PIN_INPUT_MAX_LENGTH,
-  type AssistantCitation,
-  type ScopedThreadRef,
-  type ThreadMessagePin,
-} from "@t3tools/contracts";
+import { THREAD_PIN_INPUT_MAX_LENGTH, type ThreadMessagePin } from "@t3tools/contracts/threadNotes";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 const CITATION_TEXT_LENGTH = 80;
 

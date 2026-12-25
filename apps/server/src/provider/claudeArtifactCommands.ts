@@ -1,4 +1,4 @@
-import type { ServerProviderSlashCommand } from "@t3tools/contracts";
+import { ServerProviderSlashCommand } from "@t3tools/contracts/server";
 
 type ClaudeArtifactKind = "design" | "slides";
 

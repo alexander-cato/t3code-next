@@ -1,11 +1,13 @@
-import type * as EffectAcpSchema from "effect-acp/compat";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type {
-  ProviderOptionDescriptor,
   ServerProviderAuth,
   ServerProviderModel,
   ServerProviderSkill,
   ServerProviderSlashCommand,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+
+import type * as EffectAcpSchema from "effect-acp/compat";
+
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -16,10 +18,14 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
-import { ChildProcess, type ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import type { AcpSessionModeState } from "@t3tools/provider-acp/server/runtimeModel";
-import { findModelConfigOption } from "@t3tools/provider-acp/server/runtimeModel";
+import {
+  type AcpSessionModeState,
+  findModelConfigOption,
+} from "@t3tools/provider-acp/server/runtimeModel";
+
 import {
   acpProviderOptionDescriptors,
   flattenSelectChoices,

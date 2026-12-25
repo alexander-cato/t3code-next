@@ -6,37 +6,39 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { type AuthEnvironmentScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  type AuthEnvironmentScope,
-  AuthOrchestrationReadScope,
   CommandId,
   NodeId,
+  PlanId,
+  ProjectId,
+  ProviderSessionId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import {
   ORCHESTRATION_V2_WS_METHODS,
-  type OrchestrationProjectShell,
   type OrchestrationV2Command,
   OrchestrationV2DispatchCommandError,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   type Orchestrator,
   type OrchestratorContextFile,
   OrchestratorError,
   type OrchestratorFileContent,
   type OrchestratorHistoryItem,
   type OrchestratorList,
-  PreviewSessionLookupError,
-  type PreviewSessionSnapshot,
-  PlanId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderSessionId,
-  RunId,
-  RuntimeRequestId,
-  SourceControlProviderKind,
-  ThreadId,
-  type ThreadPullRequestLink,
-  TurnItemId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrators";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { PreviewSessionLookupError, type PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   createMemoryHistory,
   createRootRoute,

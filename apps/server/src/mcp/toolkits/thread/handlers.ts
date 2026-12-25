@@ -1,18 +1,21 @@
 import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
 
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   type CommandId,
-  type ProviderUserInputAnswers,
   type RuntimeRequestId,
-  ThreadId,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
   type RunId,
-  OrchestratorMcpFailure,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2Command,
-} from "@t3tools/contracts";
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { type ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
+
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -642,9 +645,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       Effect.gen(function* () {
         const { threads, projection, caller } = yield* readThread(input.threadId);
         const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
-        if (input.action === "settle") {
+        const byOwnAgent = caller?.id === projection.thread.id;
+        if (input.action === "settle" || (input.action === "archive" && byOwnAgent)) {
           return yield* threads
-            .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
+            .closeThread({ ...common, action: input.action, byOwnAgent })
             .pipe(Effect.mapError(dispatchFailure));
         }
         let command: OrchestrationV2Command;

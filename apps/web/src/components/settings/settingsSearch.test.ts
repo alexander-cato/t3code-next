@@ -1,15 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 import { mSource, type Msg } from "gt-react";
-
 import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
   isSettingsSearchScopeAvailable,
   searchSettings,
-  settingsNavGroups,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
   type SettingsSearchItem,
+  settingsNavGroups,
 } from "./settingsSearch";
 
 const ITEMS: ReadonlyArray<SettingsSearchItem> = [

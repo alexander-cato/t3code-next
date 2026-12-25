@@ -1,15 +1,17 @@
-import {
-  ComputerToolActInput,
-  ComputerToolError,
-  ComputerToolResult,
-  OrchestratorMcpFailure,
-} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as HostComputerUse from "../../../computerUse/HostComputerUse.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import {
+  ComputerToolActInput,
+  ComputerToolError,
+  ComputerToolResult,
+} from "@t3tools/contracts/hostComputerUse";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 
 const failure = Schema.Union([ComputerToolError, OrchestratorMcpFailure]);
 

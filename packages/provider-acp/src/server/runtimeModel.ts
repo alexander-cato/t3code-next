@@ -1,3 +1,7 @@
+import type {
+  ProviderApprovalDetails,
+  OrchestrationV2ProviderThreadNativeMetadata,
+} from "@t3tools/contracts/orchestrationV2";
 import * as EffectAcpSchema from "effect-acp/compat";
 import {
   deriveToolActivityPresentation,
@@ -13,12 +17,11 @@ import {
   mergeAcpChangedPaths,
   type AcpChangedPaths,
 } from "./clientPolicy.ts";
+
 import type {
-  OrchestrationV2ProviderThreadNativeMetadata,
-  ProviderApprovalDetails,
   ThreadTokenUsageSnapshot,
   ToolLifecycleItemType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerRuntime";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

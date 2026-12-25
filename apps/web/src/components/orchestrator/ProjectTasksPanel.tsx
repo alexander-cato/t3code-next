@@ -8,15 +8,14 @@ import {
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import { projectWorkSections } from "@t3tools/client-runtime/project-work";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import {
-  AuthSourceControlWriteScope,
   type ProjectTaskCursor,
   type ProjectTaskGroup,
   projectTaskGroup,
   type ProjectTaskState,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrators";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT, useMessages } from "gt-react";
 import {
   CheckIcon,

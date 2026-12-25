@@ -4,7 +4,7 @@ import {
   resolveTodoChat,
   todoPrompt,
 } from "@t3tools/client-runtime/state/todos";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";

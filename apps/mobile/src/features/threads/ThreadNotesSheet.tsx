@@ -1,11 +1,8 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { parseWikiLinks, resolveWikiLink } from "@t3tools/client-runtime/wiki-links";
-import {
-  isListedThreadLineage,
-  THREAD_NOTE_MAX_LENGTH,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import { THREAD_NOTE_MAX_LENGTH } from "@t3tools/contracts/threadNotes";
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";

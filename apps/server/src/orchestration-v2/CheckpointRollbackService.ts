@@ -1,15 +1,17 @@
 import {
   CheckpointId,
   CheckpointScopeId,
+  ProviderThreadId,
+  ThreadId,
   type CommandId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   isIntermediateCheckpointBaseline,
   latestProviderTurnForAttempt,
-  type OrchestrationV2DomainEvent,
-  ProviderThreadId,
   repositoryRewindCheckpoint,
-  ThreadId,
-  VcsProcessExitError,
-} from "@t3tools/contracts";
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -325,10 +327,7 @@ export const layer: Layer.Layer<
           projectCommands: TaskFolders.projectCommandsForLink(context.thread.linkOrigin),
           recreate: (checkout) =>
             gitWorkflow
-              .dropMissingWorktrees({
-                cwd: checkout.repositoryPath,
-                path: checkout.worktreePath,
-              })
+              .pruneWorktrees({ branch, cwd: checkout.repositoryPath, path: checkout.worktreePath })
               .pipe(
                 Effect.andThen(
                   gitWorkflow.createWorktree(
@@ -354,7 +353,7 @@ export const layer: Layer.Layer<
           const project = yield* projects.get(context.thread.projectId);
           if (Option.isSome(project)) {
             const recreate = gitWorkflow
-              .dropMissingWorktrees({ cwd: project.value.workspaceRoot, path: worktreePath })
+              .pruneWorktrees({ branch, cwd: project.value.workspaceRoot, path: worktreePath })
               .pipe(
                 Effect.andThen(
                   gitWorkflow.createWorktree(

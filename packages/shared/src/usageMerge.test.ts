@@ -1,12 +1,12 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   USAGE_CONTRACT_VERSION,
   USAGE_MERGE_COMPATIBLE_SINCE,
-  type EnvironmentId,
+  UsageSummary,
   type UsageBucket,
   type UsageDay,
   type UsageProviderKind,
-  UsageSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
@@ -82,6 +82,48 @@ function environment(id: string, usageSummary: UsageSummary): EnvironmentUsage {
 }
 
 describe("mergeUsage", () => {
+  it("subtracts Copilot overlap only for the two scans that measured it", () => {
+    const sdk = {
+      provider: "githubCopilot",
+      hostId: "host",
+      homePath: "/home/session-state",
+    } as const;
+    const acp = { provider: "copilot", hostId: "host", homePath: "/home" } as const;
+    const pair = () => {
+      const result = summary(
+        [bucket({ provider: acp.provider }), bucket({ provider: sdk.provider })],
+        [acp, sdk],
+      );
+      return {
+        ...result,
+        sources: result.sources.map((source) =>
+          source.fingerprint.provider === "copilot"
+            ? { ...source, copilotSessionOverlap: { transcriptPath: sdk.homePath, count: 1 } }
+            : source,
+        ),
+      };
+    };
+    const a = environment("a", pair());
+    const b = environment("b", {
+      ...summary([bucket({ provider: sdk.provider, model: "child" })], [sdk]),
+      readAt: "2026-08-07T01:00:00.000Z",
+      modelFilter: { exclude: [{ model: "claude-fable-5" }] },
+    });
+    for (const inputs of [
+      [a, b],
+      [b, a],
+    ]) {
+      expect(mergeUsage(inputs, USAGE_CONTRACT_VERSION).sessions).toBe(2);
+    }
+    const duplicate = environment("c", pair());
+    for (const inputs of [
+      [a, duplicate],
+      [duplicate, a],
+    ]) {
+      expect(mergeUsage(inputs, USAGE_CONTRACT_VERSION).sessions).toBe(1);
+    }
+  });
+
   it("distinguishes missing rates from zero savings across servers", () => {
     const reported = bucket({ costSource: "providerReported", cacheSavingsUsd: 0 });
     const costs = (...buckets: UsageBucket[]) =>

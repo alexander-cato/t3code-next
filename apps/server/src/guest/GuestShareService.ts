@@ -1,27 +1,29 @@
 import {
-  type ChatAttachment,
-  ChatAttachmentId,
   CommandId,
-  GUEST_SHARE_TTL_MS,
   GuestMessageId,
+  GuestShareId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import { type ChatAttachment, ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import {
+  GUEST_SHARE_TTL_MS,
   GuestShareCreateError,
   type GuestShareCreateInput,
   type GuestShareCreateResult,
-  GuestShareId,
   type GuestRedeemRequest,
-  type GuestStreamEvent,
   type GuestSubmitRequest,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2CommandOutputFrame,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2GetTurnItemResult,
-  type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2ThreadStreamItem,
-  type OrchestrationV2TurnItem,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
-import { isComputerUseTool, namesComputerUseTool } from "@t3tools/shared/t3McpToolPresentation";
+} from "@t3tools/contracts/guestShare";
+import type { GuestStreamEvent } from "@t3tools/contracts/guestStream";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2CommandOutputFrame,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2GetTurnItemResult,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ThreadStreamItem,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   htmlRenderFromToolItem,
   OPENCODE_CODE_MODE_TOOL_NAME,
@@ -90,6 +92,7 @@ import {
   matchesImageSignature,
   repliesShowImage,
 } from "./guestAttachments.ts";
+import { isComputerUseTool, namesComputerUseTool } from "@t3tools/shared/t3McpToolPresentation";
 
 const SIGNING_SECRET_NAME = "guest-share-signing-key";
 const SHARE_ID_BYTES = 16;
@@ -310,7 +313,10 @@ const guestTurnItem = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem =
     mentionsComputerUseTool([item.title, item.description, item.input, item.output])
   ) {
     const { output: _output, description: _description, ...shown } = item;
-    return { ...shown, title: null, input: WITHHELD };
+    return { ...shown, title: null, savedOutputPath: null, input: WITHHELD };
+  }
+  if (item.type === "command_execution" && item.savedOutputPath) {
+    return { ...item, savedOutputPath: null };
   }
   if (item.type !== "file_change") return item;
   const { diffStr: _diff, oldStr: _old, newStr: _new, ...shown } = item;
@@ -906,6 +912,7 @@ const make = Effect.gen(function* () {
       Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
     );
     return commandOutputs.subscribe({ threadId: item.threadId, itemId: item.id }).pipe(
+      Stream.map((frame) => (frame.savedOutputPath ? { ...frame, savedOutputPath: null } : frame)),
       // A lost hub stream ends the output; the row reloads it when reopened.
       Stream.catchCause(() => Stream.empty),
       Stream.interruptWhen(Effect.raceAll([shareEnded, untilExpiry, untilRevoked(session)])),

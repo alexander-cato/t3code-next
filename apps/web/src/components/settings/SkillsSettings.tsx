@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   SkillCatalogBackup,
   SkillLibraryEntry,
   SkillLibraryMutation,
@@ -10,7 +10,7 @@ import type {
   SkillSource,
   SkillSourcePreview,
   SkillTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/skillLibrary";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { CloudUploadIcon, DownloadIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";

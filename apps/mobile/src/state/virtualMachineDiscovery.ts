@@ -1,6 +1,6 @@
 import { type AtomCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 
 /** Whether an environment lists VMs. While read, it asks for the inventory once per permitted session. */
 export function createVirtualMachineDiscovery<A, E>(options: {

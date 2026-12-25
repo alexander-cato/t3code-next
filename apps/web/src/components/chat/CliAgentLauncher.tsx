@@ -3,13 +3,13 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   TERMINAL_CHAT_HANDOFF_ID,
   TERMINAL_CLI_ID_PREFIX,
-  type ScopedThreadRef,
   type TerminalLaunchAgentInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/terminal";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT, useMessages } from "gt-react";
 import { SquareTerminalIcon } from "lucide-react";
 import { useId, useState } from "react";

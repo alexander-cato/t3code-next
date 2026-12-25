@@ -1,18 +1,18 @@
+import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import {
-  CommandId,
-  EnvironmentId,
-  MessageId,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   REWIND_BUSY_MESSAGE,
   REWIND_THREAD_CHANGED_MESSAGE,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { ThreadStructure } from "./models.ts";

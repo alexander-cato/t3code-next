@@ -1,5 +1,6 @@
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { Maximize2Icon, PanelRightIcon, PanelTopIcon, Rows2Icon, XIcon } from "lucide-react";
@@ -25,7 +26,11 @@ import {
   openThreadInSplit,
   promoteSplitPane,
 } from "../../workspaceActions";
-import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import {
+  selectThreadRightPanelState,
+  showPanelOnPage,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import { updateWorkspaceLayout, useWorkspaceLayoutStore } from "../../workspaceLayoutStore";
 import {
   MAIN_PANE,
@@ -305,6 +310,14 @@ function SplitThreadPane(props: {
   const close = () => closeSplitPane(props.threadKey);
   const threadRef = parseScopedThreadKey(props.threadKey);
   const shell = useQuietThreadShell(threadRef);
+  const showPanel = useStableCallback(promote);
+  const { threadKey } = props;
+  const visible = shell !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the split has no panel of its own, so a panel open promotes it while mounted
+  useEffect(() => {
+    const ref = parseScopedThreadKey(threadKey);
+    if (visible && ref) return showPanelOnPage(ref, showPanel);
+  }, [showPanel, threadKey, visible]);
   if (threadRef === null || shell === null) return null;
   const title = shell.title.trim() || gt`Untitled thread`;
   // The diff panel and terminal belong to the main view, so both make this thread the main one.

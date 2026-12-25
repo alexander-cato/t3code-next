@@ -6,7 +6,8 @@ import {
   type EnvironmentTodos,
   type OpenedTodo,
 } from "@t3tools/client-runtime/state/todos";
-import { type EnvironmentId, TODOS_DONE_LISTED } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { TODOS_DONE_LISTED } from "@t3tools/contracts/todos";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentSummaries } from "./presentation";

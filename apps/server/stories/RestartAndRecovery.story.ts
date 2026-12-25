@@ -1,7 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 
 describe("Spec: Server Restart Continuation & Recovery", () => {
   const autoContinueStory = Story.make({

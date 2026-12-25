@@ -1,10 +1,11 @@
-import { RESTART_PROMPT_UNCONFIRMED } from "@t3tools/contracts";
-import type {
-  OrchestrationV2LimitRecovery,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+import {
+  RESTART_PROMPT_UNCONFIRMED,
+  type OrchestrationV2LimitRecovery,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+
 import * as DateTime from "effect/DateTime";
 
 type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;

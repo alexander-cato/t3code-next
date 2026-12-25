@@ -1,5 +1,5 @@
 import { orchestratorChatStatus } from "@t3tools/client-runtime/orchestrator-presentation";
-import { ProjectId, RunId } from "@t3tools/contracts";
+import { ProjectId, RunId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadFixture } from "../../test-fixtures";

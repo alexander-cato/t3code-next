@@ -1,3 +1,4 @@
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
@@ -106,6 +107,9 @@ describe("OIDC relay authentication", () => {
         managedEndpointNamespace: undefined,
       });
       const layerIdentity = IdentityProvider.layer.pipe(
+        Layer.provide(Signature.layerWebCrypto),
+        Layer.provide(FetchHttpClient.layer),
+        Layer.provide(SecureRandom.layerWebCrypto),
         Layer.provide(RelayConfiguration.layer(settings)),
       );
       const identityProvider = yield* IdentityProvider.IdentityProvider.pipe(

@@ -1,4 +1,5 @@
-import { isOrchestratorThreadId } from "@t3tools/contracts";
+import { isOrchestratorThreadId } from "@t3tools/contracts/orchestrators";
+
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
 

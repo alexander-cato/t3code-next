@@ -105,6 +105,10 @@ export function useActiveRowReveal(
   return revealRow;
 }
 
+type RevealProject = Pick<VisibleThreadListThread, "environmentId" | "projectId"> & {
+  readonly projectKey: string;
+};
+
 // Render records the route before deciding, so the first render of a new route
 // already widens the scope. Only a route reveal widens: the once-per-mount
 // scroll never changes a scope the user chose.
@@ -115,10 +119,11 @@ export function resolveSidebarRouteReveal(input: {
   readonly isSearching: boolean;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly delegatedUnderParent: ReadonlySet<string>;
-  readonly findTarget: (
-    key: string,
-  ) => VisibleThreadListThread | { readonly projectKey: string } | undefined;
-}): { readonly pendingKey: string | null; readonly widensScope: boolean } {
+  readonly findTarget: (key: string) => VisibleThreadListThread | RevealProject | undefined;
+}): {
+  readonly pendingKey: string | null;
+  readonly hiddenThread: VisibleThreadListThread | RevealProject | null;
+} {
   const { reveal, routeKey, isSearching, scopedProjectKeys, delegatedUnderParent, findTarget } =
     input;
   const pendingKey = pendingSidebarRouteReveal(reveal, routeKey, input.routeKeyInPlace);
@@ -135,5 +140,5 @@ export function resolveSidebarRouteReveal(input: {
       : filterVisibleThreadListThreads([target], { delegatedUnderParent }).length === 1 &&
         filterVisibleThreadListThreads([target], { scopedProjectKeys, delegatedUnderParent })
           .length === 0);
-  return { pendingKey, widensScope };
+  return { pendingKey, hiddenThread: widensScope ? target : null };
 }

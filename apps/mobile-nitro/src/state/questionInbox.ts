@@ -1,7 +1,10 @@
-import { Atom } from "effect/reactivity";
-import type { QuestionDrafts } from "@t3tools/client-runtime/state/question-inbox";
+import * as Atom from "effect/reactivity/Atom";
+import {
+  type QuestionDrafts,
+  createQuestionInbox,
+} from "@t3tools/client-runtime/state/question-inbox";
 import { questionAnswerModel } from "@t3tools/client-runtime/state/thread-requests";
-import { createQuestionInbox } from "@t3tools/client-runtime/state/question-inbox";
+
 import { recoverComposerText } from "../features/thread/Composer.tsx";
 import { appAtomRegistry } from "./registry.ts";
 import { readEnvironmentScope } from "./server.ts";

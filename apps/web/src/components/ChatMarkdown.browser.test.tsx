@@ -1,27 +1,36 @@
-import {
-  DEFAULT_READ_ALOUD_SETTINGS,
-  EnvironmentId,
-  ProjectId,
-  SourceControlProviderKind,
-  ThreadId,
-  type PullRequestSummary,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { readAloudText } from "@t3tools/shared/read-aloud";
-import { AsyncResult } from "effect/reactivity";
-import { type ReactElement } from "react";
+import type { ReactElement } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
-
 import { act, render } from "../../test/render";
-import "../index.css";
-
 import { filesystemEnvironment } from "../state/filesystem";
 import { hostRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { markdownTree } from "../markdown/wordsHast";
+import { ChunkedMarkdown } from "./files/ChunkedMarkdown";
+import {
+  chatMarkdownClipboardPayload,
+  serializeRenderedMarkdownFragment,
+  serializeTableElementForChat,
+  serializeTableElementToCsv,
+  serializeTableElementToHtml,
+} from "@t3tools/shared/markdownClipboard";
+import { readAloudController } from "../speech/readAloud";
+import {
+  jumpReadAloudOnClick,
+  readAloudHighlightRoot,
+  readAloudSourceAt,
+} from "../speech/readAloudHighlight";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+
+import "../index.css";
 
 const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
   workspaceSearch: vi.fn(),
@@ -130,7 +139,7 @@ vi.mock(import("../state/server"), async (original) => {
   };
 });
 vi.mock(import("../state/session"), async (original) => {
-  const { AuthStandardClientScopes } = await import("@t3tools/contracts");
+  const { AuthStandardClientScopes } = await import("@t3tools/contracts/auth");
   const granted = new Set<string>(AuthStandardClientScopes);
   const hasScope = (environmentId: unknown, scope: string) =>
     environmentId !== null && granted.has(scope);
@@ -256,20 +265,6 @@ vi.mock(import("../speech/readAloud"), async () => {
 });
 
 import ChatMarkdown from "./ChatMarkdown";
-import { ChunkedMarkdown } from "./files/ChunkedMarkdown";
-import {
-  chatMarkdownClipboardPayload,
-  serializeRenderedMarkdownFragment,
-  serializeTableElementForChat,
-  serializeTableElementToCsv,
-  serializeTableElementToHtml,
-} from "@t3tools/shared/markdownClipboard";
-import { readAloudController } from "../speech/readAloud";
-import {
-  jumpReadAloudOnClick,
-  readAloudHighlightRoot,
-  readAloudSourceAt,
-} from "../speech/readAloudHighlight";
 
 it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
   const markdown =
@@ -1017,7 +1012,7 @@ describe("ChatMarkdown workspace file opens", () => {
     await using screen = await renderText("`./src/newFile.ts:12` and `././src/newFile.ts`", {
       cwd: "/repo",
       threadRef,
-      agentDirectories: () => [() => ["/child"]],
+      agentDirectories: () => ({ worked: [() => ["/child"]] }),
     });
     const opened = [];
     for (const link of screen.container.querySelectorAll("a")) {
@@ -1031,6 +1026,30 @@ describe("ChatMarkdown workspace file opens", () => {
       ["/child/src/newFile.ts", undefined],
     ]);
     expect(workspaceSearch).not.toHaveBeenCalled();
+  });
+  // regression: #63956 a Windows host finds a file under any case, in a folder `git -C` named too
+  it("opens the workspace's file under another case before one where git -C ran", async () => {
+    setup();
+    filesystemMetadata.mockImplementation(async ({ input }: { input: { paths: string[] } }) =>
+      AsyncResult.success({
+        entries: input.paths.map((path) =>
+          path.startsWith("C:\\other") ? { kind: "file" } : null,
+        ),
+      }),
+    );
+    workspaceSearch.mockResolvedValue(
+      AsyncResult.success({ entries: [{ path: "packages/app/SRC/utils.ts", kind: "file" }] }),
+    );
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    await using screen = await renderText("`src/utils.ts`", {
+      cwd: "C:\\chat",
+      threadRef,
+      agentDirectories: () => ({ worked: [], git: () => ["C:\\other"] }),
+    });
+    await act(async () => screen.container.querySelector("a")!.click());
+
+    await vi.waitFor(() => expect(openFile).toHaveBeenCalledOnce());
+    expect(openFile.mock.lastCall?.slice(1)).toEqual(["packages/app/SRC/utils.ts", undefined]);
   });
 });
 
@@ -1046,7 +1065,7 @@ describe("ChatMarkdown media previews", () => {
     await using screen = await renderText("[Shot](shot.png)", {
       cwd: "/repo",
       threadRef,
-      agentDirectories: () => [() => ["/agent"]],
+      agentDirectories: () => ({ worked: [() => ["/agent"]] }),
     });
     contextMenuChoice.value = "preview-media";
     await act(async () =>
@@ -1470,7 +1489,10 @@ describe("ChatMarkdown copy", () => {
     range.selectNode(note);
     selection.removeAllRanges();
     selection.addRange(range);
-    expect(chatMarkdownClipboardPayload(selection)?.text).toBe("[^2]: Second.");
+    const payload = chatMarkdownClipboardPayload(selection)!;
+    expect(payload.text).toBe("[^2]: Second.");
+    const pasted = new DOMParser().parseFromString(payload.html, "text/html").body;
+    expect(pasted.textContent?.trim()).toBe("Second.");
   });
 
   it("copies part of inline code without prose escapes", async () => {

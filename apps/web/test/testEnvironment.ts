@@ -21,28 +21,24 @@ import type {
   EnvironmentUnaryRpcTag,
   WsRpcProtocolClient,
 } from "@t3tools/client-runtime/rpc";
+import { type AuthEnvironmentScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import { EnvironmentId, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import {
-  type AuthEnvironmentScope,
-  AuthStandardClientScopes,
-  EnvironmentId,
-  type OrchestrationProjectShell,
-  ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-  type ProjectId,
-  ProviderInstanceId,
-  ServerConfig,
-  type ThreadId,
-  WS_METHODS,
-  WsRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ServerConfig } from "@t3tools/contracts/server";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { AsyncResult } from "effect/reactivity";
-import { RpcSchema } from "effect/rpc";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";

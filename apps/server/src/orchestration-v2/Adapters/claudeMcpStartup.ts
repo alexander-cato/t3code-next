@@ -1,11 +1,13 @@
 import type { McpServerStatus } from "@anthropic-ai/claude-agent-sdk";
-import type { ProviderInstanceId, ProviderThreadId, ThreadId } from "@t3tools/contracts";
+
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import type { ClaudeAgentSdkQuerySession } from "./ClaudeAdapterSupport.ts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 type Query = Pick<ClaudeAgentSdkQuerySession, "mcpServerStatus" | "reconnectMcpServer">;
 

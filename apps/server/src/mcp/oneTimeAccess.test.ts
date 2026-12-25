@@ -1,25 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { assert, it } from "@effect/vitest";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSettingsWriteScope,
-  ChatImageAttachment,
-  CommandId,
-  EventId,
-  MessageId,
-  NodeId,
-  makeOrchestratorThreadId,
-  type OrchestrationV2ConversationMessage,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderInteractionMode,
-  RunId,
-  type RuntimeMode,
-  ScheduledTaskId,
-  ThreadId,
-} from "@t3tools/contracts";
+
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
@@ -61,6 +43,22 @@ import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as OneTimeAccess from "./oneTimeAccess.ts";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
+import {
+  CommandId,
+  EventId,
+  MessageId,
+  NodeId,
+  ProjectId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { makeOrchestratorThreadId } from "@t3tools/contracts/orchestrators";
+import { type OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ProviderInteractionMode, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 const instanceId = ProviderInstanceId.make("codex");

@@ -1,6 +1,6 @@
 import type { ProjectShelf } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import type { ProjectStatus } from "./projectStatus";
 

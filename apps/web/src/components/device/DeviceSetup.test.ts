@@ -1,4 +1,4 @@
-import type { DeviceServiceState } from "@t3tools/contracts";
+import type { DeviceServiceState } from "@t3tools/contracts/device";
 import { describe, expect, it } from "vite-plus/test";
 
 import { deviceHubReadiness, incompleteListings, platformSetupStatus } from "./DeviceSetup";

@@ -1,4 +1,5 @@
-import type { PreviewSessionSnapshot } from "@t3tools/contracts";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+
 import { describe, expect, it } from "vite-plus/test";
 
 import { webMcpDocument } from "./previewWebMcp.ts";

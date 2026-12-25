@@ -55,7 +55,7 @@ CCode is an open-source control plane for coding agents. It gives the coding age
 - [Permission modes](./permission-modes.md) — Supervised, Auto-accept edits, Auto, Full access, push-hook prompts, and provider differences.
 - [Diffs and workspace files](./diffs.md) — Turn diffs, branch comparisons, commits view, file editor, and inline review comments.
 - [IDE editor](./ide-editor.md) — Monaco editing with problems, quick fixes, rename, go to definition, and JavaScript debugging.
-- [Source control](./source-control.md) — GitHub, GitLab, Forgejo/Gitea, Bitbucket, Azure DevOps, GitCafe, Cursor Origin, Linear and Jira issues, PR review guides, stacks, and PR watching.
+- [Source control](./source-control.md) — GitHub, GitLab, Forgejo/Gitea, Bitbucket (Cloud and Data Center), Azure DevOps, GitCafe, Cursor Origin, Linear and Jira issues, PR review guides, stacks, and PR watching.
 - [Activity log](./activity-log.md) — Inspecting tool calls, hiding work logs / Zen mode, and screen reader announcements.
 - [Subagents and delegation](./subagents.md) — Parallel CCode-delegated and provider-native subagents.
 - [Orchestrator](./orchestrator.md) — Each project's permanent place to see where it stands and direct its work.
@@ -101,6 +101,7 @@ CCode is an open-source control plane for coding agents. It gives the coding age
 - [Pi](./providers-pi.md) — Pi setup, extensions, thinking/speed tiers, and folder trust.
 - [Muse Code](./providers-muse.md) — Muse CLI, `META_API_KEY`, and limitations.
 - [fx](./providers-fx.md) — fx backends, effort, skills, and permissions.
+- [GitHub Copilot](./providers-copilot.md) — Copilot CLI sign-in, context window, permissions, and moving from ACP.
 - [ACP providers](./providers-acp.md) — ACP Registry agents (including Factory Droid), Oh My Pi, and local ACP commands.
 
 ### Remote, mobile & integrations

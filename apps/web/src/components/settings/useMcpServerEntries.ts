@@ -5,7 +5,7 @@ import {
   projectCheckouts,
   projectMcpServerConfigs,
 } from "@t3tools/client-runtime/tools-settings";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useMessages } from "gt-react";
 
 import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";

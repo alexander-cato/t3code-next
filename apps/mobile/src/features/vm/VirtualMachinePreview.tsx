@@ -1,5 +1,5 @@
 import { virtualMachineViewerUrl } from "@t3tools/client-runtime/state/virtual-machines";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import * as Option from "effect/Option";
 import { AppState, View } from "react-native";

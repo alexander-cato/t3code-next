@@ -15,14 +15,16 @@ import {
   selectEnvironmentQueryTimestamp,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationReadScope,
-  AuthSourceControlWriteScope,
   type ProjectTaskCursor,
+  type ProjectTaskGroup,
   type ProjectTaskState,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
-import { Atom, AsyncResult } from "effect/reactivity";
+  projectTaskGroup,
+} from "@t3tools/contracts/orchestrators";
+import { type ScopedProjectRef } from "@t3tools/contracts/environment";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
@@ -40,7 +42,6 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 
 import { projectWorkSections } from "@t3tools/client-runtime/project-work";
-import { type ProjectTaskGroup, projectTaskGroup } from "@t3tools/contracts";
 import type { ProjectWorkCreation } from "@t3tools/client-runtime/orchestrator-presentation";
 import { projectPromptsAtom } from "../../state/orchestrators.ts";
 import { Note } from "./WorkDetails.tsx";

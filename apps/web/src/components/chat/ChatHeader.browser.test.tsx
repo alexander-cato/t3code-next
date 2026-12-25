@@ -1,7 +1,12 @@
-import { EnvironmentId, ProjectId, type ProjectTaskPage, ThreadId } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { EnvironmentId, ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import { render } from "../../../test/render";
+import { orchestratorEnvironment } from "../../state/orchestrators";
+import { ChatHeader } from "./ChatHeader";
+import type { ProjectTaskPage } from "@t3tools/contracts/orchestrators";
 
 const persisted = vi.hoisted(() => ({ title: "" }));
 const openMenu = vi.hoisted(() => vi.fn());
@@ -31,10 +36,7 @@ vi.mock(import("../../state/shell"), async (original) => ({
   useEnvironmentShellStatus: () => "live" as const,
 }));
 
-import { render } from "../../../test/render";
-import { orchestratorEnvironment } from "../../state/orchestrators";
 import ProjectTasksPanel from "../orchestrator/ProjectTasksPanel";
-import { ChatHeader } from "./ChatHeader";
 
 function header(title: string) {
   return (

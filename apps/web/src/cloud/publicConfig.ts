@@ -1,15 +1,14 @@
-import type { TelemetryTier } from "@t3tools/contracts";
+import type { TelemetryTier } from "@t3tools/contracts/settings";
 import {
   clerkFrontendApiHostnameFromPublishableKey,
   relayClerkTokenOptions,
 } from "@t3tools/shared/relayAuth";
-import { normalizeOidcIssuer } from "@t3tools/shared/oidc";
 import { makeConsent } from "@t3tools/shared/relayTracing";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import { resolveForkTracingConfig } from "@t3tools/shared/forkTelemetry";
-import * as Schema from "effect/Schema";
-
 import { isHostedStaticApp } from "../hostedPairing";
+import { normalizeOidcIssuer } from "@t3tools/shared/oidc";
+import * as Schema from "effect/Schema";
 
 export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
   "CloudPublicConfigMissingError",

@@ -1,5 +1,5 @@
-import type { UsageProviderKind } from "@t3tools/contracts";
 import { T } from "gt-react";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 
 /** What turning on usage access lets T3 Code read for this agent. Keep in step with its usage reader. */
 export function UsageAccessReads({ provider }: { readonly provider: UsageProviderKind }) {

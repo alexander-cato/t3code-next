@@ -1,14 +1,9 @@
-import {
-  NATIVE_QUOTA_PROVIDERS,
-  type EnvironmentId,
-  type NativeQuotaProvider,
-  type SecretReference,
-  type UnifiedSettings,
-} from "@t3tools/contracts";
-import { parseUrl } from "@t3tools/shared/url";
+import { isUsageSourceUrl, usageSourceId } from "@t3tools/client-runtime/usage-sources";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
+import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { T, useGT, Var } from "gt-react";
 import { useId, useState } from "react";
-
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { Button } from "../ui/button";
 import {
@@ -21,9 +16,12 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
-import { sourceIdFromUrl } from "./AddUsageLimitSourceDialog.logic";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { Label } from "../ui/label";
+import {
+  NATIVE_QUOTA_PROVIDERS,
+  type NativeQuotaProvider,
+} from "@t3tools/contracts/providerUsageLimits";
 
 /** Send the management key once to server secret storage; settings retain only a redaction marker. */
 export function AddUsageLimitSourceDialog({
@@ -55,16 +53,11 @@ export function AddUsageLimitSourceDialog({
   const preset = nativeProvider ? NATIVE_QUOTA_PROVIDERS[nativeProvider] : undefined;
   const trimmedUrl = preset?.url ?? url.trim();
   const http = kind === "http";
-  const endpoint = parseUrl(trimmedUrl);
   const canSave =
     keyValid &&
     (!preset || managementKey !== "") &&
-    (http
-      ? endpoint !== null &&
-        /^https?:$/.test(endpoint.protocol) &&
-        !endpoint.username &&
-        !endpoint.password
-      : trimmedUrl.length > 0 && managementKey !== "");
+    isUsageSourceUrl(kind, trimmedUrl) &&
+    (http || managementKey !== "");
 
   const reset = () => {
     setLabel("");
@@ -75,7 +68,7 @@ export function AddUsageLimitSourceDialog({
 
   const save = () => {
     if (!canSave) return;
-    const id = sourceIdFromUrl(trimmedUrl, sources, kind);
+    const id = usageSourceId(trimmedUrl, sources, kind);
     updateSettings({
       usageLimitSources: {
         [id]: {

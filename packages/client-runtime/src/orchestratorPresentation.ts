@@ -1,36 +1,42 @@
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import {
-  DEFAULT_SERVER_SETTINGS,
-  type EnvironmentId,
   type DeliveryStage,
   type OrchestratorTask,
   type OrchestratorHistoryItem,
   ORCHESTRATOR_RECOVERY_LIMIT,
-  RECENT_PROJECT_USE_MS,
   isGlobalOrchestratorThreadId,
-  type ServerSettings,
-  isListedThreadLineage,
-  linkOriginIsFenced,
   isOrchestratorThreadId,
   type Orchestrator,
   type OrchestratorAgent,
   type OrchestratorQueuedAgent,
   type OrchestratorList,
-  type ProjectId,
   type ProjectTask,
   type ProjectTasksInput,
   type ProjectTaskPage,
-  type OrchestrationV2ShellSnapshot,
   ProjectTaskState,
   projectTaskGroup,
-  type ScheduledTask,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-  type TaskStage,
-  type ThreadId,
-  type TurnItemId,
-  type ThreadPullRequestLink,
-  type WellKnownTaskStageKey,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrators";
+
+import {
+  RECENT_PROJECT_USE_MS,
+  isListedThreadLineage,
+  linkOriginIsFenced,
+  type OrchestrationV2ShellSnapshot,
+} from "@t3tools/contracts/orchestrationV2";
+
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+
+import type { TaskStage, WellKnownTaskStageKey } from "@t3tools/contracts/taskStage";
+
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   assignmentStage,
@@ -48,7 +54,7 @@ import {
 } from "@t3tools/shared/threadPullRequests";
 import { parseUrl } from "@t3tools/shared/url";
 import * as DateTime from "effect/DateTime";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg, part, plural, type M } from "gt-i18n";
 
 import { threadKey } from "./state/entities.ts";

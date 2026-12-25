@@ -2,15 +2,13 @@ import {
   mcpGatewayMigrationOrigin,
   type AgentMcpServer,
   type AgentMcpServerSource,
-  type EnvironmentId,
   type ListedAgentMcpServerSource,
   type McpServerConfig,
   type McpServerTransport,
-  type ProjectId,
-  type ProviderDriverKind,
-  type ServerSettings,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { T, useGT, useMessages, part, plural } from "gt-react";
 import { BuildingIcon, ChevronRightIcon, EllipsisIcon } from "lucide-react";

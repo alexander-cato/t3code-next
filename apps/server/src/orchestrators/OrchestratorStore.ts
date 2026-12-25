@@ -1,35 +1,4 @@
 import {
-  ChatAttachment,
-  CommandId,
-  isOrchestratorThreadId,
-  isGlobalOrchestratorThreadId,
-  OrchestratorTask,
-  type OrchestratorHistory,
-  type OrchestratorHistoryInput,
-  type OrchestratorHistoryItem,
-  type ProjectTasksInput,
-  ProviderInstanceId,
-  linkOriginIsFenced,
-  MessageId,
-  ModelSelection,
-  ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
-  OrchestrationV2Actor,
-  OrchestrationV2CreationSource,
-  OrchestrationV2ThreadReference,
-  OrchestrationV2ThreadLaunchWorkspaceStrategy,
-  type OrchestrationV2ThreadShell,
-  type Orchestrator,
-  type OrchestratorAgent,
-  type OrchestratorQueuedAgent,
-  ProjectId,
-  ProviderInteractionMode,
-  RuntimeMode,
-  ThreadId,
-  ThreadPullRequestKey,
-  ThreadToolOverrides,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
-import {
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -56,6 +25,40 @@ import { importHubs } from "./hubImport.ts";
 import * as OrchestratorReports from "./OrchestratorReports.ts";
 import * as OrchestratorContext from "./OrchestratorContext.ts";
 import { agentNote, globalOrchestratorNote, orchestratorNote } from "./orchestratorPrompt.ts";
+import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import {
+  CommandId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  isOrchestratorThreadId,
+  isGlobalOrchestratorThreadId,
+  OrchestratorTask,
+  type OrchestratorHistory,
+  type OrchestratorHistoryInput,
+  type OrchestratorHistoryItem,
+  type ProjectTasksInput,
+  ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
+  type Orchestrator,
+  type OrchestratorAgent,
+  type OrchestratorQueuedAgent,
+} from "@t3tools/contracts/orchestrators";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  linkOriginIsFenced,
+  OrchestrationV2Actor,
+  OrchestrationV2CreationSource,
+  OrchestrationV2ThreadReference,
+  OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
+import { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 
 /** Marks an agent whose past the orchestrator never asked about: only later news is reported. */
 export const BASELINE = "baseline";

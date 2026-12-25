@@ -1,30 +1,3 @@
-import {
-  VIRTUAL_MACHINE_RETENTION_DAYS,
-  TEMPORARY_VM_HOURS,
-  TEMPORARY_VM_LIMIT,
-  VirtualMachineError,
-  VirtualMachineSavedPolicy,
-  VirtualMachineInventoryTarget,
-  type VirtualMachineInventoryEntry,
-  type VirtualMachinePolicyInput,
-  VirtualMachineName,
-  ThreadId,
-  type VirtualMachineControlInput,
-  type VirtualMachineProvisionInput,
-  type VirtualMachineDownloadInput,
-  type VirtualMachineExecInput,
-  type VirtualMachineExecResult,
-  type VirtualMachineGuest,
-  type VirtualMachineHostInventory,
-  type VirtualMachineJobInput,
-  type VirtualMachineJobResult,
-  type VirtualMachineOpenInput,
-  type VirtualMachineOpenRequest,
-  type VirtualMachineScreenshot,
-  type VirtualMachineState,
-  type VirtualMachineViewer,
-  type VirtualMachineUploadInput,
-} from "@t3tools/contracts";
 import * as NodeUtil from "node:util";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -56,7 +29,7 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as RpcClient from "effect/rpc/RpcClient";
-import type { RpcClientError } from "effect/rpc/RpcClientError";
+import type * as RpcClientError from "effect/rpc/RpcClientError";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 
@@ -65,6 +38,33 @@ import * as ProcessRunner from "../processRunner.ts";
 import { threadWorkspaceRoot } from "../project/threadWorkspaceRoot.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
 import type * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import {
+  VIRTUAL_MACHINE_RETENTION_DAYS,
+  TEMPORARY_VM_HOURS,
+  TEMPORARY_VM_LIMIT,
+  VirtualMachineError,
+  VirtualMachineSavedPolicy,
+  VirtualMachineInventoryTarget,
+  type VirtualMachineInventoryEntry,
+  type VirtualMachinePolicyInput,
+  VirtualMachineName,
+  type VirtualMachineControlInput,
+  type VirtualMachineProvisionInput,
+  type VirtualMachineDownloadInput,
+  type VirtualMachineExecInput,
+  type VirtualMachineExecResult,
+  type VirtualMachineGuest,
+  type VirtualMachineHostInventory,
+  type VirtualMachineJobInput,
+  type VirtualMachineJobResult,
+  type VirtualMachineOpenInput,
+  type VirtualMachineOpenRequest,
+  type VirtualMachineScreenshot,
+  type VirtualMachineState,
+  type VirtualMachineViewer,
+  type VirtualMachineUploadInput,
+} from "@t3tools/contracts/virtualMachine";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 const CuaMachine = Schema.Struct({
   name: VirtualMachineName,
@@ -645,7 +645,7 @@ const make = Effect.gen(function* () {
     {
       name: string;
       threadId: ThreadId;
-      client: RpcClient.RpcClient<RpcGroup.Rpcs<typeof GuestRpcs>, RpcClientError>;
+      client: RpcClient.RpcClient<RpcGroup.Rpcs<typeof GuestRpcs>, RpcClientError.RpcClientError>;
       scope: Scope.Closeable;
       cursorSessions: Set<string | undefined>;
     }
@@ -2631,7 +2631,7 @@ const make = Effect.gen(function* () {
           exitCode: state === "exited" && /^\d+$/.test(code ?? "") ? Number(code) : null,
           output: output.join("\n"),
           logPath,
-        };
+        } as const;
       },
       (effect, _threadId, input) => withMachine(input.name, effect),
     ),

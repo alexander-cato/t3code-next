@@ -1,4 +1,5 @@
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ScopedThreadRef } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { mergeSharedText } from "../features/sharing/incomingShareModel.ts";
 import {

@@ -13,8 +13,8 @@ import {
   type EnvironmentId,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+} from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { T, useGT, useMessages } from "gt-react-native";
 import { createContext, use, useState } from "react";
 import { View } from "react-native";

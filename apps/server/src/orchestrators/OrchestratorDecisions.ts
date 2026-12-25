@@ -1,16 +1,15 @@
-import {
-  CommandId,
-  OrchestratorMcpFailure,
-  RuntimeRequestId,
-  type OrchestratorDecisionInput,
-  type OrchestratorDecisionResult,
-} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import type { McpThreadCaller } from "../mcp/McpInvocationContext.ts";
+import { CommandId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import {
+  type OrchestratorDecisionInput,
+  type OrchestratorDecisionResult,
+} from "@t3tools/contracts/orchestrationV2";
 
 export class OrchestratorDecisions extends Context.Service<
   OrchestratorDecisions,

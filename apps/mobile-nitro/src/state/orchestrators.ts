@@ -7,16 +7,14 @@ import { createProjectPromptsAtom } from "@t3tools/client-runtime/project-work";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { createOrchestratorEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestrators";
-import {
-  AuthOrchestrationReadScope,
-  DEFAULT_SERVER_SETTINGS,
-  isGlobalOrchestratorThreadId,
-  type ProjectId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { isGlobalOrchestratorThreadId } from "@t3tools/contracts/orchestrators";
+import { type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveTaskStages } from "@t3tools/shared/taskStages";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentPresentations } from "./environments.ts";

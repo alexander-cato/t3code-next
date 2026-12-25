@@ -1,7 +1,7 @@
-import { ServerSettingsError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
+import { ServerSettingsError } from "@t3tools/contracts/settings";
 
 export const simulatorAccessPath = (path: Path.Path, stateDir: string) =>
   path.join(stateDir, "test-simulators", "launcher-access");

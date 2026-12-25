@@ -8,7 +8,7 @@ import {
   type InboxQuestion,
   withoutHeldRequests,
 } from "@t3tools/client-runtime/state/question-inbox";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
 
 import { type NeedsYouEntry, rankNeedsYou } from "../../needsYou";

@@ -15,8 +15,8 @@ import {
 } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   messageActivityLabel,
-  resolveUserMessageDelivery,
   resolveUserMessageFileCards,
+  resolveUserMessageDelivery,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
   withoutVoiceReferences,
@@ -48,20 +48,20 @@ import {
   type ToolGroupSummaryKind,
   toolGroupAction,
 } from "@t3tools/client-runtime/work-log/presentation";
+import { type AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import { type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
-  type AssistantCitation,
-  type ChatAttachment,
   type EnvironmentId,
-  isOrchestratorThreadId,
-  isThreadMoveMessage,
   MessageId,
-  type OrchestrationV2ProjectedTurnItem,
-  type ReviewCommentContextRecord,
   type RunId,
-  type ScopedThreadRef,
-  type ThreadGuestMessage,
   type TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { isOrchestratorThreadId } from "@t3tools/contracts/orchestrators";
+import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
+import { type OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import { type ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
+import { type ThreadGuestMessage } from "@t3tools/contracts/guestShare";
 import {
   assistantCitationLabel,
   assistantCitationsToPlainText,
@@ -72,7 +72,8 @@ import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
 import {
   createContext,
@@ -103,14 +104,16 @@ import { environmentThreadDetails, environmentThreadShells } from "../../state/t
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Shimmer } from "../../ui/Shimmer.tsx";
-import { type Theme, useTheme } from "../../ui/theme.ts";
+import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
 import { VoiceMessage } from "./AttachmentStrip.tsx";
 import {
   FileQuoteCard,
+  goToCitedMessage,
   openAssistantCitationSheet,
   citeSelection,
   openQuoteAssistantMessageSheet,
@@ -162,6 +165,7 @@ export interface TimelineActions {
   readonly threadRef: ScopedThreadRef;
   readonly workspaceRoot: string | null;
   readonly canQuote: boolean;
+  readonly canQuoteBase: boolean;
   readonly onQuote: (citation: AssistantCitation) => void;
   readonly copyWorkRow: (
     request: Omit<WorkRowCopyRequest, "fetchTurnItem">,
@@ -207,6 +211,8 @@ export interface TimelineRow {
   /** Expanded work rows among this entry's activities, joined, so a toggle redraws the cell. */
   readonly expandedRowIds: ReadonlyArray<string>;
   readonly showAssistantMeta: boolean;
+  /** A steer straight after another steer; only the first of them is labelled. */
+  readonly continuesSteer?: boolean;
   readonly compactionActive: boolean;
   readonly foldLoadFailed?: boolean;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
@@ -396,6 +402,13 @@ const USER_META_LAYOUT = {
   gap: 4,
   marginRight: 2,
 } as const;
+const DELIVERY_BADGE_LAYOUT = { flexDirection: "row", alignItems: "center", gap: 4 } as const;
+const DELIVERY_NOTE_LAYOUT = {
+  ...DELIVERY_BADGE_LAYOUT,
+  justifyContent: "flex-end",
+  marginTop: 4,
+  marginRight: 2,
+} as const;
 const ASSISTANT_META_LAYOUT = { flexDirection: "row", alignItems: "center", gap: 4 } as const;
 const ASSISTANT_OUTER_META = {
   paddingLeft: 16,
@@ -484,6 +497,7 @@ export const CopyButton = memo(function CopyButton(props: {
   readonly size?: number;
   /** Opens on long press; a tap still copies. */
   readonly menu?: Pick<ComponentProps<typeof MenuOverlay>, "items" | "onSelect">;
+  readonly title?: string;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -523,7 +537,11 @@ export const CopyButton = memo(function CopyButton(props: {
     );
   }
   return (
-    <Pressable onPress={copy} layout={layout}>
+    <Pressable
+      onPress={copy}
+      accessibilityTitle={copied ? m(msg("Copied")) : (props.title ?? m(msg("Copy message")))}
+      layout={layout}
+    >
       {icon}
     </Pressable>
   );
@@ -596,7 +614,8 @@ function UserMessageBubbleContent(props: {
   /** Inherited history (a side chat's parent) resolves its links in the thread it was sent in. */
   readonly reply: OrchestrationV2ProjectedTurnItem | undefined;
 }) {
-  const { workspaceRoot } = useActions();
+  const { workspaceRoot, threadRef } = useActions();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const theme = useTheme();
   const foreground = props.foreground ?? theme.userBubbleForeground;
   const bubbleImages = props.bubbleAttachments.filter(isImageAttachment);
@@ -607,7 +626,12 @@ function UserMessageBubbleContent(props: {
           {props.citations.map((match) => (
             <Pressable
               key={`${match.start}:${match.end}`}
-              onPress={() => openAssistantCitationSheet({ citation: match.citation })}
+              onPress={() =>
+                openAssistantCitationSheet({
+                  citation: match.citation,
+                  onOpenThread: (target) => goToCitedMessage(navigation, threadRef, target),
+                })
+              }
               layout={{
                 flexDirection: "row",
                 alignItems: "center",
@@ -620,7 +644,7 @@ function UserMessageBubbleContent(props: {
                 paddingBottom: 4,
               }}
               style={{
-                background: `${foreground}20`,
+                background: colorWithAlpha(foreground, 0x20 / 255),
                 cornerRadius: 10,
               }}
             >
@@ -657,7 +681,7 @@ function UserMessageBubbleContent(props: {
                   }
             }
             cornerRadius={14}
-            background={`${foreground}26`}
+            background={colorWithAlpha(foreground, 0x26 / 255)}
           />
         ) : (
           <AttachmentFileCard
@@ -715,10 +739,56 @@ function MessageDeliveryNote(props: {
   ) : null;
 }
 
+/**
+ * How a user message was sent and whether it arrived, drawn beside its time. As a `note` it is a
+ * line of its own under an automation prompt, drawn only when there is a problem, as in apps/mobile.
+ */
+function DeliveryBadge(props: {
+  readonly message: Extract<ThreadFeedEntry, { type: "message" }>["message"];
+  readonly continuesSteer: boolean;
+  readonly note?: boolean;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const badge = resolveUserMessageIntentBadge(
+    resolveUserMessageDelivery({
+      intent: props.message.inputIntent,
+      status: props.message.projectedItem?.item.status,
+      continuesSteer: props.continuesSteer,
+    }),
+    m,
+  );
+  if (badge === null) return null;
+  if (props.note === true && badge.problemLabel === undefined) return null;
+  return (
+    <View layout={props.note === true ? DELIVERY_NOTE_LAYOUT : DELIVERY_BADGE_LAYOUT}>
+      {badge.label !== null ? (
+        <Icon name="arrow.uturn.forward" size={12} color={theme.iconSubtle} />
+      ) : null}
+      {badge.label !== null ? (
+        <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+          {badge.problemLabel === undefined ? badge.label : `${badge.label} ·`}
+        </Text>
+      ) : null}
+      {badge.problemLabel !== undefined ? (
+        <Text fontSize={12} fontWeight="medium" color={theme.danger}>
+          {badge.problemLabel}
+        </Text>
+      ) : null}
+      {props.note === true ? null : (
+        <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+          ·
+        </Text>
+      )}
+    </View>
+  );
+}
+
 /** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
 const AutomationMessage = memo(function AutomationMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
   readonly expanded: boolean;
+  readonly continuesSteer: boolean;
 }) {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
@@ -758,7 +828,6 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   return (
     <View>
       <View layout={USER_OUTER_LAYOUT}>
-        <MessageDeliveryNote message={message} showUnread={false} />
         <View
           layout={
             props.expanded ? AUTOMATION_BUBBLE_EXPANDED_LAYOUT : AUTOMATION_BUBBLE_COLLAPSED_LAYOUT
@@ -810,6 +879,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
             </View>
           ) : null}
         </View>
+        <DeliveryBadge message={message} continuesSteer={props.continuesSteer} note />
         {modelSwitch ? (
           <ThreadModelSwitchNote
             environmentId={threadRef.environmentId}
@@ -842,6 +912,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
 const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<TimelineRow["entry"], { type: "message" }>;
   readonly expanded: boolean;
+  readonly continuesSteer: boolean;
 }) {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
@@ -938,12 +1009,12 @@ const UserMessage = memo(function UserMessage(props: {
   return (
     <View>
       <View layout={label ? ACTIVITY_LAYOUT : USER_OUTER_LAYOUT}>
-        <MessageDeliveryNote
-          message={message}
-          showUnread={
-            isOrchestratorThreadId(threadRef.threadId) && message.createdBy === "user" && !label
-          }
-        />
+        {label || isOrchestratorThreadId(threadRef.threadId) ? (
+          <MessageDeliveryNote
+            message={message}
+            showUnread={message.createdBy === "user" && !label}
+          />
+        ) : null}
         {activity ? (
           <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             {presentation.scheduledTaskId && message.visibility === "local" ? (
@@ -1042,6 +1113,9 @@ const UserMessage = memo(function UserMessage(props: {
         ) : null}
         {showBody ? (
           <View layout={USER_META_LAYOUT}>
+            {!isOrchestratorThreadId(threadRef.threadId) && !label ? (
+              <DeliveryBadge message={message} continuesSteer={props.continuesSteer} />
+            ) : null}
             <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
               {formatMessageTime(message.createdAt)}
             </Text>
@@ -1062,6 +1136,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   readonly showMeta: boolean;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
   const { message } = props.entry;
   const embedWidth = useTimelineEmbedWidth();
@@ -1127,6 +1202,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
                   onCite: onQuote,
                 })
               }
+              accessibilityTitle={m(msg("Quote message"))}
               layout={COPY_LAYOUT_30}
             >
               <Icon name="text.bubble" size={13} color={theme.iconSubtle} />
@@ -1583,7 +1659,31 @@ function WorkRowDetail(props: {
       ))}
       {fullDetail ? <DetailText text={fullDetail} /> : null}
       {output ? <DetailText text={output} /> : null}
+      {shown.type === "command_execution" && shown.savedOutputPath !== undefined ? (
+        <CommandOutputNotice path={shown.savedOutputPath} />
+      ) : null}
       {exitCode === null ? null : <DetailText text={`exit ${exitCode}`} tone="danger" />}
+    </View>
+  );
+}
+
+function CommandOutputNotice({ path }: { path: string | null }) {
+  const m = useMessages();
+  const [copied, setCopied] = useState(false);
+  return (
+    <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center" }}>
+      <DetailText text={m(msg("Output truncated"))} />
+      {path ? (
+        <Button
+          tone="text"
+          label={copied ? m(msg("Copied")) : m(msg("Copy log path"))}
+          onPress={() => {
+            copyText(path);
+            setCopied(true);
+            setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -1683,9 +1783,9 @@ function useOpenAgentThread() {
 /** apps/mobile's ThreadReadWorkLogLink: the arrow on a thread-read row that opens the thread read. */
 function ThreadReadLink(props: { readonly target: ScopedThreadRef }) {
   const theme = useTheme();
+  const m = useMessages();
   const { threadRef } = useActions();
   const openLink = useThreadLinkPress(threadRef);
-  const m = useMessages();
   const title = m(msg("Open thread"));
   const open = () => openLink(hostedThreadLink(props.target));
   return (
@@ -1828,7 +1928,7 @@ const WorkRow = memo(function WorkRow(props: {
             <Icon
               name={icon}
               size={14}
-              color={tone ?? (failed ? `${theme.danger}66` : theme.iconSubtle)}
+              color={tone ?? (failed ? colorWithAlpha(theme.danger, 0x66 / 255) : theme.iconSubtle)}
             />
           </View>
           {commandNotice ? (
@@ -1891,7 +1991,9 @@ const WorkRow = memo(function WorkRow(props: {
               : m(msg("Sign in"))}
         </Text>
       ) : null}
-      {failed ? <Icon name="xmark" size={11} color={`${theme.danger}66`} /> : null}
+      {failed ? (
+        <Icon name="xmark" size={11} color={colorWithAlpha(theme.danger, 0x66 / 255)} />
+      ) : null}
       <View layout={CHEVRON_SLOT}>
         {canExpand ? <Chevron expanded={expanded} collapsed="down" size={11} /> : null}
       </View>
@@ -1970,7 +2072,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
           <Text fontSize={16} fontWeight="bold" color={theme.foreground} layout={{ flex: 1 }}>
             {proposedPlanTitle(props.markdown) ?? m(msg("Proposed plan"))}
           </Text>
-          <CopyButton text={contents} size={30} />
+          <CopyButton text={contents} size={30} title={m(msg("Copy plan"))} />
           {canQuote ? (
             <Pressable
               onPress={() =>
@@ -1982,6 +2084,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
                   onCite: onQuote,
                 })
               }
+              accessibilityTitle={m(msg("Quote message"))}
               layout={COPY_LAYOUT_30}
             >
               <Icon name="text.bubble" size={13} color={theme.iconSubtle} />
@@ -2244,12 +2347,14 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
           <AutomationMessage
             entry={entry}
             expanded={props.row.expandedRowIds.includes(automationRowId(entry.message.id))}
+            continuesSteer={props.row.continuesSteer === true}
           />
         );
       }
       return (
         <UserMessage
           entry={entry}
+          continuesSteer={props.row.continuesSteer === true}
           expanded={props.row.expandedRowIds.includes(automationRowId(entry.message.id))}
         />
       );
@@ -2283,6 +2388,7 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
 function SentMessageEntry(props: { readonly itemId: string; readonly text: string }) {
   const theme = useTheme();
   const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
+  const m = useMessages();
   const onCite = useCiteSelection(MessageId.make(props.itemId));
   const hasText = props.text.trim().length > 0;
   return (
@@ -2308,6 +2414,7 @@ function SentMessageEntry(props: { readonly itemId: string; readonly text: strin
                   onCite: onQuote,
                 })
               }
+              accessibilityTitle={m(msg("Quote message"))}
               layout={COPY_LAYOUT_30}
             >
               <Icon name="text.bubble" size={13} color={theme.iconSubtle} />
@@ -2329,9 +2436,11 @@ function ViewedImagesEntry(props: {
 function HtmlRenderEntry(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "html-render" }>;
 }) {
-  const { threadRef } = useActions();
+  const { threadRef, canQuoteBase, canQuote } = useActions();
   return (
     <TimelineHtmlRender
+      canQuote={canQuote}
+      citeItemId={canQuoteBase ? props.entry.itemId : undefined}
       key={props.entry.render.attachmentId}
       environmentId={threadRef.environmentId}
       threadId={threadRef.threadId}

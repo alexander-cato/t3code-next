@@ -1,5 +1,5 @@
 import { projectStandingKey } from "@t3tools/client-runtime/orchestrator-presentation";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT, plural, part } from "gt-react";
 import { NetworkIcon } from "lucide-react";
 

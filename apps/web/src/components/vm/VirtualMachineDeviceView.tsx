@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { virtualMachineViewerUrl } from "@t3tools/client-runtime/state/virtual-machines";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
-  ScopedThreadRef,
   VirtualMachineOpenRequest,
   VirtualMachineViewer,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/virtualMachine";
 import * as Option from "effect/Option";
 import { CircleAlert, Power, X } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";

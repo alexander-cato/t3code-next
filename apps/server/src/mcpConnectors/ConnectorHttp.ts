@@ -1,5 +1,5 @@
-import { McpConnectorError, McpToolDescriptor } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { McpConnectorError, McpToolDescriptor } from "@t3tools/contracts/mcpConnectors";
 
 const PROTOCOL_VERSION = "2025-11-25";
 const COMPATIBLE_VERSIONS = new Set([PROTOCOL_VERSION, "2025-06-18", "2025-03-26"]);

@@ -92,10 +92,18 @@ const WEB_SCENARIO_INPUT =
   /^scripts\/(?:dev-runner\.ts|e2e\.config\.ts|scenarios\/(?:t3|shell|start-app|thread-opens-by-link\.e2e)\.ts)$/;
 // Packages whose `test` task lives in vite.config.ts (for Vite+ caching) rather than package.json scripts.
 const VITE_TASK_TEST_PACKAGES = new Set([
+  "@t3tools/client-runtime",
+  "@t3tools/contracts",
   "@t3tools/desktop",
   "@t3tools/evals",
   "@t3tools/mobile",
+  "@t3tools/oxlint-plugin-t3code",
+  "@t3tools/provider-core",
+  "@t3tools/provider-cursor",
+  "@t3tools/provider-opencode",
   "@t3tools/shared",
+  "@t3tools/source-control-github",
+  "@t3tools/source-control-gitlab",
   "t3code-relay",
 ]);
 

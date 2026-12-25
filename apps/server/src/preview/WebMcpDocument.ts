@@ -1,8 +1,8 @@
-import { McpToolDescriptor } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import type { JSHandle, Page } from "playwright-core";
 
 import { ServerBrowserOperationError } from "./ServerBrowserPage.ts";
+import { McpToolDescriptor } from "@t3tools/contracts/mcpConnectors";
 
 const decodeToolList = Schema.decodeSync(Schema.fromJsonString(Schema.Array(McpToolDescriptor)));
 const decodeToolResult = Schema.decodeSync(Schema.fromJsonString(Schema.Json));

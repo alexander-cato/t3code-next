@@ -1,4 +1,5 @@
-import type { ProjectScript } from "@t3tools/contracts";
+import type { ProjectScript } from "@t3tools/contracts/project";
+
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 

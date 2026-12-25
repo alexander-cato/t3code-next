@@ -1,16 +1,4 @@
 import {
-  ORCHESTRATOR_RECOVERY_LIMIT,
-  RESTART_PROMPT_UNCONFIRMED,
-  type OrchestrationV2ThreadShell,
-  type OrchestratorEvidence,
-  type OrchestratorTask,
-  type OrchestratorTaskPlan,
-  type OrchestratorWorkPage,
-  type ProjectTask,
-  type TaskStage,
-  isOrchestratorThreadId,
-} from "@t3tools/contracts";
-import {
   assignmentPullRequestId,
   assignmentStage,
   deliveryFacts,
@@ -26,6 +14,20 @@ import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import { isSnoozed } from "../orchestration-v2/ProjectionStore.ts";
 import { isAgentBusy, isFenced, type ProjectTaskRow } from "./OrchestratorStore.ts";
+import {
+  ORCHESTRATOR_RECOVERY_LIMIT,
+  type OrchestratorEvidence,
+  type OrchestratorTask,
+  type OrchestratorTaskPlan,
+  type OrchestratorWorkPage,
+  type ProjectTask,
+  isOrchestratorThreadId,
+} from "@t3tools/contracts/orchestrators";
+import {
+  RESTART_PROMPT_UNCONFIRMED,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { type TaskStage } from "@t3tools/contracts/taskStage";
 
 const deviceStage = (stage: string) => stage === "installed" || stage === "confirmed";
 

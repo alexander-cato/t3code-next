@@ -1,42 +1,3 @@
-import {
-  CommandId,
-  RESTART_PROMPT_UNCONFIRMED,
-  isListedThreadLineage,
-  isOrchestratorThreadId,
-  isGlobalOrchestratorThreadId,
-  type OrchestratorHistory,
-  type OrchestratorHistoryInput,
-  type OrchestratorTask,
-  type OrchestratorEvidence,
-  type OrchestratorTaskPlan,
-  type OrchestratorWorkPage,
-  type ProjectTasksInput,
-  projectTaskGroup,
-  type ProjectTaskPage,
-  type ProjectTask,
-  ORCHESTRATOR_RECOVERY_LIMIT,
-  isProviderAvailable,
-  makeOrchestratorThreadId,
-  MessageId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Notification,
-  type OrchestrationV2ThreadShell,
-  type Orchestrator,
-  type OrchestratorContextResult,
-  OrchestratorError,
-  type OrchestratorFileContent,
-  type OrchestratorList,
-  ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
-  type OrchestratorSetAgentInput,
-  type OrchestratorSetAgentLimitInput,
-  type OrchestratorWriteFileInput,
-  type ProjectId,
-  resolveProjectProviderInstanceEnabled,
-  type RunId,
-  type ServerProvider,
-  type ServerSettings as Settings,
-  type ThreadId,
-} from "@t3tools/contracts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { deliveryFacts, taskPullRequests, resolveTaskStages } from "@t3tools/shared/taskStages";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -97,6 +58,50 @@ import {
   type QueuedLaunch,
   type QueueRow,
 } from "./OrchestratorStore.ts";
+import {
+  CommandId,
+  MessageId,
+  type ProjectId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  RESTART_PROMPT_UNCONFIRMED,
+  isListedThreadLineage,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Notification,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  isOrchestratorThreadId,
+  isGlobalOrchestratorThreadId,
+  type OrchestratorHistory,
+  type OrchestratorHistoryInput,
+  type OrchestratorTask,
+  type OrchestratorEvidence,
+  type OrchestratorTaskPlan,
+  type OrchestratorWorkPage,
+  type ProjectTasksInput,
+  projectTaskGroup,
+  type ProjectTaskPage,
+  type ProjectTask,
+  ORCHESTRATOR_RECOVERY_LIMIT,
+  makeOrchestratorThreadId,
+  type Orchestrator,
+  type OrchestratorContextResult,
+  OrchestratorError,
+  type OrchestratorFileContent,
+  type OrchestratorList,
+  ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
+  type OrchestratorSetAgentInput,
+  type OrchestratorSetAgentLimitInput,
+  type OrchestratorWriteFileInput,
+} from "@t3tools/contracts/orchestrators";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import {
+  resolveProjectProviderInstanceEnabled,
+  type ServerSettings as Settings,
+} from "@t3tools/contracts/settings";
 
 /** A turn the user started may be a conversation, and a cut-off one may resume by itself. */
 const SETTLE_DELAY = 2 * 60_000;

@@ -9,12 +9,10 @@ import {
   MessageSquareIcon,
   SettingsIcon,
 } from "lucide-react";
-import type { DesktopAppStageLabel } from "@t3tools/contracts";
-import type { ReactNode } from "react";
+import type { DesktopAppStageLabel } from "@t3tools/contracts/ipc";
+import { type ReactNode, memo, useState } from "react";
 import { part, plural, useGT } from "gt-react";
-import { memo, useState } from "react";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
-
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
@@ -353,7 +351,8 @@ function SidebarRailButton({
   readonly onClick: () => void;
 }) {
   return (
-    <SidebarMenuItem className="shrink-0">
+    // Shrinks only when the footer row runs out of room.
+    <SidebarMenuItem className="min-w-0 *:max-w-full">
       <SharedTooltipTrigger
         render={
           <SidebarMenuButton

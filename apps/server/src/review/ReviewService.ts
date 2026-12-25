@@ -6,10 +6,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import {
-  VcsRepositoryDetectionError,
-  VcsUnsupportedOperationError,
-  type ReviewBlameInput,
-  type ReviewBlameResult,
   type ReviewBranchCommitsInput,
   type ReviewBranchCommitsResult,
   type ReviewDiffFileContentsInput,
@@ -17,7 +13,10 @@ import {
   type ReviewDiffPreviewError,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
-} from "@t3tools/contracts";
+  type ReviewBlameInput,
+  type ReviewBlameResult,
+} from "@t3tools/contracts/review";
+import { VcsRepositoryDetectionError, VcsUnsupportedOperationError } from "@t3tools/contracts/vcs";
 
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";

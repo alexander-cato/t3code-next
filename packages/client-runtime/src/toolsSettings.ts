@@ -1,27 +1,26 @@
 import {
-  isManagedSettingPath,
-  isSuggestedMcpServerName,
-  type EnvironmentId,
   mcpServerTransportSummary,
-  type ManagedPolicySummary,
+  type ListedAgentMcpServerSource,
+  isSuggestedMcpServerName,
   type AgentMcpServer,
   type AgentMcpServerSource,
-  type ListedAgentMcpServerSource,
-  type McpGatewayServer,
-  type McpGatewaySignOutInput,
+  type McpServerSaveInput,
   type McpServerConfig,
+  type McpServerProjectOverride,
   type McpServerTransport,
-  type McpStartupFailure,
-  type ProjectId,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ServerProvider,
-  type ServerSettings,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { McpGatewayServer, McpGatewaySignOutInput } from "@t3tools/contracts/provider";
+
+import type { McpStartupFailure, ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { fileDisplayName } from "@t3tools/shared/path";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, type Msg } from "gt-i18n";
 
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
@@ -46,27 +45,11 @@ export interface McpServerNote {
   readonly unreachableReason?: McpGatewayServer["unreachableReason"];
 }
 
-export interface GroupedMcpServers {
-  readonly group: McpServerGroup;
-  readonly servers: ReadonlyArray<McpGatewayServer>;
-}
-
-/** Whether Settings → Tools has anything to show for an environment's settings. */
-export function hasToolsSettings(
-  settings: Pick<ServerSettings, "mcpGatewayEnabled" | "disabledAgentMcpServers" | "mcpServers">,
-): boolean {
-  return (
-    settings.mcpGatewayEnabled ||
-    settings.disabledAgentMcpServers.length > 0 ||
-    Object.keys(settings.mcpServers).length > 0
-  );
-}
-
 /** Own entries only: a name such as `constructor` would otherwise read `Object.prototype`. */
-export function configOf(
-  configs: Readonly<Record<string, McpServerConfig>>,
+export function configOf<Config extends McpServerConfig>(
+  configs: Readonly<Record<string, Config>>,
   name: string,
-): McpServerConfig | undefined {
+): Config | undefined {
   return Object.hasOwn(configs, name) ? configs[name] : undefined;
 }
 
@@ -74,22 +57,29 @@ export function configOf(
 export function projectMcpServerConfigs(
   settings: Pick<ServerSettings, "projectSettingsOverrides"> | null,
   projectId: ProjectId,
-): Readonly<Record<string, McpServerConfig>> {
+): Readonly<Record<string, McpServerConfig & Pick<McpServerProjectOverride, "eager">>> {
   return Object.fromEntries(
     Object.entries(settings?.projectSettingsOverrides[projectId]?.mcpServers ?? {}).flatMap(
-      ([name, { enabled, transport }]) =>
-        transport === undefined ? [] : [[name, { enabled, transport }]],
+      ([name, { transport, ...entry }]) =>
+        transport === undefined ? [] : [[name, { ...entry, transport }]],
     ),
   );
 }
 
-const MCP_SERVER_GROUPS = ["signed-in", "needs-sign-in", "other"] as const;
-export type McpServerGroup = (typeof MCP_SERVER_GROUPS)[number];
-
-/** Signed out of a server CCode can sign in to, now or once the Labs gateway is on. */
+/** Signed out of a server CCode can sign in to, now or once the gateway is on. */
 const needsGatewaySignIn = (server: McpGatewayServer) =>
   server.signIn === "signed-out" &&
   (server.unavailable === undefined || server.unavailable === "labs-off");
+
+/** Saves one server: a project's own, or the environment's without `projectId`. */
+export const saveMcpServerPatch = (
+  name: string,
+  server: McpServerConfig & Pick<McpServerProjectOverride, "eager">,
+  projectId: ProjectId | undefined,
+): ServerSettingsPatch =>
+  projectId === undefined
+    ? { mcpServers: { [name]: server } }
+    : { setProjectMcpServer: { projectId, name, server } };
 
 /** An MCP server an agent couldn't start in a thread, and the provider that reported it. */
 export interface McpServerFailure extends McpStartupFailure {
@@ -160,49 +150,15 @@ export function mcpFailuresInScope(
     : failures.filter(({ projectId }) => projectId === null || projectIds.includes(projectId));
 }
 
-export const mcpFailureKey = ({ instanceId, name, definedBy, projectId }: McpServerFailure) =>
-  JSON.stringify([instanceId, name, definedBy, projectId]);
-
 /** Where Remove takes a server from: an agent's own config stays, so there it's turned off. */
 export type McpServerSource =
   | "agent"
   | { readonly transport: McpServerTransport; readonly projectId?: ProjectId };
 
-/** What Remove does about a failed server, or null when settings can't stop it from loading. */
-export function mcpFailureSource(
-  settings: ServerSettings,
-  { name, definedBy, projectId, canDisable }: McpServerFailure,
-): McpServerSource | null {
-  switch (definedBy) {
-    case "settings": {
-      const config = configOf(settings.mcpServers, name);
-      return config ? { transport: config.transport } : null;
-    }
-    case "project": {
-      const transport = projectId
-        ? settings.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport
-        : undefined;
-      return projectId && transport ? { transport, projectId } : null;
-    }
-    case "agent":
-      return canDisable && !isT3McpServer(settings, name) ? "agent" : null;
-  }
-}
-
-/** The setting Remove would change, which an administrator's policy can lock. */
-export function mcpFailureSettingPath({ name, definedBy, projectId }: McpServerFailure): string {
-  switch (definedBy) {
-    case "settings":
-      return `mcpServers.${name}`;
-    case "project":
-      return `projectSettingsOverrides.${projectId}.mcpServers.${name}`;
-    case "agent":
-      return "disabledAgentMcpServers";
-  }
-}
-
 /** The client's commands for one environment, as removing and saving a server use them. */
 export interface McpServerCommands {
+  readonly saveServer?: (input: McpServerSaveInput) => Promise<AtomCommandResult<unknown, unknown>>;
+
   readonly signOut: (input: McpGatewaySignOutInput) => Promise<AtomCommandResult<unknown, unknown>>;
   readonly save: (patch: ServerSettingsPatch) => Promise<AtomCommandResult<unknown, unknown>>;
 }
@@ -264,15 +220,6 @@ export function projectCheckouts(
   );
 }
 
-/**
- * The Labs gateway being off is stated once for the section, so rows still group by whether CCode
- * holds a sign-in or can sign in once the gateway is on.
- */
-export function classifyMcpServerGroup(server: McpGatewayServer): McpServerGroup {
-  if (server.signIn === "signed-in") return "signed-in";
-  return needsGatewaySignIn(server) ? "needs-sign-in" : "other";
-}
-
 export const offersMcpSignIn = (server: McpGatewayServer | undefined) =>
   server?.signIn === "signed-out" && server.unavailable === undefined;
 
@@ -321,54 +268,7 @@ export function mcpServerNote(
   }
 }
 
-function serverSortRank(server: McpGatewayServer): number {
-  if (server.signIn === "signed-in") {
-    return server.unavailable === undefined || server.unavailable === "labs-off" ? 0 : 1;
-  }
-  switch (server.unavailable) {
-    case "turned-off":
-      return 3;
-    case "insecure-address":
-      return 2;
-    case "runs-locally":
-      return 1;
-    case "labs-off":
-    default:
-      return server.signIn === "unreachable" ? 0 : 1;
-  }
-}
-
-export function groupMcpServers(servers: ReadonlyArray<McpGatewayServer>): {
-  readonly groups: ReadonlyArray<GroupedMcpServers>;
-  readonly showGroupHeaders: boolean;
-} {
-  const buckets = new Map<McpServerGroup, Array<McpGatewayServer>>();
-  for (const server of servers) {
-    const group = classifyMcpServerGroup(server);
-    const list = buckets.get(group);
-    if (list) list.push(server);
-    else buckets.set(group, [server]);
-  }
-
-  const groups: Array<GroupedMcpServers> = [];
-  for (const group of MCP_SERVER_GROUPS) {
-    const list = buckets.get(group);
-    if (!list || list.length === 0) continue;
-    groups.push({
-      group,
-      servers: [...list].sort(
-        (left, right) =>
-          serverSortRank(left) - serverSortRank(right) || left.name.localeCompare(right.name),
-      ),
-    });
-  }
-
-  const showGroupHeaders =
-    groups.length > 1 || (groups.length === 1 && groups[0]!.group !== "other");
-  return { groups, showGroupHeaders };
-}
-
-/** Which OAuth-backed servers are affected while the Labs MCP gateway switch is off. */
+/** Which OAuth-backed servers are affected while the MCP gateway switch is off. */
 export function gatewayOffImpact(
   enabled: boolean,
   servers: ReadonlyArray<McpGatewayServer>,
@@ -496,87 +396,9 @@ export function isAgentMcpServerInT3(
   );
 }
 
-export function mcpServerStartup(
-  settings: ServerSettings | null,
-  policy: ManagedPolicySummary | undefined,
-  name: string,
-  server: McpServerConfig | AgentMcpServer | undefined,
-) {
-  if (!settings?.mcpGatewayEnabled || server?.transport?.type !== "stdio") return null;
-  const agent = "sources" in server;
-  if (
-    agent &&
-    !server.sources.some(
-      (source) => source.driver === "claudeAgent" && source.project === undefined,
-    )
-  ) {
-    return null;
-  }
-  return {
-    value: settings.eagerMcpServers?.includes(name) ?? false,
-    disabled:
-      isManagedSettingPath(policy, "eagerMcpServers") ||
-      (agent
-        ? isAgentMcpServerOff(settings, name)
-        : isManagedSettingPath(policy, `mcpServers.${name}`)),
-  };
-}
-
-function sortAgentMcpServers(
-  servers: ReadonlyArray<AgentMcpServer>,
-  configs: Readonly<Record<string, McpServerConfig>>,
-): ReadonlyArray<AgentMcpServer> {
-  const rank = (server: AgentMcpServer) => {
-    if (server.transport === undefined) return 2;
-    return isAgentMcpServerInT3(server, configs) ? 1 : 0;
-  };
-  return [...servers].sort(
-    (left, right) => rank(left) - rank(right) || left.name.localeCompare(right.name),
-  );
-}
-
-/** The filter's value for servers from every agent. */
-export const ALL_AGENTS = "all";
-
-/** What "Found in your agents" lists for the chosen agent. `servers` is null until they're read. */
-export function agentMcpServerList(
-  servers: ReadonlyArray<AgentMcpServer> | null,
-  settings: Pick<
-    ServerSettings,
-    "disabledAgentMcpServers" | "mcpServers" | "projectSettingsOverrides"
-  >,
-  agentFilter: string,
-) {
-  // The agents found, once each, in the order they first appear.
-  const agents = [
-    ...new Map(
-      (servers ?? [])
-        .flatMap((server) => server.sources)
-        .map((source) => [source.driver as string, source]),
-    ).values(),
-  ];
-  // An agent whose servers are gone falls back to all of them.
-  const shown = agents.some((source) => source.driver === agentFilter) ? agentFilter : ALL_AGENTS;
-  // A disabled server may come from a file CCode doesn't read, such as a plugin's.
-  const found = new Set((servers ?? []).map((server) => server.name));
-  return {
-    agents,
-    shown,
-    servers: sortAgentMcpServers(
-      (servers ?? []).filter(
-        (server) =>
-          shown === ALL_AGENTS || server.sources.some((source) => source.driver === shown),
-      ),
-      settings.mcpServers,
-    ),
-    unlisted:
-      shown === ALL_AGENTS
-        ? settings.disabledAgentMcpServers.filter(
-            (name) => isAgentMcpServerOff(settings, name) && !found.has(name),
-          )
-        : [],
-  };
-}
+/** Whether the user picks which command servers start with every session. Without the gateway all do. */
+export const canSetMcpStartup = (policy: ManagedPolicySummary | undefined) =>
+  policy?.limits?.mcpGateway !== false && !isManagedSettingPath(policy, "eagerMcpServers");
 
 /** The agents that define a server, with project folder names instead of full paths. */
 export function formatAgentSourcesCompact(sources: ReadonlyArray<AgentMcpServerSource>): string {
@@ -970,18 +792,14 @@ export function matchesMcpServerSearch(entry: McpServerEntry, search: string): b
 export const needsAttention = (entry: McpServerEntry, settings: ServerSettings | null) =>
   entryRank(entry, settings) === 0;
 
-export const MCP_SERVER_GROUP_LABELS: Readonly<Record<McpServerGroup, string | Msg>> = {
-  "signed-in": msg({ context: "MCP server group heading" })`Signed in`,
-  "needs-sign-in": msg({ context: "MCP server group heading" })`Needs sign-in`,
-  other: msg({ context: "MCP server group heading" })`Other servers`,
-};
-
 export const GATEWAY_OFF_MESSAGES: Readonly<
   Record<NonNullable<ReturnType<typeof gatewayOffImpact>>, string | Msg>
 > = {
   "sign-in": msg("The MCP gateway is off, so you can't sign in here."),
   use: msg("The MCP gateway is off, so agents don't use these sign-ins."),
-  "sign-in-and-use": msg("The MCP gateway is off. Turn it on in Labs to use sign-ins here."),
+  "sign-in-and-use": msg(
+    "The MCP gateway is off, so you can't sign in here and agents don't use these sign-ins.",
+  ),
 };
 
 /** A row note's short label and the full explanation behind it. */
@@ -1051,4 +869,31 @@ export function mcpServerNoteCopy(
         detail: msg("Turned off in settings."),
       };
   }
+}
+
+export function mcpServerStartup(
+  settings: ServerSettings | null,
+  policy: ManagedPolicySummary | undefined,
+  name: string,
+  server: McpServerConfig | AgentMcpServer | undefined,
+) {
+  if (!settings || policy?.limits?.mcpGateway === false || server?.transport?.type !== "stdio")
+    return null;
+  const agent = "sources" in server;
+  if (
+    agent &&
+    !server.sources.some(
+      (source) => source.driver === "claudeAgent" && source.project === undefined,
+    )
+  ) {
+    return null;
+  }
+  return {
+    value: settings.eagerMcpServers?.includes(name) ?? false,
+    disabled:
+      isManagedSettingPath(policy, "eagerMcpServers") ||
+      (agent
+        ? isAgentMcpServerOff(settings, name)
+        : isManagedSettingPath(policy, `mcpServers.${name}`)),
+  };
 }

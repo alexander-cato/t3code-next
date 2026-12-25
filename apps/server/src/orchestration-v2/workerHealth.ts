@@ -1,4 +1,5 @@
-import type { MessageId, OrchestrationV2TurnItem, ThreadId } from "@t3tools/contracts";
+import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 
 export const WORKER_START_TIMEOUT = 3 * 60_000;
 export const WORKER_IDLE_TIMEOUT = 10 * 60_000;

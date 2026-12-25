@@ -1,4 +1,5 @@
-import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
+
 import {
   clampPercent,
   makeUnavailableUsageLimits,

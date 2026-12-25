@@ -12,11 +12,9 @@ import {
   type TelemetryChangeResult,
   type TelemetryHost,
 } from "~/lib/telemetryFleet.logic";
-import type { TelemetryTier } from "@t3tools/contracts";
-import { part, plural, T, useGT, useMessages } from "gt-react";
-import { ChevronRightIcon } from "lucide-react";
+import type { TelemetryTier } from "@t3tools/contracts/settings";
+import { T, useGT, useMessages, part, plural } from "gt-react";
 import { useState, useSyncExternalStore } from "react";
-
 import { useClientSettingsHydrationStatus } from "~/hooks/useSettings";
 import { primaryTelemetryLockAtom, telemetryFleet } from "~/lib/telemetryFleet";
 import {
@@ -34,6 +32,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { ChevronRightIcon } from "lucide-react";
 
 /** This browser's level, or null until its settings load. */
 function useLocalTelemetryTier(): TelemetryTier | null {

@@ -1,9 +1,5 @@
-import type {
-  ServerSettings,
-  ServerSetTelemetryTierInput,
-  ServerTelemetryStatus,
-  TelemetryTier,
-} from "@t3tools/contracts";
+import { ServerSettings, TelemetryTier } from "@t3tools/contracts/settings";
+import { ServerSetTelemetryTierInput, ServerTelemetryStatus } from "@t3tools/contracts/server";
 
 type SavedChoice = Pick<ServerSettings, "telemetryTier" | "telemetryEnabled">;
 

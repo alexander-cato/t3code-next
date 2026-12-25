@@ -1,15 +1,15 @@
+import { OrchestrationV2ThreadShellJson } from "@t3tools/contracts/orchestrationV2";
+import * as Schema from "effect/Schema";
 import {
   EnvironmentId,
-  OrchestrationV2ThreadShellJson,
   MessageId,
   NodeId,
-  ProviderDriverKind,
   ProviderThreadId,
   RunId,
   RuntimeRequestId,
   TurnItemId,
-} from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 

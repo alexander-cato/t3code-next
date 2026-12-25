@@ -1,8 +1,8 @@
-import { SkillLibraryError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { SkillLibraryError } from "@t3tools/contracts/skillLibrary";
 
 const NETWORK_TIMEOUT_MS = 120_000;
 const COMMIT_MESSAGE = "Back up skills";

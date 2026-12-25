@@ -1,18 +1,4 @@
-import {
-  McpMigrationError,
-  isSuggestedMcpServerName,
-  mcpGatewayMigrationOrigin,
-  suggestMcpServerName,
-  type AgentMcpServer,
-  type AgentMcpServers as AgentMcpServerList,
-  type McpHttpTransport,
-  type McpMigrationApplyInput,
-  type McpMigrationInput,
-  type McpMigrationPreview,
-  type McpMigrationResult,
-  type ProjectId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
@@ -28,6 +14,23 @@ import * as Schema from "effect/Schema";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import * as AgentMcpServers from "./AgentMcpServers.ts";
+import {
+  McpMigrationError,
+  isSuggestedMcpServerName,
+  mcpGatewayMigrationOrigin,
+  suggestMcpServerName,
+  type AgentMcpServer,
+  type AgentMcpServers as AgentMcpServerList,
+  type McpHttpTransport,
+  type McpServerProjectOverride,
+  type McpServerTransport,
+  type McpMigrationApplyInput,
+  type McpMigrationInput,
+  type McpMigrationPreview,
+  type McpMigrationResult,
+} from "@t3tools/contracts/agentTools";
+import { type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type ServerSettings } from "@t3tools/contracts/settings";
 
 export class McpServerMigration extends Context.Service<
   McpServerMigration,
@@ -193,12 +196,16 @@ const make = Effect.gen(function* () {
     input: McpMigrationInput,
     source: Effect.Success<ReturnType<typeof readSource>>,
   ) {
+    const gatewayEnabled =
+      managedCapabilityDenial(settings.managedPolicy, "mcpGateway") === undefined;
     const configs =
       input.projectId === undefined
         ? current.mcpServers
         : (current.projectSettingsOverrides[input.projectId]?.mcpServers ?? {});
     const configured =
-      input.source.kind === "configured" ? own(configs, input.source.name) : undefined;
+      input.source.kind === "configured"
+        ? own<McpServerProjectOverride>(configs, input.source.name)
+        : undefined;
     const native: AgentMcpServer | undefined = source.found;
     const transport = native?.transport ?? configured?.transport;
     const taken = new Set([
@@ -266,7 +273,7 @@ const make = Effect.gen(function* () {
     }
     const [match] = matches;
     const existing = configured ?? match?.[1];
-    const destination = match?.[1].transport ?? transport;
+    const destination: McpServerTransport = match?.[1].transport ?? transport;
     if (destination.type !== "http") return yield* fail("The saved server is no longer HTTP.");
     const importing = existing === undefined;
     const name =
@@ -288,7 +295,7 @@ const make = Effect.gen(function* () {
       importing,
       name,
       destination,
-      current.mcpGatewayEnabled,
+      gatewayEnabled,
       enabled,
       headers,
       native?.dropped ?? null,
@@ -309,7 +316,7 @@ const make = Effect.gen(function* () {
         ...(source.project === undefined ? {} : { project: source.project.title }),
         origin,
         enabled,
-        gatewayEnabled: current.mcpGatewayEnabled,
+        gatewayEnabled,
         applied,
         ...(!importing || source.nativeSource === undefined
           ? {}
@@ -343,7 +350,7 @@ const make = Effect.gen(function* () {
             return undefined;
           }
           if (!preview.gatewayEnabled)
-            return yield* fail("Turn on the MCP gateway in Labs before applying a migration.");
+            return yield* fail("An administrator has disabled the MCP gateway.");
           if (input.revision !== preview.revision)
             return yield* fail("The preview changed. Refresh it before applying.");
           const required = new Set(
@@ -360,8 +367,10 @@ const make = Effect.gen(function* () {
             input.projectId === undefined
               ? stored.mcpServers
               : (stored.projectSettingsOverrides[input.projectId]?.mcpServers ?? {});
-          const transportToSave =
-            preview.native !== undefined ? transport : own(storedConfigs, preview.name)?.transport;
+          const transportToSave: McpServerTransport | undefined =
+            preview.native !== undefined
+              ? transport
+              : own<McpServerProjectOverride>(storedConfigs, preview.name)?.transport;
           if (transportToSave?.type !== "http") {
             return yield* fail("An administrator manages the destination MCP settings.");
           }

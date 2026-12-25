@@ -4,7 +4,7 @@ import {
   todoPrompt,
 } from "@t3tools/client-runtime/state/todos";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";

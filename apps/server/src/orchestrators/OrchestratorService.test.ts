@@ -4,35 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  CommandId,
-  EventId,
-  isOrchestratorThreadId,
-  isGlobalOrchestratorThreadId,
-  type ChatAttachment,
-  MessageId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
-  type OrchestrationV2ServerCommand,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2TurnItem,
-  ProjectId,
-  type ProjectTask,
-  type ProjectTaskState,
-  type ThreadPullRequestWatch,
-  type ThreadPullRequestLink,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  RESTART_PROMPT_UNCONFIRMED,
-  RuntimeRequestId,
-  type ScheduledTask,
-  type ScheduledTaskListResult,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -80,6 +52,39 @@ import * as ServerSettings from "../serverSettings.ts";
 import { fitsReportPage } from "./OrchestratorReports.ts";
 import * as Orchestrators from "./OrchestratorService.ts";
 import * as OrchestratorStore from "./OrchestratorStore.ts";
+import {
+  EnvironmentId,
+  CommandId,
+  EventId,
+  MessageId,
+  ProjectId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  isOrchestratorThreadId,
+  isGlobalOrchestratorThreadId,
+  type ProjectTask,
+  type ProjectTaskState,
+} from "@t3tools/contracts/orchestrators";
+import { type ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import {
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
+  type OrchestrationV2ServerCommand,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
+  RESTART_PROMPT_UNCONFIRMED,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  type ThreadPullRequestWatch,
+  type ThreadPullRequestLink,
+} from "@t3tools/contracts/threadPullRequest";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ScheduledTask, type ScheduledTaskListResult } from "@t3tools/contracts/scheduledTask";
 
 const lead = ThreadId.make("orchestrator:lead");
 const ann = ThreadId.make("thread:ann");

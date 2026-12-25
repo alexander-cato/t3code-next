@@ -2,11 +2,11 @@
 // a trigger takes that value as its payload: `Tick` for a schedule, `WebhookRequest` for a hook.
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
-import type { ScheduledTaskWebhookSignature } from "@t3tools/contracts";
 
 import { parseTimeOfDay } from "../scheduledTasks/Schedule.ts";
 import { checkOptions, durationOf } from "./options.ts";
 import type { Issue, PullRequest } from "./WorkflowForge.ts";
+import { ScheduledTaskWebhookSignature } from "@t3tools/contracts/scheduledTask";
 
 /** The time a scheduled run was due, which is not the time it started. */
 export const Tick = Schema.Struct({ scheduledAt: Schema.String });

@@ -24,15 +24,14 @@ import {
   TODO_STATUSES,
   todoDueState,
 } from "@t3tools/client-runtime/state/todos";
+import { type EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
-  ProjectId,
   TODO_NOTES_MAX_LENGTH,
   TODO_TITLE_MAX_LENGTH,
   type TodoId,
   type TodoStatus,
   TODOS_DONE_LISTED,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/todos";
 import { getMessages, T, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
@@ -52,7 +51,8 @@ import { todoEnvironmentIdsAtom, todosAtom, todosEnvironment } from "../../state
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { FormField, SelectRow } from "./SettingsScheduledTasksRouteScreen";
+import { SettingsSelectRow as SelectRow } from "./components/SettingsSelectRow";
+import { FormField } from "./SettingsScheduledTasksRouteScreen";
 import { useTodoChat } from "./useTodoChat";
 
 const NO_PROJECT = "none";

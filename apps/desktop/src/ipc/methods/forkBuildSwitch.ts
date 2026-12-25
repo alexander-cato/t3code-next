@@ -1,4 +1,5 @@
-import { DesktopAppStageLabelSchema, type DesktopAppStageLabel } from "@t3tools/contracts";
+import { DesktopAppStageLabelSchema, type DesktopAppStageLabel } from "@t3tools/contracts/ipc";
+
 import * as Electron from "electron";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

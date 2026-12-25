@@ -1,13 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type SkillLibraryMutation,
-  type SkillLibrarySnapshot,
-  type SkillName,
-} from "@t3tools/contracts";
+
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Context from "effect/Context";
@@ -27,6 +21,12 @@ import * as SkillLibrary from "./SkillLibrary.ts";
 import { readManifest } from "./skillLibraryManifest.ts";
 import { parseSkillSourceUrl } from "./skillLibrarySources.ts";
 import { buildUnavailableProviderSnapshot } from "./unavailableProviderSnapshot.ts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  type SkillLibraryMutation,
+  type SkillLibrarySnapshot,
+  type SkillName,
+} from "@t3tools/contracts/skillLibrary";
 
 const claude = ProviderDriverKind.make("claudeAgent");
 const codex = ProviderDriverKind.make("codex");

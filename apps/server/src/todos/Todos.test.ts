@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
-import { ProjectId, ThreadId, TodoId, TODOS_DONE_LISTED } from "@t3tools/contracts";
+
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -10,6 +10,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as Todos from "./Todos.ts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { TodoId, TODOS_DONE_LISTED } from "@t3tools/contracts/todos";
 
 const thread = ThreadId.make("thread:delegated");
 

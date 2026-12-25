@@ -2,7 +2,7 @@ import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { Menu } from "../../components/ui/Menu";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { QuestionAnswer } from "../threads/NextActions";
-import { requestThreadMessageJump } from "../threads/threadMessageJump";
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 
 import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
@@ -36,15 +36,16 @@ import {
 import {
   AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
-  type ThreadId,
   AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ScopedThreadRef,
+} from "@t3tools/contracts/auth";
+import { type ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
+import {
   type OrchestratorHistoryItem,
   type OrchestratorTask,
   type ProjectTask,
   type ProjectTaskState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrators";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";

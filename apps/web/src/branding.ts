@@ -1,11 +1,11 @@
-import type { DesktopAppBranding } from "@t3tools/contracts";
-import { desktopForkIdentity } from "@t3tools/shared/desktopForkIdentity";
+import type { DesktopAppBranding } from "@t3tools/contracts/ipc";
 import {
   formatAppDisplayName,
   WEB_APP_BASE_NAME,
   resolveHostedAppChannelLabel,
   resolveWebAppStageLabel,
 } from "./branding.logic";
+import { desktopForkIdentity } from "@t3tools/shared/desktopForkIdentity";
 
 function readInjectedDesktopAppBranding(): DesktopAppBranding | null {
   if (typeof window === "undefined") {

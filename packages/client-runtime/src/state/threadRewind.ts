@@ -1,18 +1,20 @@
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  type RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
+import {
   findProviderHandoffAtRewindBoundary,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   REWIND_BUSY_MESSAGE,
   REWIND_THREAD_CHANGED_MESSAGE,
   threadChangedSinceRun,
-  type CommandId,
-  type MessageId,
   type OrchestrationV2ProviderTurn,
-  type RunAttemptId,
-  type RunId,
-  type RuntimeMode,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
+
+import type { CommandId, MessageId, RunAttemptId, RunId } from "@t3tools/contracts/baseSchemas";
+
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   isClearComposerCommand,
@@ -21,13 +23,14 @@ import {
 } from "@t3tools/shared/composerTrigger";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { Atom, AtomRegistry } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { getLocale, msg, mSource, part, plural, type M } from "gt-i18n";
 
 import { translatableError } from "../errors/translatable.ts";
 import { EnvironmentRpcUnavailableError, isLostTransportCause } from "../rpc/client.ts";
 import { resolveUserMessagePresentation } from "../userMessage.ts";
-import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
+import type { ThreadOutline, ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
 import { runAtomCommand, squashAtomCommandFailure, type AtomCommandResult } from "./runtime.ts";
 import { findRevertCheckpoint } from "./threadCheckpoints.ts";
 import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
@@ -55,7 +58,7 @@ export function hasThreadStartCheckpoint(
 }
 
 /** A visible predecessor pins a rewind through its provider turn or the first destination handoff. */
-export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | null) {
+export function deriveAvailableRevertTurnCounts(projection: ThreadOutline | null) {
   const available = new Map<RunId | null, number>();
   const providerThread = projection?.providerThreads.find(
     (candidate) => candidate.id === projection.thread.activeProviderThreadId,

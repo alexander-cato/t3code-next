@@ -1,13 +1,12 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import {
-  type EnvironmentId,
-  isListedThreadLineage,
-  linkOriginIsFenced,
-  type HostComputerUseAuditEntry,
-  type HostComputerUseBridge,
-  type HostComputerUseState,
-  type HostComputerUseTarget,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isListedThreadLineage, linkOriginIsFenced } from "@t3tools/contracts/orchestrationV2";
+import type {
+  HostComputerUseAuditEntry,
+  HostComputerUseBridge,
+  HostComputerUseState,
+  HostComputerUseTarget,
+} from "@t3tools/contracts/hostComputerUse";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";

@@ -2,7 +2,8 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import type { ThreadPendingUserInput } from "@t3tools/client-runtime/state/thread-requests";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
 import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react";
 import { useState } from "react";
@@ -204,6 +205,7 @@ export function QuestionAnswer({
                     cwd={undefined}
                     environmentId={threadRef.environmentId}
                     threadRef={inboxPreview ? undefined : threadRef}
+                    projectId={inboxPreview?.projectId}
                     previewHost={inboxPreview}
                   />
                 ))}

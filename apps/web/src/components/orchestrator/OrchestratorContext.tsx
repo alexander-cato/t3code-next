@@ -4,8 +4,8 @@ import {
   isGlobalOrchestratorThreadId,
   ORCHESTRATOR_CONTEXT_FILE_MAX_CHARS,
   type OrchestratorContextFile,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrators";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT, useMessages } from "gt-react";
 import {
   BookOpenIcon,

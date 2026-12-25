@@ -1,6 +1,20 @@
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { forkParked } from "../serverActivation.ts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  ProjectId,
-  ThreadId,
   type Todo,
   TodoDueDate,
   type TodoCreateInput,
@@ -20,22 +34,7 @@ import {
   TODOS_DONE_LISTED,
   TODOS_OPEN_MAX,
   TodosError,
-} from "@t3tools/contracts";
-import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
-import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
-import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
-import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as SqlClient from "effect/sql/SqlClient";
-
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import { forkParked } from "../serverActivation.ts";
+} from "@t3tools/contracts/todos";
 
 /** The user's backlog: to-dos the Kanban board shows as cards and agents read and change. */
 export class Todos extends Context.Service<

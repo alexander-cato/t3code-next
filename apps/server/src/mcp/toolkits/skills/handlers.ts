@@ -1,10 +1,11 @@
-import { OrchestratorMcpFailure, type SkillLibraryError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as SkillLibrary from "../../../provider/SkillLibrary.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { SkillsToolkit } from "./tools.ts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { type SkillLibraryError } from "@t3tools/contracts/skillLibrary";
 
 const toFailure = (error: SkillLibraryError) =>
   new OrchestratorMcpFailure({

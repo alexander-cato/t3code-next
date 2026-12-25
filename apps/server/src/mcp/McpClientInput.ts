@@ -1,11 +1,14 @@
-import type { ProviderApprovalAccessRequest, ProviderApprovalPushHooks } from "@t3tools/contracts";
+import {
+  type ProviderApprovalPushHooks,
+  ProviderApprovalAccessRequest,
+} from "@t3tools/contracts/providerPolicy";
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import { McpSchema } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
 
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 

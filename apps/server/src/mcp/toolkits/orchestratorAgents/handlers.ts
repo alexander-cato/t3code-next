@@ -1,8 +1,3 @@
-import {
-  isGlobalOrchestratorThreadId,
-  OrchestratorMcpFailure,
-  type OrchestratorError,
-} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import {
@@ -16,6 +11,11 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { OrchestratorMcpService } from "../../OrchestratorMcpService.ts";
 import { assertLiveCaller, readCaller, type Caller } from "../../threadAccess.ts";
 import { OrchestratorAgentsToolkit } from "./tools.ts";
+import {
+  isGlobalOrchestratorThreadId,
+  type OrchestratorError,
+} from "@t3tools/contracts/orchestrators";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 
 type Input = typeof OrchestratorAgentsToolkit.tools.t3_orchestrator.parametersSchema.Type;
 

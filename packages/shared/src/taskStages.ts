@@ -1,12 +1,13 @@
+import type { DeliveryStage, OrchestratorTask } from "@t3tools/contracts/orchestrators";
+
 import {
-  type DeliveryStage,
-  type OrchestratorTask,
   isWellKnownTaskStageKey,
   type TaskStage,
-  type ThreadPullRequestLink,
   WELL_KNOWN_TASK_STAGE_KEYS,
   type WellKnownTaskStageKey,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/taskStage";
+
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 
 import { visibleThreadPullRequests } from "./threadPullRequests.ts";
 

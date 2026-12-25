@@ -1,4 +1,5 @@
-import { ThreadId, type VirtualMachineState } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type VirtualMachineState } from "@t3tools/contracts/virtualMachine";
 import { expect, it } from "vite-plus/test";
 
 import { virtualMachinePreviewKey } from "./threadDevicePreviews";

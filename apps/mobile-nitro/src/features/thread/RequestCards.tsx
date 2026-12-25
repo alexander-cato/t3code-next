@@ -17,11 +17,9 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import { questionKey } from "@t3tools/client-runtime/state/question-inbox";
 import { questionInbox } from "../../state/questionInbox.ts";
-import {
-  AuthSettingsWriteScope,
-  type ProviderApprovalOption,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { type ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { isLiquidGlassSupported } from "nitro-ui-glass";
 import { useState } from "react";
@@ -619,7 +617,11 @@ export function PendingUserInputCard(props: {
                     ref={(input) => input?.setText(draft?.customAnswer ?? "")}
                     onBeforeTextChange={(edit) => (disabled ? edit.text : edit.proposedText)}
                     defaultValue={draft?.customAnswer ?? ""}
-                    placeholder={m(msg("Or type a custom answer"))}
+                    placeholder={
+                      question.options.length === 0
+                        ? m(msg("Type your answer"))
+                        : m(msg("Or type a custom answer"))
+                    }
                     onTextChanged={(change) => action.edit(question, change.text)}
                     layout={{
                       minHeight: 48,

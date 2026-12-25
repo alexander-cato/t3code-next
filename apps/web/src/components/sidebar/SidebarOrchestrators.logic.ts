@@ -6,7 +6,7 @@ import {
   type ProjectStanding,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import type { OrchestratorProject } from "../../orchestratorProjects";
 

@@ -19,19 +19,13 @@ import {
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment as ContractChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
+import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
 import {
-  AuthOrchestrationOperateScope,
-  parseGoalCommand,
-  type ChatAttachment as ContractChatAttachment,
-  type EnvironmentId,
-  type KeybindingShortcut,
-  type MessageId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
-import {
-  messageActivityLabel,
   resolveUserMessagePresentation,
+  messageActivityLabel,
 } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import {
@@ -44,11 +38,9 @@ import {
   PencilIcon,
   XIcon,
 } from "lucide-react";
-import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
-
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { threadEnvironment } from "../../state/threads";
@@ -64,7 +56,6 @@ import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { toastManager } from "../ui/toast";
-
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -74,6 +65,8 @@ import { ModelMentionChip } from "./ModelMentionChip";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
 import { FoldedMessageHeader } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import * as DateTime from "effect/DateTime";
 
 export interface EditQueuedRunRequest {
   readonly runId: RunId;

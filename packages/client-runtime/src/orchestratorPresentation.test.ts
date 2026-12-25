@@ -1,18 +1,25 @@
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
-  type OrchestratorTask,
-  type OrchestratorList,
   ProjectId,
-  type ProjectTaskPage,
   RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
-import { DateTime, Option } from "effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestratorTask,
+  OrchestratorList,
+  ProjectTaskPage,
+} from "@t3tools/contracts/orchestrators";
+
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource } from "gt-i18n";
 import { expect, it, vi } from "vite-plus/test";
 

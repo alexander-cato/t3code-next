@@ -1,12 +1,14 @@
-import {
-  type JsDebuggerEvent,
-  type JsDebuggerFrame,
-  type JsDebuggerScope,
-  type JsDebuggerStartInput,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import type {
+  JsDebuggerEvent,
+  JsDebuggerFrame,
+  JsDebuggerScope,
+  JsDebuggerStartInput,
+} from "@t3tools/contracts/jsDebugger";
+
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+
 import * as Stream from "effect/Stream";
-import type { Atom } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { subscribe } from "../rpc/client.ts";

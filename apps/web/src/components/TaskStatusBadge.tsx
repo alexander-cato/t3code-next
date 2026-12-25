@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { useMessages } from "gt-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { serverEnvironment } from "~/state/server";
 import type { TaskStatus } from "./ui/task-status-badge";
 export {

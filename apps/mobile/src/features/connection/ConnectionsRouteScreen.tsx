@@ -1,8 +1,8 @@
-import { T, useGT } from "gt-react-native";
+import { useGT } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 
 import { useNavigation } from "@react-navigation/native";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Fragment, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -75,7 +75,7 @@ export function ConnectionsRouteScreen() {
             <View collapsable={false} className="gap-3">
               <View className="px-1">
                 <Text numberOfLines={1} className="font-t3-medium text-sm text-foreground-muted">
-                  <T context="section heading for pinned environments">Pinned</T>
+                  {gt({ context: "section heading for pinned environments" })`Pinned`.toUpperCase()}
                 </Text>
               </View>
               <LocalEnvironmentList
@@ -100,7 +100,9 @@ export function ConnectionsRouteScreen() {
               {pinnedEnvironments.length > 0 ? (
                 <View className="px-1">
                   <Text numberOfLines={1} className="font-t3-medium text-sm text-foreground-muted">
-                    <T context="section heading for unpinned environments">Other environments</T>
+                    {gt({
+                      context: "section heading for unpinned environments",
+                    })`Other environments`.toUpperCase()}
                   </Text>
                 </View>
               ) : null}

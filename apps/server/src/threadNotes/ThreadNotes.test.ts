@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { EventId, MessageId, THREAD_PINS_MAX, ThreadId } from "@t3tools/contracts";
+
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,6 +9,8 @@ import { makeThread } from "../../testkit/PersistenceFixtures.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ThreadNotes from "./ThreadNotes.ts";
+import { EventId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { THREAD_PINS_MAX } from "@t3tools/contracts/threadNotes";
 
 const alpha = ThreadId.make("thread:alpha");
 const beta = ThreadId.make("thread:beta");

@@ -1,8 +1,8 @@
-import {
-  ThreadId,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 
 type AssistantReply = Extract<OrchestrationV2TurnItem, { type: "assistant_message" }>;
 

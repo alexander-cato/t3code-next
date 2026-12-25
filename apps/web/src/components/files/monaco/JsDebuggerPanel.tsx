@@ -4,8 +4,8 @@ import type {
   JsDebuggerControlAction,
   JsDebuggerControlResult,
   JsDebuggerScope,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/jsDebugger";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg, useGT, useMessages } from "gt-react";
 import {
   ArrowDownToDotIcon,
@@ -17,7 +17,8 @@ import {
   SquareIcon,
   XIcon,
 } from "lucide-react";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useRef, useState } from "react";
 
 import type { MessageResolver } from "~/i18n/messages";

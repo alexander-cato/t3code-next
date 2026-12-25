@@ -1,13 +1,9 @@
-import {
-  AuthSettingsWriteScope,
-  codexMcpToolApprovalKey,
-  isManagedSettingPath,
-  suggestMcpServerName,
-  type EnvironmentId,
-  type McpGatewayServer,
-  type McpMigrationInput,
-  type ProjectId,
-} from "@t3tools/contracts";
+import { suggestMcpServerName, type McpMigrationInput } from "@t3tools/contracts/agentTools";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { McpGatewayServer } from "@t3tools/contracts/provider";
+import { codexMcpToolApprovalKey } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -16,12 +12,10 @@ import {
   offersMcpSignIn,
 } from "@t3tools/client-runtime/tools-settings";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
-import { T3_TOOLS_TITLE, alwaysAllowedCount } from "@t3tools/client-runtime/state/shared-settings";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-
 import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import { readThreadShell } from "../../state/entities";
 import { useManagedPolicy } from "../../state/managedPolicy";
@@ -29,11 +23,8 @@ import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { buildThreadRouteParams } from "../../threadRoutes";
-import { useMcpSessionSignInFlow } from "../chat/McpSignInAction";
-import { type McpSignInFlow, useMcpSignInDialog } from "../chat/McpSignInDialog";
+import { useMcpSignInDialog, type McpSignInFlow } from "../chat/McpSignInDialog";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { useMcpMigrationDialog } from "./McpMigrationDialog";
@@ -41,6 +32,10 @@ import { useMcpServerDialog } from "./McpServerDialog";
 import { EditControl, McpServerRow, type McpServerControls } from "./McpServerRow";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { T3_TOOLS_TITLE, alwaysAllowedCount } from "@t3tools/client-runtime/state/shared-settings";
+import { buildThreadRouteParams } from "../../threadRoutes";
+import { useMcpSessionSignInFlow } from "../chat/McpSignInAction";
+import { Input } from "../ui/input";
 import { useMcpServerEntries } from "./useMcpServerEntries";
 
 /** A list this short is quicker to read than to search. */
@@ -242,7 +237,7 @@ function ToolsSections({
           </div>
         ) : null}
         {gatewayImpact !== null || gatewayPaused ? (
-          <McpGatewayOffRow environmentId={environmentId} impact={gatewayImpact} />
+          <McpGatewayOffRow impact={gatewayImpact} />
         ) : null}
         {editDisabledReason === undefined ? null : (
           <p className="px-4 py-2 text-xs text-muted-foreground">{editDisabledReason}</p>
@@ -423,10 +418,8 @@ function QueryErrorRow({
 }
 
 function McpGatewayOffRow({
-  environmentId,
   impact,
 }: {
-  readonly environmentId: EnvironmentId;
   readonly impact: "sign-in-and-use" | "sign-in" | "use" | null;
 }) {
   return (
@@ -438,19 +431,10 @@ function McpGatewayOffRow({
           <T>The MCP gateway is off, so agents don't use these sign-ins.</T>
         ) : (
           <T>
-            The MCP gateway is off. Turn it on in Labs to route eligible HTTP servers through CCode.
+            The MCP gateway is off, so you can't sign in here and agents don't use these sign-ins.
           </T>
         )}
       </p>
-      <Button
-        variant="outline"
-        size="sm"
-        render={
-          <Link to="/settings/labs" search={{ machine: environmentId }} hash="mcp-gateway-beta" />
-        }
-      >
-        <T>Open Labs</T>
-      </Button>
     </div>
   );
 }

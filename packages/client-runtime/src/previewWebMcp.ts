@@ -1,4 +1,4 @@
-import type { PreviewSessionSnapshot } from "@t3tools/contracts";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 
 export type WebMcpDocument = NonNullable<PreviewSessionSnapshot["webMcp"]>;
 

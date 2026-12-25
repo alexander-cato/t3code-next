@@ -3,11 +3,11 @@ import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/pro
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { ThreadContextRecord, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadContextRecord } from "@t3tools/contracts/composerContext";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { MessagesSquareIcon } from "lucide-react";
 import { useGT } from "gt-react";
-
 import { useClientSettings } from "~/hooks/useSettings";
 import { useProjectIconFallbacks } from "~/state/projects";
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -25,6 +25,7 @@ import { ThreadChipHoverCard } from "./ThreadChipHoverCard";
 import { ThreadHoverCardPopup } from "./ThreadHoverCard";
 import { TaskStatusBadge, useThreadTaskStatus } from "./TaskStatusBadge";
 import { Tooltip, TooltipTrigger } from "./ui/tooltip";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 const selectShell = (shell: EnvironmentThreadShell | null) => shell;
 const selectNoShell = () => null;

@@ -12,17 +12,19 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ProviderDriverKind,
-  type ProviderInstanceConfig,
   ProviderInstanceId,
-  SecretProviderId,
+  type ProviderInstanceConfig,
+} from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import {
   UsageDay,
   type UsageSource,
   type UsageSummary,
   type UsageSummaryInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import * as Duration from "effect/Duration";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -40,7 +42,9 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -938,6 +942,9 @@ describe("UsageService", () => {
           },
         };
         const auxiliary = [
+          // Skipped, while the unattributed entries after them still count.
+          { ...parent, id: "faux", message: { ...parent.message, provider: "faux" } },
+          { type: "usage", id: "faux-usage", provider: "faux", model: "faux-1", usage },
           {
             type: "message",
             id: "tool",
@@ -1095,6 +1102,226 @@ describe("UsageService", () => {
           ),
         );
       }),
+  );
+
+  it.effect(
+    "counts Copilot calls once across forks and prices tokens independently of premium requests",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings } = yield* setup;
+        const root = NodePath.join(home, "work-copilot", "session-state");
+        const call = (id: string, sourceSessionId: string, model: string) =>
+          encodeUnknownJsonString({
+            type: "session.usage_record",
+            id,
+            timestamp: "2026-08-01T10:15:00Z",
+            data: {
+              usage: {
+                accounting: { sourceSessionId },
+                model,
+                cost: 1,
+                inputTokens: 100,
+                cacheReadTokens: 60,
+                cacheWriteTokens: 10,
+                outputTokens: 20,
+                reasoningTokens: 8,
+              },
+            },
+          }) + "\n";
+        const original = call("a", "parent", "claude-example-7.3");
+        const child = call("b", "child", "unknown-model");
+        const fork = NodePath.join(root, "fork", "events.jsonl");
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(NodePath.join(root, "parent"), { recursive: true });
+          await NodeFSP.mkdir(NodePath.dirname(fork), { recursive: true });
+          await NodeFSP.writeFile(NodePath.join(root, "parent", "events.jsonl"), original + child);
+          await NodeFSP.writeFile(fork, original + child + call("c", "fork", "claude-example-7.3"));
+          await NodeFSP.writeFile(
+            NodePath.join(root, "other.jsonl"),
+            call("d", "other", "unexpected"),
+          );
+        });
+        yield* Effect.gen(function* () {
+          const id = ProviderInstanceId.make("copilot-work");
+          const config = yield* ServerSettings.ServerSettingsService;
+          const defaults = (yield* config.getSettings).providerInstances;
+          const setAccess = (
+            usageAccess?: "allowed" | "denied",
+            directory = NodePath.dirname(root),
+          ) =>
+            config.updateSettings({
+              providerInstances: {
+                ...defaults,
+                [id]: {
+                  driver: ProviderDriverKind.make("githubCopilot"),
+                  enabled: true,
+                  environment: [{ name: "COPILOT_HOME", value: directory, sensitive: false }],
+                  ...(usageAccess ? { usageAccess } : {}),
+                },
+              },
+            });
+          yield* setAccess();
+          const service = yield* UsageService.make;
+          const read = (reader: typeof service) =>
+            reader.readSummary({ ...WINDOW, awaitRefresh: true });
+          const pending = yield* read(service);
+          assert.deepStrictEqual(pending.accessRequests?.find((r) => r.instanceId === id)?.paths, [
+            root,
+          ]);
+          assert.isEmpty(pending.buckets);
+          yield* setAccess("allowed");
+          const first = yield* read(service);
+          assert.lengthOf(first.buckets, 2);
+          const priced = first.buckets.find((b) => b.model === "claude-example-7.3");
+          assert.strictEqual(priced?.provider, "githubCopilot");
+          assert.strictEqual(priced?.records, 2);
+          assert.deepStrictEqual(priced?.totals, {
+            uncachedInputTokens: 60,
+            cachedInputTokens: 120,
+            cacheCreationTokens: 20,
+            outputTokens: 40,
+            reasoningTokens: 16,
+          });
+          assert.closeTo(priced?.costUsd ?? NaN, 0.000352, 1e-12);
+          assert.strictEqual(
+            first.buckets.find((b) => b.model === "unknown-model")?.unpricedRecords,
+            1,
+          );
+          yield* service.awaitPersisted;
+          yield* Effect.promise(() => NodeFSP.appendFile(fork, call("e", "fork", "unknown-model")));
+          const restarted = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* read(restarted)), 80);
+          yield* restarted.awaitPersisted;
+          yield* setAccess("allowed", NodePath.join(home, "other-copilot"));
+          const moved = yield* UsageService.make;
+          assert.isEmpty((yield* moved.readSummary({ ...WINDOW, provisional: true })).buckets);
+          yield* setAccess("denied");
+          assert.isEmpty((yield* read(restarted)).buckets);
+
+          // The legacy store has no JSONL event ID. Even identical counters in the same second
+          // may be distinct calls. Only the copied JSONL event in the fork is a proven duplicate.
+          const sharedHome = NodePath.dirname(root);
+          const otherHome = NodePath.join(home, "separate-copilot");
+          yield* Effect.promise(async () => {
+            await NodeFSP.mkdir(otherHome, { recursive: true });
+            for (const dir of [sharedHome, otherHome]) {
+              const db = new NodeSqlite.DatabaseSync(NodePath.join(dir, "session-store.db"));
+              try {
+                db.exec(`CREATE TABLE assistant_usage_events (
+                  id INTEGER PRIMARY KEY, session_id TEXT, model TEXT, created_at TEXT,
+                  input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+                  cache_write_tokens INTEGER, reasoning_tokens INTEGER, total_nano_aiu INTEGER
+                )`);
+                const insert = db.prepare(`INSERT INTO assistant_usage_events VALUES
+                  (?, ?, 'claude-example-7.3', '2026-08-01 10:15:00', 100, ?, 60, 10, 8, 1000000000)`);
+                insert.run(1, "parent", 20);
+                insert.run(2, "parent", 21);
+                insert.run(3, "legacy-only", 22);
+              } finally {
+                db.close();
+              }
+            }
+          });
+          const setBoth = (sdk: boolean, acp: boolean, directory: string | null = sharedHome) =>
+            config.updateSettings({
+              providerInstances: {
+                ...defaults,
+                [id]: {
+                  driver: ProviderDriverKind.make("githubCopilot"),
+                  enabled: true,
+                  environment: [{ name: "COPILOT_HOME", value: sharedHome, sensitive: false }],
+                  usageAccess: sdk ? "allowed" : "denied",
+                },
+                [ProviderInstanceId.make("copilot-acp")]: {
+                  driver: ProviderDriverKind.make("acpRegistry"),
+                  config: { agentId: "github-copilot-cli" },
+                  enabled: true,
+                  ...(directory === null
+                    ? {}
+                    : {
+                        environment: [{ name: "COPILOT_HOME", value: directory, sensitive: false }],
+                      }),
+                  usageAccess: acp ? "allowed" : "denied",
+                },
+              },
+            });
+          const check = (
+            summary: UsageSummary,
+            output: number,
+            sessions: number,
+            hidden?: "copilot" | "githubCopilot",
+          ) => {
+            const visible = {
+              ...summary,
+              sources: summary.sources.filter((source) => source.fingerprint.provider !== hidden),
+              buckets: summary.buckets.filter((bucket) => bucket.provider !== hidden),
+            };
+            const merged = mergeUsage(
+              [{ environmentId: EnvironmentId.make("copilot"), label: "test", summary: visible }],
+              summary.contractVersion,
+            );
+            assert.strictEqual(totalOutputTokens(visible), output);
+            assert.strictEqual(merged.outputTokens, output);
+            assert.strictEqual(merged.sessions, sessions);
+            return merged;
+          };
+          const checkBoth = (summary: UsageSummary) => {
+            const both = check(summary, 143, 4);
+            assert.strictEqual(both.providers.find((p) => p.provider === "copilot")?.sessions, 2);
+            assert.strictEqual(
+              both.providers.find((p) => p.provider === "githubCopilot")?.sessions,
+              3,
+            );
+            check(summary, 63, 2, "githubCopilot");
+            check(summary, 80, 3, "copilot");
+          };
+          yield* setBoth(true, true);
+          checkBoth(yield* read(restarted));
+          yield* restarted.awaitPersisted;
+          const restored = yield* UsageService.make;
+          checkBoth(yield* restored.readSummary({ ...WINDOW, provisional: true }));
+          checkBoth(yield* read(restored));
+          yield* setBoth(true, true, otherHome);
+          check(yield* read(restored), 143, 5);
+          yield* setBoth(false, true);
+          check(yield* read(restored), 63, 2);
+          yield* setBoth(true, false);
+          check(yield* read(restored), 80, 3);
+          yield* setBoth(false, false);
+          check(yield* read(restored), 0, 0);
+          yield* setBoth(false, true, null);
+          const inherited = (directory: string) =>
+            UsageService.make.pipe(
+              Effect.provideService(HostProcess.Environment, {
+                HOME: home,
+                COPILOT_HOME: directory,
+              }),
+            );
+          const originalHome = yield* inherited(sharedHome);
+          check(yield* read(originalHome), 63, 2);
+          yield* originalHome.awaitPersisted;
+          const changedHome = yield* inherited(NodePath.join(home, "no-history"));
+          assert.isEmpty(
+            (yield* changedHome.readSummary({ ...WINDOW, provisional: true })).buckets,
+          );
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-copilot",
+              home,
+              settings,
+              ratesDocument: {
+                "claude-example-7-3": {
+                  input_cost_per_token: 0.000002,
+                  output_cost_per_token: 0.000004,
+                  cache_read_input_token_cost: 0.0000001,
+                  cache_creation_input_token_cost: 0.000003,
+                },
+              },
+            }),
+          ),
+        );
+      }).pipe(Effect.scoped),
   );
 
   it.effect(

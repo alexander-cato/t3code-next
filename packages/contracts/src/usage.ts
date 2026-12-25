@@ -24,6 +24,7 @@ export const UsageProviderKind = Schema.Literals([
   "muse",
   "devin",
   "copilot",
+  "githubCopilot",
 ]);
 export type UsageProviderKind = typeof UsageProviderKind.Type;
 
@@ -109,6 +110,13 @@ export const UsageSource = Schema.Struct({
   malformedRecords: NonNegativeInt,
   /** Total this count; bucket counts double-count sessions spanning days or models. */
   distinctSessions: NonNegativeInt,
+  /** Shared Copilot sessions count once when both sources are included in the total. */
+  copilotSessionOverlap: Schema.optionalKey(
+    Schema.Struct({
+      transcriptPath: NonBlankString,
+      count: NonNegativeInt,
+    }),
+  ),
   message: Schema.NullOr(TrimmedNonEmptyString),
   /** Cached response during refresh; repeat with awaitRefresh for fresh data. */
   refreshing: Schema.optionalKey(Schema.Literal(true)),
