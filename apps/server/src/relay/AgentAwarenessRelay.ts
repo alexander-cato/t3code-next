@@ -471,6 +471,11 @@ function pendingRunAlerts(input: {
   });
 }
 
+/** A relay that has not shown it delivers run alerts has no use for what the run reported. */
+function withoutResultTitle({ title: _title, ...alert }: RelayRunAlert): RelayRunAlert {
+  return alert;
+}
+
 function isTerminalState(state: RelayAgentActivityState | null): boolean {
   return state?.phase === "completed" || state?.phase === "failed";
 }
@@ -746,12 +751,16 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         cachedRelayClient = yield* makeRelayClient(relayConfig);
       }
       const relayClient = cachedRelayClient;
+      const alert =
+        input.alert === undefined || relayTakesRunAlerts
+          ? input.alert
+          : withoutResultTitle(input.alert);
       const proof = yield* makePublishProof({
         relayIssuer: relayConfig.issuer,
         environmentId,
         threadId,
         state: input.state,
-        alert: input.alert ?? null,
+        alert: alert ?? null,
         jti: yield* random.uuidV4(),
       }).pipe(Effect.provideService(EnvironmentSigningKey, signingKey));
 
@@ -773,7 +782,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
           },
           payload: {
             state: input.state,
-            ...(input.alert === undefined ? {} : { alert: input.alert }),
+            ...(alert === undefined ? {} : { alert }),
             proof,
           },
         })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { RunId } from "@t3tools/contracts";
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import type { RelayManagedEndpointOrigin } from "@t3tools/contracts/relay";
 import * as Effect from "effect/Effect";
 

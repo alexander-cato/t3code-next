@@ -183,7 +183,9 @@ a retry cannot ring twice.
 Hosts and relays update separately. An alert travels with the state that an older relay needs, and
 the host silences that run's state only after the relay acknowledges the alert. This is also why
 `silent` results are sent: without an acknowledgment, the host must assume that the relay rings from
-state alone. Suppressing state before that would lose alerts on an older relay.
+state alone. Suppressing state before that would lose alerts on an older relay. An older relay, which
+may be run by someone else, also has no use for what a run reported, so the result title is left out
+until the current relay has answered like one that delivers alerts.
 
 A saved alert does not know which account it was for, and a link can be dropped by another process or
 while the database is failing. The check is therefore where a link is stored: without a linked

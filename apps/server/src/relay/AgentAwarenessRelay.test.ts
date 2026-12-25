@@ -1342,6 +1342,11 @@ describe("scheduled run alerts", () => {
       updatedAt: at,
       ...overrides,
     });
+  const approval = (createdAt: DateTime.Utc) => ({
+    id: RuntimeRequestId.make("request-1"),
+    kind: "command" as const,
+    createdAt,
+  });
   /** What each request would do to a phone: its run alert, or its state and whether it rings. */
   const sent = (
     publications: ReadonlyArray<{
@@ -1354,6 +1359,34 @@ describe("scheduled run alerts", () => {
         ? `${alert.result} ${alert.runId}`
         : `${state?.phase ?? "removed"}${state?.suppressAlert ? " quietly" : ""}`,
     );
+
+  it.effect.each([
+    { relay: "delivers run alerts", known: true, supported: true, title: "Two checks failed" },
+    { relay: "predates run alerts", known: true, supported: false, title: undefined },
+    { relay: "has not answered yet", known: false, supported: true, title: undefined },
+  ])("sends the result title only if the relay is known to use it: $relay", (options) =>
+    Effect.gen(function* () {
+      const runAlerts: Array<ScheduledRunAlerts.ScheduledRunAlert> = [];
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        ...(options.supported ? { respond: acceptsAlerts } : {}),
+        runAlerts,
+      });
+      if (options.known) yield* relay.publishThread(THREAD_ID);
+      const now = yield* DateTime.now;
+      runAlerts.push(runAlert("run-1", "notify", now));
+      // The next run is already working, so an older relay gets the alert with a changed state.
+      yield* Ref.set(
+        currentShell,
+        shell({ latestRunId: RunId.make("run-2"), pendingRuntimeRequest: approval(now) }),
+      );
+      yield* relay.publishThread(THREAD_ID);
+      const alerts = publications.flatMap(({ alert }) => alert ?? []);
+      assert.deepEqual(
+        alerts.map((alert) => [alert.runId, alert.title]),
+        [["run-1", options.title]],
+      );
+    }),
+  );
 
   it.effect("sends a run's alert at once, while queued or background work keeps running", () =>
     Effect.gen(function* () {
@@ -1574,11 +1607,7 @@ describe("scheduled run alerts", () => {
         shell({
           ...snooze,
           latestRunId: RunId.make("run-2"),
-          pendingRuntimeRequest: {
-            id: RuntimeRequestId.make("request-1"),
-            kind: "command",
-            createdAt: askedAt,
-          },
+          pendingRuntimeRequest: approval(askedAt),
           updatedAt: askedAt,
         }),
       );

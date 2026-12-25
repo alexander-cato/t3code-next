@@ -1,4 +1,4 @@
-import { EnvironmentId, RunId } from "@t3tools/contracts";
+import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
   RelayAccessTokenType,
   type RelayAgentActivityState,
