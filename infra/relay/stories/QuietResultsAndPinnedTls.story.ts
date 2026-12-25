@@ -258,6 +258,9 @@ describe("Spec: quiet agent results, Live Activity preferences, and pinned TLS",
         expect(ringing(ctx).filter((token) => token === "push-no-completions")).toHaveLength(2);
         expect(ringing(ctx).filter((token) => token === "push-plain")).toHaveLength(2);
         expect(ringing(ctx).filter((token) => token === "fcm-run")).toHaveLength(2);
+        // Android drops a group's late push, and these two can arrive in either order.
+        const android = fcmMessages(ctx.http.fcmRequests).filter((data) => data.alert_id);
+        expect(new Set(android.map((data) => data.alert_group)).size).toBe(2);
       }),
 
       ...clear,
@@ -271,6 +274,41 @@ describe("Spec: quiet agent results, Live Activity preferences, and pinned TLS",
       ...drain,
       Story.expect("a muted host no longer rings", ({ ctx }) => {
         expect(ringing(ctx)).toEqual([]);
+      }),
+    );
+  });
+
+  it.effect("does not show a host unlinked while a run alert waited", () => {
+    const alice = Story.User.ref("user_unlinked_card");
+    const box = Story.Host.ref("env-alerting");
+    const other = Story.Host.ref("env-unlinked");
+    const cardOnly = Story.Device.ios("ios-unlinked-card", {
+      pushToken: null,
+      pushToStartToken: "pts-unlinked-card",
+    });
+    return story(
+      Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+      Story.User.link(alice, other, { managedTunnelsEnabled: false }),
+      Story.User.registerDevice(alice, cardOnly),
+      Story.ok(),
+      Story.User.registerLiveActivity(alice, cardOnly, "la-unlinked-card"),
+      Story.ok(),
+      Story.Host.publishActivity(other, "private-thread"),
+      Story.ok(),
+      Story.drainApns(),
+      Story.External.clearRecorded("apns"),
+      Story.advance("1 minute"),
+      Story.Host.publishActivity(box, "thread-1", { alert: { runId: "run-1", result: "failed" } }),
+      Story.expect("the alert waits with the other host's card", ({ ctx }) => {
+        expect(ctx.queues.apnsJobs).toHaveLength(1);
+      }),
+      Story.User.unlink(alice, other),
+      Story.ok(),
+      Story.drainApns(),
+      Story.expect("nothing shows the unlinked host", ({ ctx }) => {
+        expect(ctx.http.apnsRequests.map((request) => request.bodyText).join()).not.toContain(
+          "private-thread",
+        );
       }),
     );
   });

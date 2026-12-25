@@ -25,9 +25,12 @@ export function runAlertNotification({ environmentId, threadId, alert }: RunAler
   });
 }
 
-/** The same alert always gets the same id, so an environment that retries cannot ring twice. */
+/**
+ * The same alert always gets the same id, so an environment that retries cannot ring twice. The
+ * time tells apart the endings of a run whose workspace setup was retried.
+ */
 export const runAlertId = ({ environmentId, threadId, alert }: RunAlertDelivery) =>
-  JSON.stringify([environmentId, threadId, alert.runId, alert.result]);
+  JSON.stringify([environmentId, threadId, alert.runId, alert.result, alert.completedAt]);
 
 /** Read when the alert is sent: the user may have unlinked the host or muted it since. */
 export const linkAllowsRunAlert = Effect.fn("relay.run_alerts.link_allows")(function* (

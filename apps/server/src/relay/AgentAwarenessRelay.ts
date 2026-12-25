@@ -453,7 +453,6 @@ function pendingRunAlerts(input: {
     } else if (input.nowMs - completedAt > RELAY_RUN_ALERT_MAX_AGE_MS) {
       return [];
     }
-    if (alert.result === "notify" && snoozedAtCompletion(thread, completedAt)) return [];
     const title = alert.result === "silent" ? undefined : alert.title?.trim();
     return [
       {
@@ -821,9 +820,26 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       threadShell?.latestRunId,
     );
     const savedRunAlerts = yield* runAlerts.forThread(threadId);
-    const acceptedRunIds = new Set(
-      savedRunAlerts.flatMap((alert) => (alert.acceptedAt === null ? [] : [alert.runId])),
+    const acceptedResults = new Map(
+      savedRunAlerts.flatMap((alert) =>
+        alert.acceptedAt === null ? [] : [[alert.runId, alert.result] as const],
+      ),
     );
+    // Ended now, because a later approval, failure or wake would make the thread look awake then.
+    for (const alert of savedRunAlerts) {
+      if (
+        alert.acceptedAt === null &&
+        alert.result === "notify" &&
+        Option.isSome(thread) &&
+        snoozedAtCompletion(
+          thread.value,
+          DateTime.toEpochMillis(DateTime.makeUnsafe(alert.completedAt)),
+        )
+      ) {
+        yield* runAlerts.markAccepted(alert);
+        acceptedResults.set(alert.runId, alert.result);
+      }
+    }
     const alertsReadAtMs = (yield* DateTime.now).epochMilliseconds;
     const runAlertsFor = (state: RelayAgentActivityState | null) =>
       pendingRunAlerts({
@@ -833,16 +849,19 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         project,
         state,
         nowMs: alertsReadAtMs,
-      }).filter((alert) => !acceptedRunIds.has(alert.runId));
+      }).filter((alert) => !acceptedResults.has(alert.runId));
     const latestRunId = threadShell?.latestRunId ?? null;
-    // The relay rings for an accepted run alert itself, so that run's state goes out quietly.
-    const quietIfAccepted = (state: RelayAgentActivityState | null) =>
-      state !== null &&
-      isTerminalState(state) &&
-      latestRunId !== null &&
-      acceptedRunIds.has(latestRunId)
+    // The relay rings for an accepted run alert itself, so that run's state goes out quietly. An
+    // accepted failure does not quiet the completion of a run whose workspace setup was retried.
+    const quietIfAccepted = (state: RelayAgentActivityState | null) => {
+      const accepted = latestRunId === null ? undefined : acceptedResults.get(latestRunId);
+      return state !== null &&
+        isTerminalState(state) &&
+        accepted !== undefined &&
+        (accepted === "failed") === (state.phase === "failed")
         ? { ...state, suppressAlert: true as const }
         : state;
+    };
     // False once a relay that predates run alerts takes the state that came with one.
     const sendRunAlerts = Effect.fnUntraced(function* (
       state: RelayAgentActivityState | null,
@@ -858,13 +877,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         }).pipe(withRelayClientTracing);
         if (!accepted) {
           // That relay rang from the run's state, so a restart must not send the run again.
-          if (latestRunId !== null && isTerminalState(state)) {
-            yield* runAlerts.markAccepted(latestRunId);
+          const latest = savedRunAlerts.find(({ runId }) => runId === latestRunId);
+          if (latest !== undefined && isTerminalState(state)) {
+            yield* runAlerts.markAccepted(latest);
           }
           return false;
         }
-        yield* runAlerts.markAccepted(alert.runId);
-        acceptedRunIds.add(alert.runId);
+        yield* runAlerts.markAccepted(alert);
+        acceptedResults.set(alert.runId, alert.result);
       }
       return true;
     });

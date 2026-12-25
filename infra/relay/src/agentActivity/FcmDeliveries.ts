@@ -125,7 +125,8 @@ function androidAlertForRun(runAlert: RunAlertDelivery) {
   const notification = runAlertNotification(runAlert);
   return {
     alert_id: runAlertId(runAlert),
-    alert_group: JSON.stringify([runAlert.environmentId, runAlert.threadId]),
+    // Android drops a group's late push and replaces its last one, so a run never shares a group.
+    alert_group: JSON.stringify([runAlert.environmentId, runAlert.threadId, runAlert.alert.runId]),
     alert_title: notification.title,
     alert_body: notification.body,
     alert_path: notification.deepLink,

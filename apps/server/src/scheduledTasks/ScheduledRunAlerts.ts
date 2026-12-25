@@ -23,6 +23,7 @@ export type ScheduledRunAlert = typeof ScheduledRunAlert.Type;
  * Statements that save a finished scheduled run's alert, for the transaction that stores the run.
  * A run without a row keeps the thread's ordinary alerts: one a person joined or stopped, one that
  * reported no result, and one whose orchestrator receives its result instead of the user.
+ * Retrying a failed workspace setup reuses the run, so its next ending replaces the failure.
  */
 export const recordScheduledRunAlert = (
   sql: SqlClient.SqlClient,
@@ -58,7 +59,11 @@ export const recordScheduledRunAlert = (
           SELECT 1 FROM orchestrator_agents
           WHERE thread_id = ${run.threadId} AND added_by = 'orchestrator'
         )
-      ON CONFLICT (run_id) DO NOTHING
+      ON CONFLICT (run_id) DO UPDATE
+      SET result = excluded.result, title = excluded.title,
+          completed_at = excluded.completed_at, accepted_at = NULL
+      WHERE scheduled_run_alerts.result = 'failed'
+        AND scheduled_run_alerts.completed_at <> excluded.completed_at
     `,
     sql`
       DELETE FROM scheduled_run_alerts
@@ -79,7 +84,10 @@ export class ScheduledRunAlerts extends Context.Service<
       ReadonlyArray<ThreadId>,
       SqlError.SqlError | Schema.SchemaError
     >;
-    readonly markAccepted: (runId: RunId) => Effect.Effect<void, SqlError.SqlError>;
+    /** Ends this alert, but not the one a retry of the same run has saved since. */
+    readonly markAccepted: (
+      alert: Pick<ScheduledRunAlert, "runId" | "completedAt">,
+    ) => Effect.Effect<void, SqlError.SqlError>;
     /** Ends every unsent alert, for when the environment links to an account. */
     readonly markAllAccepted: Effect.Effect<void, SqlError.SqlError>;
   }
@@ -113,9 +121,10 @@ const make = Effect.gen(function* () {
       );
       return rows.map(({ threadId }) => threadId);
     }),
-    markAccepted: Effect.fn("ScheduledRunAlerts.markAccepted")(function* (runId) {
+    markAccepted: Effect.fn("ScheduledRunAlerts.markAccepted")(function* (alert) {
       const acceptedAt = DateTime.formatIso(yield* DateTime.now);
-      yield* sql`UPDATE scheduled_run_alerts SET accepted_at = ${acceptedAt} WHERE run_id = ${runId}`;
+      yield* sql`UPDATE scheduled_run_alerts SET accepted_at = ${acceptedAt}
+        WHERE run_id = ${alert.runId} AND completed_at = ${alert.completedAt}`;
     }),
     markAllAccepted: Effect.gen(function* () {
       const acceptedAt = DateTime.formatIso(yield* DateTime.now);

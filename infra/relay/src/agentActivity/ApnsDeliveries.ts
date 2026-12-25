@@ -722,15 +722,22 @@ const make = Effect.gen(function* () {
         });
         return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
       }
-      // The card may have changed while this waited, so ring with what it should show now.
-      aggregate =
-        makeAggregateState({
-          activeStates: yield* activityRows
-            .listForUser({ userId: input.target.user_id })
-            .pipe(Effect.orElseSucceed(() => [])),
-          terminalState: null,
-          nowMs: now.epochMilliseconds,
-        }) ?? aggregate;
+      // Ring with what the card should show now. The queued card may show a host that the user has
+      // unlinked since, so without current content nothing is sent.
+      aggregate = makeAggregateState({
+        activeStates: yield* activityRows
+          .listForUser({ userId: input.target.user_id })
+          .pipe(Effect.orElseSucceed(() => [])),
+        terminalState: null,
+        nowMs: now.epochMilliseconds,
+      });
+      if (aggregate === null) {
+        yield* attempts.completeSourceJob({
+          sourceJobId: input.sourceJobId,
+          apnsReason: "No current agent activity to show.",
+        });
+        return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+      }
     } else if (alert) {
       const preferences = parsePreferences(currentTarget.preferences_json);
       const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);

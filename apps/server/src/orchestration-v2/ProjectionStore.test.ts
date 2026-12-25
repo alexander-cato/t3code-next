@@ -3391,7 +3391,8 @@ it.effect("saves one alert for each scheduled run that ends with a result for th
 
     yield* TestClock.setTime(recordsAt(10).epochMilliseconds);
     assert.deepEqual(yield* alerts.pendingThreadIds, [threadId]);
-    yield* alerts.markAccepted(RunId.make("run:notify"));
+    const [notify, , failed] = yield* alerts.forThread(threadId);
+    yield* alerts.markAccepted(notify!);
     yield* TestClock.adjust("16 minutes");
     assert.deepEqual(yield* alerts.pendingThreadIds, []);
     const accepted = (yield* alerts.forThread(threadId)).map((alert) => alert.acceptedAt);
@@ -3401,6 +3402,16 @@ it.effect("saves one alert for each scheduled run that ends with a result for th
       (yield* alerts.forThread(threadId)).map((alert) => alert.acceptedAt),
       accepted.map((acceptedAt) => acceptedAt ?? now),
     );
+
+    // Retrying a failed workspace setup ends the same run again.
+    yield* endRun({ name: "failed", status: "completed", decision: "notify" });
+    yield* alerts.markAccepted(failed!);
+    assert.deepInclude((yield* alerts.forThread(threadId)).at(-1), {
+      runId: RunId.make("run:failed"),
+      result: "notify",
+      title: "Build is red",
+      acceptedAt: null,
+    });
   }).pipe(Effect.provide(ScheduledRunAlerts.layer.pipe(Layer.provideMerge(layerTest)))),
 );
 

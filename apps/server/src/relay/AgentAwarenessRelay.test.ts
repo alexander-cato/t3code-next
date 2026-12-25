@@ -294,10 +294,13 @@ const makeTestRelay = Effect.fnUntraced(function* (
         alert.acceptedAt === null && alert.result !== "silent" ? [alert.threadId] : [],
       ),
     ),
-    markAccepted: (runId) =>
+    markAccepted: ({ runId, completedAt }) =>
       Effect.sync(() => {
-        const index = savedAlerts.findIndex((alert) => alert.runId === runId);
-        savedAlerts[index] = { ...savedAlerts[index]!, acceptedAt: NOW };
+        savedAlerts.forEach((alert, index) => {
+          if (alert.runId === runId && alert.completedAt === completedAt) {
+            savedAlerts[index] = { ...alert, acceptedAt: NOW };
+          }
+        });
       }),
     markAllAccepted: Effect.sync(() => {
       savedAlerts.forEach((alert, index) => {
@@ -1510,6 +1513,80 @@ describe("scheduled run alerts", () => {
       assert.deepEqual(
         sent(publications).filter((entry) => entry !== "running"),
         ["notify run-1", "notify run-2"],
+      );
+    }),
+  );
+
+  it.effect("rings for a retried setup's own ending, reported or not", () =>
+    Effect.gen(function* () {
+      const runAlerts: Array<ScheduledRunAlerts.ScheduledRunAlert> = [];
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        respond: acceptsAlerts,
+        runAlerts,
+      });
+      yield* relay.publishThread(THREAD_ID);
+      const end = Effect.fnUntraced(function* (status: "failed" | "completed") {
+        yield* Ref.set(currentShell, ended("run-1", yield* DateTime.now, { status }));
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+      });
+      const retry = Effect.gen(function* () {
+        yield* TestClock.adjust("1 second");
+        yield* Ref.set(currentShell, shell({ latestRunId: RunId.make("run-1") }));
+        yield* relay.publishThread(THREAD_ID);
+      });
+      runAlerts[0] = runAlert("run-1", "failed", yield* DateTime.now);
+      yield* end("failed");
+      yield* retry;
+      yield* end("completed");
+      yield* retry;
+      runAlerts[0] = runAlert("run-1", "notify", yield* DateTime.now);
+      yield* end("completed");
+      assert.deepEqual(
+        sent(publications).filter((entry) => entry !== "running"),
+        ["failed run-1", "failed quietly", "completed", "notify run-1", "completed quietly"],
+      );
+    }),
+  );
+
+  it.effect("keeps a snoozed run's result muted when the next run needs approval", () =>
+    Effect.gen(function* () {
+      const runAlerts: Array<ScheduledRunAlerts.ScheduledRunAlert> = [];
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        respond: acceptsAlerts,
+        runAlerts,
+      });
+      yield* relay.publishThread(THREAD_ID);
+      const snoozedAt = yield* DateTime.now;
+      const snooze = { snoozedAt, snoozedUntil: DateTime.add(snoozedAt, { hours: 1 }) };
+      yield* TestClock.adjust("1 second");
+      const completedAt = yield* DateTime.now;
+      runAlerts.push(runAlert("run-1", "notify", completedAt));
+      yield* Ref.set(currentShell, ended("run-1", completedAt, snooze));
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+
+      const askedAt = yield* DateTime.now;
+      yield* Ref.set(
+        currentShell,
+        shell({
+          ...snooze,
+          latestRunId: RunId.make("run-2"),
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("request-1"),
+            kind: "command",
+            createdAt: askedAt,
+          },
+          updatedAt: askedAt,
+        }),
+      );
+      yield* relay.publishThread(THREAD_ID);
+      assert.deepEqual(sent(publications).at(-1), "waiting_for_approval");
+      assert.deepEqual(
+        publications.filter(({ alert }) => alert),
+        [],
       );
     }),
   );
