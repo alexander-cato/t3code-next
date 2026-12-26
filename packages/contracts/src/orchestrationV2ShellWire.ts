@@ -92,6 +92,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   lastError: "null",
   lastErrorClass: "null",
   lastErrorCode: "null",
+  signInRequiredInstanceId: "null",
   usageLimitResetAt: "null",
   delegatedWorkerAttention: "keep",
   pendingRuntimeRequest: "null",

@@ -2,8 +2,11 @@
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   RESTART_PROMPT_UNCONFIRMED,
+  PROVIDER_SIGN_IN_REQUIRED_CODE,
+  RESTORED_WORKSPACE_SETUP_FAILED_CODE,
   WORKSPACE_MISSING_ERROR_CODE,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { CHATGPT_WORKSPACE_USAGE_LIMIT_CODE } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import {
@@ -529,17 +532,32 @@ export function isThreadWokeUnseen(input: {
 }
 
 /** Only expose known categories to cross-thread UI. Diagnostics may contain credentials. */
-export function unseenRunFailure(
+export function unseenRunBlocker(
   thread: Pick<
     EnvironmentThreadShell,
     "runtime" | "latestRun" | "lastVisitedAt" | "settledAt" | "unreadAfterSettlement"
   >,
+  providers?: ReadonlyArray<Pick<ServerProvider, "instanceId" | "auth">>,
 ) {
   const { runtime } = thread;
   if (!hasUnseenRunFailure(thread) || (runtime && runtime.status !== "failed")) return null;
   switch (runtime?.lastErrorCode) {
     case RESTART_PROMPT_UNCONFIRMED:
       return "unconfirmed";
+    case PROVIDER_SIGN_IN_REQUIRED_CODE: {
+      const instanceId = runtime.signInRequiredInstanceId;
+      const completedAt = thread.latestRun?.completedAt;
+      const provider = providers?.find((entry) => entry.instanceId === instanceId);
+      return instanceId != null &&
+        completedAt != null &&
+        provider?.auth.status === "authenticated" &&
+        provider.auth.authenticatedAt !== undefined &&
+        Date.parse(provider.auth.authenticatedAt) > Date.parse(completedAt)
+        ? null
+        : "sign_in";
+    }
+    case RESTORED_WORKSPACE_SETUP_FAILED_CODE:
+      return "workspace";
     case WORKSPACE_MISSING_ERROR_CODE:
       return "missing";
     case CHATGPT_WORKSPACE_USAGE_LIMIT_CODE:
@@ -552,15 +570,7 @@ export function unseenRunFailure(
       ? "fetch"
       : "workspace";
   }
-  switch (runtime?.lastErrorClass) {
-    case "permission_error":
-    case "transport_error":
-    case "usage_limit":
-    case "provider_error":
-      return runtime.lastErrorClass;
-    default:
-      return "unknown";
-  }
+  return runtime?.lastErrorClass === "permission_error" ? "permission_error" : null;
 }
 
 /**

@@ -102,6 +102,7 @@ function makeFullThreadShell(
     lastError: null,
     lastErrorClass: null,
     lastErrorCode: null,
+    signInRequiredInstanceId: null,
     usageLimitResetAt: null,
     pendingRuntimeRequest: null,
     pendingGuestMessageCount: 0,

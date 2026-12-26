@@ -10,6 +10,8 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import {
+  PROVIDER_SIGN_IN_REQUIRED_CODE,
+  RESTORED_WORKSPACE_SETUP_FAILED_CODE,
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
   findProviderHandoffAtRewindBoundary,
@@ -1943,6 +1945,8 @@ export const layer: Layer.Layer<
               yield* settleStartFailure({
                 signal: "worktree-setup-failure",
                 title: "Couldn't set up restored workspace",
+                // The launch preparation code would offer a retry for a different operation.
+                code: RESTORED_WORKSPACE_SETUP_FAILED_CODE,
                 error: setupResult.failure,
                 message: setupResult.failure.message,
               });
@@ -2168,7 +2172,9 @@ export const layer: Layer.Layer<
           error: failure,
           ...(workspaceMissing
             ? { code: WORKSPACE_MISSING_ERROR_CODE, message: failure.message }
-            : {}),
+            : requiresSignIn
+              ? { code: PROVIDER_SIGN_IN_REQUIRED_CODE }
+              : {}),
         });
         return;
       }

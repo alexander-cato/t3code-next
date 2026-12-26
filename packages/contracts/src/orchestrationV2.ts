@@ -581,6 +581,8 @@ export const DelegatedWorkerAttention = Schema.Struct({
   reason: Schema.Literals(["starting", "stalled", "restart_unavailable"]),
 });
 
+export const PROVIDER_SIGN_IN_REQUIRED_CODE = "t3_provider_sign_in_required";
+export const RESTORED_WORKSPACE_SETUP_FAILED_CODE = "t3_restored_workspace_setup_failed";
 export const WORKSPACE_MISSING_ERROR_CODE = "t3_workspace_missing";
 
 const MISSING_WORKSPACE_MESSAGE_PREFIX =
@@ -3165,6 +3167,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   lastError: Schema.optional(Schema.NullOr(Schema.String)),
   lastErrorClass: Schema.optional(Schema.NullOr(OrchestrationV2ProviderFailureClass)),
   lastErrorCode: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The failed run can belong to a different instance than the thread's current selection. */
+  signInRequiredInstanceId: Schema.optional(Schema.NullOr(ProviderInstanceId)),
   usageLimitResetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   delegatedWorkerAttention: Schema.optional(DelegatedWorkerAttention),
   pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummary),
@@ -3281,6 +3285,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   lastError: OrchestrationV2ThreadShell.fields.lastError,
   lastErrorClass: OrchestrationV2ThreadShell.fields.lastErrorClass,
   lastErrorCode: OrchestrationV2ThreadShell.fields.lastErrorCode,
+  signInRequiredInstanceId: OrchestrationV2ThreadShell.fields.signInRequiredInstanceId,
   usageLimitResetAt: OrchestrationV2ThreadShell.fields.usageLimitResetAt,
   delegatedWorkerAttention: OrchestrationV2ThreadShell.fields.delegatedWorkerAttention,
   pendingRuntimeRequest: Schema.optionalKey(

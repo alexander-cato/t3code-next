@@ -15233,13 +15233,6 @@
   "8c9b2796bc44cc5e": "Przed ponowną próbą sprawdź błąd konfiguracji na czacie.",
   "d75a49ef5023e53e": "Błąd uprawnień przerwał działanie.",
   "072953c2966a9989": "Otwórz czat, aby sprawdzić wymagane uprawnienia.",
-  "e2d355cdb027e348": "Błąd połączenia przerwał działanie.",
-  "1e1a726eab6e57d6": "Przed ponowną próbą sprawdź połączenie i ostatnią wiadomość.",
-  "23c64de3f2a6861f": "Osiągnięto limit użycia.",
-  "31d0f2eae5547b76": "Otwórz czat, aby sprawdzić, kiedy można wznowić pracę.",
-  "b6e9b1eb34072ddd": "Dostawca zgłosił błąd.",
-  "1a4e3c79cc80efef": "Przed ponowną próbą sprawdź ostatni krok na czacie.",
-  "2e23fb1ce8e7ff81": "Uruchomienie nie powiodło się. Dokładna przyczyna nie jest tu dostępna.",
   "93f61d8c24ea7cb5": "Nie potwierdzono dostarczenia wiadomości.",
   "abe6674c0045e904": "Zanim przejdziesz dalej, sprawdź poprzednią turę i rozpoczęte w niej działania.",
   "c89d7ca2c06187c9": "Brakuje folderu obszaru roboczego.",
@@ -15271,5 +15264,6 @@
   "53265dbd61806484": "Nowe urządzenia czekają",
   "7568af2e7300a7ab": "Wysyła aktywność do powiadomień mobilnych i aktywności na żywo. Działa bez CCloud.",
   "2351b67380ede54a": "Nie sprawdzono CCloud",
-  "8f05b7fe8e552f80": ["W: ", ["environments"], " mogą zalogować się ponownie przez CCloud, bo zatwierdzanie jest wyłączone."]
+  "8f05b7fe8e552f80": ["W: ", ["environments"], " mogą zalogować się ponownie przez CCloud, bo zatwierdzanie jest wyłączone."],
+  "3ab951221d6d1105": "Dostawca wymaga zalogowania się."
 }

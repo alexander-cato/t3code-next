@@ -14337,13 +14337,6 @@
   "8c9b2796bc44cc5e": "Abra o chat para verificar o erro de configuração antes de tentar novamente.",
   "d75a49ef5023e53e": "Um erro de permissão interrompeu a execução.",
   "072953c2966a9989": "Abra o chat para conferir quais permissões são necessárias.",
-  "e2d355cdb027e348": "Um erro de conexão interrompeu a execução.",
-  "1e1a726eab6e57d6": "Verifique a conexão e reveja a última mensagem antes de tentar novamente.",
-  "23c64de3f2a6861f": "A execução atingiu um limite de uso.",
-  "31d0f2eae5547b76": "Abra o chat para conferir quando o trabalho pode continuar.",
-  "b6e9b1eb34072ddd": "O provedor informou um erro.",
-  "1a4e3c79cc80efef": "Abra o chat e confira a última etapa antes de tentar novamente.",
-  "2e23fb1ce8e7ff81": "A execução falhou. A causa específica não está disponível aqui.",
   "93f61d8c24ea7cb5": "A entrega da mensagem não foi confirmada.",
   "abe6674c0045e904": "Antes de continuar, confira o turno anterior e as ações iniciadas nele.",
   "c89d7ca2c06187c9": "A pasta do espaço de trabalho não foi encontrada.",
@@ -14375,5 +14368,6 @@
   "53265dbd61806484": "Dispositivos novos aguardam",
   "7568af2e7300a7ab": "Envia a atividade para notificações móveis e Atividades ao Vivo. Funciona sem o CCloud.",
   "2351b67380ede54a": "Não foi possível verificar o CCloud",
-  "8f05b7fe8e552f80": ["Em ", ["environments"], ", eles podem entrar de novo pelo CCloud, porque a aprovação está desativada."]
+  "8f05b7fe8e552f80": ["Em ", ["environments"], ", eles podem entrar de novo pelo CCloud, porque a aprovação está desativada."],
+  "3ab951221d6d1105": "O provedor exige login."
 }

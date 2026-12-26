@@ -668,7 +668,7 @@ describe("OrchestratorWorkspace", () => {
     await expect.element(needs.getByText("Release now?")).not.toBeInTheDocument();
   });
 
-  it("counts unconfirmed delivery as a blocker until visited and keeps other validation failures under Updates", async () => {
+  it("keeps only unconfirmed delivery in the queue and closes it when the visit arrives", async () => {
     const failed: OrchestrationV2ThreadShell = {
       ...idleAgent,
       status: "failed",
@@ -690,21 +690,19 @@ describe("OrchestratorWorkspace", () => {
       await act(openDecisionInbox);
       const dialog = page.getByRole("dialog");
       await expect
-        .element(dialog.getByRole("heading", { name: /Needs you · 1.*Updates · 1/ }))
+        .element(dialog.getByRole("heading", { name: "Needs you · 1", exact: true }))
         .toBeVisible();
-      await expect
-        .element(dialog.getByText("Message delivery was not confirmed.").last())
-        .toBeVisible();
+      await expect.element(dialog.getByRole("button", { name: /Skip for now/ })).toBeDisabled();
+      await expect.element(dialog.getByText("Message delivery was not confirmed.")).toBeVisible();
       await expect
         .element(
           dialog.getByText("Check the previous turn and any actions it started before continuing."),
         )
         .toBeVisible();
       workspace.publishThreads([{ ...failed, lastVisitedAt: ASKED_AT }, other]);
-      await expect
-        .element(dialog.getByRole("heading", { name: "Updates · 1", exact: true }))
-        .toBeVisible();
-      await expect.element(dialog.getByText(/No specific cause is available here/)).toBeVisible();
+      await expect.element(dialog).not.toBeInTheDocument();
+      await act(openDecisionInbox);
+      await expect.element(dialog.getByText("Nothing needs you right now.")).toBeVisible();
     } finally {
       await act(() => appAtomRegistry.set(decisionInboxOpen, false));
     }

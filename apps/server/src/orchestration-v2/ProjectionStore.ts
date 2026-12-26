@@ -37,7 +37,9 @@ import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2M
 import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
 
 import {
-  latestRootProviderFailure,
+  latestRootProviderFailureItem,
+  latestBoundProviderSession,
+  threadErrorSummaryForItem,
   latestUnheldRun,
   refusedContinuationRetryAt,
   runRanAfter,
@@ -1950,6 +1952,7 @@ type ShellThreadRow = {
   readonly inherits_history: number;
   readonly worktree_path: string | null;
   readonly latest_run_id: string | null;
+  readonly latest_run_instance_id: string | null;
   readonly latest_run_status: string | null;
   readonly latest_run_requested_at: string | null;
   readonly latest_run_started_at: string | null;
@@ -1968,6 +1971,7 @@ type ShellThreadRow = {
   readonly runless_work_status: string | null;
   readonly runless_work_started_at: string | null;
   readonly last_error: string | null;
+  readonly session_updated_at: string | null;
   readonly terminal_failure_payload_json: string | null;
   readonly blocking_run_id: string | null;
   readonly blocking_run_requested_at: string | null;
@@ -2651,13 +2655,7 @@ const runlessWorkActivityStatus = (
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
-  const providerSession =
-    projection.providerSessions
-      .filter((session) => session.providerInstanceId === projection.thread.providerInstanceId)
-      .toSorted(
-        (left, right) =>
-          DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
-      )[0] ?? null;
+  const providerSession = latestBoundProviderSession(projection);
   // T3 Code's own idle compactions stay out of the shell unless they fail, so thread lists,
   // notifications and the relay keep presenting the user's last turn.
   const runs = projection.runs.filter((run) => !isSilentRunForShell(run, projection));
@@ -2846,9 +2844,12 @@ export function threadShellFromProjection(
           ? null
           : (runlessWork?.startedAt ?? null),
     status: latestRun?.status ?? "idle",
-    ...threadErrorSummary(
-      latestRootProviderFailure(latestRun, projection.turnItems),
+    ...threadErrorSummaryForItem(
+      latestRootProviderFailureItem(latestRun, projection.turnItems),
       providerSession?.lastError ?? null,
+      providerSession?.updatedAt ?? null,
+      latestRun?.providerInstanceId ?? null,
+      projection.thread.providerInstanceId,
     ),
     ...(projection.thread.delegatedWorkerAttention != null &&
     projection.thread.delegatedWorkerAttention.runId === latestRun?.id &&
@@ -3070,6 +3071,7 @@ type ShellThreadState = {
   readonly lastError: string | null;
   readonly lastErrorClass: OrchestrationV2ThreadShell["lastErrorClass"];
   readonly lastErrorCode: OrchestrationV2ThreadShell["lastErrorCode"];
+  readonly signInRequiredInstanceId: OrchestrationV2ThreadShell["signInRequiredInstanceId"];
   readonly usageLimitResetAt: OrchestrationV2ThreadShell["usageLimitResetAt"];
   readonly pendingRuntimeRequest: OrchestrationV2PendingRuntimeRequestSummary | null;
   readonly pendingDecisionCount: number;
@@ -3170,6 +3172,7 @@ function shellFromState(input: {
     lastError: input.state.lastError,
     lastErrorClass: input.state.lastErrorClass,
     lastErrorCode: input.state.lastErrorCode,
+    signInRequiredInstanceId: input.state.signInRequiredInstanceId,
     usageLimitResetAt: input.state.usageLimitResetAt,
     ...(input.state.thread.delegatedWorkerAttention != null &&
     input.state.thread.delegatedWorkerAttention.runId === input.state.latestRunId &&
@@ -13856,6 +13859,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${inheritsShellHistory} AS inherits_history,
               json_extract(t.payload_json, '$.worktreePath') AS worktree_path,
               presented.run_id AS latest_run_id,
+              CASE WHEN presented.status = 'failed' THEN presented.provider_instance_id END AS latest_run_instance_id,
               presented.status AS latest_run_status,
               presented.requested_at AS latest_run_requested_at,
               json_extract(presented.payload_json, '$.startedAt') AS latest_run_started_at,
@@ -13913,17 +13917,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ) AS activity_run_started_at,
               ${runlessWorkShellColumn("status")} AS runless_work_status,
               ${runlessWorkShellColumn("started_at")} AS runless_work_started_at,
-              (
-                SELECT json_extract(session.payload_json, '$.lastError')
-                -- Keep bindings outermost: one provider instance can hold every session.
-                FROM orchestration_v2_projection_provider_session_bindings binding
-                CROSS JOIN orchestration_v2_projection_provider_sessions session
-                  ON session.provider_session_id = binding.provider_session_id
-                WHERE binding.thread_id = t.thread_id
-                  AND session.provider_instance_id = t.provider_instance_id
-                ORDER BY session.updated_at DESC, session.provider_session_id DESC
-                LIMIT 1
-              ) AS last_error,
+              json_extract(bound_session.payload_json, '$.lastError') AS last_error,
+              bound_session.updated_at AS session_updated_at,
               (
                 SELECT item.payload_json
                 FROM orchestration_v2_projection_turn_items item
@@ -14016,6 +14011,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND plan.status = 'active'
               ) AS has_actionable_proposed_plan
             FROM orchestration_v2_projection_threads t
+            LEFT JOIN orchestration_v2_projection_provider_sessions bound_session ON bound_session.rowid = (
+              SELECT session.rowid
+              -- Keep bindings outermost: one provider instance can hold every session.
+              FROM orchestration_v2_projection_provider_session_bindings binding
+              CROSS JOIN orchestration_v2_projection_provider_sessions session
+                ON session.provider_session_id = binding.provider_session_id
+              WHERE binding.thread_id = t.thread_id
+                AND session.provider_instance_id = t.provider_instance_id
+              ORDER BY session.updated_at DESC, session.provider_session_id DESC
+              LIMIT 1
+            )
             LEFT JOIN orchestrator_agents membership
               ON membership.thread_id = t.thread_id AND membership.added_by = 'orchestrator'
             LEFT JOIN orchestration_v2_projection_threads owner
@@ -14829,9 +14835,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }),
           handoffBlocked: row.handoff_blocked === 1,
           ...shellActivity(row),
-          ...threadErrorSummary(
-            terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null,
+          ...threadErrorSummaryForItem(
+            terminalFailureItem?.type === "error" ? terminalFailureItem : null,
             row.last_error,
+            row.session_updated_at,
+            row.latest_run_instance_id === null
+              ? null
+              : ProviderInstanceId.make(row.latest_run_instance_id),
+            thread.providerInstanceId,
           ),
           pendingRuntimeRequest,
           pendingDecisionCount: row.pending_decision_count ?? 0,

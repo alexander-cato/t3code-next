@@ -11,13 +11,14 @@ import {
 import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
 
-import { isFailureUpdate, type NeedsYouEntry, rankNeedsYou } from "../../needsYou";
+import { type NeedsYouEntry, rankNeedsYou } from "../../needsYou";
 import {
   useDelegatedUnderParent,
   useHiddenThreadKeys,
   useQuietThreadShells,
 } from "../../state/entities";
 import { questionInbox } from "../../state/questionInbox";
+import { providersByEnvironmentIgnoringCheckedAtAtom } from "../../state/server";
 import { useSnoozeWakeClock } from "../Sidebar.logic";
 import { useSidebarVisibility } from "../ui/sidebar";
 
@@ -33,6 +34,7 @@ interface InboxRequests {
   readonly held: HeldRequests;
 }
 
+const noProvidersAtom = Atom.make(() => undefined);
 const liveRequestsAtom = Atom.make((get): InboxRequests => ({
   approvals: get(questionInbox.approvals),
   queue: get(questionInbox.queue),
@@ -59,6 +61,11 @@ export function useNeedsYouInbox(enabled = true): {
 } {
   const { approvals, queue, held } = useAtomValue(enabled ? liveRequestsAtom : noRequestsAtom);
   const shells = useQuietThreadShells();
+  const providersByEnvironment = useAtomValue(
+    enabled && shells.some((shell) => shell.runtime?.signInRequiredInstanceId != null)
+      ? providersByEnvironmentIgnoringCheckedAtAtom
+      : noProvidersAtom,
+  );
   const hidden = useHiddenThreadKeys();
   const delegatedUnderParent = useDelegatedUnderParent();
   const clockMs = useSnoozeWakeClock(shells);
@@ -69,6 +76,7 @@ export function useNeedsYouInbox(enabled = true): {
     {
       now: new Date(clockMs).toISOString(),
       delegatedUnderParent,
+      ...(providersByEnvironment && { providersByEnvironment }),
       workerAttention: delegatedWorkerAttentionByParent(shells),
     },
   );
@@ -82,19 +90,11 @@ export function useNeedsYouInbox(enabled = true): {
   };
 }
 
-export function inboxCounts(items: ReadonlyArray<NeedsYouItem>) {
-  const updates = items.filter(
-    (item) => item.kind === "chat" && isFailureUpdate(item.entry),
-  ).length;
-  return { needsYouCount: items.length - updates, updates };
-}
-
 /** The inbox's size. Holds the last one while the sidebar is closed, so nothing loads for it. */
-export function useSidebarNeedsYouCount() {
+export function useSidebarNeedsYouCount(): number {
   const visible = useSidebarVisibility();
-  const live = inboxCounts(useNeedsYouInbox(visible).items);
+  const live = useNeedsYouInbox(visible).items.length;
   const [shown, setShown] = useState(live);
-  if (visible && (shown.needsYouCount !== live.needsYouCount || shown.updates !== live.updates))
-    setShown(live);
+  if (visible && shown !== live) setShown(live);
   return visible ? live : shown;
 }

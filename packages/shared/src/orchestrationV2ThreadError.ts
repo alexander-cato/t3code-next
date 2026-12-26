@@ -1,11 +1,14 @@
 import {
+  PROVIDER_SIGN_IN_REQUIRED_CODE,
+  RESTORED_WORKSPACE_SETUP_FAILED_CODE,
   RESTART_PROMPT_UNCONFIRMED,
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ProviderSession,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;
@@ -45,6 +48,51 @@ export function latestRootProviderFailureItem(
     }
   }
   return latest;
+}
+
+// Match the SQL shell even when live updates replace a session in place.
+export function latestBoundProviderSession(projection: {
+  readonly thread: { readonly providerInstanceId: ProviderInstanceId };
+  readonly providerSessions: ReadonlyArray<OrchestrationV2ProviderSession>;
+}) {
+  let latest: OrchestrationV2ProviderSession | undefined;
+  for (const session of projection.providerSessions) {
+    if (session.providerInstanceId !== projection.thread.providerInstanceId) continue;
+    if (latest === undefined) {
+      latest = session;
+      continue;
+    }
+    const order = DateTime.Order(session.updatedAt, latest.updatedAt);
+    if (order > 0 || (order === 0 && session.id > latest.id)) {
+      latest = session;
+    }
+  }
+  return latest;
+}
+
+/** The bound session can predate startup or belong to a provider selected after the run failed. */
+export function threadErrorSummaryForItem(
+  item: ErrorTurnItem | null,
+  sessionError: string | null,
+  sessionUpdatedAt: DateTime.Utc | string | null,
+  runInstanceId: ProviderInstanceId | null,
+  boundInstanceId: ProviderInstanceId,
+) {
+  const retained =
+    item !== null &&
+    sessionError !== null &&
+    (item.failure.code === PROVIDER_SIGN_IN_REQUIRED_CODE ||
+      item.failure.code === RESTORED_WORKSPACE_SETUP_FAILED_CODE) &&
+    ((runInstanceId !== null && runInstanceId !== boundInstanceId) ||
+      (sessionUpdatedAt !== null &&
+        DateTime.toEpochMillis(DateTime.makeUnsafe(sessionUpdatedAt)) <=
+          DateTime.toEpochMillis(item.completedAt ?? item.updatedAt)));
+  const summary = threadErrorSummary(item?.failure ?? null, retained ? null : sessionError);
+  return {
+    ...summary,
+    signInRequiredInstanceId:
+      summary.lastErrorCode === PROVIDER_SIGN_IN_REQUIRED_CODE ? runInstanceId : null,
+  };
 }
 
 export function threadErrorSummary(

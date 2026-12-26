@@ -20,7 +20,8 @@ import {
   latestRootProviderFailure,
   latestRootProviderFailureItem,
   latestUnheldRun,
-  threadErrorSummary,
+  latestBoundProviderSession,
+  threadErrorSummaryForItem,
   usageLimitRunPresentedAsLatest,
   usageLimitNoticeResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -262,9 +263,7 @@ function summarizeThreadRun(
 function presentedUsageLimitRun(
   projection: ThreadStructure,
 ): OrchestrationV2ThreadProjection["runs"][number] | null {
-  const providerSession = projection.providerSessions.findLast(
-    (session) => session.providerInstanceId === projection.thread.providerInstanceId,
-  );
+  const providerSession = latestBoundProviderSession(projection);
   return usageLimitRunPresentedAsLatest(
     projection.runs,
     projection.turnItems,
@@ -525,9 +524,7 @@ export function deriveThreadRuntime(
 export function deriveThreadStructureRuntime(
   projection: ThreadStructure,
 ): ThreadStructureRuntime | null {
-  const providerSession = projection.providerSessions.findLast(
-    (session) => session.providerInstanceId === projection.thread.providerInstanceId,
-  );
+  const providerSession = latestBoundProviderSession(projection);
   const sessionError = providerSession?.lastError ?? null;
   const usageLimitedRun = usageLimitRunPresentedAsLatest(
     projection.runs,
@@ -553,6 +550,13 @@ export function deriveThreadStructureRuntime(
   const activeRunId =
     latestMatchingRun(projection, (run) => INTERRUPTIBLE_RUN_STATUSES.has(run.status))?.id ?? null;
   const failureItem = latestRootProviderFailureItem(latestRunProjection, projection.turnItems);
+  const summary = threadErrorSummaryForItem(
+    failureItem,
+    sessionError,
+    providerSession?.updatedAt ?? null,
+    latestRunProjection?.providerInstanceId ?? null,
+    projection.thread.providerInstanceId,
+  );
   const activityStatus = (liveActivityRun ?? latestRunProjection)?.status ?? "idle";
   return {
     status: usageLimitedRun
@@ -567,8 +571,8 @@ export function deriveThreadStructureRuntime(
         : DateTime.formatIso(orchestrationV2RunWorkStartedAt(liveActivityRun)),
     providerInstanceId: projection.thread.providerInstanceId,
     providerName: providerSession?.driver ?? null,
-    ...threadErrorSummary(failureItem?.failure ?? null, sessionError),
-    lastErrorSource: threadErrorSource(failureItem, sessionError, projection),
+    ...summary,
+    lastErrorSource: threadErrorSource(failureItem, summary.lastError, projection),
   };
 }
 
@@ -1025,10 +1029,7 @@ export function deriveThreadPendingBackgroundTasks(
   const tracked = shellPendingBackgroundTasks(shell);
   if (tracked !== null) return tracked;
   if (projection === null) return [];
-  const sessionError =
-    projection.providerSessions.findLast(
-      (session) => session.providerInstanceId === projection.thread.providerInstanceId,
-    )?.lastError ?? null;
+  const sessionError = latestBoundProviderSession(projection)?.lastError ?? null;
   const liveRunIds = new Set(
     projection.runs.filter((run) => LIVE_RUN_STATUSES.has(run.status)).map((run) => run.id),
   );

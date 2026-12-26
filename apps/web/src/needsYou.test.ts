@@ -3,12 +3,22 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { CHATGPT_WORKSPACE_USAGE_LIMIT_CODE } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isFailureUpdate, rankNeedsYou } from "./needsYou";
+import { rankNeedsYou } from "./needsYou";
 
 const environmentId = EnvironmentId.make("env");
 const NOW = "2026-11-29T12:00:00.000Z";
 
 type Shell = Parameters<typeof rankNeedsYou>[0][number];
+
+const permissionFailure = {
+  status: "failed" as const,
+  activeRunId: null,
+  providerInstanceId: ProviderInstanceId.make("codex"),
+  providerName: null,
+  lastErrorClass: "permission_error" as const,
+  lastError: null,
+  updatedAt: NOW,
+};
 
 function thread(id: string, overrides: Partial<Shell> = {}): Shell {
   return {
@@ -58,7 +68,7 @@ describe("rankNeedsYou", () => {
         startedAt: null,
         completedAt: "2026-11-29T11:30:00.000Z",
       };
-      const failed = thread(id, { latestRun, lastVisitedAt: null });
+      const failed = thread(id, { latestRun, runtime: permissionFailure, lastVisitedAt: null });
       expect(rank([failed])).toEqual([`${id}:failed`]);
       const settled = thread(id, {
         ...failed,
@@ -80,7 +90,7 @@ describe("rankNeedsYou", () => {
     },
   );
 
-  it("keeps setup blockers ahead of private failure updates and drops them on recovery", () => {
+  it("keeps only actionable failures and drops them on recovery", () => {
     const latestRun = {
       runId: RunId.make("setup"),
       status: "failed" as const,
@@ -116,17 +126,19 @@ describe("rankNeedsYou", () => {
       ],
       { now: NOW, delegatedUnderParent: new Set() },
     );
-    expect(entries.map((entry) => [entry.failure, isFailureUpdate(entry)])).toEqual([
-      ["fetch", false],
-      ["unknown", true],
-      ["unknown", true],
-    ]);
+    expect(entries.map((entry) => entry.failure)).toEqual(["fetch"]);
     const classified = rankNeedsYou(
       (
         [
           ["provider_error", "t3_workspace_missing"],
           ["usage_limit", CHATGPT_WORKSPACE_USAGE_LIMIT_CODE],
+          ["provider_error", "t3_provider_sign_in_required"],
+          ["provider_error", "t3_restored_workspace_setup_failed"],
           ["usage_limit", null],
+          ["provider_error", null],
+          ["transport_error", null],
+          ["validation_error", null],
+          ["unknown", null],
         ] as const
       ).map(([lastErrorClass, lastErrorCode], index) => ({
         ...failed,
@@ -135,11 +147,64 @@ describe("rankNeedsYou", () => {
       })),
       { now: NOW, delegatedUnderParent: new Set() },
     );
-    expect(classified.map((entry) => [entry.failure, isFailureUpdate(entry)])).toEqual([
-      ["missing", false],
-      ["admin_limit", false],
-      ["usage_limit", true],
+    expect(classified.map((entry) => entry.failure)).toEqual([
+      "missing",
+      "admin_limit",
+      "sign_in",
+      "workspace",
     ]);
+    const instanceId = ProviderInstanceId.make("signed-out");
+    const signIn = {
+      ...failed,
+      runtime: {
+        ...runtime,
+        lastErrorCode: "t3_provider_sign_in_required",
+        signInRequiredInstanceId: instanceId,
+      },
+    };
+    const provider = {
+      instanceId,
+      auth: { status: "authenticated" as const, authenticatedAt: "2026-11-29T12:00:01.000Z" },
+      checkedAt: "2026-11-29T12:00:03.000Z",
+    };
+    const options = {
+      now: NOW,
+      delegatedUnderParent: new Set<string>(),
+      providersByEnvironment: new Map([[environmentId, [provider]]]),
+    };
+    expect(rankNeedsYou([signIn, { ...signIn, id: ThreadId.make("second") }], options)).toEqual([]);
+    expect(rankNeedsYou([failed], options)[0]?.failure).toBe("fetch");
+    expect(
+      rankNeedsYou([{ ...signIn, environmentId: EnvironmentId.make("other") }], options)[0]
+        ?.failure,
+    ).toBe("sign_in");
+    expect(
+      rankNeedsYou(
+        [{ ...signIn, runtime: { ...runtime, lastErrorCode: "t3_provider_sign_in_required" } }],
+        options,
+      )[0]?.failure,
+    ).toBe("sign_in");
+    for (const snapshot of [
+      { ...provider, auth: { ...provider.auth, authenticatedAt: NOW } },
+      { ...provider, auth: { status: "authenticated" as const } },
+      { ...provider, instanceId: runtime.providerInstanceId },
+      { ...provider, auth: { status: "unknown" as const } },
+      { ...provider, auth: { status: "unauthenticated" as const } },
+      { ...provider, auth: { ...provider.auth, authenticatedAt: "2026-11-29T11:59:59.000Z" } },
+    ]) {
+      expect(
+        rankNeedsYou([signIn], {
+          ...options,
+          providersByEnvironment: new Map([[environmentId, [snapshot]]]),
+        })[0]?.failure,
+      ).toBe("sign_in");
+    }
+    expect(
+      rankNeedsYou(
+        [{ ...signIn, latestRun: { ...latestRun, completedAt: "2026-11-29T12:00:02.000Z" } }],
+        options,
+      )[0]?.failure,
+    ).toBe("sign_in");
     expect(JSON.stringify(entries)).not.toMatch(/Bearer|GitVcsDriver/);
     expect(rank([{ ...failed, lastVisitedAt: NOW }])).toEqual([]);
     expect(rank([{ ...failed, runtime: { ...runtime, status: "preparing" } }])).toEqual([]);
@@ -151,6 +216,7 @@ describe("rankNeedsYou", () => {
     expect(
       rank([
         thread("failed", {
+          runtime: permissionFailure,
           latestRun: {
             runId: "run" as never,
             status: "failed",

@@ -13821,13 +13821,6 @@
   "8c9b2796bc44cc5e": "Open the chat to review the setup error before retrying.",
   "d75a49ef5023e53e": "A permission error stopped the run.",
   "072953c2966a9989": "Open the chat to check which access is needed.",
-  "e2d355cdb027e348": "The run stopped because of a connection error.",
-  "1e1a726eab6e57d6": "Check the connection and review the last message before retrying.",
-  "23c64de3f2a6861f": "The run reached a usage limit.",
-  "31d0f2eae5547b76": "Open the chat to check when work can resume.",
-  "b6e9b1eb34072ddd": "The provider reported an error.",
-  "1a4e3c79cc80efef": "Open the chat to review the last step before retrying.",
-  "2e23fb1ce8e7ff81": "The run failed. No specific cause is available here.",
   "93f61d8c24ea7cb5": "Message delivery was not confirmed.",
   "abe6674c0045e904": "Check the previous turn and any actions it started before continuing.",
   "c89d7ca2c06187c9": "The workspace folder is missing.",
@@ -13859,5 +13852,6 @@
   "53265dbd61806484": "New CCloud devices wait",
   "7568af2e7300a7ab": "Sends activity to mobile notifications and Live Activities. Works without CCloud.",
   "2351b67380ede54a": "Couldn't check CCloud",
-  "8f05b7fe8e552f80": ["On ", ["environments"], " they can sign back in through CCloud, because approval is off."]
+  "8f05b7fe8e552f80": ["On ", ["environments"], " they can sign back in through CCloud, because approval is off."],
+  "3ab951221d6d1105": "The provider requires sign-in."
 }

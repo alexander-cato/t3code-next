@@ -14371,13 +14371,6 @@
   "8c9b2796bc44cc5e": "Abre el chat para revisar el error de configuración antes de reintentarlo.",
   "d75a49ef5023e53e": "Un error de permisos detuvo la ejecución.",
   "072953c2966a9989": "Abre el chat para ver qué permisos se necesitan.",
-  "e2d355cdb027e348": "Un error de conexión detuvo la ejecución.",
-  "1e1a726eab6e57d6": "Comprueba la conexión y revisa el último mensaje antes de reintentarlo.",
-  "23c64de3f2a6861f": "La ejecución alcanzó un límite de uso.",
-  "31d0f2eae5547b76": "Abre el chat para ver cuándo se puede reanudar el trabajo.",
-  "b6e9b1eb34072ddd": "El proveedor informó de un error.",
-  "1a4e3c79cc80efef": "Abre el chat y revisa el último paso antes de reintentarlo.",
-  "2e23fb1ce8e7ff81": "La ejecución falló. Aquí no se indica la causa exacta.",
   "93f61d8c24ea7cb5": "No se confirmó la entrega del mensaje.",
   "abe6674c0045e904": "Revisa el turno anterior y las acciones que inició antes de continuar.",
   "c89d7ca2c06187c9": "Falta la carpeta del espacio de trabajo.",
@@ -14409,5 +14402,6 @@
   "53265dbd61806484": "Los dispositivos nuevos esperan",
   "7568af2e7300a7ab": "Envía la actividad a las notificaciones móviles y Actividades en Vivo. Funciona sin CCloud.",
   "2351b67380ede54a": "No se pudo comprobar CCloud",
-  "8f05b7fe8e552f80": ["En ", ["environments"], " pueden volver a iniciar sesión con CCloud, porque la aprobación está desactivada."]
+  "8f05b7fe8e552f80": ["En ", ["environments"], " pueden volver a iniciar sesión con CCloud, porque la aprobación está desactivada."],
+  "3ab951221d6d1105": "El proveedor requiere iniciar sesión."
 }
