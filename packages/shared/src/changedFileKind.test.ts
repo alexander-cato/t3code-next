@@ -5,6 +5,11 @@ import { classifyChangedFile } from "./changedFileKind.ts";
 describe("classifyChangedFile", () => {
   it.each([
     ["App.xcworkspace/xcshareddata/swiftpm/Package.resolved", "generated"],
+    ["Assets/Scenes/Main.unity.meta", "generated"],
+    ["Game/Packages/com.example/Config.meta", "generated"],
+    ["Game/MyAssets/Config.meta", "code"],
+    ["assets/Config.meta", "code"],
+    ["Assets/.meta", "code"],
     ["go.work.sum", "generated"],
     ["MODULE.bazel.lock", "generated"],
     ["pixi.lock", "generated"],

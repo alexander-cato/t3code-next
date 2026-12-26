@@ -57,8 +57,6 @@ const GENERATED_FILES = new Set([
   "uv.lock",
   "yarn.lock",
 ]);
-// Unity writes a `.meta` file beside every asset. Other tools use that suffix for files people edit.
-const UNITY_META_PATH = /(^|\/)(Assets|Packages)\/.+\.meta$/;
 const GENERATED_NAME =
   /(^zz_generated\.|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.cs$|\.g(\.i)?\.cs$|\.pb\.((gw|validate)\.)?go$|\.connect\.go$|_easyjson\.go$|\.sql\.go$|_templ\.go$|\.twirp\.go$|_generated\.(go|h|rs|swift|dart)$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts|rb)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
 const GENERATED_DIRS = new Set(["__generated__", "_generated", "generated"]);
@@ -151,6 +149,21 @@ function isCppTest(name: string, lowerCaseDirs: ReadonlyArray<string>): boolean 
   );
 }
 
+// Unity writes a .meta file beside each asset. Scan once even when directory names repeat.
+function isUnityMeta(segments: readonly string[], name: string): boolean {
+  if (!name.endsWith(".meta")) return false;
+  const lineBreak = /[\r\n\u2028\u2029]/u;
+  if (lineBreak.test(name)) return false;
+  for (let i = segments.length - 1; i >= 0; i--) {
+    const dir = segments[i] ?? "";
+    if ((dir === "Assets" || dir === "Packages") && (name !== ".meta" || i < segments.length - 1)) {
+      return true;
+    }
+    if (lineBreak.test(dir)) return false;
+  }
+  return false;
+}
+
 // Paths come from Git, where `/` is the only separator and `\` is a legal filename character.
 export function classifyChangedFile(path: string): ChangedFileKind {
   const segments = path.split("/");
@@ -192,6 +205,6 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     !REQUIREMENTS_PATH.test(path)
   )
     return "docs";
-  if (UNITY_META_PATH.test(path)) return "generated";
+  if (isUnityMeta(segments, name)) return "generated";
   return "code";
 }
