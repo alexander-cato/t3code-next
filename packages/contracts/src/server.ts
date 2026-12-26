@@ -77,6 +77,8 @@ export type ServerProviderAuthStatus = typeof ServerProviderAuthStatus.Type;
 
 export const ServerProviderAuth = Schema.Struct({
   status: ServerProviderAuthStatus,
+  /** Last successful authentication or authenticated session. Passive health checks never advance it. */
+  authenticatedAt: Schema.optionalKey(IsoDateTime),
   type: Schema.optional(TrimmedNonEmptyString),
   label: Schema.optional(TrimmedNonEmptyString),
   email: Schema.optional(TrimmedNonEmptyString),

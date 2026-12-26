@@ -17,8 +17,8 @@ import {
   useHiddenThreadKeys,
   useQuietThreadShells,
 } from "../../state/entities";
-import { environmentPresentations } from "../../state/presentation";
 import { questionInbox } from "../../state/questionInbox";
+import { providersByEnvironmentIgnoringCheckedAtAtom } from "../../state/server";
 import { useSnoozeWakeClock } from "../Sidebar.logic";
 import { useSidebarVisibility } from "../ui/sidebar";
 
@@ -63,7 +63,7 @@ export function useNeedsYouInbox(enabled = true): {
   const shells = useQuietThreadShells();
   const providersByEnvironment = useAtomValue(
     enabled && shells.some((shell) => shell.runtime?.signInRequiredInstanceId != null)
-      ? environmentPresentations.providersByEnvironmentAtom
+      ? providersByEnvironmentIgnoringCheckedAtAtom
       : noProvidersAtom,
   );
   const hidden = useHiddenThreadKeys();

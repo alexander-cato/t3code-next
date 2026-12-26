@@ -164,8 +164,8 @@ describe("rankNeedsYou", () => {
     };
     const provider = {
       instanceId,
-      auth: { status: "authenticated" as const },
-      checkedAt: "2026-11-29T12:00:01.000Z",
+      auth: { status: "authenticated" as const, authenticatedAt: "2026-11-29T12:00:01.000Z" },
+      checkedAt: "2026-11-29T12:00:03.000Z",
     };
     const options = {
       now: NOW,
@@ -185,11 +185,12 @@ describe("rankNeedsYou", () => {
       )[0]?.failure,
     ).toBe("sign_in");
     for (const snapshot of [
-      { ...provider, checkedAt: NOW },
+      { ...provider, auth: { ...provider.auth, authenticatedAt: NOW } },
+      { ...provider, auth: { status: "authenticated" as const } },
       { ...provider, instanceId: runtime.providerInstanceId },
       { ...provider, auth: { status: "unknown" as const } },
       { ...provider, auth: { status: "unauthenticated" as const } },
-      { ...provider, checkedAt: "2026-11-29T11:59:59.000Z" },
+      { ...provider, auth: { ...provider.auth, authenticatedAt: "2026-11-29T11:59:59.000Z" } },
     ]) {
       expect(
         rankNeedsYou([signIn], {
@@ -198,6 +199,12 @@ describe("rankNeedsYou", () => {
         })[0]?.failure,
       ).toBe("sign_in");
     }
+    expect(
+      rankNeedsYou(
+        [{ ...signIn, latestRun: { ...latestRun, completedAt: "2026-11-29T12:00:02.000Z" } }],
+        options,
+      )[0]?.failure,
+    ).toBe("sign_in");
     expect(JSON.stringify(entries)).not.toMatch(/Bearer|GitVcsDriver/);
     expect(rank([{ ...failed, lastVisitedAt: NOW }])).toEqual([]);
     expect(rank([{ ...failed, runtime: { ...runtime, status: "preparing" } }])).toEqual([]);

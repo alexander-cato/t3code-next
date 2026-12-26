@@ -537,7 +537,7 @@ export function unseenRunBlocker(
     EnvironmentThreadShell,
     "runtime" | "latestRun" | "lastVisitedAt" | "settledAt" | "unreadAfterSettlement"
   >,
-  providers?: ReadonlyArray<Pick<ServerProvider, "instanceId" | "auth" | "checkedAt">>,
+  providers?: ReadonlyArray<Pick<ServerProvider, "instanceId" | "auth">>,
 ) {
   const { runtime } = thread;
   if (!hasUnseenRunFailure(thread) || (runtime && runtime.status !== "failed")) return null;
@@ -551,7 +551,8 @@ export function unseenRunBlocker(
       return instanceId != null &&
         completedAt != null &&
         provider?.auth.status === "authenticated" &&
-        Date.parse(provider.checkedAt) > Date.parse(completedAt)
+        provider.auth.authenticatedAt !== undefined &&
+        Date.parse(provider.auth.authenticatedAt) > Date.parse(completedAt)
         ? null
         : "sign_in";
     }

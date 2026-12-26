@@ -414,6 +414,18 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expectedCommands,
       );
       expect(yield* Ref.get(harness.probeCalls)).toBe(1);
+      expect(snapshot.auth.authenticatedAt).toBe(snapshot.checkedAt);
+      yield* TestClock.adjust("1 second");
+      const refreshed = yield* harness.provider.snapshot.refresh;
+      expect(refreshed.checkedAt).not.toBe(snapshot.checkedAt);
+      expect(refreshed.auth.authenticatedAt).toBe(snapshot.checkedAt);
+      yield* TestClock.adjust("1 second");
+      yield* harness.provider.onSignedIn;
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      yield* TestClock.adjust(0);
+      const next = yield* harness.provider.snapshot.getSnapshot;
+      expect(next.auth.authenticatedAt).toBe(next.checkedAt);
+      expect(next.auth.authenticatedAt).not.toBe(refreshed.checkedAt);
     }),
   );
 
