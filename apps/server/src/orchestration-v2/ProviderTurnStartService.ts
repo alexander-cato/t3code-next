@@ -2600,17 +2600,19 @@ export const layer: Layer.Layer<
           ? promptText
           : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
       // A scheduled side session can leave the last visible answer outside the conversation we resume.
-      // An undelivered send stays in the retry handoff until a prompt reaches the provider.
+      // Failed sends and bare grouped commands leave the scheduled reply for the next prompt.
       const earlierRuns = projection.runs.filter((source) => source.ordinal < followUp.ordinal);
       let firstSend = followUp;
       let previous = earlierRuns.pop();
       while (
         previous !== undefined &&
         previous.ordinal === firstSend.ordinal - 1 &&
-        previous.status === "failed" &&
         !previous.freshContext &&
         previous.providerThreadId === providerThread.id &&
-        !deliveredRunIds().has(previous.id)
+        ((previous.status === "failed" && !deliveredRunIds().has(previous.id)) ||
+          (previous.status === "completed" &&
+            previous.activeAttemptId !== null &&
+            deferredAttemptIds.has(previous.activeAttemptId)))
       ) {
         firstSend = previous;
         previous = earlierRuns.pop();

@@ -1162,6 +1162,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
   it.effect(
     "[#65641] a grouped command runs bare and leaves history and files for the next prompt",
     () => {
+      const scheduled = Thread.ref("scheduled-before-grouped-command");
       const command = Thread.ref("grouped-command-handoff");
       const path = Thread.ref("path-prompt-handoff");
       const removed = Thread.ref("removed-command-handoff");
@@ -1248,6 +1249,23 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
           ...turn(thread, codex, { text: "/git/hello WORLD", attachments: [] }),
         ] as const;
       return withCommands(
+        ...reviewed(scheduled),
+        Story.when(
+          Thread.send(scheduled, "Check the build", {
+            freshContext: true,
+            scheduledTaskId: ScheduledTaskId.make("task:build"),
+          }),
+        ),
+        Story.turnStarts(scheduled, /Check the build/),
+        Story.emit(Provider.assistantMessage(scheduled, "Should I retry the build?")),
+        Story.emit(Provider.turnCompleted(scheduled)),
+        Story.when(Thread.send(scheduled, "/git/hello WORLD")),
+        ...turn(scheduled, codex, { text: "/git/hello WORLD" }),
+        Story.when(Thread.send(scheduled, "yes")),
+        ...turn(scheduled, codex, { text: /Should I retry the build\?[\s\S]*User message:\nyes$/ }),
+        Story.when(Thread.send(scheduled, "Thanks")),
+        ...turn(scheduled, codex, { text: "Thanks" }),
+
         ...reviewed(command),
         ...switchToClaude(command, "/git/hello WORLD"),
         ...turn(command, claude, { text: "/git/hello WORLD" }),
