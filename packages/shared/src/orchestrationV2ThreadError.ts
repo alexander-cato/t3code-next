@@ -1,8 +1,14 @@
-import { RESTART_PROMPT_UNCONFIRMED } from "@t3tools/contracts";
+import {
+  PROVIDER_SIGN_IN_REQUIRED_CODE,
+  RESTORED_WORKSPACE_SETUP_FAILED_CODE,
+  RESTART_PROMPT_UNCONFIRMED,
+} from "@t3tools/contracts";
 import type {
   OrchestrationV2LimitRecovery,
   OrchestrationV2ProviderFailure,
+  OrchestrationV2ProviderSession,
   OrchestrationV2Run,
+  ProviderInstanceId,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -44,6 +50,43 @@ export function latestRootProviderFailureItem(
     }
   }
   return latest;
+}
+
+// Match the SQL shell even when live updates replace a session in place.
+export function latestBoundProviderSession(projection: {
+  readonly thread: { readonly providerInstanceId: ProviderInstanceId };
+  readonly providerSessions: ReadonlyArray<OrchestrationV2ProviderSession>;
+}) {
+  let latest: OrchestrationV2ProviderSession | undefined;
+  for (const session of projection.providerSessions) {
+    if (session.providerInstanceId !== projection.thread.providerInstanceId) continue;
+    if (latest === undefined) {
+      latest = session;
+      continue;
+    }
+    const order = DateTime.Order(session.updatedAt, latest.updatedAt);
+    if (order > 0 || (order === 0 && session.id > latest.id)) {
+      latest = session;
+    }
+  }
+  return latest;
+}
+
+/** Startup can fail before a new session attaches, leaving the previous session's error bound. */
+export function threadErrorSummaryForItem(
+  item: ErrorTurnItem | null,
+  sessionError: string | null,
+  sessionUpdatedAt: DateTime.Utc | string | null,
+) {
+  const retained =
+    item !== null &&
+    sessionError !== null &&
+    sessionUpdatedAt !== null &&
+    (item.failure.code === PROVIDER_SIGN_IN_REQUIRED_CODE ||
+      item.failure.code === RESTORED_WORKSPACE_SETUP_FAILED_CODE) &&
+    DateTime.toEpochMillis(DateTime.makeUnsafe(sessionUpdatedAt)) <=
+      DateTime.toEpochMillis(item.completedAt ?? item.updatedAt);
+  return threadErrorSummary(item?.failure ?? null, retained ? null : sessionError);
 }
 
 export function threadErrorSummary(

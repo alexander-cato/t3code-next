@@ -149,6 +149,7 @@ export const FAILURE_GUIDANCE = {
     msg("Message delivery was not confirmed."),
     msg("Check the previous turn and any actions it started before continuing."),
   ],
+  sign_in: [msg("The provider requires sign-in."), msg("Open provider setup to sign in.")],
   permission_error: [
     msg("A permission error stopped the run."),
     msg("Open the chat to check which access is needed."),

@@ -128,6 +128,62 @@ describe("thread execution presentation", () => {
       updatedAt: later,
       lastError,
     });
+    for (const code of ["t3_provider_sign_in_required", "t3_restored_workspace_setup_failed"]) {
+      const turnItems = [
+        {
+          ...item,
+          failure: {
+            ...item.failure,
+            class: "provider_error" as const,
+            code,
+            message: "Start failed",
+          },
+        },
+      ];
+      const retained = {
+        ...session("Earlier error"),
+        updatedAt: DateTime.subtract(now, { minutes: 1 }),
+      };
+      const other = { ...retained, id: ProviderSessionId.make("failed-session:b") };
+      expect(
+        deriveThreadRuntime({ ...projection, turnItems, providerSessions: [retained, other] }),
+      ).toMatchObject({
+        lastError: "Start failed",
+        lastErrorCode: code,
+        lastErrorSource: "limit-error@2026-07-28T10:00:00.000Z",
+      });
+      expect(
+        deriveThreadRuntime({
+          ...projection,
+          turnItems,
+          providerSessions: [session("Newer error"), other],
+        }),
+      ).toMatchObject({
+        lastError: "Newer error",
+        lastErrorCode: null,
+      });
+      const tied = { ...other, updatedAt: later, lastError: "Tie winner" };
+      const first = session("Newer error");
+      for (const providerSessions of [
+        [first, tied],
+        [tied, first],
+      ]) {
+        expect(deriveThreadRuntime({ ...projection, turnItems, providerSessions })).toMatchObject({
+          lastError: "Tie winner",
+          lastErrorCode: null,
+        });
+        expect(
+          deriveThreadRuntime({
+            ...projection,
+            turnItems,
+            runs: [{ ...failed, status: "completed", completedAt: later }],
+            providerSessions: providerSessions.map((entry) =>
+              entry === tied ? { ...entry, status: "ready" as const, lastError: null } : entry,
+            ),
+          }),
+        ).toMatchObject({ lastError: null, lastErrorCode: null });
+      }
+    }
     // A session that repeats the failure keeps its source, whatever the session's own updates.
     expect(source({ providerSessions: [session("Plan limit reached")] })).toBe(
       "limit-error@2026-07-28T10:00:00.000Z",

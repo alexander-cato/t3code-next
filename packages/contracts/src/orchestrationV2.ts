@@ -581,6 +581,8 @@ export const DelegatedWorkerAttention = Schema.Struct({
   reason: Schema.Literals(["starting", "stalled", "restart_unavailable"]),
 });
 
+export const PROVIDER_SIGN_IN_REQUIRED_CODE = "t3_provider_sign_in_required";
+export const RESTORED_WORKSPACE_SETUP_FAILED_CODE = "t3_restored_workspace_setup_failed";
 export const WORKSPACE_MISSING_ERROR_CODE = "t3_workspace_missing";
 
 const MISSING_WORKSPACE_MESSAGE_PREFIX =

@@ -131,6 +131,8 @@ describe("rankNeedsYou", () => {
         [
           ["provider_error", "t3_workspace_missing"],
           ["usage_limit", CHATGPT_WORKSPACE_USAGE_LIMIT_CODE],
+          ["provider_error", "t3_provider_sign_in_required"],
+          ["provider_error", "t3_restored_workspace_setup_failed"],
           ["usage_limit", null],
           ["provider_error", null],
           ["transport_error", null],
@@ -144,7 +146,12 @@ describe("rankNeedsYou", () => {
       })),
       { now: NOW, delegatedUnderParent: new Set() },
     );
-    expect(classified.map((entry) => entry.failure)).toEqual(["missing", "admin_limit"]);
+    expect(classified.map((entry) => entry.failure)).toEqual([
+      "missing",
+      "admin_limit",
+      "sign_in",
+      "workspace",
+    ]);
     expect(JSON.stringify(entries)).not.toMatch(/Bearer|GitVcsDriver/);
     expect(rank([{ ...failed, lastVisitedAt: NOW }])).toEqual([]);
     expect(rank([{ ...failed, runtime: { ...runtime, status: "preparing" } }])).toEqual([]);

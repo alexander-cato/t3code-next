@@ -2,6 +2,8 @@
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   RESTART_PROMPT_UNCONFIRMED,
+  PROVIDER_SIGN_IN_REQUIRED_CODE,
+  RESTORED_WORKSPACE_SETUP_FAILED_CODE,
   WORKSPACE_MISSING_ERROR_CODE,
 } from "@t3tools/contracts";
 import { CHATGPT_WORKSPACE_USAGE_LIMIT_CODE } from "@t3tools/shared/usageLimits";
@@ -540,6 +542,10 @@ export function unseenRunBlocker(
   switch (runtime?.lastErrorCode) {
     case RESTART_PROMPT_UNCONFIRMED:
       return "unconfirmed";
+    case PROVIDER_SIGN_IN_REQUIRED_CODE:
+      return "sign_in";
+    case RESTORED_WORKSPACE_SETUP_FAILED_CODE:
+      return "workspace";
     case WORKSPACE_MISSING_ERROR_CODE:
       return "missing";
     case CHATGPT_WORKSPACE_USAGE_LIMIT_CODE:

@@ -3,6 +3,8 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { restartStopRequested } from "./RestartContinuation.ts";
 import {
   ORCHESTRATOR_RECOVERY_LIMIT,
+  PROVIDER_SIGN_IN_REQUIRED_CODE,
+  RESTORED_WORKSPACE_SETUP_FAILED_CODE,
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
 } from "@t3tools/contracts";
@@ -1837,6 +1839,8 @@ export const layer: Layer.Layer<
               yield* settleStartFailure({
                 signal: "worktree-setup-failure",
                 title: "Couldn't set up restored workspace",
+                // The launch preparation code would offer a retry for a different operation.
+                code: RESTORED_WORKSPACE_SETUP_FAILED_CODE,
                 error: setupResult.failure,
                 message: setupResult.failure.message,
               });
@@ -2021,7 +2025,9 @@ export const layer: Layer.Layer<
           error: failure,
           ...(workspaceMissing
             ? { code: WORKSPACE_MISSING_ERROR_CODE, message: failure.message }
-            : {}),
+            : requiresSignIn
+              ? { code: PROVIDER_SIGN_IN_REQUIRED_CODE }
+              : {}),
         });
         return;
       }
