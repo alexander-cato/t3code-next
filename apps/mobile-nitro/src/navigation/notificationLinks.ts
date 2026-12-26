@@ -36,11 +36,15 @@ export function notificationLinkFromBody(body: string): AppLink | null {
 export function threadDeepLinkOnScreen(
   routes: ReadonlyArray<{ readonly name: string; readonly params?: object | undefined }>,
 ): string | undefined {
-  // Work carries a thread ID even when opened from the list without opening its chat.
-  const page = routes.findLast(
-    (route) => route.name !== "Orchestrators" && !isPresentedRoute(route.name),
-  );
+  const index = routes.findLastIndex((route) => !isPresentedRoute(route.name));
+  const page = routes[index];
   const { environmentId, threadId } = (page?.params ?? {}) as Readonly<Record<string, unknown>>;
+  if (page?.name === "Orchestrators") {
+    const previous = routes[index - 1];
+    if (previous?.name !== "Thread") return undefined;
+    const chat = (previous.params ?? {}) as Readonly<Record<string, unknown>>;
+    if (chat.environmentId !== environmentId || chat.threadId !== threadId) return undefined;
+  }
   return typeof environmentId === "string" && typeof threadId === "string"
     ? `/threads/${encodeURIComponent(environmentId)}/${encodeURIComponent(threadId)}`
     : undefined;

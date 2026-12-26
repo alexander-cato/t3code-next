@@ -246,11 +246,18 @@ describe("threadDeepLinkOnScreen", () => {
     const home = { name: "Home" };
     const thread = { name: "Thread", params };
     const work = { name: "Orchestrators", params };
+    const list = { name: "Orchestrators" };
+    const otherWork = { name: "Orchestrators", params: { ...params, threadId: "mcp:launch:2" } };
+    const remoteWork = { name: "Orchestrators", params: { ...params, environmentId: "remote" } };
     const link = "/threads/env/mcp%3Alaunch%3A1";
 
     expect(threadDeepLinkOnScreen([home, thread])).toBe(link);
     expect(threadDeepLinkOnScreen([home, work])).toBeUndefined();
     expect(threadDeepLinkOnScreen([home, thread, work])).toBe(link);
+    expect(threadDeepLinkOnScreen([home, thread, list])).toBeUndefined();
+    expect(threadDeepLinkOnScreen([home, thread, list, otherWork])).toBeUndefined();
+    expect(threadDeepLinkOnScreen([home, thread, otherWork])).toBeUndefined();
+    expect(threadDeepLinkOnScreen([home, thread, remoteWork])).toBeUndefined();
     expect(threadDeepLinkOnScreen([home, thread, { name: "ThreadFiles", params }])).toBe(link);
     expect(threadDeepLinkOnScreen([home, thread, { name: "ThreadAgents", params }])).toBe(link);
     expect(threadDeepLinkOnScreen([home, { name: "ThreadHandoff", params }])).toBeUndefined();
