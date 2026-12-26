@@ -1,9 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import {
-  effectiveSnoozed,
-  hasUnseenRunFailure,
-} from "@t3tools/client-runtime/state/thread-settled";
+import { effectiveSnoozed, unseenRunFailure } from "@t3tools/client-runtime/state/thread-settled";
 import type { DelegatedWorkerAttention } from "@t3tools/client-runtime/state/delegated-worker-attention";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -30,6 +27,7 @@ export interface NeedsYouEntry {
   readonly ref: ScopedThreadRef;
   readonly title: string;
   readonly reason: NeedsYouReason;
+  readonly failure?: NonNullable<ReturnType<typeof unseenRunFailure>>;
   /** When it started waiting, as near as the shell tells; older waits rank first. */
   readonly since: string;
   /** The longest-stuck delegated worker under this thread, which opening the entry shows. */
@@ -62,7 +60,7 @@ type NeedsYouShell = Pick<
   | "updatedAt"
 >;
 
-function needsYouReason(thread: NeedsYouShell): NeedsYouReason | null {
+function pendingReason(thread: NeedsYouShell): NeedsYouReason | null {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") return "approval";
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") return "input";
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return "request";
@@ -73,7 +71,7 @@ function needsYouReason(thread: NeedsYouShell): NeedsYouReason | null {
   ) {
     return "plan";
   }
-  if (hasUnseenRunFailure(thread)) return "failed";
+
   return null;
 }
 
@@ -99,9 +97,13 @@ export function rankNeedsYou(
     if (effectiveSnoozed(thread, { now: options.now })) continue;
     const key = scopedThreadKey(ref);
     const worker = options.workerAttention?.get(key)?.[0];
-    const own = needsYouReason(thread);
+    const own = pendingReason(thread);
+    const failure = !own && !worker ? unseenRunFailure(thread) : null;
     // A stuck worker outranks the parent's own plan or failure, not its own questions.
-    const reason = worker && (own === null || rankOf(own) > rankOf("worker")) ? "worker" : own;
+    const reason =
+      worker && (own === null || rankOf(own) > rankOf("worker"))
+        ? "worker"
+        : (own ?? (failure ? "failed" : null));
     if (reason === null) continue;
     const since =
       (reason === "input" ? thread.pendingUserInputAt : null) ??
@@ -114,13 +116,68 @@ export function rankNeedsYou(
       title: thread.title,
       reason,
       since,
+      ...(failure ? { failure } : {}),
       ...(worker ? { worker } : {}),
     });
   }
   return entries.toSorted(
     (left, right) =>
+      Number(isFailureUpdate(left)) - Number(isFailureUpdate(right)) ||
       rankOf(left.reason) - rankOf(right.reason) ||
       left.since.localeCompare(right.since) ||
       left.key.localeCompare(right.key),
+  );
+}
+
+export const FAILURE_GUIDANCE = {
+  fetch: [
+    msg("Git couldn’t fetch changes for the new worktree."),
+    msg("Check remote access, then choose Retry in the chat."),
+  ],
+  workspace: [
+    msg("Workspace setup failed."),
+    msg("Open the chat to review the setup error before retrying."),
+  ],
+  missing: [
+    msg("The workspace folder is missing."),
+    msg("Open the chat to see which folder to restore or change."),
+  ],
+  admin_limit: [
+    msg("You reached your workspace’s limit for using ChatGPT in other apps."),
+    msg("Open the chat and copy the request for your workspace admin to raise the limit."),
+  ],
+  unconfirmed: [
+    msg("Message delivery was not confirmed."),
+    msg("Check the previous turn and any actions it started before continuing."),
+  ],
+  permission_error: [
+    msg("A permission error stopped the run."),
+    msg("Open the chat to check which access is needed."),
+  ],
+  transport_error: [
+    msg("The run stopped because of a connection error."),
+    msg("Check the connection and review the last message before retrying."),
+  ],
+  usage_limit: [
+    msg("The run reached a usage limit."),
+    msg("Open the chat to check when work can resume."),
+  ],
+  provider_error: [
+    msg("The provider reported an error."),
+    msg("Open the chat to review the last step before retrying."),
+  ],
+  unknown: [
+    msg("The run failed. No specific cause is available here."),
+    msg("Open the chat to review the last step before retrying."),
+  ],
+} as const;
+
+export function isFailureUpdate(entry: NeedsYouEntry) {
+  return (
+    entry.reason === "failed" &&
+    (entry.failure === "transport_error" ||
+      entry.failure === "usage_limit" ||
+      entry.failure === "provider_error" ||
+      entry.failure === "unknown")
   );
 }

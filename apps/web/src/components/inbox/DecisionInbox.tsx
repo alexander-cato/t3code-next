@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useThreadRouteRef } from "../../hooks/useThreadRouteTarget";
 import { isEditableFocused } from "../../lib/editableFocus";
-import { NEEDS_YOU_REASON_LABELS, type NeedsYouEntry } from "../../needsYou";
+import { FAILURE_GUIDANCE, NEEDS_YOU_REASON_LABELS, type NeedsYouEntry } from "../../needsYou";
 import { type CommandHandler, registerCommands } from "../../shortcuts/dispatcher";
 import { useProjects, useThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
@@ -20,7 +20,7 @@ import { QuestionAnswer } from "../orchestrator/NextActions";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Kbd } from "../ui/kbd";
-import { type NeedsYouItem, useNeedsYouInbox } from "./useNeedsYouInbox";
+import { inboxCounts, type NeedsYouItem, useNeedsYouInbox } from "./useNeedsYouInbox";
 
 export function DecisionInbox() {
   const [open, setOpen] = useAtom(decisionInboxOpen);
@@ -121,6 +121,7 @@ function reconcileInbox(
 }
 
 function chatReason(entry: NeedsYouEntry, messages: ReturnType<typeof useMessages>) {
+  if (entry.failure) return messages(FAILURE_GUIDANCE[entry.failure][0]);
   return entry.reason === "worker" && entry.worker
     ? delegatedWorkerAttentionTitle(entry.worker.reason, messages)
     : messages(NEEDS_YOU_REASON_LABELS[entry.reason]);
@@ -153,6 +154,7 @@ function DecisionQueue({
   const messages = useMessages();
   const router = useRouter();
   const { items, loading } = useNeedsYouInbox();
+  const { needsYouCount, updates } = inboxCounts(items);
   const setOpen = useAtomSet(decisionInboxOpen);
   const hadItems = useRef(false);
   const gesture = useRef({
@@ -296,7 +298,20 @@ function DecisionQueue({
     >
       <DialogHeader>
         <DialogTitle>
-          {gt({ context: "list of threads waiting on the user" })`Needs you`} · {items.length}
+          {(needsYouCount > 0 || !updates) && (
+            <>
+              {gt({ context: "list of threads waiting on the user" })`Needs you`} · {needsYouCount}
+            </>
+          )}
+          {updates > 0 && (
+            <span
+              className={
+                needsYouCount ? "ms-3 text-sm font-normal text-muted-foreground" : undefined
+              }
+            >
+              {gt`Updates`} · {updates}
+            </span>
+          )}
         </DialogTitle>
       </DialogHeader>
       <DialogPanel>
@@ -373,7 +388,14 @@ function DecisionQueue({
               ) : current.kind === "approval" ? (
                 <InboxApprovalCard item={current} />
               ) : (
-                <p className="text-sm font-medium">{chatReason(current.entry, messages)}</p>
+                <>
+                  <p className="text-sm font-medium">{chatReason(current.entry, messages)}</p>
+                  {current.entry.failure && (
+                    <p className="text-sm text-muted-foreground">
+                      {messages(FAILURE_GUIDANCE[current.entry.failure][1])}
+                    </p>
+                  )}
+                </>
               )}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
