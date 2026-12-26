@@ -13,10 +13,7 @@ import { museClient } from "@t3tools/provider-muse/client";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
 import { piClient } from "@t3tools/provider-pi/client";
 
-export {
-  usageDriverForInstance,
-  withoutTransferredUsageAccess,
-} from "@t3tools/provider-acp-registry/settings";
+export { withoutTransferredUsageAccess } from "@t3tools/provider-acp-registry/settings";
 
 // OpenRouter's Ink and Cloud glyphs from https://openrouter.ai/brand.
 export const openRouterIcon: ProviderIcon = {

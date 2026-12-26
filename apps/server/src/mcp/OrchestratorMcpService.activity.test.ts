@@ -938,7 +938,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             view: "activity",
             itemId: TurnItemId.make(`turn-item-mcp-${name}`),
           });
-          expect(items[0]?.text).not.toContain("typed-text");
+          expect(items).toHaveLength(1);
+          expect(JSON.stringify(items)).not.toContain("typed-text");
         }
         const fileWrite = yield* service.readThread(makeScope(), {
           threadId: parentThreadId,

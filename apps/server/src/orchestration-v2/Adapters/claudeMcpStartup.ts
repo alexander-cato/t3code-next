@@ -216,7 +216,7 @@ export const makeClaudeMcpStartup = (options: {
         instanceId,
         name,
         { canDisable: true, ...(signIn ? { signIn: { threadId, providerThreadId } } : {}) },
-        yield* options.currentSettings ?? Effect.succeed(undefined),
+        yield* options.currentSettings ?? Effect.undefined,
         origin,
       );
     }

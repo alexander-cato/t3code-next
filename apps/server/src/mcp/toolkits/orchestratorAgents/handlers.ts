@@ -143,7 +143,7 @@ export const layer = McpToolAccess.toLayer(OrchestratorAgentsToolkit, {
             const receipt = yield* orchestrators.handoffReports
               .readTarget(validated.caller, input.key, offset, input.query)
               .pipe(Effect.mapError(refused));
-            const [item] = (yield* (yield* OrchestratorMcpService)
+            const page = yield* (yield* OrchestratorMcpService)
               .readThread(scope, {
                 threadId: receipt.threadId,
                 itemId: receipt.itemId,
@@ -152,10 +152,24 @@ export const layer = McpToolAccess.toLayer(OrchestratorAgentsToolkit, {
                 limit: 1,
                 runLimit: 1,
               })
-              .pipe(McpToolAccess.withHistoryPermit)).items;
+              .pipe(McpToolAccess.withHistoryPermit);
+            const [item] = page.items;
             if (!item) return yield* invalid("Result unavailable.");
+            // Agent reads omit local, completed and unset fields. Keep explicit provenance intact.
+            const message = {
+              ...item,
+              sourceThreadId: item.sourceThreadId ?? page.thread.threadId,
+              visibility: item.visibility ?? "local",
+              status: item.status ?? "completed",
+              textTruncated: item.textTruncated ?? false,
+              text: item.text ?? null,
+              messageId: item.messageId ?? null,
+              createdBy: item.createdBy ?? null,
+              creationSource: item.creationSource ?? null,
+              title: item.title ?? null,
+            };
             return yield* orchestrators.handoffReports
-              .servePage(validated.caller, input.key, offset, item, input.query)
+              .servePage(validated.caller, input.key, offset, message, input.query)
               .pipe(Effect.mapError(refused));
           }
           const receipt = yield* orchestrators.handoffReports

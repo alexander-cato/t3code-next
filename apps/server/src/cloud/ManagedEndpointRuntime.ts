@@ -1185,7 +1185,7 @@ export const make = Effect.gen(function* () {
               Queue.offerUnsafe(readinessChanges, undefined);
             },
             onRejected: (rejectedConfig) => {
-              runFork(offerRecovery(rejectedConfig, true));
+              runFork(offerRecovery(rejectedConfig, { rejected: true }));
             },
             onLog: (level, message, data) => {
               const log =

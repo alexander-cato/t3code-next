@@ -45,6 +45,7 @@ import {
   type CommandId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
+  OrchestrationV2Run,
   OrchestrationV2TurnItem,
   OrchestrationV2ThreadReadPosition,
 } from "@t3tools/contracts/orchestrationV2";
@@ -143,7 +144,6 @@ import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
-import type { HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { TimelineMinimap } from "./TimelineMinimap";
 import {
@@ -410,7 +410,7 @@ interface MessagesTimelineProps {
   timestampFormat: TimestampFormat;
   workspaceRoot: string | undefined;
   skills?: ReadonlyArray<ProviderMentionSkill>;
-  runs: ReadonlyArray<HandoffTimelineRun>;
+  runs: ReadonlyArray<OrchestrationV2Run>;
   /** Absent hides the per-turn prompt-cache readout, as in the guest view. */
   promptCacheByRunId?: ReadonlyMap<RunId, PromptCacheReadout> | undefined;
   anchorMessageId: MessageId | null;

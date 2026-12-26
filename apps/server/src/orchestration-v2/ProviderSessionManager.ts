@@ -1877,7 +1877,13 @@ export const layerWithOptions = (
       )(function* (
         released: Pick<
           ReleasedProviderThread,
-          "threadId" | "providerSessionId" | "providerThreadId" | "driver"
+          | "threadId"
+          | "providerSessionId"
+          | "providerThreadId"
+          | "driver"
+          | "remnants"
+          | "sourceRuns"
+          | "lostItems"
         >,
         releasedAt: DateTime.Utc,
         ended?: {
@@ -2063,8 +2069,21 @@ export const layerWithOptions = (
               startedAt,
             });
             if (outcome === undefined) return;
+            const sourceRuns =
+              subagent.runId === null
+                ? []
+                : (yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+                    runIds: [subagent.runId],
+                  })).runs;
             yield* writeReleasedSubagentEvents(
-              { threadId, providerSessionId, providerThreadId: providerThread.id, driver },
+              {
+                threadId,
+                providerSessionId,
+                providerThreadId: providerThread.id,
+                driver,
+                sourceRuns,
+                lostItems: [],
+              },
               loadedAt,
               { subagentId: subagent.id, outcome },
             );

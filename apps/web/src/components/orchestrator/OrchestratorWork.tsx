@@ -382,6 +382,7 @@ function WorkRow({
             chat.latestRun?.status === "running" &&
             chat.latestRun.startedAt ? (
               <AgentElapsed
+                environmentId={threadRef.environmentId}
                 agent={{
                   status: "running",
                   startedAt: chat.latestRun.startedAt,

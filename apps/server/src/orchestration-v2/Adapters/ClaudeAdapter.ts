@@ -13839,7 +13839,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? {
                   launchDigest: NodeCrypto.createHash("sha256")
                     .update(
-                      JSON.stringify([
+                      encodeClaudeJson([
                         DateTime.toEpochMillis(launch.startedAt),
                         launch.toolName === "Monitor"
                           ? claudeNativeToolInputValue(launch.input)
