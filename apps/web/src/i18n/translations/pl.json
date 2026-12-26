@@ -14814,5 +14814,9 @@
   "1a4e3c79cc80efef": "Przed ponowną próbą sprawdź ostatni krok na czacie.",
   "2e23fb1ce8e7ff81": "Uruchomienie nie powiodło się. Dokładna przyczyna nie jest tu dostępna.",
   "93f61d8c24ea7cb5": "Nie potwierdzono dostarczenia wiadomości.",
-  "abe6674c0045e904": "Zanim przejdziesz dalej, sprawdź poprzednią turę i rozpoczęte w niej działania."
+  "abe6674c0045e904": "Zanim przejdziesz dalej, sprawdź poprzednią turę i rozpoczęte w niej działania.",
+  "c89d7ca2c06187c9": "Brakuje folderu obszaru roboczego.",
+  "d6d2e9f2d3b9821b": "Otwórz czat, aby sprawdzić, który folder przywrócić lub zmienić.",
+  "597c509fca7e0ff2": "Osiągnięto limit korzystania z ChatGPT w innych aplikacjach w tym obszarze roboczym.",
+  "0b7136f3c45a4760": "Otwórz czat i skopiuj prośbę do administratora obszaru roboczego o zwiększenie limitu."
 }

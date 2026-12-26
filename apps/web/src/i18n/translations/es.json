@@ -13996,5 +13996,9 @@
   "1a4e3c79cc80efef": "Abre el chat y revisa el último paso antes de reintentarlo.",
   "2e23fb1ce8e7ff81": "La ejecución falló. Aquí no se indica la causa exacta.",
   "93f61d8c24ea7cb5": "No se confirmó la entrega del mensaje.",
-  "abe6674c0045e904": "Revisa el turno anterior y las acciones que inició antes de continuar."
+  "abe6674c0045e904": "Revisa el turno anterior y las acciones que inició antes de continuar.",
+  "c89d7ca2c06187c9": "Falta la carpeta del espacio de trabajo.",
+  "d6d2e9f2d3b9821b": "Abre el chat para ver qué carpeta debes restaurar o cambiar.",
+  "597c509fca7e0ff2": "Alcanzaste el límite de tu espacio de trabajo para usar ChatGPT en otras aplicaciones.",
+  "0b7136f3c45a4760": "Abre el chat y copia la solicitud para que el administrador del espacio de trabajo aumente el límite."
 }

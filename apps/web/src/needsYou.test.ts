@@ -1,4 +1,5 @@
 import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import { CHATGPT_WORKSPACE_USAGE_LIMIT_CODE } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import { isFailureUpdate, rankNeedsYou } from "./needsYou";
@@ -118,6 +119,25 @@ describe("rankNeedsYou", () => {
       ["fetch", false],
       ["unknown", true],
       ["unknown", true],
+    ]);
+    const classified = rankNeedsYou(
+      (
+        [
+          ["provider_error", "t3_workspace_missing"],
+          ["usage_limit", CHATGPT_WORKSPACE_USAGE_LIMIT_CODE],
+          ["usage_limit", null],
+        ] as const
+      ).map(([lastErrorClass, lastErrorCode], index) => ({
+        ...failed,
+        id: ThreadId.make(String(index)),
+        runtime: { ...runtime, lastErrorClass, lastErrorCode },
+      })),
+      { now: NOW, delegatedUnderParent: new Set() },
+    );
+    expect(classified.map((entry) => [entry.failure, isFailureUpdate(entry)])).toEqual([
+      ["missing", false],
+      ["admin_limit", false],
+      ["usage_limit", true],
     ]);
     expect(JSON.stringify(entries)).not.toMatch(/Bearer|GitVcsDriver/);
     expect(rank([{ ...failed, lastVisitedAt: NOW }])).toEqual([]);

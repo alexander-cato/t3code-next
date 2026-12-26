@@ -14262,5 +14262,9 @@
   "1a4e3c79cc80efef": "Öffne den Chat und prüfe vor dem nächsten Versuch den letzten Schritt.",
   "2e23fb1ce8e7ff81": "Der Lauf ist fehlgeschlagen. Hier ist keine genaue Ursache verfügbar.",
   "93f61d8c24ea7cb5": "Die Zustellung der Nachricht wurde nicht bestätigt.",
-  "abe6674c0045e904": "Prüfe den vorherigen Schritt und alle dabei gestarteten Aktionen, bevor du fortfährst."
+  "abe6674c0045e904": "Prüfe den vorherigen Schritt und alle dabei gestarteten Aktionen, bevor du fortfährst.",
+  "c89d7ca2c06187c9": "Der Arbeitsbereichsordner fehlt.",
+  "d6d2e9f2d3b9821b": "Öffne den Chat, um zu sehen, welchen Ordner du wiederherstellen oder ändern musst.",
+  "597c509fca7e0ff2": "Du hast das Limit deines Arbeitsbereichs für die Nutzung von ChatGPT in anderen Apps erreicht.",
+  "0b7136f3c45a4760": "Öffne den Chat und kopiere die Anfrage zur Erhöhung des Limits für die Administration deines Arbeitsbereichs."
 }

@@ -13962,5 +13962,9 @@
   "1a4e3c79cc80efef": "Abra o chat e confira a última etapa antes de tentar novamente.",
   "2e23fb1ce8e7ff81": "A execução falhou. A causa específica não está disponível aqui.",
   "93f61d8c24ea7cb5": "A entrega da mensagem não foi confirmada.",
-  "abe6674c0045e904": "Antes de continuar, confira o turno anterior e as ações iniciadas nele."
+  "abe6674c0045e904": "Antes de continuar, confira o turno anterior e as ações iniciadas nele.",
+  "c89d7ca2c06187c9": "A pasta do espaço de trabalho não foi encontrada.",
+  "d6d2e9f2d3b9821b": "Abra o chat para ver qual pasta restaurar ou alterar.",
+  "597c509fca7e0ff2": "Você atingiu o limite do seu espaço de trabalho para usar o ChatGPT em outros apps.",
+  "0b7136f3c45a4760": "Abra o chat e copie o pedido de aumento do limite para o administrador do espaço de trabalho."
 }

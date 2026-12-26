@@ -2,7 +2,9 @@
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   RESTART_PROMPT_UNCONFIRMED,
+  WORKSPACE_MISSING_ERROR_CODE,
 } from "@t3tools/contracts";
+import { CHATGPT_WORKSPACE_USAGE_LIMIT_CODE } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import {
   DEFAULT_SNOOZE_PRESETS,
@@ -535,7 +537,14 @@ export function unseenRunFailure(
 ) {
   const { runtime } = thread;
   if (!hasUnseenRunFailure(thread) || (runtime && runtime.status !== "failed")) return null;
-  if (runtime?.lastErrorCode === RESTART_PROMPT_UNCONFIRMED) return "unconfirmed";
+  switch (runtime?.lastErrorCode) {
+    case RESTART_PROMPT_UNCONFIRMED:
+      return "unconfirmed";
+    case WORKSPACE_MISSING_ERROR_CODE:
+      return "missing";
+    case CHATGPT_WORKSPACE_USAGE_LIMIT_CODE:
+      return "admin_limit";
+  }
   if (runtime?.lastErrorCode === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE) {
     return runtime.lastError?.startsWith(
       "Workspace preparation failed during provision worktree: Git command failed in GitVcsDriver.fetchRemote (",

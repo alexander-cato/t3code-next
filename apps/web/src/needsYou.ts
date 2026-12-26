@@ -138,6 +138,14 @@ export const FAILURE_GUIDANCE = {
     msg("Workspace setup failed."),
     msg("Open the chat to review the setup error before retrying."),
   ],
+  missing: [
+    msg("The workspace folder is missing."),
+    msg("Open the chat to see which folder to restore or change."),
+  ],
+  admin_limit: [
+    msg("You reached your workspace’s limit for using ChatGPT in other apps."),
+    msg("Open the chat and copy the request for your workspace admin to raise the limit."),
+  ],
   unconfirmed: [
     msg("Message delivery was not confirmed."),
     msg("Check the previous turn and any actions it started before continuing."),
@@ -167,9 +175,9 @@ export const FAILURE_GUIDANCE = {
 export function isFailureUpdate(entry: NeedsYouEntry) {
   return (
     entry.reason === "failed" &&
-    entry.failure !== "fetch" &&
-    entry.failure !== "workspace" &&
-    entry.failure !== "unconfirmed" &&
-    entry.failure !== "permission_error"
+    (entry.failure === "transport_error" ||
+      entry.failure === "usage_limit" ||
+      entry.failure === "provider_error" ||
+      entry.failure === "unknown")
   );
 }

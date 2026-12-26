@@ -14059,5 +14059,9 @@
   "1a4e3c79cc80efef": "Ouvrez le chat pour vérifier la dernière étape avant de réessayer.",
   "2e23fb1ce8e7ff81": "L’exécution a échoué. La cause exacte n’est pas précisée ici.",
   "93f61d8c24ea7cb5": "La remise du message n’a pas été confirmée.",
-  "abe6674c0045e904": "Avant de continuer, vérifiez le tour précédent et les actions qu’il a lancées."
+  "abe6674c0045e904": "Avant de continuer, vérifiez le tour précédent et les actions qu’il a lancées.",
+  "c89d7ca2c06187c9": "Le dossier de l’espace de travail est introuvable.",
+  "d6d2e9f2d3b9821b": "Ouvrez le chat pour voir quel dossier restaurer ou modifier.",
+  "597c509fca7e0ff2": "Vous avez atteint la limite de votre espace de travail pour l’utilisation de ChatGPT dans d’autres applications.",
+  "0b7136f3c45a4760": "Ouvrez le chat et copiez la demande de relèvement de la limite destinée à l’administrateur de votre espace de travail."
 }
