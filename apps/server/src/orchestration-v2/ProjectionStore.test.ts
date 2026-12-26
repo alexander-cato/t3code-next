@@ -9537,6 +9537,113 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect(
+    "keeps startup blockers ahead of retained session errors in SQL and memory shells",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const threadId = yield* addRolledBackRecoveryCandidate("startup-blockers");
+        const run = (yield* store.getThreadProjection(threadId)).runs[0]!;
+        const now = yield* DateTime.now;
+        const old = DateTime.subtract(now, { minutes: 1 });
+        const session = makeProviderSession(ProviderSessionId.make("session:startup"), old, {
+          cwd: "/workspace",
+          status: "error",
+          lastError: "Earlier error",
+        });
+        const other = { ...session, id: ProviderSessionId.make("session:startup:b") };
+        for (const payload of [session, other]) {
+          yield* store.apply({
+            id: EventId.make("event:attach:" + payload.id),
+            type: "provider-session.attached",
+            threadId,
+            driver,
+            providerInstanceId,
+            occurredAt: old,
+            payload,
+          });
+        }
+        yield* store.apply(
+          runEvent(
+            "event:startup:failed",
+            "run.updated",
+            { ...run, status: "failed", completedAt: now },
+            now,
+          ),
+        );
+        const summaries = Effect.fnUntraced(function* () {
+          const projection = yield* store.getThreadProjection(threadId);
+          const memory = ProjectionStore.threadShellFromProjection(projection);
+          const reversed = ProjectionStore.threadShellFromProjection({
+            ...projection,
+            providerSessions: projection.providerSessions.toReversed(),
+          });
+          const sql = (yield* store.getShellSnapshot()).threads.find((row) => row.id === threadId)!;
+          return [memory, reversed, sql].map((shell) => [
+            shell.lastError,
+            shell.lastErrorClass,
+            shell.lastErrorCode,
+          ]);
+        });
+        const codes = ["t3_provider_sign_in_required", "t3_restored_workspace_setup_failed"];
+        for (const [index, code] of codes.entries()) {
+          const item = makeTurnItem(threadId, TurnItemId.make(code), now, {
+            type: "error",
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            ordinal: index + 2,
+            status: "failed",
+            title: "Start failed",
+            completedAt: now,
+            failure: { class: "provider_error", code, message: "Start failed", retryable: null },
+          });
+          yield* store.apply(turnItemUpdatedEvent("event:" + code, item));
+          for (const summary of yield* summaries()) {
+            assert.deepEqual(summary, ["Start failed", "provider_error", code]);
+          }
+        }
+        const later = DateTime.add(now, { minutes: 1 });
+        yield* store.apply({
+          id: EventId.make("event:startup:new"),
+          type: "provider-session.updated",
+          threadId,
+          occurredAt: later,
+          payload: { ...session, updatedAt: later, lastError: "Newer error" },
+        });
+        for (const summary of yield* summaries()) {
+          assert.deepEqual(summary, ["Newer error", null, null]);
+        }
+        yield* store.apply({
+          id: EventId.make("event:startup:tie"),
+          type: "provider-session.updated",
+          threadId,
+          occurredAt: later,
+          payload: { ...other, updatedAt: later, lastError: "Tie winner" },
+        });
+        for (const summary of yield* summaries()) {
+          assert.deepEqual(summary, ["Tie winner", null, null]);
+        }
+        yield* store.apply(
+          runEvent(
+            "event:startup:completed",
+            "run.updated",
+            { ...run, status: "completed", completedAt: later },
+            later,
+          ),
+        );
+        yield* store.apply({
+          id: EventId.make("event:startup:recovered"),
+          type: "provider-session.updated",
+          threadId,
+          occurredAt: later,
+          payload: { ...other, status: "ready", updatedAt: later, lastError: null },
+        });
+        for (const summary of yield* summaries()) {
+          assert.deepEqual(summary, [null, null, null]);
+        }
+      }),
+  );
+
   it.effect("projects only the latest failed root turn's limit into SQL and memory shells", () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;
