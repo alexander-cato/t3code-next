@@ -870,7 +870,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         projectDisplayName: context.projectDisplayName,
         projectIconFallbacks: context.projectIconFallbacks,
         branch: thread.branch,
-        isWorktree: Boolean(thread.worktreePath?.trim()),
+        isWorktree: !project?.isScratch && Boolean(thread.worktreePath?.trim()),
         issues: thread.issues,
         issueAction: live?.onOpenIssues,
         pr:
@@ -1602,7 +1602,7 @@ function ThreadListRowView(props: ThreadRowData) {
         style={{
           cornerRadius: matchProjectIcon ? PROJECT_ICON_SIZE / 2 : 11,
           background: multiSelected ? theme.primary : undefined,
-          borderColor: multiSelected ? theme.primary : theme.variables["--color-secondary-border"],
+          borderColor: multiSelected ? theme.primary : themeColorWithAlpha(theme.foreground, 0.55),
         }}
       >
         {multiSelected ? <Icon name="checkmark" size={12} color={theme.primaryForeground} /> : null}

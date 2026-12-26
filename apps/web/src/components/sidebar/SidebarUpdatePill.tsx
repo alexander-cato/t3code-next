@@ -389,8 +389,11 @@ function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "r
   const idle = useAtomValue(hostedIdleAtom(queued ? hosts : ""));
   const checkProviderUpdates = useCheckProviderUpdates();
   const providerCheckFailed = useAtomValue(providerUpdateCheckFailedAtom);
-  const runsEverything = everything.hasUpdates && !isDownloading;
-  // Local installs also offer to wait for the hosted threads.
+  // With nothing else to update, the button still opens the dialog that says why a server is behind.
+  const showsRefusalOnly =
+    everything.hasRefusedServer && !everything.hasUpdates && action === "none";
+  const runsEverything = (everything.hasUpdates || showsRefusalOnly) && !isDownloading;
+  // A local update alone still confirms through the dialog when it would leave servers behind.
   const confirmsEverything =
     (action === "install" && hosts !== "") ||
     runsEverything ||
@@ -444,7 +447,9 @@ function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "r
   const tooltip = queued
     ? gt`Cancel update when idle`
     : runsEverything
-      ? everything.summary
+      ? showsRefusalOnly
+        ? gt`Update available`
+        : everything.summary
       : showUpdateDetails
         ? state
           ? getDesktopUpdateButtonTooltip(state, messages)

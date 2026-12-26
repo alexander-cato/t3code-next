@@ -1,9 +1,20 @@
 import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  ProviderDriverKind,
+  type ProviderInstanceConfig,
+  ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveUsageAccess, unansweredUsageAccessRequests } from "./usageAccess.ts";
+import {
+  resolveUsageAccess,
+  saveUsageAccess,
+  unansweredUsageAccessRequests,
+  usageAccessPrompt,
+} from "./usageAccess.ts";
 
 describe("resolveUsageAccess", () => {
   it.each(["offline"] as const)(
@@ -95,19 +106,42 @@ describe("unansweredUsageAccessRequests", () => {
     ).toEqual([custom]);
   });
 
-  it("drops a question about the agent an ACP entry ran before it switched", () => {
+  it("only asks and saves for the ACP agent that was scanned", async () => {
     const instanceId = ProviderInstanceId.make("acp");
     const driver = ProviderDriverKind.make("acpRegistry");
     const asked = {
       accessRequests: [{ instanceId, driver, provider: "copilot" as const, paths: [] }],
     };
+    const current = (agentId: string) =>
+      config({ acp: { driver, config: { agentId } } }, [{ instanceId, enabled: true }]);
     const ask = (agentId: string) =>
       unansweredUsageAccessRequests({
         canAnswer: true,
         summary: asked,
-        config: config({ acp: { driver, config: { agentId } } }, [{ instanceId, enabled: true }]),
+        config: current(agentId),
       });
-    expect(ask("github-copilot-cli")).toHaveLength(1);
+    const prompts = ask("github-copilot-cli").map((request) =>
+      usageAccessPrompt(EnvironmentId.make("local"), "Local", request),
+    );
+    expect(prompts).toHaveLength(1);
     expect(ask("devin")).toEqual([]);
+
+    const saved: ProviderInstanceConfig[] = [];
+    const answer = (agentId: string) =>
+      saveUsageAccess(
+        prompts,
+        () => true,
+        () => current(agentId),
+        ({ input }) => {
+          saved.push(input.providerInstanceMutation.instance);
+          return Promise.resolve(AsyncResult.success(undefined));
+        },
+      );
+    expect(await answer("devin")).toBeNull();
+    expect(saved).toEqual([]);
+    expect(await answer("github-copilot-cli")).toBeNull();
+    expect(saved).toEqual([
+      { driver, config: { agentId: "github-copilot-cli" }, usageAccess: "allowed" },
+    ]);
   });
 });

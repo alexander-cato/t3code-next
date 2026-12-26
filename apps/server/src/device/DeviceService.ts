@@ -1869,6 +1869,13 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               hostId: LOCAL_DEVICE_HOST_ID,
               reason: "The test simulator session changed or closed. Shutdown was not confirmed.",
             });
+          if (input.shutdown && selected.length === 0)
+            return yield* new DeviceOperationError({
+              operation:
+                "session lookup (no matching session in this thread, so no shutdown was attempted)",
+              reason: "command_failed",
+              cause: { hostId: input.hostId, deviceId: input.deviceId },
+            });
           if (options?.keepTestSimulator) {
             if (
               !testSimulators ||

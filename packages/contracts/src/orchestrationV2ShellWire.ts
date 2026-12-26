@@ -126,6 +126,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   group: "keep",
   stage: "keep",
   toolOverrides: "keep",
+  lastResultAt: "null",
   lastVisitedAt: "null",
   readPosition: "keep",
   unreadAfterSettlement: "keep",

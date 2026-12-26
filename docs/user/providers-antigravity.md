@@ -13,7 +13,7 @@ To set it up from Settings:
 3. Click **Sign in** and complete browser sign-in. Wait for CCode to confirm access and load models. (Once installed, you can also sign in from mobile.)
 
 - **Remote sign-in**: Paste the temporary code (or full URL) from Google's completion page into CCode's code field.
-- **Manual binary**: CCode prefers a compatible `agy` on `PATH` and falls back to the managed runtime. To pin a specific executable, install [Antigravity CLI](https://antigravity.google/docs/getting-started) and set **Binary path**.
+- **Manual binary**: CCode prefers a compatible `agy` on `PATH` and falls back to the managed runtime. To pin a specific executable, install [Antigravity CLI](https://antigravity.google/docs/getting-started) and set **Command**.
 - **Updates**: Update managed runtimes and supported standalone `agy` installs on `PATH` from the sidebar **Update** button (see [Updating](updating.md)) or provider settings. Standalone updates use `agy update` for writable installs at Google's default location and verified Google-signed standalone binaries at `/opt/homebrew/bin/agy` or `/usr/local/bin/agy` on macOS. Use the original installer for package-managed, wrapped, read-only, or explicitly configured executables. CCode requires Antigravity **1.5.1+** (1.5.22+ recommended), and running managed threads finish on their original runtime.
 
 ### Sign-in methods

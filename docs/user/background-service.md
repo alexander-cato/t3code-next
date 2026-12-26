@@ -26,9 +26,9 @@ If the desktop app hosts your server, open the downloaded update from the sideba
 
 ## Keep desktop agents running after you quit
 
-Quit the desktop app, then run `t3 service install` using the same CCode home. Reopen the desktop app and choose **Open as client** when prompted. Use `t3 pair` to connect the service from the environment picker the first time. The desktop reconnects using the saved connection when it reopens. You can quit the desktop while the service and its agent sessions keep running.
+Only one server can use a CCode home at a time. Quit the desktop app, run `t3 service install` with the same CCode home, and reopen the app. If the service is already running when you open the desktop app, choose **Turn off and open**. This turns off **Settings → Environments → Local environment** and leaves the service running.
 
-To switch back, stop the service with `t3 service uninstall`, then turn on **Local environment** in the desktop settings.
+If your projects don't appear, sign in to CCloud, or run `t3 pair` and add the link in **Settings → Environments**. To go back to the app's own server, run `t3 service uninstall`, then turn **Local environment** back on.
 
 ## Local network access
 

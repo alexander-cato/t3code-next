@@ -91,6 +91,7 @@ import {
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
 import { WelcomeRouteScreen } from "./features/connection/WelcomeRouteScreen";
+import { WrappedRouteScreen } from "./features/wrapped/WrappedRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
 import { PinnedTlsEnrollmentRouteScreen } from "./features/connection/PinnedTlsEnrollmentRouteScreen";
 import { AddProjectDestinationRoute } from "./features/projects/AddProjectDestinationRoute";
@@ -1027,6 +1028,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: SettingsLegalRouteScreen,
       linking: "settings/legal",
       options: modalRoute({ header: "solid" }),
+    }),
+    Wrapped: createNativeStackScreen({
+      screen: WrappedRouteScreen,
+      linking: "wrapped",
+      options: modalRoute({ header: "none" }),
     }),
     Welcome: createNativeStackScreen({
       screen: WelcomeRouteScreen,

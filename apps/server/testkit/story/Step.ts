@@ -72,6 +72,7 @@ export type Step =
     }
   | { readonly _tag: "ResumeQueuedRuns" }
   | { readonly _tag: "CheckDelegatedWorkers" }
+  | { readonly _tag: "FailWrites"; readonly failing: boolean }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
   | {
       readonly _tag: "Reconcile";
@@ -177,6 +178,8 @@ export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });
 
 /** Runs one pass of the worker that nudges, restarts, or flags quiet delegated threads. */
 export const checkDelegatedWorkers = (): Step => ({ _tag: "CheckDelegatedWorkers" });
+/** While `failing`, every event write fails with SQLITE_FULL. */
+export const failWrites = (failing: boolean): Step => ({ _tag: "FailWrites", failing });
 
 export const advance = (by: Duration.Input): Step => ({ _tag: "Advance", by });
 

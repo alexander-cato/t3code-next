@@ -314,7 +314,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                       {direct ? (
                         <SendIcon aria-hidden className="size-4" />
                       ) : activeQuestion.multiSelect ? (
-                        <CheckboxMark checked={isSelected} variant="contrast" />
+                        <CheckboxMark checked={isSelected} />
                       ) : (
                         <OptionRadio checked={isSelected} />
                       )}

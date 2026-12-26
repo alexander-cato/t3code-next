@@ -1,6 +1,7 @@
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  GiftIcon,
   CalendarClockIcon,
   ChartNoAxesColumnIcon,
   Columns3Icon,
@@ -25,6 +26,7 @@ import {
 import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
+import { useWrappedUnopened } from "../../state/wrappedNotice";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { APP_BASE_NAME } from "../../branding";
@@ -250,6 +252,7 @@ const NON_THREAD_DESTINATION_PATHS = new Set([
   "/pull-requests",
   "/issues",
   "/scheduled-tasks",
+  "/wrapped",
   "/usage",
 ]);
 
@@ -384,6 +387,7 @@ export const SidebarDestinationRail = memo(function SidebarDestinationRail({
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const pathname = useLocation({ select: (location) => location.pathname });
   const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
+  const isWrappedUnopened = useWrappedUnopened();
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
@@ -478,8 +482,30 @@ export const SidebarDestinationRail = memo(function SidebarDestinationRail({
     </>
   );
 
+  const handleWrappedClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/wrapped" });
+  };
+
   const utilityItems = (
     <>
+      <SidebarRailButton
+        icon={
+          <>
+            <GiftIcon />
+            {isWrappedUnopened ? (
+              <span
+                aria-hidden
+                className="absolute right-1 top-1 size-2 rounded-full bg-primary ring-2 ring-sidebar"
+              />
+            ) : null}
+          </>
+        }
+        label={gt`Wrapped 2026`}
+        isActive={pathname === "/wrapped"}
+        tooltipSide={tooltipSide}
+        onClick={handleWrappedClick}
+      />
       <SidebarHostPressureWarning />
       <SidebarUpdatePill placement={isMobile ? "footer" : "rail"} />
       {hiddenEntries.includes("usage") ? null : (

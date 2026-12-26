@@ -265,6 +265,16 @@ export function HomeRouteScreen() {
         onSelectPendingTask={openPendingTask}
         onDeletePendingTask={confirmDeletePendingTask}
         onNewThreadOnBranch={handleNewThreadOnBranch}
+        onNewThreadInGroup={(group, projectRef) =>
+          selectThreadRoute({
+            draft: {
+              requestId: uuidv4(),
+              environmentId: String(projectRef.environmentId),
+              projectId: String(projectRef.projectId),
+              group,
+            },
+          })
+        }
         onSelectionChange={setSelection}
         onHasSelectableThreadsChange={setHasSelectableThreads}
         onStartNewTask={startNewTask}

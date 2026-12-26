@@ -326,6 +326,31 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           expect(result._tag).toBe("ServerAuthConnectApprovalPendingError");
         }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
+    it.effect("lists each CCloud client under the name it sent", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const admin = yield* serverAuth.issueSession({ label: "Owner" });
+        const names = ["T3 Code Desktop", "CCode Web"];
+        for (const label of names) {
+          const { thumbprint: proofKeyThumbprint } = makeDpopKey();
+          const { credential } = yield* serverAuth.issueConnectCredential({
+            proofKeyThumbprint,
+            requireApproval: false,
+          });
+          yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+            credential,
+            undefined,
+            { ...requestMetadata, label },
+            { proofKeyThumbprint },
+          );
+        }
+
+        const listed = (yield* serverAuth.listClientSessions(admin.sessionId))
+          .filter((session) => session.subject === EnvironmentAuth.CLOUD_CONNECT_SUBJECT)
+          .map((session) => session.client.label);
+        expect(listed.toSorted()).toEqual(names);
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
 
     it.effect("renews a pairing-link DPoP session in place while its device keeps using it", () =>
       Effect.gen(function* () {

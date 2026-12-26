@@ -9,10 +9,14 @@ import {
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
 import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
   clampFileAttachmentUploadBytes,
   createAttachmentEnvironmentAtoms,
   deletePendingAttachmentUpload,
+  endAttachmentAddition,
   fileAttachmentTooLargeMessage,
+  insertInAddedOrder,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
 } from "@t3tools/client-runtime/state/attachments";
@@ -89,61 +93,114 @@ export const draftAttachmentKeysAtom = Atom.map(draftsAtom, Object.keys);
 export const draftAttachmentsAtom = Atom.family((key: string) =>
   Atom.map(draftsAtom, (drafts) => drafts[key]?.attachments ?? EMPTY),
 );
-// A canceled edit and its replacement can use the same key while native copies are still running.
-const pendingImportsAtom = Atom.family((_key: string) => Atom.make<ReadonlyArray<symbol>>([]));
-
-function startDraftImport(key: string) {
-  const pending = pendingImportsAtom(key);
-  const release = appAtomRegistry.mount(pending);
-  const id = Symbol();
-  let open = true;
-  appAtomRegistry.update(pending, (ids) => [...ids, id]);
-  return {
-    isCurrent: () => appAtomRegistry.get(pending).includes(id),
-    finish: () => {
-      if (!open) return false;
-      open = false;
-      const current = appAtomRegistry.get(pending).includes(id);
-      appAtomRegistry.update(pending, (ids) => ids.filter((other) => other !== id));
-      release();
-      return current;
-    },
-  };
+interface PendingImport {
+  readonly id: symbol;
+  readonly key: string;
+  /** Set once the import moved to another draft. */
+  readonly movedTo?: EnvironmentId;
+  /** What it brings in; "other" work edits the draft it started in and never leaves it. */
+  readonly kind: "paste" | "pick" | "other";
 }
+// A canceled edit and its replacement can use the same key while native copies are still running.
+const pendingImportsAtom = Atom.make<ReadonlyArray<PendingImport>>([]).pipe(Atom.keepAlive);
+const draftImportsPendingAtom = Atom.family((key: string) =>
+  Atom.map(pendingImportsAtom, (imports) => imports.some((pending) => pending.key === key)),
+);
 
-/**
- * Starts a keyed draft import. The returned finish removes the import and resolves whether its
- * token still belongs to the draft's current generation; `moveDraftAttachments` invalidates them.
- */
-export function beginDraftImport(key: string): () => boolean {
-  return startDraftImport(key).finish;
+/** The draft an import's result belongs in now; null once that draft was discarded. */
+interface ImportTarget<Input extends { readonly environmentId?: EnvironmentId }> {
+  readonly key: string;
+  readonly environmentId: Input["environmentId"] | EnvironmentId;
+  /** Limits that counted a queued message's own attachments no longer apply. */
+  readonly moved: boolean;
 }
 
 // A picker can dismiss before its files have been copied into the draft.
-function trackImport<Input extends { readonly key: string }, Result>(
-  run: (input: Input, isCurrent: () => boolean) => Promise<Result>,
+function trackImport<
+  Input extends { readonly key: string; readonly environmentId?: EnvironmentId },
+  Result,
+>(
+  kind: PendingImport["kind"],
+  run: (
+    input: Input,
+    readTarget: () => ImportTarget<Input> | null,
+    addition: AttachmentAddition,
+  ) => Promise<Result>,
 ) {
   return async (input: Input) => {
-    const importToken = startDraftImport(input.key);
+    const id = Symbol();
+    // What joins a draft while this import runs was added after it, so it goes behind it.
+    const addition = beginAttachmentAddition();
+    appAtomRegistry.update(pendingImportsAtom, (imports) => [
+      ...imports,
+      { id, key: input.key, kind },
+    ]);
     try {
-      return await run(input, importToken.isCurrent);
+      return await run(
+        input,
+        () => {
+          const pending = appAtomRegistry.get(pendingImportsAtom).find((other) => other.id === id);
+          return pending === undefined
+            ? null
+            : {
+                key: pending.key,
+                environmentId: pending.movedTo ?? input.environmentId,
+                moved: pending.movedTo !== undefined,
+              };
+        },
+        addition,
+      );
     } finally {
-      importToken.finish();
+      endAttachmentAddition(addition);
+      appAtomRegistry.update(pendingImportsAtom, (imports) =>
+        imports.filter((other) => other.id !== id),
+      );
     }
   };
 }
 
+function cancelDraftImports(key: string): void {
+  appAtomRegistry.update(pendingImportsAtom, (imports) =>
+    imports.filter((pending) => pending.key !== key),
+  );
+}
+
+/** Sends attachments still being imported into `from` to `to`, and cancels its other work. */
+export function moveDraftImports(from: string, to: string, environmentId: EnvironmentId): void {
+  appAtomRegistry.update(pendingImportsAtom, (imports) =>
+    imports.flatMap((pending) =>
+      pending.key !== from
+        ? [pending]
+        : pending.kind === "other"
+          ? []
+          : [{ ...pending, key: to, movedTo: environmentId }],
+    ),
+  );
+}
+
 /** Holds the draft's send until `run` settles, like an attachment import. */
-export function trackDraftImport<Result>(key: string, run: () => Promise<Result>) {
-  return trackImport(run)({ key });
+export function trackDraftImport<Result>(
+  key: string,
+  run: (isCurrent: () => boolean, addition: AttachmentAddition) => Promise<Result>,
+) {
+  return trackImport("other", (_input, readTarget, addition) =>
+    run(() => readTarget() !== null, addition),
+  )({ key });
 }
 
 export function useDraftImportsPending(key: string): boolean {
-  return useAtomValue(pendingImportsAtom(key)).length > 0;
+  return useAtomValue(draftImportsPendingAtom(key));
 }
 
 export function draftImportsPending(key: string): boolean {
-  return appAtomRegistry.get(pendingImportsAtom(key)).length > 0;
+  return appAtomRegistry.get(draftImportsPendingAtom(key));
+}
+
+/** Unlike a pick, which may still be an open picker with nothing chosen, a paste is content. */
+export function draftPastePending(key: string): boolean {
+  return appAtomRegistry
+    .get(pendingImportsAtom)
+    .some((pending) => pending.key === key && pending.kind === "paste");
 }
 
 const uploadStatusesAtom = Atom.make<Readonly<Record<string, AttachmentUploadStatus>>>({}).pipe(
@@ -419,7 +476,7 @@ export function removeDraftAttachment(key: string, environmentId: EnvironmentId,
 }
 
 export function clearDraftAttachments(key: string, environmentId: EnvironmentId): void {
-  appAtomRegistry.set(pendingImportsAtom(key), []);
+  cancelDraftImports(key);
   const attachments = readDraftAttachments(key);
   setDraft(key, environmentId, EMPTY);
   discardAttachmentFiles(attachments);
@@ -432,9 +489,9 @@ clearWhenEnvironmentRemoved((environmentId) => {
   }
 });
 
-/** Moves `from`'s attachments behind `to`'s, keeping their files and uploads. */
+/** Moves `from`'s attachments, and those still being imported, behind `to`'s, keeping their files and uploads. */
 export function moveDraftAttachments(from: string, to: string, environmentId: EnvironmentId): void {
-  appAtomRegistry.set(pendingImportsAtom(from), []);
+  moveDraftImports(from, to, environmentId);
   const attachments = readDraftAttachments(from);
   if (attachments.length === 0) return;
   setDraft(to, environmentId, [...readDraftAttachments(to), ...attachments]);
@@ -630,6 +687,19 @@ export async function addVoiceRecording(input: {
   readonly existingCount: number;
 }): Promise<void> {
   if (input.signal.aborted) return;
+  // The recording has ended: what joins the draft while it is saved goes behind it.
+  const addition = beginAttachmentAddition();
+  try {
+    await saveVoiceRecording(input, addition);
+  } finally {
+    endAttachmentAddition(addition);
+  }
+}
+
+async function saveVoiceRecording(
+  input: Parameters<typeof addVoiceRecording>[0],
+  addition: AttachmentAddition,
+): Promise<void> {
   const limit = clampFileAttachmentUploadBytes(input.maxBytes);
   const name = m4aRecordingName(
     input.path,
@@ -654,7 +724,7 @@ export async function addVoiceRecording(input: {
       message: mNow(ATTACHMENT_LIMIT_MESSAGE),
     });
   }
-  setDraft(input.key, input.environmentId, [...existing, attachment]);
+  setDraft(input.key, input.environmentId, insertInAddedOrder(existing, [attachment], addition));
 }
 
 async function copyM4aRecording(
@@ -725,7 +795,7 @@ function pastedFileName(stagedName: string): string | null {
  * apps/mobile's onNativePasteImages: pasted or dropped images join the draft, fitted like picks,
  * and documents pasted from other iOS apps join it as files.
  */
-export const addPastedImages = trackImport(importPastedImages);
+export const addPastedImages = trackImport("paste", importPastedImages);
 
 async function importPastedImages(
   input: {
@@ -736,7 +806,8 @@ async function importPastedImages(
     readonly providerFailed: boolean;
     readonly onFailure: () => void;
   },
-  isCurrent: () => boolean,
+  readTarget: () => ImportTarget<typeof input> | null,
+  addition: AttachmentAddition,
 ): Promise<void> {
   const pastesFiles = input.fileURLs.some(
     (url) => pastedFileName(url.slice(url.lastIndexOf("/") + 1)) !== null,
@@ -760,10 +831,11 @@ async function importPastedImages(
     picker ??= new T3UIKit();
     result = await picker.importAttachmentFiles(files, pickerOptions(remaining));
   } catch {
-    if (isCurrent()) fail(mNow(msg("Try again.")));
+    if (readTarget()) fail(mNow(msg("Try again.")));
     return;
   }
-  if (!isCurrent()) return discardAttachmentFiles(result.attachments);
+  const target = readTarget();
+  if (target === null) return discardAttachmentFiles(result.attachments);
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
   const problems: string[] = [];
@@ -777,7 +849,7 @@ async function importPastedImages(
     problems.push(mNow(unreadable));
   }
   for (const name of failedFiles) problems.push(mNow(msg`Could not read '${{ name }}'.`));
-  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(target.environmentId));
   const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
   for (const picked of result.attachments) {
     const kind = picked.kind === "image" ? "image" : "file";
@@ -799,8 +871,9 @@ async function importPastedImages(
     }
     accepted.push({ ...picked, name, kind, id: randomUUID() });
   }
-  const current = readDraftAttachments(input.key);
-  const available = Math.max(0, draftLimit - current.length);
+  const current = readDraftAttachments(target.key);
+  const limit = target.moved ? PROVIDER_SEND_TURN_MAX_ATTACHMENTS : draftLimit;
+  const available = Math.max(0, limit - current.length);
   const kept = accepted.slice(0, available);
   if (accepted.length > available) {
     rejected.push(...accepted.slice(available));
@@ -809,7 +882,7 @@ async function importPastedImages(
   }
   discardAttachmentFiles(rejected);
   if (kept.length > 0) {
-    setDraft(input.key, input.environmentId, [...current, ...kept]);
+    setDraft(target.key, target.environmentId, insertInAddedOrder(current, kept, addition));
   }
   if (problems.length > 0) fail(problems.join("\n\n"));
 }
@@ -818,7 +891,7 @@ async function importPastedImages(
  * apps/mobile's onNativePasteText: a paste too long for the draft becomes a `pasted-text.txt`
  * attachment. Resolves false when the server cannot take it as a file, so the caller can insert it.
  */
-export const addPastedTextAttachment = trackImport(importPastedText);
+export const addPastedTextAttachment = trackImport("paste", importPastedText);
 
 async function importPastedText(
   input: {
@@ -828,7 +901,8 @@ async function importPastedText(
     /** A queued message being edited keeps its attachments outside the draft. */
     readonly existingAttachmentNames?: ReadonlyArray<string>;
   },
-  isCurrent: () => boolean,
+  readTarget: () => ImportTarget<typeof input> | null,
+  addition: AttachmentAddition,
 ): Promise<boolean> {
   const title = mNow(msg("Could not attach pasted text"));
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
@@ -856,32 +930,34 @@ async function importPastedText(
   try {
     await t3Platform().writeCacheFile(path, input.text);
   } catch {
-    if (isCurrent()) void showAlert(title, mNow(msg("Try again.")));
+    if (readTarget()) void showAlert(title, mNow(msg("Try again.")));
     return true;
   }
-  const current = readDraftAttachments(input.key);
-  if (!isCurrent() || current.length >= draftLimit) {
+  const target = readTarget();
+  const current = target === null ? EMPTY : readDraftAttachments(target.key);
+  if (
+    target === null ||
+    current.length >= (target.moved ? PROVIDER_SEND_TURN_MAX_ATTACHMENTS : draftLimit)
+  ) {
     void t3Platform()
       .removeCacheFiles(path)
       .catch(() => undefined);
-    if (isCurrent()) void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
+    if (target) void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return true;
   }
-  setDraft(input.key, input.environmentId, [
-    ...current,
-    {
-      id,
-      kind: "file",
-      path,
-      name,
-      mimeType: "text/plain;charset=utf-8",
-      sizeBytes,
-      width: 0,
-      height: 0,
-      thumbnailPath: "",
-      source: { _tag: "pasted-text" },
-    },
-  ]);
+  const pasted: DraftAttachment = {
+    id,
+    kind: "file",
+    path,
+    name,
+    mimeType: "text/plain;charset=utf-8",
+    sizeBytes,
+    width: 0,
+    height: 0,
+    thumbnailPath: "",
+    source: { _tag: "pasted-text" },
+  };
+  setDraft(target.key, target.environmentId, insertInAddedOrder(current, [pasted], addition));
   return true;
 }
 
@@ -939,7 +1015,7 @@ export async function previewDraftAttachments(
  * apps/mobile's Photo Library and Choose Files: picks into the draft up to the per-message cap,
  * alerting what could not be attached.
  */
-export const pickDraftAttachments = trackImport(importPickedAttachments);
+export const pickDraftAttachments = trackImport("pick", importPickedAttachments);
 
 async function importPickedAttachments(
   input: {
@@ -948,7 +1024,8 @@ async function importPickedAttachments(
     readonly source: "media" | "camera" | "files";
     readonly readExistingCount: () => number;
   },
-  isCurrent: () => boolean,
+  readTarget: () => ImportTarget<typeof input> | null,
+  addition: AttachmentAddition,
 ): Promise<void> {
   const { key, environmentId, source } = input;
   const title =
@@ -983,7 +1060,7 @@ async function importPickedAttachments(
           ? await picker.takePhoto(options)
           : await picker.pickDocuments(options);
   } catch (error) {
-    if (!isCurrent()) return;
+    if (!readTarget()) return;
     if (source === "camera") return showCameraError(title, error);
     void showAlert(
       title,
@@ -993,9 +1070,13 @@ async function importPickedAttachments(
     );
     return;
   }
-  if (!isCurrent()) return discardAttachmentFiles(result.attachments);
-  const current = readDraftAttachments(key);
-  const available = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - current.length - input.readExistingCount();
+  const target = readTarget();
+  if (target === null) return discardAttachmentFiles(result.attachments);
+  const current = readDraftAttachments(target.key);
+  const available =
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS -
+    current.length -
+    (target.moved ? 0 : input.readExistingCount());
   const fileLimit = clampFileAttachmentUploadBytes(
     maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   );
@@ -1023,7 +1104,7 @@ async function importPickedAttachments(
   }
   discardAttachmentFiles(rejected);
   if (accepted.length > 0) {
-    setDraft(key, environmentId, [...current, ...accepted]);
+    setDraft(target.key, target.environmentId, insertInAddedOrder(current, accepted, addition));
   }
   if (problems.length > 0) void showAlert(title, problems.join("\n\n"));
 }
@@ -1107,7 +1188,7 @@ export async function copySharedAttachmentFiles(input: {
  * Direct delivery target for a share already bound to one composer. Recovery uses the lower-level
  * copy primitive so it can defer the complete share instead of losing text when copying fails.
  */
-export const addSharedAttachmentFiles = trackImport(importSharedAttachments);
+export const addSharedAttachmentFiles = trackImport("paste", importSharedAttachments);
 
 async function importSharedAttachments(
   input: {
@@ -1115,7 +1196,8 @@ async function importSharedAttachments(
     readonly environmentId: EnvironmentId;
     readonly fileURLs: ReadonlyArray<string>;
   },
-  isCurrent: () => boolean,
+  readTarget: () => ImportTarget<typeof input> | null,
+  addition: AttachmentAddition,
 ): Promise<{ readonly addedCount: number; readonly warnings: ReadonlyArray<string> }> {
   if (input.fileURLs.length === 0) return { addedCount: 0, warnings: [] };
   const remaining = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(input.key).length;
@@ -1123,15 +1205,17 @@ async function importSharedAttachments(
     return { addedCount: 0, warnings: [mNow(ATTACHMENT_LIMIT_MESSAGE)] };
   }
   const copy = await copySharedAttachmentFiles({ ...input, remaining });
-  if (!isCurrent()) {
+  const target = readTarget();
+  if (target === null) {
     discardAttachmentFiles(copy.attachments);
     return { addedCount: 0, warnings: [] };
   }
   if (copy.attachments.length > 0) {
-    setDraft(input.key, input.environmentId, [
-      ...readDraftAttachments(input.key),
-      ...copy.attachments,
-    ]);
+    setDraft(
+      target.key,
+      target.environmentId,
+      insertInAddedOrder(readDraftAttachments(target.key), copy.attachments, addition),
+    );
   }
   return { addedCount: copy.attachments.length, warnings: copy.warnings };
 }

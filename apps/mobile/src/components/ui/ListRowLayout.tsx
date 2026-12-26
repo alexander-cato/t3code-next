@@ -9,6 +9,8 @@ export interface ListRowContentProps {
   readonly icon?: AppSymbolName;
   /** Drawn in the icon column for marks a single symbol can't express. */
   readonly leading?: ReactNode;
+  /** Right before the label, such as a status dot. */
+  readonly mark?: ReactNode;
   readonly label: string;
   readonly description?: string;
   /** Why the row's last action failed, in the failure color. */
@@ -24,6 +26,7 @@ export interface ListRowContentProps {
 export function ListRowLayout({
   icon,
   leading,
+  mark,
   label,
   description,
   problem,
@@ -58,13 +61,19 @@ export function ListRowLayout({
         <View className="size-6 items-center justify-center">{leading}</View>
       ) : null}
       <View className="min-w-0 flex-1 gap-1">
-        <AppText
-          textRole="body"
-          numberOfLines={2}
-          className={tone === "danger" ? "text-danger-foreground" : "text-foreground"}
-        >
-          {label}
-        </AppText>
+        <View className="flex-row items-center gap-1.5">
+          {mark}
+          <AppText
+            textRole="body"
+            numberOfLines={2}
+            className={cn(
+              "shrink",
+              tone === "danger" ? "text-danger-foreground" : "text-foreground",
+            )}
+          >
+            {label}
+          </AppText>
+        </View>
         {description ? (
           <AppText
             textRole="footnote"

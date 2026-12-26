@@ -50,6 +50,7 @@ export function SettingsTextGeneratorRouteScreen({
   // Keep the title while the page slides away after Remove.
   const [name, setName] = useState(row?.name ?? "");
   if (row && row.name !== name) setName(row.name);
+  // Held here, so a dropped connection keeps the open sheet and what was typed in it.
   const [editing, setEditing] = useState<TextGeneratorRow | null>(null);
   const [busy, setBusy] = useState<"test" | "remove" | null>(null);
   const [tested, setTested] = useState<{ readonly problem: string | null } | null>(null);

@@ -75,14 +75,14 @@ it.effect("files a user-wide sign-in once and keeps a project's own same-named s
         projectDefined ?? false,
       ]),
     );
-    yield* sessions.reportStartup(a, work, "docs", { canDisable: true }, "user");
-    yield* sessions.reportStartup(a, work, "docs", needsSignIn(a), "user");
-    yield* sessions.reportStartup(b, work, "docs", needsSignIn(b), "user");
-    yield* sessions.reportStartup(b, home, "docs", needsSignIn(b), "user");
-    yield* sessions.reportStartup(c, work, "docs", needsSignIn(c), "project");
+    yield* sessions.reportStartup(a, work, "docs", { canDisable: true }, undefined, "user");
+    yield* sessions.reportStartup(a, work, "docs", needsSignIn(a), undefined, "user");
+    yield* sessions.reportStartup(b, work, "docs", needsSignIn(b), undefined, "user");
+    yield* sessions.reportStartup(b, home, "docs", needsSignIn(b), undefined, "user");
+    yield* sessions.reportStartup(c, work, "docs", needsSignIn(c), undefined, "project");
     const own = [work, ProjectId.make("project-c"), true];
     assert.deepEqual(yield* reported, [[work, null, false], [home, null, false], own]);
-    yield* sessions.reportStartup(b, work, "docs", null, "user");
+    yield* sessions.reportStartup(b, work, "docs", null, undefined, "user");
     assert.deepEqual(yield* reported, [[home, null, false], own]);
   }).pipe(Effect.provide(McpProviderSessions.layer)),
 );

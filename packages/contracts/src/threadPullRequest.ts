@@ -92,6 +92,8 @@ export const PullRequestWatchReadIssue = Schema.Literals([
 
 export const ThreadPullRequestWatch = Schema.Struct({
   startedAt: IsoDateTime,
+  /** When the agent last asked for this watch again while it was already on. */
+  requestedAt: Schema.optional(IsoDateTime),
   headSha: Schema.NullOr(TrimmedNonEmptyString),
   failedChecks: Schema.Array(TrimmedNonEmptyString),
   passed: Schema.Boolean,
@@ -142,6 +144,11 @@ export const ThreadPullRequestWatch = Schema.Struct({
   readIssue: Schema.optional(PullRequestWatchReadIssue),
   /** The forge viewer on the last watch read can approve a workflow currently on hold. */
   viewerCanApproveWorkflows: Schema.optional(Schema.Literal(true)),
+  /**
+   * Checks were running before a push, so none showing up on the new head is news on any host.
+   * Unset once a check shows up or the agent is told.
+   */
+  checksExpected: Schema.optional(Schema.Boolean),
   /** When a push cleared the checks answer, until the host catches up. */
   pushedAt: Schema.optional(IsoDateTime),
   /** How long the watch holds its thread. Absent means until every check finished. */

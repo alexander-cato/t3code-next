@@ -130,13 +130,13 @@ export function usageAccessReadsLabel(driver: string | undefined, resolve: M = m
     case "opencode":
       return resolve(msg("Usage database and Go key"));
     case "cursor":
-      return resolve(msg("Account usage from Cursor"));
+      return resolve(msg("Account usage from Grok Build"));
     default:
       return resolve(msg("Session history"));
   }
 }
 
-/** The same in one short sentence, for a phone. Null for an agent whose usage it can't read. */
+/** What showing an agent in Usage does, for its settings. Null for an agent whose usage it can't read. */
 function usageAccessReadsSentence(driver: string, resolve: M = mSource): string | null {
   switch (driver) {
     case "claude":
@@ -145,16 +145,16 @@ function usageAccessReadsSentence(driver: string, resolve: M = mSource): string 
     case "claudeAgent":
     case "grok":
     case "antigravity":
-      return resolve(msg("Reads its session history and sign-in."));
+      return resolve(msg("Counts its session history, and uses its sign-in to check limits."));
     case "opencode":
-      return resolve(msg("Reads its usage database and Go key."));
+      return resolve(msg("Counts its usage history, and uses its Go key to check limits."));
     case "cursor":
-      return resolve(msg("Reads your account's usage from Cursor."));
+      return resolve(msg("Gets your usage and limits from Grok Build."));
     case "codex":
     case "pi":
     case "muse":
     case "githubCopilot":
-      return resolve(msg("Reads its session history."));
+      return resolve(msg("Counts its session history on your Usage page."));
     default:
       return null;
   }
@@ -164,10 +164,16 @@ function usageAccessReadsSentence(driver: string, resolve: M = mSource): string 
 export interface UsageAccessPrompt {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
-  readonly provider?: UsageProviderKind | undefined;
+  readonly provider: UsageProviderKind | undefined;
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
 }
+
+export const usageAccessPrompt = (
+  environmentId: EnvironmentId,
+  environmentLabel: string,
+  { instanceId, driver, provider }: UsageAccessRequest,
+): UsageAccessPrompt => ({ environmentId, environmentLabel, instanceId, driver, provider });
 
 export const usageAccessPromptKey = ({
   environmentId,
@@ -240,9 +246,7 @@ export async function saveUsageAccess(
   const results = await Promise.all(
     answers
       .filter(
-        ({ prompt, config }) =>
-          config &&
-          usageAccessNamesCurrentAgent({ ...prompt, provider: prompt.provider }, config.settings),
+        ({ prompt, config }) => config && usageAccessNamesCurrentAgent(prompt, config.settings),
       )
       .map(({ prompt, config }) =>
         mutate({

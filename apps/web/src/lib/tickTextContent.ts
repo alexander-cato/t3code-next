@@ -4,16 +4,17 @@ import { formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import type { MessageResolver } from "~/i18n/messages";
 import { visibleClock } from "./visibleClock";
 
+/** Counts up from a start stamped by the environment's host. */
 export function tickLiveDuration(
+  environmentId: EnvironmentId,
   startedAtMs: number,
   resolve: MessageResolver,
   locale: string | undefined,
-  environmentId?: EnvironmentId,
 ) {
   return tickTextContent(
     (nowMs) => formatLiveDuration(nowMs - startedAtMs, resolve, locale),
     true,
-    durationClock(startedAtMs, environmentId),
+    durationClock(environmentId, startedAtMs),
   );
 }
 

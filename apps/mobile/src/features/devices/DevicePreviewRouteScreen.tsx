@@ -6,9 +6,9 @@ import {
   deviceToolUpdateOwnership,
   deviceToolUpdatePolicy,
 } from "@t3tools/client-runtime/state/device";
+import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import {
   captureDeviceScreenshotDataUrl,
@@ -251,7 +251,7 @@ export function DevicePreviewScreen({
     if (result._tag === "Failure") {
       Dialog.alert(
         screenshotOnly ? gt`Could not close device` : gt`Could not shut down device`,
-        String(Cause.squash(result.cause)),
+        atomCommandFailureMessage(result, m),
       );
     }
   };
@@ -269,7 +269,7 @@ export function DevicePreviewScreen({
         suspend
           ? m(msg("Could not suspend virtual machine"))
           : m(msg("Could not close virtual machine")),
-        String(Cause.squash(result.cause)),
+        atomCommandFailureMessage(result, m),
       );
       return;
     }

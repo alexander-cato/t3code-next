@@ -8,12 +8,12 @@ Run [fx](https://fx.sh) in CCode using the fx login and backends configured on y
    ```bash
    curl -fsSL https://fx.sh/setup.sh | bash
    ```
-2. Enable **fx** in **Settings → Providers** and refresh (set **Binary path** if `fx` isn't on `PATH`).
+2. Enable **fx** in **Settings → Providers** and refresh (set **Command** if `fx` isn't on `PATH`).
 3. Sign in from **Settings → Providers →** the instance **→ Account → Sign in** (web and desktop) or **Settings → Providers →** the provider **→ Sign in** on mobile, choosing Vercel AI Gateway, Codex, or Grok. CCode runs the matching `fx login` command on the server and shows its terminal in the app.
 
 fx instances on a machine share its fx login unless an instance sets its own `FX_HOME` in its **Environment** settings. To sign out, use the CLI on the server machine; CCode has no sign-out for it.
 
-- **Updates**: Click **Update now** in **Settings → Providers** for standalone (`fx upgrade`) or Homebrew (`fx-agent`) installs. Update mise, MacPorts, Nix, or dev-channel installs manually.
+- **Updates**: Click **Update** in **Settings → Providers** for standalone (`fx upgrade`) or Homebrew (`fx-agent`) installs. Update mise, MacPorts, Nix, or dev-channel installs manually.
 
 ## Backends, models, skills, and MCP
 

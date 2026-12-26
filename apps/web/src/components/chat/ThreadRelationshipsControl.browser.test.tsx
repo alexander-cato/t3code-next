@@ -104,6 +104,7 @@ vi.mock(import("../../state/entities"), () => ({
   useProjects: (() => []) as never,
   useHiddenThreadKeys: () => state.hiddenKeys,
   useAnyEnvironmentHiding: () => state.hiddenKeys.size > 0,
+  useSubagentChildShellsComplete: () => false,
   useThreadHasSubagents: (() => false) as never,
 }));
 vi.mock(import("../../state/environments"), () => ({

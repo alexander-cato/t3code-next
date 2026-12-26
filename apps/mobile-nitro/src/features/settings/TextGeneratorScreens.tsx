@@ -169,7 +169,7 @@ function GeneratorForm({ id, form }: { readonly id: number; readonly form: TextG
   const m = useMessages();
   const navigation = useSettingsNavigation();
   const { environments } = useProviderAccounts();
-  const { targets, secretSources, problems, asksBaseUrl, needsKey, storedKey, generator } =
+  const { targets, secretSources, problems, asksBaseUrl, needsKey, storedKey, keyNote, generator } =
     textGeneratorView(form, environments, m);
   const { editing } = form;
   const { fixed } = targets;
@@ -309,7 +309,8 @@ function GeneratorForm({ id, form }: { readonly id: number; readonly form: TextG
           title: keyLabel,
           setting: {
             label: keyLabel,
-            description: m(msg("Stored on the environment and never returned to the app.")),
+            description:
+              keyNote ?? m(msg("Stored on the environment and never returned to the app.")),
             placeholder: undefined,
             secret: true,
             stored: storedKey,
