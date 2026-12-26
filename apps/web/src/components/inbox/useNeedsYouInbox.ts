@@ -11,7 +11,7 @@ import {
 import { Atom } from "effect/reactivity";
 import { useState } from "react";
 
-import { isFailureUpdate, type NeedsYouEntry, rankNeedsYou } from "../../needsYou";
+import { type NeedsYouEntry, rankNeedsYou } from "../../needsYou";
 import {
   useDelegatedUnderParent,
   useHiddenThreadKeys,
@@ -82,19 +82,11 @@ export function useNeedsYouInbox(enabled = true): {
   };
 }
 
-export function inboxCounts(items: ReadonlyArray<NeedsYouItem>) {
-  const updates = items.filter(
-    (item) => item.kind === "chat" && isFailureUpdate(item.entry),
-  ).length;
-  return { needsYouCount: items.length - updates, updates };
-}
-
 /** The inbox's size. Holds the last one while the sidebar is closed, so nothing loads for it. */
-export function useSidebarNeedsYouCount() {
+export function useSidebarNeedsYouCount(): number {
   const visible = useSidebarVisibility();
-  const live = inboxCounts(useNeedsYouInbox(visible).items);
+  const live = useNeedsYouInbox(visible).items.length;
   const [shown, setShown] = useState(live);
-  if (visible && (shown.needsYouCount !== live.needsYouCount || shown.updates !== live.updates))
-    setShown(live);
+  if (visible && shown !== live) setShown(live);
   return visible ? live : shown;
 }

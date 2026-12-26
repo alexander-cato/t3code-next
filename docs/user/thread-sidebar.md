@@ -147,7 +147,7 @@ Open **Needs you** in the sidebar or press `mod+shift+y` from any chat. It lists
 
 For a single choice, click an answer or press its displayed number to send it immediately. You can also type a custom answer when the question allows one. For groups or multiple selections, review your choices and select **Submit answers**. Approvals have no number keys, so you cannot approve one by accident while answering questions.
 
-Some things can only be handled in their chat: private secret and link requests, sign-ins, guest requests, stuck subagents, ready plans and failed runs. They come last in the list, and **Open chat** takes you there. A subagent that stops making progress after automatic recovery shows on its parent thread with the cause, **Open worker**, and **Stop worker** (on mobile, in the status pill above the composer). Snoozed threads stay out of the list until they wake.
+Some things can only be handled in their chat: private secret and link requests, sign-ins, guest requests, stuck subagents, ready plans and failures that need your attention. Other failures stay in the thread history. Items that need their chat come last in the list, and **Open chat** takes you there. A subagent that stops making progress after automatic recovery shows on its parent thread with the cause, **Open worker**, and **Stop worker** (on mobile, in the status pill above the composer). Snoozed threads stay out of the list until they wake.
 
 ## Pop a thread out into its own window (beta)
 

@@ -20,7 +20,7 @@ import { QuestionAnswer } from "../orchestrator/NextActions";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Kbd } from "../ui/kbd";
-import { inboxCounts, type NeedsYouItem, useNeedsYouInbox } from "./useNeedsYouInbox";
+import { type NeedsYouItem, useNeedsYouInbox } from "./useNeedsYouInbox";
 
 export function DecisionInbox() {
   const [open, setOpen] = useAtom(decisionInboxOpen);
@@ -154,7 +154,6 @@ function DecisionQueue({
   const messages = useMessages();
   const router = useRouter();
   const { items, loading } = useNeedsYouInbox();
-  const { needsYouCount, updates } = inboxCounts(items);
   const setOpen = useAtomSet(decisionInboxOpen);
   const hadItems = useRef(false);
   const gesture = useRef({
@@ -298,20 +297,7 @@ function DecisionQueue({
     >
       <DialogHeader>
         <DialogTitle>
-          {(needsYouCount > 0 || !updates) && (
-            <>
-              {gt({ context: "list of threads waiting on the user" })`Needs you`} · {needsYouCount}
-            </>
-          )}
-          {updates > 0 && (
-            <span
-              className={
-                needsYouCount ? "ms-3 text-sm font-normal text-muted-foreground" : undefined
-              }
-            >
-              {gt`Updates`} · {updates}
-            </span>
-          )}
+          {gt({ context: "list of threads waiting on the user" })`Needs you`} · {items.length}
         </DialogTitle>
       </DialogHeader>
       <DialogPanel>

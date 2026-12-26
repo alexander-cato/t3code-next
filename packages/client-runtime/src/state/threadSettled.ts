@@ -529,7 +529,7 @@ export function isThreadWokeUnseen(input: {
 }
 
 /** Only expose known categories to cross-thread UI. Diagnostics may contain credentials. */
-export function unseenRunFailure(
+export function unseenRunBlocker(
   thread: Pick<
     EnvironmentThreadShell,
     "runtime" | "latestRun" | "lastVisitedAt" | "settledAt" | "unreadAfterSettlement"
@@ -552,15 +552,7 @@ export function unseenRunFailure(
       ? "fetch"
       : "workspace";
   }
-  switch (runtime?.lastErrorClass) {
-    case "permission_error":
-    case "transport_error":
-    case "usage_limit":
-    case "provider_error":
-      return runtime.lastErrorClass;
-    default:
-      return "unknown";
-  }
+  return runtime?.lastErrorClass === "permission_error" ? "permission_error" : null;
 }
 
 /**

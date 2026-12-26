@@ -1,6 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { effectiveSnoozed, unseenRunFailure } from "@t3tools/client-runtime/state/thread-settled";
+import { effectiveSnoozed, unseenRunBlocker } from "@t3tools/client-runtime/state/thread-settled";
 import type { DelegatedWorkerAttention } from "@t3tools/client-runtime/state/delegated-worker-attention";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -27,7 +27,7 @@ export interface NeedsYouEntry {
   readonly ref: ScopedThreadRef;
   readonly title: string;
   readonly reason: NeedsYouReason;
-  readonly failure?: NonNullable<ReturnType<typeof unseenRunFailure>>;
+  readonly failure?: NonNullable<ReturnType<typeof unseenRunBlocker>>;
   /** When it started waiting, as near as the shell tells; older waits rank first. */
   readonly since: string;
   /** The longest-stuck delegated worker under this thread, which opening the entry shows. */
@@ -98,7 +98,7 @@ export function rankNeedsYou(
     const key = scopedThreadKey(ref);
     const worker = options.workerAttention?.get(key)?.[0];
     const own = pendingReason(thread);
-    const failure = !own && !worker ? unseenRunFailure(thread) : null;
+    const failure = !own && !worker ? unseenRunBlocker(thread) : null;
     // A stuck worker outranks the parent's own plan or failure, not its own questions.
     const reason =
       worker && (own === null || rankOf(own) > rankOf("worker"))
@@ -122,7 +122,6 @@ export function rankNeedsYou(
   }
   return entries.toSorted(
     (left, right) =>
-      Number(isFailureUpdate(left)) - Number(isFailureUpdate(right)) ||
       rankOf(left.reason) - rankOf(right.reason) ||
       left.since.localeCompare(right.since) ||
       left.key.localeCompare(right.key),
@@ -154,30 +153,4 @@ export const FAILURE_GUIDANCE = {
     msg("A permission error stopped the run."),
     msg("Open the chat to check which access is needed."),
   ],
-  transport_error: [
-    msg("The run stopped because of a connection error."),
-    msg("Check the connection and review the last message before retrying."),
-  ],
-  usage_limit: [
-    msg("The run reached a usage limit."),
-    msg("Open the chat to check when work can resume."),
-  ],
-  provider_error: [
-    msg("The provider reported an error."),
-    msg("Open the chat to review the last step before retrying."),
-  ],
-  unknown: [
-    msg("The run failed. No specific cause is available here."),
-    msg("Open the chat to review the last step before retrying."),
-  ],
 } as const;
-
-export function isFailureUpdate(entry: NeedsYouEntry) {
-  return (
-    entry.reason === "failed" &&
-    (entry.failure === "transport_error" ||
-      entry.failure === "usage_limit" ||
-      entry.failure === "provider_error" ||
-      entry.failure === "unknown")
-  );
-}

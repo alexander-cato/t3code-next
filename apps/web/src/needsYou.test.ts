@@ -2,12 +2,22 @@ import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/con
 import { CHATGPT_WORKSPACE_USAGE_LIMIT_CODE } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isFailureUpdate, rankNeedsYou } from "./needsYou";
+import { rankNeedsYou } from "./needsYou";
 
 const environmentId = EnvironmentId.make("env");
 const NOW = "2026-11-29T12:00:00.000Z";
 
 type Shell = Parameters<typeof rankNeedsYou>[0][number];
+
+const permissionFailure = {
+  status: "failed" as const,
+  activeRunId: null,
+  providerInstanceId: ProviderInstanceId.make("codex"),
+  providerName: null,
+  lastErrorClass: "permission_error" as const,
+  lastError: null,
+  updatedAt: NOW,
+};
 
 function thread(id: string, overrides: Partial<Shell> = {}): Shell {
   return {
@@ -57,7 +67,7 @@ describe("rankNeedsYou", () => {
         startedAt: null,
         completedAt: "2026-11-29T11:30:00.000Z",
       };
-      const failed = thread(id, { latestRun, lastVisitedAt: null });
+      const failed = thread(id, { latestRun, runtime: permissionFailure, lastVisitedAt: null });
       expect(rank([failed])).toEqual([`${id}:failed`]);
       const settled = thread(id, {
         ...failed,
@@ -79,7 +89,7 @@ describe("rankNeedsYou", () => {
     },
   );
 
-  it("keeps setup blockers ahead of private failure updates and drops them on recovery", () => {
+  it("keeps only actionable failures and drops them on recovery", () => {
     const latestRun = {
       runId: RunId.make("setup"),
       status: "failed" as const,
@@ -115,17 +125,17 @@ describe("rankNeedsYou", () => {
       ],
       { now: NOW, delegatedUnderParent: new Set() },
     );
-    expect(entries.map((entry) => [entry.failure, isFailureUpdate(entry)])).toEqual([
-      ["fetch", false],
-      ["unknown", true],
-      ["unknown", true],
-    ]);
+    expect(entries.map((entry) => entry.failure)).toEqual(["fetch"]);
     const classified = rankNeedsYou(
       (
         [
           ["provider_error", "t3_workspace_missing"],
           ["usage_limit", CHATGPT_WORKSPACE_USAGE_LIMIT_CODE],
           ["usage_limit", null],
+          ["provider_error", null],
+          ["transport_error", null],
+          ["validation_error", null],
+          ["unknown", null],
         ] as const
       ).map(([lastErrorClass, lastErrorCode], index) => ({
         ...failed,
@@ -134,11 +144,7 @@ describe("rankNeedsYou", () => {
       })),
       { now: NOW, delegatedUnderParent: new Set() },
     );
-    expect(classified.map((entry) => [entry.failure, isFailureUpdate(entry)])).toEqual([
-      ["missing", false],
-      ["admin_limit", false],
-      ["usage_limit", true],
-    ]);
+    expect(classified.map((entry) => entry.failure)).toEqual(["missing", "admin_limit"]);
     expect(JSON.stringify(entries)).not.toMatch(/Bearer|GitVcsDriver/);
     expect(rank([{ ...failed, lastVisitedAt: NOW }])).toEqual([]);
     expect(rank([{ ...failed, runtime: { ...runtime, status: "preparing" } }])).toEqual([]);
@@ -150,6 +156,7 @@ describe("rankNeedsYou", () => {
     expect(
       rank([
         thread("failed", {
+          runtime: permissionFailure,
           latestRun: {
             runId: "run" as never,
             status: "failed",
