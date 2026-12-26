@@ -13709,5 +13709,18 @@
   "62bf7238f26e179d": [["merged"], " sammanslagna"],
   "ad11d6520e0f6ee9": "En annan redigering skickas fortfarande. Vänta tills den är klar.",
   "01752fac54953446": "Tillbakaspolningen bekräftades inte. Kontrollera tråden innan du försöker igen.",
-  "237612037b929f0e": "Tråden spolas redan tillbaka. Vänta tills det är klart."
+  "237612037b929f0e": "Tråden spolas redan tillbaka. Vänta tills det är klart.",
+  "c13b48701a96045c": "Git kunde inte hämta ändringar för det nya arbetsträdet.",
+  "c525f44414b94687": "Kontrollera åtkomsten till fjärrarkivet och välj Försök igen i chatten.",
+  "ac0ee61b582608b2": "Det gick inte att förbereda arbetsytan.",
+  "8c9b2796bc44cc5e": "Öppna chatten och granska konfigurationsfelet innan du försöker igen.",
+  "d75a49ef5023e53e": "Ett behörighetsfel stoppade körningen.",
+  "072953c2966a9989": "Öppna chatten för att se vilka behörigheter som krävs.",
+  "e2d355cdb027e348": "Ett anslutningsfel stoppade körningen.",
+  "1e1a726eab6e57d6": "Kontrollera anslutningen och det senaste meddelandet innan du försöker igen.",
+  "23c64de3f2a6861f": "Körningen nådde en användningsgräns.",
+  "31d0f2eae5547b76": "Öppna chatten för att se när arbetet kan fortsätta.",
+  "b6e9b1eb34072ddd": "Leverantören rapporterade ett fel.",
+  "1a4e3c79cc80efef": "Öppna chatten och granska det senaste steget innan du försöker igen.",
+  "2e23fb1ce8e7ff81": "Körningen misslyckades. Den exakta orsaken visas inte här."
 }

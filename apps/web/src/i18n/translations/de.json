@@ -14247,5 +14247,18 @@
   "62bf7238f26e179d": [["merged"], " zusammengeführt"],
   "ad11d6520e0f6ee9": "Eine andere Bearbeitung wird noch gesendet. Warte, bis sie fertig ist.",
   "01752fac54953446": "Das Zurückspulen wurde nicht bestätigt. Prüfe den Thread, bevor du es erneut versuchst.",
-  "237612037b929f0e": "Der Thread wird bereits zurückgespult. Warte, bis das abgeschlossen ist."
+  "237612037b929f0e": "Der Thread wird bereits zurückgespult. Warte, bis das abgeschlossen ist.",
+  "c13b48701a96045c": "Git konnte die Änderungen für den neuen Worktree nicht abrufen.",
+  "c525f44414b94687": "Prüfe den Remotezugriff und wähle im Chat „Wiederholen“.",
+  "ac0ee61b582608b2": "Einrichtung des Arbeitsbereichs fehlgeschlagen.",
+  "8c9b2796bc44cc5e": "Öffne den Chat und prüfe vor dem nächsten Versuch den Einrichtungsfehler.",
+  "d75a49ef5023e53e": "Ein Berechtigungsfehler hat den Lauf gestoppt.",
+  "072953c2966a9989": "Öffne den Chat, um die benötigten Berechtigungen zu prüfen.",
+  "e2d355cdb027e348": "Ein Verbindungsfehler hat den Lauf gestoppt.",
+  "1e1a726eab6e57d6": "Prüfe vor dem nächsten Versuch die Verbindung und die letzte Nachricht.",
+  "23c64de3f2a6861f": "Der Lauf hat ein Nutzungslimit erreicht.",
+  "31d0f2eae5547b76": "Öffne den Chat, um zu sehen, wann es weitergehen kann.",
+  "b6e9b1eb34072ddd": "Der Anbieter hat einen Fehler gemeldet.",
+  "1a4e3c79cc80efef": "Öffne den Chat und prüfe vor dem nächsten Versuch den letzten Schritt.",
+  "2e23fb1ce8e7ff81": "Der Lauf ist fehlgeschlagen. Hier ist keine genaue Ursache verfügbar."
 }
