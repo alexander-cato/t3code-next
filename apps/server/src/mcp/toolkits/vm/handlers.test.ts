@@ -59,6 +59,7 @@ const layerSupport = McpToolkitSupport.makeMcpTestBaseLayer({
 const layerWithVirtualMachines = (
   guestReplies: Partial<VirtualMachineService.VirtualMachineService["Service"]>,
   discovery?: Array<string>,
+  duringDeviceClose: Effect.Effect<void> = Effect.void,
 ) =>
   Layer.mergeAll(
     McpHttpServer.layerVmToolkit,
@@ -82,6 +83,8 @@ const layerWithVirtualMachines = (
         Effect.map(DeviceService.DeviceService, (real) =>
           DeviceService.DeviceService.of({
             ...real,
+            close: (input, options) =>
+              Effect.andThen(duringDeviceClose, real.close(input, options)),
             list: Effect.andThen(
               Effect.sync(() => discovery?.push("list")),
               real.list,
@@ -344,9 +347,47 @@ it.effect("rejects ambiguous VM reuse before device discovery or open", () => {
   );
 });
 
+it.effect("bulk shutdown skips a VM closed during device shutdown and suspends the next", () => {
+  const sessions = new Set(["first", "second"]);
+  const suspended: string[] = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const bulk = yield* server.callTool({ name: "device_close", arguments: { shutdown: true } });
+    expect(bulk.isError).toBe(false);
+    expect(suspended).toEqual(["second"]);
+    const named = yield* server.callTool({
+      name: "device_close",
+      arguments: { virtualMachine: "first", shutdown: true },
+    });
+    expect(named.isError).toBe(true);
+  }).pipe(
+    Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+    Effect.provideService(McpSchema.McpServerClient, client),
+    Effect.provide(
+      layerWithVirtualMachines(
+        {
+          state: Effect.sync(() => ({
+            ...vmState,
+            sessions: Array.from(sessions, (name) => ({ threadId, name })),
+          })),
+          stop: (name) =>
+            Effect.gen(function* () {
+              if (!sessions.delete(name))
+                return yield* new VirtualMachineError({ operation: "control", reason: "not-open" });
+              suspended.push(name);
+            }),
+        },
+        undefined,
+        Effect.sync(() => void sessions.delete("first")),
+      ),
+    ),
+  );
+});
+
 it.effect("lists, opens, and closes VMs through the device tools", () => {
   const calls: Array<string> = [];
   let others = 2;
+  let open = true;
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const offer = yield* server.callTool({
@@ -401,7 +442,18 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
       name: "device_close",
       arguments: { virtualMachine: "native-tile", shutdown: true },
     });
-    yield* server.callTool({ name: "device_close", arguments: { shutdown: true } });
+    const empty = yield* server.callTool({ name: "device_close", arguments: { shutdown: true } });
+    expect(empty.isError).toBe(true);
+    expect(JSON.stringify(empty.content)).toContain("no shutdown was attempted");
+    const reopen = () =>
+      server.callTool({
+        name: "device_open",
+        arguments: { virtualMachine: "native-tile", reuseIdentity: "a".repeat(64) },
+      });
+    yield* reopen();
+    const bulk = yield* server.callTool({ name: "device_close", arguments: { shutdown: true } });
+    expect(bulk.isError).toBe(false);
+    yield* reopen();
     yield* server.callTool({ name: "device_close", arguments: {} });
     // The service checks the other threads under the suspend's lock, so the tool names its thread.
     expect(calls).toEqual([
@@ -411,7 +463,9 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
       `stop native-tile for ${threadId}`,
       `open native-tile ${threadId}`,
       `stop native-tile for ${threadId}`,
+      `open native-tile ${threadId}`,
       `preserve native-tile for ${threadId}`,
+      `open native-tile ${threadId}`,
       "close native-tile",
     ]);
   }).pipe(
@@ -419,10 +473,13 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
     Effect.provideService(McpSchema.McpServerClient, client),
     Effect.provide(
       layerWithVirtualMachines({
-        state: Effect.succeed({
+        state: Effect.sync(() => ({
           ...vmState,
-          policies: [{ name: "native-tile", identity: "b".repeat(64), policy: "temporary" }],
-        }),
+          sessions: open ? vmState.sessions : [],
+          policies: [
+            { name: "native-tile", identity: "b".repeat(64), policy: "temporary" as const },
+          ],
+        })),
         create: (input) =>
           Effect.gen(function* () {
             calls.push(`create ${input.name} for ${input.threadId}`);
@@ -453,6 +510,7 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
         open: (input) =>
           Effect.sync(() => {
             expect(input.reuseIdentity).toBe("a".repeat(64));
+            open = true;
             calls.push(`open ${input.name} ${input.threadId}`);
             return { name: input.name, viewerPath: "/viewer", expiresInMs: 60_000 };
           }),
@@ -466,8 +524,13 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
                 reason: "shared",
                 otherThreads: others,
               });
+            open = false;
           }),
-        close: (input) => Effect.sync(() => void calls.push(`close ${input.name}`)),
+        close: (input) =>
+          Effect.sync(() => {
+            open = false;
+            calls.push(`close ${input.name}`);
+          }),
       }),
     ),
   );

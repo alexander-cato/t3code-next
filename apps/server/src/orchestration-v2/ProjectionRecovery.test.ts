@@ -34,6 +34,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Statement from "effect/sql/Statement";
@@ -1543,11 +1544,19 @@ it.effect("wakes a settled run whose native subagent ran on its own provider thr
         getRuntimeRecoveryProjection: (id) =>
           id === sibling
             ? projections.getRuntimeRecoveryProjection(id)
-            : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId: id })),
+            : Effect.fail(
+                new ProjectionStore.ProjectionStoreReadError({
+                  threadId: id,
+                  cause: new SqlError.SqlError({
+                    reason: new SqlError.LockTimeoutError({ cause: null }),
+                  }),
+                }),
+              ),
       }),
       Effect.provide(ServerSettings.layerTest()),
     );
-    yield* interrupted.recover.pipe(Effect.flip);
+    const failure = yield* interrupted.recover.pipe(Effect.flip);
+    assert.equal(failure.threadId, threadId);
     // Lose the next startup after both threads commit, before session cleanup.
     const sink = yield* EventSink.EventSinkV2;
     const beforeCleanup = yield* ProviderRuntimeRecovery.make.pipe(

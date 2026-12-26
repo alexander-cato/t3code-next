@@ -4121,6 +4121,35 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  const settlementRepo = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const repo = yield* fs.makeTempDirectoryScoped();
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    for (const args of [
+      ["init", "-b", "nightly"],
+      [
+        "-c",
+        "user.email=test@example.test",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "initial",
+      ],
+      ["remote", "add", "origin", repo],
+    ]) {
+      yield* git.execute({ operation: "test.fixture", cwd: repo, args });
+    }
+    return repo;
+  }).pipe(
+    Effect.provide(
+      layerGitVcsDriverTest.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerServerConfig)),
+      ),
+    ),
+  );
+
   it.effect.each(["settle", "archive"] as const)(
     "applies an agent's %s of its own thread once the turn completes",
     (action) =>
@@ -4129,24 +4158,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const eventSink = yield* EventSink.EventSinkV2;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
         const fs = yield* FileSystem.FileSystem;
-        const repo = yield* fs.makeTempDirectoryScoped();
-        const git = yield* GitVcsDriver.GitVcsDriver;
-        for (const args of [
-          ["init", "-b", "nightly"],
-          [
-            "-c",
-            "user.email=test@example.test",
-            "-c",
-            "user.name=Test",
-            "commit",
-            "--allow-empty",
-            "-m",
-            "initial",
-          ],
-          ["remote", "add", "origin", repo],
-        ]) {
-          yield* git.execute({ operation: "test.fixture", cwd: repo, args });
-        }
+        const repo = yield* settlementRepo;
         const projectId = ProjectId.make(`runtime-layer-${action}-after-run-project`);
         const threadId = ThreadId.make(`runtime-layer-${action}-after-run-thread`);
 
@@ -4254,15 +4266,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             byOwnAgent: false,
           });
         }
-      }).pipe(
-        Effect.provide(
-          layerGitVcsDriverTest.pipe(
-            Layer.provideMerge(
-              Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerServerConfig),
-            ),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect(
@@ -4272,7 +4276,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
         const threadId = ThreadId.make("runtime-layer-settle-after-queue-cancel");
-        const thread = yield* queueTestThread(threadId);
+        const thread = yield* queueTestThread(threadId, yield* settlementRepo);
         yield* thread.send("finish", "user", true);
         yield* thread.send("dropped", "user", false);
         yield* orchestrator.dispatch({
@@ -4321,7 +4325,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       yield* eventSink.write({
         events: [
-          threadCreatedEvent("archive-thread", makeThread(threadId, now)),
+          threadCreatedEvent(
+            "archive-thread",
+            makeThread(threadId, now, { worktreePath: yield* settlementRepo }),
+          ),
           runEvent("archive-run", "run.created", run),
           turnItemUpdatedEvent("archive-subagent", item),
         ],
@@ -4770,7 +4777,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   // A thread fed by agent messages, with helpers to end its runs as a provider would.
-  const queueTestThread = (threadId: ThreadId) =>
+  const queueTestThread = (threadId: ThreadId, worktreePath = process.cwd()) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
@@ -4786,7 +4793,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         runtimeMode: "full-access",
         interactionMode: "default",
         branch: null,
-        worktreePath: process.cwd(),
+        worktreePath,
       });
       const send = (key: string, createdBy: "user" | "agent", start: boolean) =>
         orchestrator.dispatch({

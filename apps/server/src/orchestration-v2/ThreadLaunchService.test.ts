@@ -923,12 +923,12 @@ it.live.each([
   {
     name: "leaves a background setup script running",
     holdsAgent: false,
-    expected: { phase: "done", script: "done", keepsWorktree: true },
+    expected: { phase: "done", script: "done" },
   },
   {
     name: "cancels a setup script the agent waits for",
     holdsAgent: true,
-    expected: { phase: "cancelled", script: "skipped", keepsWorktree: false },
+    expected: { phase: "cancelled", script: "skipped" },
   },
 ])("Stop $name", ({ holdsAgent, expected }) =>
   withGitRepo("launch-stop-setup-", ({ repo }) =>
@@ -965,6 +965,12 @@ it.live.each([
           }),
         );
         yield* Deferred.await(scriptStarted);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const checkout = (yield* threads.getThreadProjection(threadId)).thread.worktreePath;
+        assert.isNotNull(checkout);
+        const unsaved = path.join(checkout!, "unsaved.txt");
+        yield* fs.writeFileString(unsaved, "keep");
         if (!holdsAgent) {
           assert.equal((yield* preparationSettled(threadId)).runs[0]?.status, "starting");
         }
@@ -990,11 +996,17 @@ it.live.each([
         );
         yield* tracker.awaitWorkspaceRelease(threadId);
         const { thread } = yield* threads.getThreadProjection(threadId);
+        assert.equal(thread.worktreePath, checkout);
+        assert.equal(yield* fs.readFileString(unsaved), "keep");
+        if (holdsAgent) {
+          const outbox = yield* EffectOutbox.EffectOutboxV2;
+          const releaseId = CommandId.make("command:launch:stop-setup:release");
+          assert.isEmpty(yield* outbox.listByCommandId(releaseId));
+        }
         assert.deepEqual(
           {
             phase: setup!.phase,
             script: setup!.stages.find((stage) => stage.id === "setup-script")!.status,
-            keepsWorktree: thread.worktreePath !== null,
           },
           expected,
         );

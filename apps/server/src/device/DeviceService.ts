@@ -265,6 +265,7 @@ export class DeviceService extends Context.Service<
       input: DeviceCloseInput,
       options?: {
         readonly shutdownExclusiveAgentBoot?: boolean;
+        readonly allowEmptySelection?: boolean;
         readonly releaseTestSimulator?: boolean;
         readonly keepTestSimulator?: boolean;
         readonly expectedSession?: DeviceSession | null;
@@ -1869,7 +1870,12 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               hostId: LOCAL_DEVICE_HOST_ID,
               reason: "The test simulator session changed or closed. Shutdown was not confirmed.",
             });
-          if (input.shutdown && selected.length === 0)
+          // Close-all can also target sessions outside the device hub.
+          const allowEmpty =
+            options?.allowEmptySelection &&
+            input.hostId === undefined &&
+            input.deviceId === undefined;
+          if (input.shutdown && selected.length === 0 && !allowEmpty)
             return yield* new DeviceOperationError({
               operation:
                 "session lookup (no matching session in this thread, so no shutdown was attempted)",

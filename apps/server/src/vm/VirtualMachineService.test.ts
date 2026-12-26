@@ -1767,6 +1767,26 @@ it.effect("a closed or reopened session reports its own reason, not another thre
   ),
 );
 
+it.effect("bulk shutdown cannot suspend a VM closed while device shutdown was pending", () =>
+  provide(
+    Effect.gen(function* () {
+      const { vms, calls } = yield* fixture();
+      yield* vms.open({ name: "native-tile", threadId });
+      const devicesClosed = yield* Deferred.make<void>();
+      const [session] = (yield* vms.state).sessions;
+      const pending = yield* Deferred.await(devicesClosed).pipe(
+        Effect.andThen(vms.stop(session!.name, { forThread: threadId, preserve: true })),
+        Effect.flip,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* vms.close({ name: "native-tile", threadId });
+      yield* Deferred.succeed(devicesClosed, undefined);
+      expect((yield* Fiber.join(pending)).reason).toBe("not-open");
+      expect(calls.some((call) => call.args.includes("suspend"))).toBe(false);
+    }),
+  ),
+);
+
 it.effect("an agent's suspend counts a thread whose open is still waiting for its viewer", () =>
   provide(
     Effect.gen(function* () {

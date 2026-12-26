@@ -4096,7 +4096,8 @@ describe("locating a device id across hosts", () => {
           for (const explicit of [true, false]) {
             const miss = yield* shutdownMiss(active, copy, explicit);
             expect((yield* Effect.flip(miss)).message).toContain("Shutdown was not confirmed");
-            yield* yield* shutdownMiss(active, orphanId, explicit);
+            const unrelated = yield* shutdownMiss(active, orphanId, explicit);
+            expect((yield* Effect.flip(unrelated)).message).toContain("no shutdown was attempted");
           }
           expect((yield* active.state).sessions).toEqual(tabs);
           expect(closeCounts()).toEqual(counts);
@@ -4699,7 +4700,8 @@ describe("locating a device id across hosts", () => {
             { allowAgentShutdown: () => Effect.succeed(true) },
           ),
         );
-        yield* restarted.close({ ...input, shutdown: true });
+        const sourceMiss = yield* Effect.flip(restarted.close({ ...input, shutdown: true }));
+        expect(sourceMiss.message).toContain("no shutdown was attempted");
         expect(mutations).toEqual(["create", "boot " + copy]);
         return;
       }

@@ -1037,7 +1037,10 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
                   Story.emit(Provider.assistantMessage(sibling, "LINT_PASSED")),
                   Story.emit(Provider.turnCompleted(sibling)),
                   Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
-                  Story.fail(Provider.startTurn, Provider.startError("transient session busy")),
+                  Story.fail(
+                    Provider.startTurn,
+                    Provider.startError("transient session busy", { refusedBeforePrompt: true }),
+                  ),
                   Story.advance("5 seconds"),
                   Story.turnStarts(parent, /CHECKS_PASSED[^]*LINT_PASSED/),
                 ]

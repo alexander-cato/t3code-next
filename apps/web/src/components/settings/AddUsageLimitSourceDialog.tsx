@@ -53,7 +53,7 @@ export interface UsageSourceTarget {
  * keep only a redaction marker.
  */
 export function UsageLimitSourceDialog({
-  target: { kind, saved, nativeProvider = saved?.source.nativeProvider },
+  target,
   environmentId,
   environmentLabel,
   sources,
@@ -65,6 +65,8 @@ export function UsageLimitSourceDialog({
   readonly sources: UnifiedSettings["usageLimitSources"];
   readonly onClose: () => void;
 }) {
+  const { kind, saved } = target;
+  const nativeProvider = target.nativeProvider ?? saved?.source.nativeProvider;
   const gt = useGT();
   const m = useMessages();
   const formId = useId();

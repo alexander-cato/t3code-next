@@ -697,7 +697,14 @@ const handlers = {
       ) {
         if (!input.shutdown) return yield* vms.close({ name, threadId });
         yield* resources.withVirtualMachine(threadId, name, () =>
-          vms.stop(name, { forThread: threadId, preserve: input.virtualMachine === undefined }),
+          vms
+            .stop(name, { forThread: threadId, preserve: input.virtualMachine === undefined })
+            .pipe(
+              Effect.catchIf(
+                (error) => input.virtualMachine === undefined && error.reason === "not-open",
+                () => Effect.void,
+              ),
+            ),
         );
       });
       if (input.virtualMachine !== undefined) {
@@ -717,6 +724,10 @@ const handlers = {
               .locateSession({ threadId: scope.thread.threadId, deviceId, hostId: inputHostId })
               .pipe(mapLocateErrors);
       const hostId = Option.isSome(open) ? open.value.hostId : inputHostId;
+      const virtualMachines =
+        deviceId === undefined && inputHostId === undefined
+          ? yield* openVirtualMachineNames(threadId)
+          : [];
       yield* devices.close(
         {
           threadId: scope.thread.threadId,
@@ -726,6 +737,7 @@ const handlers = {
         },
         {
           allowAgentShutdown: resources.allowAgentShutdown,
+          allowEmptySelection: virtualMachines.length > 0,
           ...(deviceId !== undefined ? { expectedSession: Option.getOrNull(open) } : {}),
           ...(input.keep ? { keepTestSimulator: true } : {}),
           ...(input.shutdown && Option.isSome(open) && open.value.temporary
@@ -733,11 +745,7 @@ const handlers = {
             : {}),
         },
       );
-      // Closing everything here includes this thread's VMs.
-      if (deviceId === undefined && inputHostId === undefined) {
-        for (const name of yield* openVirtualMachineNames(threadId))
-          yield* closeVirtualMachine(name);
-      }
+      for (const name of virtualMachines) yield* closeVirtualMachine(name);
       return {};
     }).pipe(Effect.mapError(toolError)),
   ),

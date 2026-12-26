@@ -305,13 +305,15 @@ describe("AddProviderInstanceDialog environment routing", () => {
   it("prefills a local command preset that can still be edited before saving", async () => {
     setup();
     await using _screen = await render(dialog());
-    await click("Show more");
     await click("Use Oh My Pi");
-    expect(input("#add-provider-acpRegistry-manual-commandPath").value).toBe("omp");
+    expect(input("#add-provider-command-commandPath").value).toBe("omp");
     expect(input('input[aria-label="Argument 1"]').value).toBe("acp");
-    await click("Next");
     expect(input("#add-provider-label").value).toBe("Oh My Pi");
-    await click("Add instance");
+    await click("Add argument");
+    await type('input[aria-label="Argument 2"]', "--verbose");
+    await click("Add provider");
+
+    expect(settingsHooks.useMutation).toHaveBeenCalledWith(remoteEnvironmentId);
 
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
@@ -320,7 +322,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
         driver: "acpRegistry",
         enabled: true,
         displayName: "Oh My Pi",
-        config: { source: "local", commandPath: "omp", commandArgs: ["acp"] },
+        config: { source: "local", commandPath: "omp", commandArgs: ["acp", "--verbose"] },
       },
     });
     expect(signInStep()).toBeNull();

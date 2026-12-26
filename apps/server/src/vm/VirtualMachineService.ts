@@ -2478,6 +2478,8 @@ const make = Effect.gen(function* () {
               reason: "shared",
               otherThreads,
             });
+          // Bulk shutdown selected this VM before waiting for devices to close.
+          if (forThread && options?.preserve) yield* requireOpen(forThread, name);
           if (forThread) yield* requirePolicyRegistry;
           const policy = temporaryPolicy(name);
           if (policy && forThread && policy.provisioned?.threadId !== forThread)
