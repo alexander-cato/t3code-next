@@ -31,6 +31,8 @@ const threadOf = ({ job }: Delivery) => ({
   environmentId: job.state?.environmentId ?? null,
   threadId: job.state?.threadId ?? null,
   replay: job.replay === true,
+  // Each run's alert rings on its own, so a later run's must not replace it.
+  alertRunId: job.runAlert?.alert.runId ?? null,
 });
 
 // Processing re-reads the device's current card and thread state, so an older job for the same

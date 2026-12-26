@@ -125,6 +125,7 @@ const make = Effect.gen(function* () {
         proof.sub !== input.environmentId ||
         proof.jti.length > MAX_PROOF_JTI_LENGTH ||
         stableStringify(proof.state) !== stableStringify(input.request.state) ||
+        stableStringify(proof.alert ?? null) !== stableStringify(input.request.alert ?? null) ||
         (input.request.state !== null &&
           (input.request.state.environmentId !== input.environmentId ||
             input.request.state.threadId !== input.threadId))

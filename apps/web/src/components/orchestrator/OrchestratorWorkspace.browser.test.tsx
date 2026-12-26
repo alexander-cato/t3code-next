@@ -668,6 +668,48 @@ describe("OrchestratorWorkspace", () => {
     await expect.element(needs.getByText("Release now?")).not.toBeInTheDocument();
   });
 
+  it("counts unconfirmed delivery as a blocker until visited and keeps other validation failures under Updates", async () => {
+    const failed: OrchestrationV2ThreadShell = {
+      ...idleAgent,
+      status: "failed",
+      latestRunId: RunId.make("unconfirmed"),
+      latestRunCompletedAt: ASKED_AT,
+      lastVisitedAt: null,
+      lastErrorClass: "validation_error",
+      lastErrorCode: "restart_prompt_unconfirmed",
+    };
+    const other = {
+      ...failed,
+      id: ThreadId.make("other"),
+      latestRunId: RunId.make("other"),
+      lastErrorCode: null,
+    };
+    await using workspace = await connectWorkspace({ threads: [failed, other] });
+    await using _screen = await render(inApp(<DecisionInbox />));
+    try {
+      await act(openDecisionInbox);
+      const dialog = page.getByRole("dialog");
+      await expect
+        .element(dialog.getByRole("heading", { name: /Needs you · 1.*Updates · 1/ }))
+        .toBeVisible();
+      await expect
+        .element(dialog.getByText("Message delivery was not confirmed.").last())
+        .toBeVisible();
+      await expect
+        .element(
+          dialog.getByText("Check the previous turn and any actions it started before continuing."),
+        )
+        .toBeVisible();
+      workspace.publishThreads([{ ...failed, lastVisitedAt: ASKED_AT }, other]);
+      await expect
+        .element(dialog.getByRole("heading", { name: "Updates · 1", exact: true }))
+        .toBeVisible();
+      await expect.element(dialog.getByText(/No specific cause is available here/)).toBeVisible();
+    } finally {
+      await act(() => appAtomRegistry.set(decisionInboxOpen, false));
+    }
+  });
+
   it.each(["mouse", "Enter"])("returns to the same unanswered decision via %s", async (input) => {
     const links = [
       { label: "Page", url: "https://example.test/demo?v=6#playground" },

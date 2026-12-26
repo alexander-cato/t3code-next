@@ -1,7 +1,9 @@
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { CHATGPT_WORKSPACE_USAGE_LIMIT_CODE } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
-import { rankNeedsYou } from "./needsYou";
+import { isFailureUpdate, rankNeedsYou } from "./needsYou";
 
 const environmentId = EnvironmentId.make("env");
 const NOW = "2026-11-29T12:00:00.000Z";
@@ -77,6 +79,73 @@ describe("rankNeedsYou", () => {
       expect(rank([{ ...settled, latestRun: newFailure }])).toEqual([`${id}:failed`]);
     },
   );
+
+  it("keeps setup blockers ahead of private failure updates and drops them on recovery", () => {
+    const latestRun = {
+      runId: RunId.make("setup"),
+      status: "failed" as const,
+      requestedAt: NOW,
+      startedAt: null,
+      completedAt: NOW,
+      assistantMessageId: null,
+    };
+    const runtime = {
+      status: "failed" as const,
+      activeRunId: null,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: null,
+      lastErrorCode: "workspace_preparation_failed",
+      lastError:
+        "Workspace preparation failed during provision worktree: Git command failed in GitVcsDriver.fetchRemote (/private): git fetch origin failed",
+      updatedAt: NOW,
+    };
+    const failed = thread("setup", { latestRun, runtime, lastVisitedAt: null });
+    const entries = rankNeedsYou(
+      [
+        thread("absent", { latestRun, lastVisitedAt: null }),
+        thread("private", {
+          latestRun,
+          lastVisitedAt: null,
+          runtime: {
+            ...runtime,
+            lastErrorCode: null,
+            lastError: "Bearer secret" + "x".repeat(4000),
+          },
+        }),
+        failed,
+      ],
+      { now: NOW, delegatedUnderParent: new Set() },
+    );
+    expect(entries.map((entry) => [entry.failure, isFailureUpdate(entry)])).toEqual([
+      ["fetch", false],
+      ["unknown", true],
+      ["unknown", true],
+    ]);
+    const classified = rankNeedsYou(
+      (
+        [
+          ["provider_error", "t3_workspace_missing"],
+          ["usage_limit", CHATGPT_WORKSPACE_USAGE_LIMIT_CODE],
+          ["usage_limit", null],
+        ] as const
+      ).map(([lastErrorClass, lastErrorCode], index) => ({
+        ...failed,
+        id: ThreadId.make(String(index)),
+        runtime: { ...runtime, lastErrorClass, lastErrorCode },
+      })),
+      { now: NOW, delegatedUnderParent: new Set() },
+    );
+    expect(classified.map((entry) => [entry.failure, isFailureUpdate(entry)])).toEqual([
+      ["missing", false],
+      ["admin_limit", false],
+      ["usage_limit", true],
+    ]);
+    expect(JSON.stringify(entries)).not.toMatch(/Bearer|GitVcsDriver/);
+    expect(rank([{ ...failed, lastVisitedAt: NOW }])).toEqual([]);
+    expect(rank([{ ...failed, runtime: { ...runtime, status: "preparing" } }])).toEqual([]);
+    expect(rank([{ ...failed, latestRun: { ...latestRun, status: "completed" } }])).toEqual([]);
+    expect(rank([{ ...failed, hasPendingApprovals: true }])).toEqual(["setup:approval"]);
+  });
 
   it("ranks approvals, then questions, guests, ready plans and failures", () => {
     expect(

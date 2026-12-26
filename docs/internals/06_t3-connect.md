@@ -172,6 +172,25 @@ are disabled for pinned TLS.
 See the setup instructions for [managed](../user/remote-access.md#managed-ccloud-with-pinned-tls)
 and [self-managed](../user/remote-access.md#self-managed-cloudflare-tunnel-with-pinned-tls) tunnels.
 
+## Scheduled run alerts
+
+Published activity is a thread's latest state, so it cannot carry a result reliably: the next queued
+run replaces a completion before its alert rings, and a lost response leaves the host unsure whether
+it rang. A scheduled run's result is therefore an alert owned by the run. It is saved in the
+transaction that finishes the run, retried until the relay accepts it, and identified by run so that
+a retry cannot ring twice.
+
+Hosts and relays update separately. An alert travels with the state that an older relay needs, and
+the host silences that run's state only after the relay acknowledges the alert. This is also why
+`silent` results are sent: without an acknowledgment, the host must assume that the relay rings from
+state alone. Suppressing state before that would lose alerts on an older relay. An older relay, which
+may be run by someone else, also has no use for what a run reported, so the result title is left out
+until the current relay has answered like one that delivers alerts.
+
+A saved alert does not know which account it was for, and a link can be dropped by another process or
+while the database is failing. The check is therefore where a link is stored: without a linked
+account, the credential is written only after the saved alerts are ended, and linking fails otherwise.
+
 ## T3 Chat plan cap link
 
 T3 Chat uses WorkOS rather than Clerk, so accounts link by user consent via a shared secret. T3 Chat

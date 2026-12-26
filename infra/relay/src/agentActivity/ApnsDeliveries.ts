@@ -44,7 +44,9 @@ import * as DeliveryAttempts from "./DeliveryAttempts.ts";
 import * as LiveActivities from "./LiveActivities.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as ApnsDeliveryQueue from "./ApnsDeliveryQueue.ts";
+import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import { withSpanAttributes } from "../observability.ts";
+import { linkAllowsRunAlert, runAlertNotification, type RunAlertDelivery } from "./runAlerts.ts";
 
 import {
   alertForAttentionTransition,
@@ -54,6 +56,7 @@ import {
   alertForTerminalAggregate,
   rowPhasesChanged,
   shouldAlertForActivity,
+  shouldRingForRun,
 } from "./agentActivityAlerts.ts";
 const MIN_LIVE_ACTIVITY_UPDATE_INTERVAL_MS = 15_000;
 const FRESHLY_ARMED_GRACE_MS = 2 * 60 * 1_000;
@@ -96,7 +99,9 @@ export type ApnsDeliveryError =
   | ApnsDeliveryJobClaimInFlight
   | DeliveryAttempts.DeliveryAttemptRecordPersistenceError
   | LiveActivities.LiveActivityTargetListPersistenceError
-  | LiveActivities.LiveActivityDeliveryMarkPersistenceError;
+  | LiveActivities.LiveActivityDeliveryMarkPersistenceError
+  | EnvironmentLinks.EnvironmentLinkLookupPersistenceError
+  | EnvironmentLinks.EnvironmentLinkUserListPersistenceError;
 
 export class ApnsDeliveryJobClaimInFlight extends Schema.TaggedError<ApnsDeliveryJobClaimInFlight>()(
   "ApnsDeliveryJobClaimInFlight",
@@ -439,6 +444,7 @@ interface SendLiveActivityDeliveryInputBase {
   readonly target: LiveActivityDeliveryTarget;
   readonly token: string;
   readonly sourceJobId: string;
+  readonly runAlert?: RunAlertDelivery;
 }
 
 export type SendLiveActivityDeliveryInput =
@@ -500,6 +506,14 @@ export class ApnsDeliveries extends Context.Service<
       readonly nowMs: number;
       readonly replay?: boolean;
     }) => Effect.Effect<RelayDeliveryResult | null, ApnsDeliveryError>;
+    /** Rings for a finished run, whatever the thread's state or card shows by now. */
+    readonly sendRunAlert: (input: {
+      readonly target: LiveActivities.TargetRow;
+      readonly runAlert: RunAlertDelivery;
+      /** The user's card, for a device that can only ring through it. */
+      readonly aggregate: RelayAgentActivityAggregateState | null;
+      readonly nowMs: number;
+    }) => Effect.Effect<RelayDeliveryResult | null, ApnsDeliveryError>;
     readonly sendLiveActivity: (
       input: SendLiveActivityDeliveryInput,
     ) => Effect.Effect<RelayDeliveryResult, ApnsDeliveryError>;
@@ -514,6 +528,7 @@ export class ApnsDeliveries extends Context.Service<
       readonly token: string;
       readonly sourceJobId: string;
       readonly notification: ApnsNotificationPayload;
+      readonly runAlert?: RunAlertDelivery;
     }) => Effect.Effect<RelayDeliveryResult, ApnsDeliveryError>;
   }
 >()("t3code-relay/agentActivity/ApnsDeliveries") {}
@@ -526,6 +541,7 @@ const make = Effect.gen(function* () {
   const mac = yield* Mac.Mac;
   const apns = yield* Apns.ApnsClient;
   const activityRows = yield* AgentActivityRows.AgentActivityRows;
+  const links = yield* EnvironmentLinks.EnvironmentLinks;
 
   const userHasContentToShow = Effect.fnUntraced(function* (userId: string) {
     const now = yield* DateTime.now;
@@ -665,7 +681,7 @@ const make = Effect.gen(function* () {
     });
     let deliveryTarget = input.target;
     const now = yield* DateTime.now;
-    const aggregate =
+    let aggregate =
       input.aggregate === null ? null : sanitizeAgentActivityAggregateState(input.aggregate);
     let alert = input.alert ?? null;
     const recoverTransportError = (cause: Apns.ApnsError) =>
@@ -705,7 +721,37 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
-    if (alert) {
+    if (input.runAlert) {
+      if (
+        !shouldRingForRun({
+          alert: input.runAlert.alert,
+          preferences: parsePreferences(currentTarget.preferences_json),
+          nowMs: now.epochMilliseconds,
+        })
+      ) {
+        yield* attempts.completeSourceJob({
+          sourceJobId: input.sourceJobId,
+          apnsReason: "Notification is disabled or no longer fresh.",
+        });
+        return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+      }
+      // Ring with what the card should show now. The queued card may show a host that the user has
+      // unlinked since, so without current content nothing is sent.
+      aggregate = makeAggregateState({
+        activeStates: yield* activityRows
+          .listForUser({ userId: input.target.user_id })
+          .pipe(Effect.orElseSucceed(() => [])),
+        terminalState: null,
+        nowMs: now.epochMilliseconds,
+      });
+      if (aggregate === null) {
+        yield* attempts.completeSourceJob({
+          sourceJobId: input.sourceJobId,
+          apnsReason: "No current agent activity to show.",
+        });
+        return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+      }
+    } else if (alert) {
       const queuedAlert = alert;
       const preferences = parsePreferences(currentTarget.preferences_json);
       const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
@@ -740,6 +786,7 @@ const make = Effect.gen(function* () {
               : null));
     }
     if (
+      !input.runAlert &&
       aggregate !== null &&
       !(yield* aggregateRowsAreCurrent({
         userId: input.target.user_id,
@@ -784,7 +831,8 @@ const make = Effect.gen(function* () {
           ApnsHttpRequestError: recoverTransportError,
         }),
       );
-    if (result.ok) {
+    // Recording this card would hide another thread's change whose own alert is still queued.
+    if (result.ok && !input.runAlert) {
       yield* liveActivities.markDelivery({
         userId: input.target.user_id,
         deviceId: input.target.device_id,
@@ -792,7 +840,8 @@ const make = Effect.gen(function* () {
         aggregate,
         deliveredAt: iso,
       });
-    } else if (isPermanentApnsTokenFailure(result)) {
+    }
+    if (isPermanentApnsTokenFailure(result)) {
       yield* liveActivities.invalidateDeliveryToken({
         userId: input.target.user_id,
         deviceId: input.target.device_id,
@@ -912,7 +961,13 @@ const make = Effect.gen(function* () {
             preferences,
             nowMs: now.epochMilliseconds,
           })
-        : preferences?.notificationsEnabled === true;
+        : input.runAlert
+          ? shouldRingForRun({
+              alert: input.runAlert.alert,
+              preferences,
+              nowMs: now.epochMilliseconds,
+            })
+          : preferences?.notificationsEnabled === true;
     if (!alertAllowed) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
@@ -978,6 +1033,16 @@ const make = Effect.gen(function* () {
       "relay.delivery.kind": payload.kind,
       "relay.delivery.job_id": payload.jobId,
     });
+    // Before the job is claimed: a claim outlasts the queue's retries, so failing later loses the alert.
+    if (
+      payload.runAlert &&
+      !(yield* linkAllowsRunAlert(links, {
+        userId: payload.target.userId,
+        environmentId: payload.runAlert.environmentId,
+      }))
+    ) {
+      return staleJobResult({ deviceId: payload.target.deviceId, kind: payload.kind });
+    }
     return yield* Effect.suspend(() => {
       switch (payload.kind) {
         case "live_activity_update":
@@ -1000,6 +1065,7 @@ const make = Effect.gen(function* () {
             },
             token: payload.target.token,
             sourceJobId: payload.jobId,
+            ...(payload.runAlert ? { runAlert: payload.runAlert } : {}),
             kind: payload.kind,
             aggregate: payload.aggregate,
             alert: payload.alert ?? null,
@@ -1014,6 +1080,7 @@ const make = Effect.gen(function* () {
             },
             token: payload.target.token,
             sourceJobId: payload.jobId,
+            ...(payload.runAlert ? { runAlert: payload.runAlert } : {}),
             kind: payload.kind,
             aggregate: payload.aggregate,
             alert: payload.alert ?? null,
@@ -1037,6 +1104,7 @@ const make = Effect.gen(function* () {
             },
             token: payload.target.token,
             sourceJobId: payload.jobId,
+            ...(payload.runAlert ? { runAlert: payload.runAlert } : {}),
             notification: payload.notification,
           });
       }
@@ -1074,6 +1142,37 @@ const make = Effect.gen(function* () {
     sendPushNotification,
     processSignedJob,
     processBatch,
+    sendRunAlert: Effect.fnUntraced(function* ({ target, runAlert, aggregate, nowMs }) {
+      const preferences = parsePreferences(target.preferences_json);
+      if (!config.apns || !shouldRingForRun({ alert: runAlert.alert, preferences, nowMs })) {
+        return null;
+      }
+      const notification = runAlertNotification(runAlert);
+      const device = {
+        userId: target.user_id,
+        deviceId: target.device_id,
+        bundleId: target.bundle_id,
+        apsEnvironment: target.aps_environment,
+        runAlert,
+      };
+      if (target.push_token) {
+        return yield* deliveryQueue.enqueuePushNotification({
+          ...device,
+          token: target.push_token,
+          notification,
+        });
+      }
+      if (!target.activity_push_token || !preferences?.liveActivitiesEnabled || !aggregate) {
+        return null;
+      }
+      return yield* deliveryQueue.enqueueLiveActivity({
+        ...device,
+        kind: "live_activity_update",
+        token: target.activity_push_token,
+        aggregate,
+        alert: { title: notification.title, body: notification.body },
+      });
+    }),
     sendForTarget: Effect.fnUntraced(function* (input) {
       if (!config.apns) return null;
       const delivery = chooseDelivery(input);

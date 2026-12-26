@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import type { RelayManagedEndpointOrigin } from "@t3tools/contracts/relay";
 import * as Effect from "effect/Effect";
 
@@ -102,6 +103,212 @@ describe("Spec: quiet agent results, Live Activity preferences, and pinned TLS",
       Story.drainApns(),
       Story.expect("the queued alert is dropped once the result goes quiet", ({ ctx }) => {
         expect(apnsPushes(ctx.http.apnsRequests).filter((aps) => aps.alert)).toEqual([]);
+      }),
+    );
+  });
+
+  it.effect("rings once for a finished run after the thread has moved on", () => {
+    const alice = Story.User.ref("user_run_alert");
+    const box = Story.Host.ref("env-run-alert");
+    const withCard = Story.Device.ios("ios-card", {
+      pushToken: "push-card",
+      pushToStartToken: "pts-card",
+    });
+    const cardOnly = Story.Device.ios("ios-card-only", {
+      pushToken: null,
+      pushToStartToken: "pts-card-only",
+    });
+    const pushOnly = Story.Device.ios("ios-push", {
+      pushToken: "push-plain",
+      preferences: { liveActivitiesEnabled: false },
+    });
+    const noCompletions = Story.Device.ios("ios-no-completions", {
+      pushToken: "push-no-completions",
+      preferences: { liveActivitiesEnabled: false, notifyOnCompletion: false },
+    });
+    const pixel = Story.Device.android("android-run", { pushToken: "fcm-run" });
+    const clear = [Story.External.clearRecorded("apns"), Story.External.clearRecorded("fcm")];
+    const drain = [Story.drainApns(), Story.drainFcm({ retried: 0 })];
+    const notify = { runId: "run-1", result: "notify", title: "Two checks failed" } as const;
+    const ringing = (ctx: {
+      readonly http: {
+        readonly apnsRequests: ReadonlyArray<{ readonly url: string; readonly bodyText: string }>;
+        readonly fcmRequests: ReadonlyArray<{ readonly bodyText: string }>;
+      };
+    }) => [
+      ...ctx.http.apnsRequests
+        .filter((request) => apnsPushes([request])[0]?.alert)
+        .map((request) => request.url.split("/").at(-1)),
+      ...fcmMessages(ctx.http.fcmRequests).flatMap((data) =>
+        data.alert_id === undefined ? [] : ["fcm-run"],
+      ),
+    ];
+
+    return story(
+      Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+      [withCard, cardOnly, pushOnly, noCompletions, pixel].flatMap((device) => [
+        Story.User.registerDevice(alice, device),
+        Story.ok(),
+      ]),
+      Story.User.registerLiveActivity(alice, withCard, "la-card"),
+      Story.ok(),
+      Story.User.registerLiveActivity(alice, cardOnly, "la-card-only"),
+      Story.ok(),
+      Story.Host.publishActivity(box, "thread-1"),
+      Story.response("an ordinary publish says the relay takes run alerts", (res) => {
+        expect(res.body).toMatchObject({ acceptedAlertRunId: null });
+      }),
+      ...drain,
+      ...clear,
+
+      Story.Host.publishActivity(box, "thread-1", {
+        alert: notify,
+        overrideBodyAlert: {
+          ...notify,
+          runId: RunId.make("run-1"),
+          title: "Changed on the way",
+          completedAt: "2026-07-01T12:00:00.000Z",
+          threadTitle: "Ship feature",
+          projectTitle: "T3 Code",
+          deepLink: "/threads/thread-1",
+        },
+      }),
+      Story.status(401),
+
+      // The response is lost, so the host sends the same alert again. Nothing is delivered until
+      // the run's quiet result, a queued run and that run's own completion have replaced the row.
+      Story.advance("1 minute"),
+      Story.Host.publishActivity(box, "thread-1", {
+        phase: "completed",
+        alert: notify,
+        captureAs: "alert",
+      }),
+      Story.response("the alert is accepted by run", (res) => {
+        expect(res.body).toMatchObject({ acceptedAlertRunId: "run-1" });
+      }),
+      Story.Host.replayActivity("alert"),
+      Story.status(401, { reason: "replayed_nonce" }),
+      Story.expect("the alert leaves the thread's stored state alone", ({ ctx }) =>
+        Effect.promise(() => ctx.db.select().from(RelaySchema.relayAgentActivityRows)).pipe(
+          Effect.map((rows) => {
+            expect(rows.map((row) => row.stateJson?.phase)).toEqual(["running"]);
+          }),
+        ),
+      ),
+      Story.Host.publishActivity(box, "thread-1", { phase: "completed", alert: notify }),
+      Story.ok(),
+      Story.Host.publishActivity(box, "thread-1", { phase: "completed", suppressAlert: true }),
+      Story.ok(),
+      Story.advance("10 seconds"),
+      Story.Host.publishActivity(box, "thread-1", { phase: "running" }),
+      Story.ok(),
+      Story.advance("10 seconds"),
+      ...drain,
+      Story.expect("each device that wants completions rings once", ({ ctx }) => {
+        // Android gets the repeat too, and its app drops an alert id it has already shown.
+        expect([...new Set(ringing(ctx))].toSorted()).toEqual([
+          "fcm-run",
+          "la-card-only",
+          "push-card",
+          "push-plain",
+        ]);
+        expect(ringing(ctx).filter((token) => token !== "fcm-run")).toHaveLength(3);
+        const push = ctx.http.apnsRequests.find((request) => request.url.endsWith("push-plain"));
+        expect(apnsPushes(push ? [push] : [])[0]?.alert).toEqual({
+          title: "Ship feature",
+          body: "Two checks failed",
+        });
+        const android = fcmMessages(ctx.http.fcmRequests).filter((data) => data.alert_id);
+        expect(new Set(android.map((data) => data.alert_id)).size).toBe(1);
+        expect(android[0]).toMatchObject({
+          alert_body: "Two checks failed",
+          activity_active_count: "1",
+        });
+      }),
+
+      ...clear,
+      Story.advance("1 minute"),
+      Story.Host.publishActivity(box, "thread-1", {
+        phase: "completed",
+        alert: { runId: "run-2", result: "silent" },
+      }),
+      Story.response("a silent result is accepted", (res) => {
+        expect(res.body).toMatchObject({ acceptedAlertRunId: "run-2", deliveries: [] });
+      }),
+      Story.Host.publishActivity(box, "thread-1", { phase: "completed", suppressAlert: true }),
+      Story.ok(),
+      ...drain,
+      Story.expect("a silent run rings nothing", ({ ctx }) => {
+        expect(ringing(ctx)).toEqual([]);
+      }),
+
+      // Two failures wait together; the host was offline for the first one.
+      ...clear,
+      Story.advance("20 minutes"),
+      Story.Host.publishActivity(box, "thread-1", {
+        alert: { runId: "run-3", result: "failed", completedAt: "2026-07-01T11:00:00.000Z" },
+      }),
+      Story.ok(),
+      Story.Host.publishActivity(box, "thread-1", { alert: { runId: "run-4", result: "failed" } }),
+      Story.ok(),
+      Story.Host.publishActivity(box, "thread-1", { alert: { runId: "run-5", result: "failed" } }),
+      Story.ok(),
+      ...drain,
+      Story.expect("each recent failure rings and the hour-old one does not", ({ ctx }) => {
+        expect(ringing(ctx).filter((token) => token === "push-no-completions")).toHaveLength(2);
+        expect(ringing(ctx).filter((token) => token === "push-plain")).toHaveLength(2);
+        expect(ringing(ctx).filter((token) => token === "fcm-run")).toHaveLength(2);
+        // Android drops a group's late push, and these two can arrive in either order.
+        const android = fcmMessages(ctx.http.fcmRequests).filter((data) => data.alert_id);
+        expect(new Set(android.map((data) => data.alert_group)).size).toBe(2);
+      }),
+
+      ...clear,
+      Story.Host.publishActivity(box, "thread-1", { alert: { runId: "run-6", result: "failed" } }),
+      Story.ok(),
+      Story.do("the user mutes the host before delivery", ({ ctx }) =>
+        Effect.promise(() =>
+          ctx.db.update(RelaySchema.relayEnvironmentLinks).set({ notificationsEnabled: false }),
+        ),
+      ),
+      ...drain,
+      Story.expect("a muted host no longer rings", ({ ctx }) => {
+        expect(ringing(ctx)).toEqual([]);
+      }),
+    );
+  });
+
+  it.effect("does not show a host unlinked while a run alert waited", () => {
+    const alice = Story.User.ref("user_unlinked_card");
+    const box = Story.Host.ref("env-alerting");
+    const other = Story.Host.ref("env-unlinked");
+    const cardOnly = Story.Device.ios("ios-unlinked-card", {
+      pushToken: null,
+      pushToStartToken: "pts-unlinked-card",
+    });
+    return story(
+      Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+      Story.User.link(alice, other, { managedTunnelsEnabled: false }),
+      Story.User.registerDevice(alice, cardOnly),
+      Story.ok(),
+      Story.User.registerLiveActivity(alice, cardOnly, "la-unlinked-card"),
+      Story.ok(),
+      Story.Host.publishActivity(other, "private-thread"),
+      Story.ok(),
+      Story.drainApns(),
+      Story.External.clearRecorded("apns"),
+      Story.advance("1 minute"),
+      Story.Host.publishActivity(box, "thread-1", { alert: { runId: "run-1", result: "failed" } }),
+      Story.expect("the alert waits with the other host's card", ({ ctx }) => {
+        expect(ctx.queues.apnsJobs).toHaveLength(1);
+      }),
+      Story.User.unlink(alice, other),
+      Story.ok(),
+      Story.drainApns(),
+      Story.expect("nothing shows the unlinked host", ({ ctx }) => {
+        expect(ctx.http.apnsRequests.map((request) => request.bodyText).join()).not.toContain(
+          "private-thread",
+        );
       }),
     );
   });

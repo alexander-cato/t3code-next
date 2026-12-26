@@ -384,7 +384,7 @@ function SidebarInboxButton({
   readonly onClick: () => void;
 }) {
   const gt = useGT();
-  const needsYouCount = useSidebarNeedsYouCount();
+  const { needsYouCount } = useSidebarNeedsYouCount();
   const inboxLabel = gt({ context: "sidebar link to running, waiting and finished work" })`Inbox`;
   const inboxTooltip =
     needsYouCount > 0

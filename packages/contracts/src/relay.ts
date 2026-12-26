@@ -12,6 +12,7 @@ import {
   DpopFailureReason,
   EnvironmentId,
   PositiveInt,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -287,11 +288,32 @@ export const RelayManagedEndpointRecoveryProofPayload = Schema.Union([
 export type RelayManagedEndpointRecoveryProofPayload =
   typeof RelayManagedEndpointRecoveryProofPayload.Type;
 
+/** A run alert older than this no longer rings, so the environment stops sending it. */
+export const RELAY_RUN_ALERT_MAX_AGE_MS = 15 * 60 * 1_000;
+
+/**
+ * How one scheduled run ended. It belongs to the run, so it stays valid after the thread's state
+ * moves on. `silent` rings nothing; accepting it tells the environment that the relay handles run
+ * alerts, so the run's own state can be published without one.
+ */
+export const RelayRunAlert = Schema.Struct({
+  runId: RunId,
+  result: Schema.Literals(["notify", "failed", "silent"]),
+  /** The agent's one-line result. Absent when the run failed before reporting. */
+  title: Schema.optional(TrimmedNonEmptyString),
+  completedAt: TrimmedNonEmptyString,
+  threadTitle: TrimmedNonEmptyString,
+  projectTitle: TrimmedNonEmptyString,
+  deepLink: TrimmedNonEmptyString,
+});
+export type RelayRunAlert = typeof RelayRunAlert.Type;
+
 export const RelayAgentActivityPublishProofPayload = Schema.Struct({
   ...RelaySignedJwtRegisteredClaims,
   environmentId: EnvironmentId,
   threadId: ThreadId,
   state: Schema.NullOr(RelayAgentActivityState),
+  alert: Schema.optional(RelayRunAlert),
 });
 export type RelayAgentActivityPublishProofPayload =
   typeof RelayAgentActivityPublishProofPayload.Type;
@@ -299,6 +321,10 @@ export type RelayAgentActivityPublishProofPayload =
 export const RelayAgentActivityPublishRequest = Schema.Struct({
   state: Schema.NullOr(RelayAgentActivityState).annotate({
     description: "Current agent-awareness state, or null to remove the published state.",
+  }),
+  alert: Schema.optional(RelayRunAlert).annotate({
+    description:
+      "One finished run's alert. A relay that accepts it ignores `state`, which is there for relays that predate run alerts.",
   }),
   proof: TrimmedNonEmptyString.annotate({
     description: "Environment-signed JWT covering this published activity state.",
@@ -1074,6 +1100,8 @@ export type RelayT3ChatLinkRequestResponse = typeof RelayT3ChatLinkRequestRespon
 export const RelayPublishResponse = Schema.Struct({
   ok: Schema.Boolean,
   deliveries: Schema.Array(RelayDeliveryResult),
+  /** The run whose alert this request delivered, or null. Absent from relays that predate run alerts. */
+  acceptedAlertRunId: Schema.optional(Schema.NullOr(RunId)),
 });
 export type RelayPublishResponse = typeof RelayPublishResponse.Type;
 
