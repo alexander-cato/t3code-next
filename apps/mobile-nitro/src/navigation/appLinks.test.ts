@@ -245,9 +245,12 @@ describe("threadDeepLinkOnScreen", () => {
     const params = { environmentId: "env", threadId: "mcp:launch:1" };
     const home = { name: "Home" };
     const thread = { name: "Thread", params };
+    const work = { name: "Orchestrators", params };
     const link = "/threads/env/mcp%3Alaunch%3A1";
 
     expect(threadDeepLinkOnScreen([home, thread])).toBe(link);
+    expect(threadDeepLinkOnScreen([home, work])).toBeUndefined();
+    expect(threadDeepLinkOnScreen([home, thread, work])).toBe(link);
     expect(threadDeepLinkOnScreen([home, thread, { name: "ThreadFiles", params }])).toBe(link);
     expect(threadDeepLinkOnScreen([home, thread, { name: "ThreadAgents", params }])).toBe(link);
     expect(threadDeepLinkOnScreen([home, { name: "ThreadHandoff", params }])).toBeUndefined();
