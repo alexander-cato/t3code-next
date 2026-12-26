@@ -862,7 +862,6 @@ export default defineConfig({
           "**/*.fixture.ts",
           "apps/marketing/**",
           "apps/desktop/src/app/{DesktopCliCommand,DesktopCliShim,DesktopEnvironment,DesktopInstallationData,DesktopLegacyLocalStorage,DesktopLinuxUrlHandler,DesktopUserData}.ts",
-          "apps/desktop/src/ipc/methods/forkBuildSwitch.ts",
           "apps/desktop/src/snapShot/KdeSnapShot.ts",
           "apps/mobile-nitro/src/features/settings/licenses.ts",
           "apps/server/src/background/KeepAwake.ts",

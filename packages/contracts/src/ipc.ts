@@ -1218,10 +1218,6 @@ export interface DesktopBridge {
     readonly relayUrl: string;
   } | null;
   getAppBranding: () => DesktopAppBranding | null;
-  /** macOS fork builds: the other fork build installed beside this one (its stage label), if any. */
-  getForkBuildSwitchTarget?: () => Promise<DesktopAppStageLabel | null>;
-  /** Opens that build, then quits this one. */
-  switchForkBuild?: () => Promise<void>;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
   /** `null` until the desktop host has read the login shell's environment; ask again later. */
   getRelayTelemetryEnabled: () => boolean | null;
