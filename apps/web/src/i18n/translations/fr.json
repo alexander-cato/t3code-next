@@ -14057,5 +14057,7 @@
   "31d0f2eae5547b76": "Ouvrez le chat pour voir quand le travail pourra reprendre.",
   "b6e9b1eb34072ddd": "Le fournisseur a signalé une erreur.",
   "1a4e3c79cc80efef": "Ouvrez le chat pour vérifier la dernière étape avant de réessayer.",
-  "2e23fb1ce8e7ff81": "L’exécution a échoué. La cause exacte n’est pas précisée ici."
+  "2e23fb1ce8e7ff81": "L’exécution a échoué. La cause exacte n’est pas précisée ici.",
+  "93f61d8c24ea7cb5": "La remise du message n’a pas été confirmée.",
+  "abe6674c0045e904": "Avant de continuer, vérifiez le tour précédent et les actions qu’il a lancées."
 }

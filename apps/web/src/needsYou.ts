@@ -138,6 +138,10 @@ export const FAILURE_GUIDANCE = {
     msg("Workspace setup failed."),
     msg("Open the chat to review the setup error before retrying."),
   ],
+  unconfirmed: [
+    msg("Message delivery was not confirmed."),
+    msg("Check the previous turn and any actions it started before continuing."),
+  ],
   permission_error: [
     msg("A permission error stopped the run."),
     msg("Open the chat to check which access is needed."),
@@ -165,6 +169,7 @@ export function isFailureUpdate(entry: NeedsYouEntry) {
     entry.reason === "failed" &&
     entry.failure !== "fetch" &&
     entry.failure !== "workspace" &&
+    entry.failure !== "unconfirmed" &&
     entry.failure !== "permission_error"
   );
 }

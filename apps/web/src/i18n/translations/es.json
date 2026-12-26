@@ -13994,5 +13994,7 @@
   "31d0f2eae5547b76": "Abre el chat para ver cuándo se puede reanudar el trabajo.",
   "b6e9b1eb34072ddd": "El proveedor informó de un error.",
   "1a4e3c79cc80efef": "Abre el chat y revisa el último paso antes de reintentarlo.",
-  "2e23fb1ce8e7ff81": "La ejecución falló. Aquí no se indica la causa exacta."
+  "2e23fb1ce8e7ff81": "La ejecución falló. Aquí no se indica la causa exacta.",
+  "93f61d8c24ea7cb5": "No se confirmó la entrega del mensaje.",
+  "abe6674c0045e904": "Revisa el turno anterior y las acciones que inició antes de continuar."
 }

@@ -1,5 +1,8 @@
 // oxlint-disable effecttsgo/global-date -- UI snooze presets use local calendar boundaries and Intl labels.
-import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE } from "@t3tools/contracts";
+import {
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  RESTART_PROMPT_UNCONFIRMED,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import {
   DEFAULT_SNOOZE_PRESETS,
@@ -532,6 +535,7 @@ export function unseenRunFailure(
 ) {
   const { runtime } = thread;
   if (!hasUnseenRunFailure(thread) || (runtime && runtime.status !== "failed")) return null;
+  if (runtime?.lastErrorCode === RESTART_PROMPT_UNCONFIRMED) return "unconfirmed";
   if (runtime?.lastErrorCode === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE) {
     return runtime.lastError?.startsWith(
       "Workspace preparation failed during provision worktree: Git command failed in GitVcsDriver.fetchRemote (",

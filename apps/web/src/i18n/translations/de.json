@@ -14260,5 +14260,7 @@
   "31d0f2eae5547b76": "Öffne den Chat, um zu sehen, wann es weitergehen kann.",
   "b6e9b1eb34072ddd": "Der Anbieter hat einen Fehler gemeldet.",
   "1a4e3c79cc80efef": "Öffne den Chat und prüfe vor dem nächsten Versuch den letzten Schritt.",
-  "2e23fb1ce8e7ff81": "Der Lauf ist fehlgeschlagen. Hier ist keine genaue Ursache verfügbar."
+  "2e23fb1ce8e7ff81": "Der Lauf ist fehlgeschlagen. Hier ist keine genaue Ursache verfügbar.",
+  "93f61d8c24ea7cb5": "Die Zustellung der Nachricht wurde nicht bestätigt.",
+  "abe6674c0045e904": "Prüfe den vorherigen Schritt und alle dabei gestarteten Aktionen, bevor du fortfährst."
 }

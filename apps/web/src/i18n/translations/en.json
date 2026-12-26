@@ -13447,5 +13447,7 @@
   "31d0f2eae5547b76": "Open the chat to check when work can resume.",
   "b6e9b1eb34072ddd": "The provider reported an error.",
   "1a4e3c79cc80efef": "Open the chat to review the last step before retrying.",
-  "2e23fb1ce8e7ff81": "The run failed. No specific cause is available here."
+  "2e23fb1ce8e7ff81": "The run failed. No specific cause is available here.",
+  "93f61d8c24ea7cb5": "Message delivery was not confirmed.",
+  "abe6674c0045e904": "Check the previous turn and any actions it started before continuing."
 }
