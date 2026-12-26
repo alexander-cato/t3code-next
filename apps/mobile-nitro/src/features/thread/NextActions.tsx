@@ -7,12 +7,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { orchestratorCatchUpLabel } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ThreadPendingUserInput } from "@t3tools/client-runtime/state/thread-requests";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  isOrchestratorThreadId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { isOrchestratorThreadId } from "@t3tools/contracts/orchestrators";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
 import {

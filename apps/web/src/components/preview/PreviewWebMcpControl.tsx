@@ -1,10 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { webMcpDocument } from "@t3tools/client-runtime/preview-web-mcp";
-import type {
-  EnvironmentId,
-  PreviewSessionSnapshot,
-  PreviewWebMcpAccessInput,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import type { PreviewWebMcpAccessInput } from "@t3tools/contracts/mcpConnectors";
 import { useGT, useMessages } from "gt-react";
 import { BlocksIcon } from "lucide-react";
 import { useState } from "react";

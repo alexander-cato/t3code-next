@@ -1,6 +1,6 @@
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 // oxlint-disable effecttsgo/global-date -- Push token JWT caches, activity TTLs, and notification freshness use wall-clock time.
 // oxlint-disable effecttsgo/global-fetch -- FCM OAuth2 and message delivery use fetch against Google endpoints.
-import { TrimmedNonEmptyString } from "@t3tools/contracts";
 
 type NonEmptyString = typeof TrimmedNonEmptyString.Type;
 import {

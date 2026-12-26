@@ -4,7 +4,7 @@ import {
   TASK_STAGES_MAX,
   type TaskStage,
   type TaskStageKey,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/taskStage";
 import { resolveTaskStages } from "@t3tools/shared/taskStages";
 import { useGT, useMessages } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from "lucide-react";

@@ -6,15 +6,17 @@ import {
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
-  ScheduledTaskError,
   ScheduledTaskId,
-  type ScheduledTaskUpsertInput,
   SecretRef,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  ScheduledTaskError,
+  type ScheduledTaskUpsertInput,
+} from "@t3tools/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -240,6 +242,7 @@ it.effect(
         { id: "due-huge", next: now, status: "never", scheduleJson: hugeInterval },
         { id: "due-second", next: now, status: "never" },
         { id: "due-third", next: now, status: "never" },
+        { id: "on-without-next", next: null, status: "failed" },
       ]) {
         yield* insertRow(sql, { ...row, enabled: 1 }, now);
       }
@@ -313,7 +316,7 @@ it.effect(
       }>`SELECT task_id, last_run_status, last_run_error, next_run_at, run_count, enabled, stopped_reason
        FROM scheduled_tasks ORDER BY task_id`;
       const byId = new Map(rows.map((row) => [row.task_id, row]));
-      assert.equal(rows.length, 11);
+      assert.equal(rows.length, 12);
       for (const [id, limit] of [
         ["stuck-limited", 1],
         ["stuck-dispatched", 2],
@@ -338,6 +341,7 @@ it.effect(
           ["failed", null],
         ],
       );
+      assert.isNotNull(byId.get("on-without-next")?.next_run_at);
       assert.equal(byId.get("stuck-valid")?.last_run_status, "failed");
       assert.isNotNull(byId.get("stuck-valid")?.next_run_at);
       assert.equal(byId.get("stuck-corrupt")?.last_run_status, "failed");
@@ -1755,7 +1759,7 @@ it.effect.each([
                   ? ({ runs: [] } as never)
                   : ({ runs: [{ status: "running", ordinal: 1, userMessageId }] } as never),
               ),
-            settleThread: (input) =>
+            closeThread: (input) =>
               Ref.update(settled, (all) => [...all, input.threadId]).pipe(
                 Effect.as({ settlesWhenTurnEnds: true } as const),
               ),

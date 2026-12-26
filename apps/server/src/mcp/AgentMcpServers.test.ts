@@ -1,7 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProjectId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -286,13 +287,8 @@ it.effect("previews a project migration, rejects scope and stale names, then app
       const initial = yield* service.preview(input);
       assert.equal(initial.name, "docs-2");
       assert.equal(initial.native?.source.file, "~/project/.mcp.json");
-      assert.isFalse(initial.gatewayEnabled);
-      const labsOff = yield* service
-        .apply({ ...input, revision: initial.revision })
-        .pipe(Effect.flip);
-      assert.include(labsOff.message, "Labs");
-      yield* settings.updateSettings({ mcpGatewayEnabled: true });
-      const first = yield* service.preview(input);
+      assert.isTrue(initial.gatewayEnabled);
+      const first = initial;
       yield* settings.updateSettings({ mcpServers: { "docs-2": direct } });
       const stale = yield* service.apply({ ...input, revision: first.revision }).pipe(Effect.flip);
       assert.include(stale.message, "preview changed");

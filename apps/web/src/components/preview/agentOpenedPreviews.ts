@@ -3,17 +3,11 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import type {
-  DeviceServiceState,
-  EnvironmentId,
-  PreviewSessionSnapshot,
-  ScopedThreadRef,
-  ServerConfig,
-  ThreadId,
-  VirtualMachineState,
-} from "@t3tools/contracts";
-import { AsyncResult, type Atom, type AtomRegistry } from "effect/reactivity";
-
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DeviceServiceState } from "@t3tools/contracts/device";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { getClientSettings } from "../../hooks/useSettings";
 import {
   browserMiniPlayerSource,
@@ -43,6 +37,10 @@ import { environmentSummaries } from "../../state/presentation";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { virtualMachineEnvironment } from "../../state/virtualMachines";
 import { isVirtualMachineOpeningLocally } from "../vm/virtualMachinePanelSession";
+import type { VirtualMachineState } from "@t3tools/contracts/virtualMachine";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 /**
  * Shows browsers an agent or another client revealed for a thread: floating
@@ -83,8 +81,10 @@ export function revealServerTabs(
   }
 }
 
-const isHiddenFromPanel = (session: PreviewSessionSnapshot, closingTabIds: ReadonlySet<string>) =>
-  (session.runtime === "server" && session.reveal === false) || closingTabIds.has(session.tabId);
+export const isHiddenFromPanel = (
+  session: PreviewSessionSnapshot,
+  closingTabIds: ReadonlySet<string>,
+) => (session.runtime === "server" && session.reveal === false) || closingTabIds.has(session.tabId);
 
 /** The tab the browser shortcut opens: never one an agent keeps in the background or one closing. */
 export function panelBrowserTabId(

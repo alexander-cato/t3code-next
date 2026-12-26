@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { CommandId, ProjectId } from "@t3tools/contracts";
+
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -8,6 +8,7 @@ import * as Stream from "effect/Stream";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as Designs from "./Designs.ts";
+import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
 const project = ProjectId.make("project:site");
 const other = ProjectId.make("project:other");

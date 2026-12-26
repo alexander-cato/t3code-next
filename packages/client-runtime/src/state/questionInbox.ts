@@ -1,14 +1,16 @@
-import {
-  AuthOrchestrationOperateScope,
-  idleCompactionOf,
-  type ScopedThreadRef,
-  type ModelSelection,
-  type ProviderUserInputAnswers,
-  type UserInputAttachments,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { idleCompactionOf } from "@t3tools/contracts/orchestrationV2";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  ProviderUserInputAnswers,
+  UserInputAttachments,
+} from "@t3tools/contracts/providerPolicy";
+
 import { linkCardStillAsks } from "@t3tools/shared/agentAwareness";
 import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { minuteTick } from "../clock.ts";
 import { threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";

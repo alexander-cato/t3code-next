@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { environmentSessionGenerationAtom } from "@t3tools/client-runtime/state/runtime";
 import { createVirtualMachineEnvironmentAtoms } from "@t3tools/client-runtime/state/virtual-machines";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironmentQuery } from "./query";
 import { serverEnvironment } from "./server";

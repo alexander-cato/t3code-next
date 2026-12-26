@@ -1,5 +1,5 @@
-import type { ReviewBlameCommit, ReviewBlameResult } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { ReviewBlameCommit, ReviewBlameResult } from "@t3tools/contracts/review";
 
 const BLAME_LINE_HEADER = /^([0-9a-f]{40}|[0-9a-f]{64}) \d+ (\d+)(?: \d+)?$/;
 const UNCOMMITTED_SHA = /^0+$/;

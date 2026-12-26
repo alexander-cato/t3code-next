@@ -4,13 +4,10 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { createProjectPromptsAtom } from "@t3tools/client-runtime/project-work";
 import { createOrchestratorEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestrators";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import {
-  AuthOrchestrationReadScope,
-  AuthSourceControlWriteScope,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { AuthOrchestrationReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { connectedEnvironmentIdsAtom, environmentPresentations } from "./presentation";

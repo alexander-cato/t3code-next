@@ -1,7 +1,7 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
+
 import {
-  type EnvironmentId,
-  type ServerConfig,
-  type ThreadId,
   type Todo,
   type TodoCreateInput,
   type TodoPriority,
@@ -12,9 +12,12 @@ import {
   type TodoSummaryList,
   TODOS_DONE_LISTED,
   type TodosSubscribeInput,
-  WS_METHODS,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+} from "@t3tools/contracts/todos";
+
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, type Msg } from "gt-i18n";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";

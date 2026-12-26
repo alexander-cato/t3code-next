@@ -4,18 +4,14 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  type ChatAttachment,
-  type GuestMessageId,
-  type ScopedThreadRef,
-  type ThreadGuestShare,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { GuestMessageId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadGuestShare } from "@t3tools/contracts/guestShare";
 import { msg, T, useGT, plural, part } from "gt-react";
-import { CheckIcon, ClockIcon, CopyIcon, Link2OffIcon, UserIcon } from "lucide-react";
-import { useId, useState, type ReactNode, type RefObject } from "react";
-import { Atom } from "effect/reactivity";
-
+import { CheckIcon, CopyIcon, UserIcon, ClockIcon, Link2OffIcon } from "lucide-react";
+import { useState, useId, type ReactNode, type RefObject } from "react";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { serverEnvironment } from "~/state/server";
@@ -43,6 +39,7 @@ import { buildExpandedImagePreview, type ExpandedImagePreview } from "./Expanded
 import { GuestMessageAttachments } from "./GuestMessageAttachments";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { guestShareDialog } from "./guestShareDialogState";
+import * as Atom from "effect/reactivity/Atom";
 
 const NO_THREAD = Atom.make(null);
 const selectGuestShare = (thread: EnvironmentThreadStructure | null) =>

@@ -1,5 +1,6 @@
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ThreadId, VirtualMachineViewer } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { VirtualMachineViewer } from "@t3tools/contracts/virtualMachine";
 import * as Cause from "effect/Cause";
 import { useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";

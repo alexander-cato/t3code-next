@@ -1,9 +1,10 @@
-import { DateTime } from "effect";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
-import { RunId, ThreadId, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
 
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { expiredSideChatActivityAt } from "./SideChatExpiryService.ts";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 
 const parent = ThreadId.make("thread:parent");
 const createdAt = DateTime.makeUnsafe("2026-11-29T10:00:00.000Z");

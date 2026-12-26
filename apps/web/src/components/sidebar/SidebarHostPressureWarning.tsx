@@ -18,21 +18,20 @@ import {
   macOSMemoryMessage,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   HOST_PRESSURE_KINDS,
+  hostPressureRanking,
   type HostPressure,
   type HostPressureAgent,
   type HostPressureKind,
   type HostPressureProcess,
   hostPressureProcesses,
-  hostPressureRanking,
-} from "@t3tools/contracts";
-import { Link, useNavigate } from "@tanstack/react-router";
+} from "@t3tools/contracts/resourceTelemetry";
+import { useNavigate, Link } from "@tanstack/react-router";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { CalendarClockIcon, CircleCheckIcon, ClockIcon, TriangleAlertIcon } from "lucide-react";
 import { memo, useId, useState, useSyncExternalStore } from "react";
-
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { formatBytes } from "../../lib/formatBytes";
 import { useQuietThreadShell, useServerConfigs } from "../../state/entities";

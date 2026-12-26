@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 // Client opens also publish sessions; only externally opened sessions should activate a new tab.
 const pendingOpens = new Map<string, number>();

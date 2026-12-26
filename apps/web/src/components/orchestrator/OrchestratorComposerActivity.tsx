@@ -11,13 +11,9 @@ import {
   orchestratorWorkGroups,
   projectStandingKey,
 } from "@t3tools/client-runtime/orchestrator-presentation";
-import {
-  AuthOrchestrationReadScope,
-  AuthSourceControlWriteScope,
-  isGlobalOrchestratorThreadId,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import { isGlobalOrchestratorThreadId } from "@t3tools/contracts/orchestrators";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT, useMessages } from "gt-react";
 import { HourglassIcon, NetworkIcon, RadioIcon } from "lucide-react";
 

@@ -16,7 +16,8 @@ export function isAppModalPage(pathname: string) {
 
 export function isSidebarUtilityPage(pathname: string) {
   return (
-    pathname.startsWith("/projects/") || /^\/(pull-requests|issues|workflows)\/?$/.test(pathname)
+    pathname.startsWith("/projects/") ||
+    /^\/(pull-requests|issues|workflows|wrapped)\/?$/.test(pathname)
   );
 }
 
@@ -141,6 +142,16 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
 /** The thread Settings or Usage opened over, for views mounted while the modal is open. */
 export function getAppModalReturnThreadTarget() {
   return appModalReturnLocations.at(-1)?.threadTarget ?? null;
+}
+
+export function useNavigateToMainApp() {
+  const navigate = useNavigate();
+  return () => {
+    const previous = appModalReturnLocations.findLast(
+      ({ href }) => !/^\/wrapped(?:[/?#]|$)/.test(href),
+    );
+    return navigate({ href: previous?.href ?? "/" });
+  };
 }
 
 /** Leaves Settings or Usage for the page that opened it. */

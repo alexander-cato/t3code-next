@@ -1,10 +1,10 @@
-import type { OrchestrationV2Run, OrchestrationV2ThreadShell } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { isProcessAlive } from "../serverRuntimeState.ts";
 import { canonicalize, overlaps } from "./workspaceLease.ts";
+import { OrchestrationV2Run, OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 
 /** Whether a launch or the setup shell it started can still write to the checkout. */
 export const launchActive = (claim: {

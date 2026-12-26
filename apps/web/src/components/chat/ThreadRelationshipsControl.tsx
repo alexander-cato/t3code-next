@@ -38,20 +38,17 @@ import {
   canDetachThreadProviderSession,
   resolveLatestMergeBackRun,
 } from "@t3tools/client-runtime/state/thread-workflows";
+import { NodeId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
+  canStopNativeSubagent,
   isProviderNativeSubagentThread,
-  NodeId,
-  type EnvironmentId,
   type OrchestrationV2DelegatedFrom,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
-  type ScopedThreadRef,
-  type ServerProvider,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
-import { groupBy } from "effect/Array";
-import * as DateTime from "effect/DateTime";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ArrowRightIcon,
@@ -67,11 +64,10 @@ import {
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
-
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
-import { useLinkedThreadOpener } from "../../state/linkedThreadView";
+import { readLinkedThreadOpen, useLinkedThreadOpener } from "../../state/linkedThreadView";
 import {
   useProjects,
   useQuietThreadProjection,
@@ -83,6 +79,7 @@ import {
   useThreadRunRequestedAt,
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
+  useSubagentChildShellsComplete,
   useThreadHasSubagents,
 } from "../../state/entities";
 import {
@@ -121,7 +118,6 @@ import {
   useRightPanelStore,
   withoutConversationSurfaces,
 } from "../../rightPanelStore";
-
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -132,6 +128,8 @@ import {
   THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
   THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
 } from "./threadDetailsPanelStyles";
+import * as Arr from "effect/Array";
+import * as DateTime from "effect/DateTime";
 
 function ThreadLineageRowList(props: { label: string; children: ReactNode }) {
   return (
@@ -298,7 +296,11 @@ function RemoteSubagentRow(props: {
               {props.request ? (
                 subagentRequestLabel(props.request, m)
               ) : showElapsed ? (
-                <AgentElapsed agent={timing} compact />
+                <AgentElapsed
+                  environmentId={props.parentRef.environmentId}
+                  agent={timing}
+                  compact
+                />
               ) : (
                 threadRelationshipStatusLabel(status, m)
               )}
@@ -370,6 +372,16 @@ function DelegatedFromRow(props: {
       params: buildThreadRouteParams(parentRef),
     });
   };
+  // Being delegated here took no link from here, so without one this client has to connect there.
+  const openUnconnected = async () => {
+    const location = router.latestLocation;
+    const open = await readLinkedThreadOpen(props.childRef.environmentId, parentRef.environmentId);
+    if (router.latestLocation !== location) return;
+    if (open === "linked") opener?.open("main");
+    else {
+      void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(parentRef) });
+    }
+  };
   return (
     <li className="group relative flex h-8 items-center rounded-lg">
       <Tooltip>
@@ -381,7 +393,7 @@ function DelegatedFromRow(props: {
               variant="ghost"
               part="row"
               onClick={() => {
-                if (opener?.mode === "linked") opener.open("main");
+                if (opener?.mode === "linked") void openUnconnected();
                 else void openParent();
               }}
             />
@@ -439,6 +451,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const relationshipShells = useThreadRelationshipShells(ref);
   const threadHasSubagents = useThreadHasSubagents(ref);
+  const childShellsComplete = useSubagentChildShellsComplete(ref);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
   const allProjects = useProjects();
@@ -584,13 +597,28 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
         : { ...row, edge: { ...row.edge, status: workflowGroup.workflow.status } };
     });
   const canMerge = mergeTargetThreadId !== null && latestMergeBackRun !== null;
+  // The parent keeps a record of an agent whose thread is gone; the title lookup below tells a
+  // deleted thread from one archived since the archived snapshot was read.
+  const isAgentWithoutThread = ({ threadId, edge }: ThreadRelationshipWalkRow) =>
+    childShellsComplete &&
+    edge.kind === "subagent" &&
+    !isParentThreadRelationship(edge, props.threadId) &&
+    isFinishedAgentStatus(edge.status) &&
+    graph.nodes.get(threadId)?.missing === true;
   const liveShellIds = new Set(relationshipShells.map((thread) => thread.id));
   // A task can still name an app-owned child after deletion. The title lookup refreshes on removal.
   const unlistedThreadIds = new Set<ThreadId>();
-  for (const { threadId, edge } of relationshipRows) {
+  for (const row of relationshipRows) {
+    const { threadId, edge } = row;
     if (liveShellIds.has(threadId)) continue;
     const agent = subagentsByThreadId.get(threadId);
-    if (edge.kind === "subagent" && agent?.title && agent.origin !== "app_owned") continue;
+    if (
+      edge.kind === "subagent" &&
+      agent?.title &&
+      agent.origin !== "app_owned" &&
+      !isAgentWithoutThread(row)
+    )
+      continue;
     unlistedThreadIds.add(threadId);
   }
   const threadTitles = useEnvironmentQuery(
@@ -603,16 +631,20 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   );
   const resolvedThreadTitles = threadTitles.data ?? {};
   // Transfers can outlive their endpoints, so wait for the lookup before rendering a transfer-only row.
-  const visibleRelationships = relationshipRows.filter(
-    ({ threadId, edge }) =>
-      (edge.kind === "subagent" && subagentsByThreadId.get(threadId)?.origin !== "app_owned") ||
+  const visibleRelationships = relationshipRows.filter((row) => {
+    const { threadId, edge } = row;
+    return (
+      (edge.kind === "subagent" &&
+        !isAgentWithoutThread(row) &&
+        subagentsByThreadId.get(threadId)?.origin !== "app_owned") ||
       !unlistedThreadIds.has(threadId) ||
       Object.hasOwn(resolvedThreadTitles, threadId) ||
       ((!threadTitles.isSuccess || threadTitles.isPending) &&
         (edge.kind !== "transfer" ||
           graph.nodes.get(threadId)?.missing !== true ||
-          threadTitles.error !== null)),
-  );
+          threadTitles.error !== null))
+    );
+  });
   const canDetach = projection ? canDetachThreadProviderSession(projection) : false;
 
   const {
@@ -620,7 +652,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     active = [],
     previous = [],
     sideChats = [],
-  } = groupBy(visibleRelationships, ({ threadId, edge }) => {
+  } = Arr.groupBy(visibleRelationships, ({ threadId, edge }) => {
     const isParent = isParentThreadRelationship(edge, props.threadId);
     if (!isParent && graph.nodes.get(threadId)?.thread?.lineage.sideChat === true)
       return "sideChats";
@@ -673,7 +705,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     : [];
   const userRequests = useSubagentUserRequests(requestKeys);
   const requestByKey = new Map(requestKeys.map((key, index) => [key, userRequests[index] ?? null]));
-  const { remoteActive = [], remotePrevious = [] } = groupBy(
+  const { remoteActive = [], remotePrevious = [] } = Arr.groupBy(
     remoteCandidates.filter((agent) => remoteTitles.get(threadKey(agent.remoteChild)) !== null),
     (remote) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
   );
@@ -882,11 +914,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     const canStop =
       agent &&
       (agent.origin === "app_owned" ||
-        (agent.origin === "provider_native" &&
-          agent.driver === "claudeAgent" &&
-          agent.runId != null &&
-          agent.nativeTaskRef?.strength === "strong" &&
-          agent.nativeTaskRef.nativeId !== null &&
+        (canStopNativeSubagent(agent) &&
           ["pending", "running", "waiting"].includes(agent.nativeStatus))) &&
       agent.startedAt &&
       ["pending", "running", "waiting"].includes(agent.status);
@@ -933,7 +961,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
         modelSelection={agent.modelSelection}
         providers={providers}
         driver={providerDriver}
-        elapsed={<AgentElapsed agent={agent} />}
+        elapsed={<AgentElapsed environmentId={props.environmentId} agent={agent} />}
         status={parked ? "waiting" : agent.status}
         result={agent.result}
         progress={agent.progress}
@@ -973,7 +1001,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           <span
             className={`shrink-0 text-2xs font-normal tabular-nums text-muted-foreground ${canStopWorkflow ? "min-w-6 text-end" : ""} ${trailingVisibilityClass}`}
           >
-            <AgentElapsed agent={agent} compact />
+            <AgentElapsed environmentId={props.environmentId} agent={agent} compact />
           </span>
         ) : !isMergeTarget ? (
           <span
@@ -1012,6 +1040,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       return (
         <ThreadLineageWorkflowRow
           key={threadId}
+          environmentId={props.environmentId}
           group={workflowGroup}
           providerInstanceId={agent.providerInstanceId}
           provider={provider}

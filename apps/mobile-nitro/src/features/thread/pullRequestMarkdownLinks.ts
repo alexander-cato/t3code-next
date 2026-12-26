@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { savedPullRequestReferenceState } from "@t3tools/client-runtime/thread-pull-requests";
-import type { ScopedThreadRef, ThreadPullRequestLink } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { flattenThemeColor } from "@t3tools/shared/mobileTheme";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useMemo } from "react";
 
 import { environmentThreadShells } from "../../state/threads.ts";

@@ -1,12 +1,4 @@
 import {
-  CommandId,
-  MessageId,
-  isProviderAvailable,
-  resolveProjectProviderInstanceEnabled,
-  type ModelSelection,
-  type ServerProvider,
-} from "@t3tools/contracts";
-import {
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
   windowLimitsModel,
   exhaustedUsageWindow,
@@ -15,8 +7,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -26,6 +17,11 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 
 export function hasSwitchAccountCapacity(
   source: ServerProvider,

@@ -1,12 +1,12 @@
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type { DeviceHostReady } from "./DeviceHost.ts";
 import {
   DeviceOperationError,
   type DeviceError,
   type IosSimulatorInput,
   type IosSimulatorCatalog,
-} from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
-import type { DeviceHostReady } from "./DeviceHost.ts";
+} from "@t3tools/contracts/device";
 
 const decodeInventory = Schema.decodeUnknownEffect(
   Schema.fromJsonString(

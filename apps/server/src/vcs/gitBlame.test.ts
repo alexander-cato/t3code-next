@@ -1,8 +1,8 @@
-import { ReviewBlameResult } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import { parseGitBlamePorcelain } from "./gitBlame.ts";
+import { ReviewBlameResult } from "@t3tools/contracts/review";
 
 const decodeBlameResult = Schema.decodeUnknownExit(ReviewBlameResult);
 const ZERO = "0".repeat(40);

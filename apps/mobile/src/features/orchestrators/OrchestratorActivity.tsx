@@ -5,7 +5,7 @@ import {
   taskStageCompactLabel,
   type OrchestratorWorkItem,
 } from "@t3tools/client-runtime/orchestrator-presentation";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
 

@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, type McpConnectorConfig } from "@t3tools/contracts";
+
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -12,6 +12,8 @@ import { expect, vi } from "vite-plus/test";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import { layer, McpConnectors } from "./McpConnectors.ts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type McpConnectorConfig } from "@t3tools/contracts/mcpConnectors";
 
 const first = ProviderInstanceId.make("codex-personal");
 const second = ProviderInstanceId.make("claude-work");

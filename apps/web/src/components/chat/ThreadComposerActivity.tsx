@@ -1,4 +1,5 @@
-import type { ScopedThreadRef, ThreadPullRequestLink } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 
 import { ComposerActivity } from "./ComposerActivity";
 import { useComposerPullRequests } from "./ComposerPullRequests";

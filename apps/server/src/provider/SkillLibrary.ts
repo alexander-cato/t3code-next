@@ -1,19 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Effect's FileSystem.copy cannot keep symlink targets as written; Node's cp can.
-import {
-  ProviderDriverKind,
-  type ProviderInstanceId,
-  SkillLibraryError,
-  type SkillLibraryEntry,
-  type SkillLibraryMutation,
-  type SkillLibrarySnapshot,
-  type SkillName,
-  type SkillSource,
-  type SkillSourcePreview,
-  type SkillTarget,
-  type SkillTargetId,
-  type SkillTargetState,
-  type SkillUpdateCheck,
-} from "@t3tools/contracts";
+
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeFSP from "node:fs/promises";
 import * as Context from "effect/Context";
@@ -50,6 +36,20 @@ import {
   sameSkillFiles,
   sourceKey,
 } from "./skillLibrarySources.ts";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  SkillLibraryError,
+  type SkillLibraryEntry,
+  type SkillLibraryMutation,
+  type SkillLibrarySnapshot,
+  type SkillName,
+  type SkillSource,
+  type SkillSourcePreview,
+  type SkillTarget,
+  type SkillTargetId,
+  type SkillTargetState,
+  type SkillUpdateCheck,
+} from "@t3tools/contracts/skillLibrary";
 
 const MAX_SKILL_FILE_BYTES = 1_000_000;
 const CLONE_TIMEOUT_MS = 120_000;

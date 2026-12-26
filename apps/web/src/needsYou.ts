@@ -3,7 +3,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { effectiveSnoozed, unseenRunFailure } from "@t3tools/client-runtime/state/thread-settled";
 import type { DelegatedWorkerAttention } from "@t3tools/client-runtime/state/delegated-worker-attention";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg, type Msg } from "gt-react";
 
 import { isLatestRunSettled } from "./session-logic";

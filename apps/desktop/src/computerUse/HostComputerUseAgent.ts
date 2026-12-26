@@ -1,10 +1,15 @@
+import {
+  HostComputerUseAction,
+  type HostComputerUseBridge,
+} from "@t3tools/contracts/hostComputerUse";
+
 // oxlint-disable effecttsgo/node-builtin-import -- The per-session Unix socket is not an environment HTTP listener.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { HostComputerUseAction, type HostComputerUseBridge } from "@t3tools/contracts";
+
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

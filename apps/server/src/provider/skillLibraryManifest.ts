@@ -1,4 +1,3 @@
-import { SkillSource, type SkillName, type SkillTargetId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -6,6 +5,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { parseSkillSourceUrl } from "./skillLibrarySources.ts";
+import { SkillSource, type SkillName, type SkillTargetId } from "@t3tools/contracts/skillLibrary";
 
 /** Skill name to the targets that link it. */
 export type ScenarioSkills = Readonly<Record<string, ReadonlyArray<string>>>;

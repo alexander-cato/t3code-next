@@ -1,9 +1,3 @@
-import type {
-  OrchestrationV2ThreadShell,
-  ProjectId,
-  PullRequestDetail,
-  PullRequestRef,
-} from "@t3tools/contracts";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import * as Effect from "effect/Effect";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -11,6 +5,9 @@ import type { PullRequestError } from "../pullRequest/PullRequestService.ts";
 import type { TaskFolders } from "../workspace/TaskFolders.ts";
 import type { GitManager, GitBranchPullRequest } from "./GitManager.ts";
 import type { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
+import { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { PullRequestDetail, PullRequestRef } from "@t3tools/contracts/pullRequest";
 
 type DeliveryThread = Pick<OrchestrationV2ThreadShell, "branch" | "pullRequests"> & {
   projectId?: ProjectId;

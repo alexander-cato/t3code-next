@@ -1,4 +1,6 @@
-import { ProviderDriverKind, type RuntimeMode } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";

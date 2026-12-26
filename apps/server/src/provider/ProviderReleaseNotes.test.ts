@@ -1,11 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ProviderDriverKind } from "@t3tools/contracts";
+
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ProviderReleaseNotes from "./ProviderReleaseNotes.ts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 
 const CODEX = ProviderDriverKind.make("codex");
 

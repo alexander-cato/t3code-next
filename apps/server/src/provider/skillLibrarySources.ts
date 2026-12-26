@@ -1,7 +1,7 @@
-import type { SkillSource } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { SkillSource } from "@t3tools/contracts/skillLibrary";
 
 const GITHUB_PATH = /^\/([^/]+)\/([^/]+?)(?:\.git)?(?:\/(tree|blob)\/([^/]+)((?:\/[^/]+)*))?\/?$/;
 const SHORTHAND = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)((?:\/[A-Za-z0-9_.-]+)*)\/?$/;

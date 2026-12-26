@@ -392,11 +392,11 @@ export const withBindingWrite = Effect.fn("withBindingWrite")(function* <A, E, R
 });
 
 /** Maintenance yields to existing users instead of queuing behind a long startup. */
-export const withRemovalReservation = <E, R>(
+export const withRemovalReservation = <A, E, R>(
   path: Path.Path,
   canonicalRoot: string,
-  busy: Effect.Effect<void>,
-  effect: Effect.Effect<void, E, R>,
+  busy: Effect.Effect<A>,
+  effect: Effect.Effect<A, E, R>,
 ) =>
   Effect.suspend(() => {
     const reservation: Reservation = { cwd: canonicalRoot, kind: "remove" };

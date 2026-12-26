@@ -5,17 +5,19 @@ import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
-  type EventId,
-  type OrchestrationV2DomainEvent,
-  isOrchestrationV2WorkActive,
   MessageId,
-  type OrchestrationV2PendingBackgroundTask,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
-  type ProviderThreadId,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
+  type EventId,
+  type ProviderThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2Run,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";

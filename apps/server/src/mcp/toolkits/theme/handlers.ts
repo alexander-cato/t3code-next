@@ -1,4 +1,4 @@
-import { AuthSettingsWriteScope, OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
   DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
   SIDEBAR_ROW_LAYOUT_GUIDE,
@@ -15,6 +15,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { accessValues } from "../../oneTimeAccess.ts";
 import { unavailable } from "../../threadAccess.ts";
 import { ThemeToolkit } from "./tools.ts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 
 export const layer = McpToolAccess.toLayer(ThemeToolkit, {
   t3_theme_read: McpToolAccess.reads(({ themeId }) =>

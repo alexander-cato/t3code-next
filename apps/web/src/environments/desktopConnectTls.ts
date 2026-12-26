@@ -1,6 +1,6 @@
 import { ConnectionBlockedError } from "@t3tools/client-runtime/connection";
 import { ClientCapabilities } from "@t3tools/client-runtime/platform";
-import type { DesktopConnectTlsRoute } from "@t3tools/contracts";
+import type { DesktopConnectTlsRoute } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";

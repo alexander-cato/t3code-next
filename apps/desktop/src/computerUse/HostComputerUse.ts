@@ -1,4 +1,3 @@
-import * as DateTime from "effect/DateTime";
 import type {
   HostComputerUseAction,
   HostComputerUseAuditEntry,
@@ -8,7 +7,10 @@ import type {
   HostComputerUsePreview,
   HostComputerUseSession,
   HostComputerUseTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/hostComputerUse";
+
+import * as DateTime from "effect/DateTime";
+
 import {
   agentInstructions,
   type AgentSocket,

@@ -1,4 +1,4 @@
-import type { DesignLayer, DesignLayerId } from "@t3tools/contracts";
+import type { DesignLayer, DesignLayerId } from "@t3tools/contracts/design";
 
 import { randomUUID } from "~/lib/utils";
 

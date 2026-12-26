@@ -1,9 +1,6 @@
-import {
-  McpServerName,
-  type McpConnectorConfig,
-  type McpConnectorStatus,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import { McpServerName } from "@t3tools/contracts/agentTools";
+import type { McpConnectorConfig, McpConnectorStatus } from "@t3tools/contracts/mcpConnectors";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-react";
 

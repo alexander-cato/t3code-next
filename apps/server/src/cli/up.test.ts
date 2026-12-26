@@ -13,8 +13,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Terminal from "effect/Terminal";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
-import { vi } from "vite-plus/test";
+import * as Command from "effect/cli/Command";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
@@ -24,6 +23,7 @@ import {
 } from "../serverRuntimeState.ts";
 import { upsertServiceEnv } from "./service.ts";
 import { connectEnabled, formatSetup, planRoutes, statusCommand, upCommand } from "./up.ts";
+import { vi } from "vite-plus/test";
 
 const none = Option.none<boolean>();
 

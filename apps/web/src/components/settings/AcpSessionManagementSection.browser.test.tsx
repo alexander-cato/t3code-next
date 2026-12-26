@@ -1,13 +1,8 @@
-import {
-  AcpRegistryOperationError,
-  EnvironmentId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-  type ServerProvider,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AcpRegistryOperationError } from "@t3tools/contracts/acpRegistry";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -308,3 +303,23 @@ it.each([true])(
       .not.toBeInTheDocument();
   },
 );
+
+it("clears the current project's sessions on logout even if a refresh finishes later", async () => {
+  setup();
+  const logout = Promise.withResolvers<unknown>();
+  commands.logout.mockReturnValueOnce(logout.promise);
+  await using screen = await renderSection();
+  await screen.click("Log out");
+  await screen.setProjects([replacement]);
+  await screen.click("List sessions");
+  await expect.element(screen.getByText(session.title)).toBeVisible();
+  const refresh = Promise.withResolvers<unknown>();
+  commands.list.mockReturnValueOnce(refresh.promise);
+  await screen.click("Refresh");
+  await act(async () => logout.resolve({ _tag: "Success", value: { loggedOut: true } }));
+  await expect.element(screen.getByText(session.title)).not.toBeInTheDocument();
+  await act(async () =>
+    refresh.resolve({ _tag: "Success", value: { sessions: [session], nextCursor: null } }),
+  );
+  await expect.element(screen.getByText(session.title)).not.toBeInTheDocument();
+});

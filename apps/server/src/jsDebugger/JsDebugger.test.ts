@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import type { JsDebuggerEvent } from "@t3tools/contracts";
+
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -11,6 +11,7 @@ import * as Stream from "effect/Stream";
 
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as JsDebugger from "./JsDebugger.ts";
+import { JsDebuggerEvent } from "@t3tools/contracts/jsDebugger";
 
 const layerTest = JsDebugger.layer.pipe(
   Layer.provideMerge(WorkspacePaths.layer),

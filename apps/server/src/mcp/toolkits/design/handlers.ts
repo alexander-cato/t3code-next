@@ -1,10 +1,3 @@
-import {
-  type Design,
-  type DesignError,
-  type DesignId,
-  OrchestratorMcpFailure,
-  type ProjectId,
-} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as Designs from "../../../design/Designs.ts";
@@ -12,6 +5,9 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { DesignToolkit } from "./tools.ts";
+import { type Design, type DesignError, type DesignId } from "@t3tools/contracts/design";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { type ProjectId } from "@t3tools/contracts/baseSchemas";
 
 const invalid = (error: DesignError) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });

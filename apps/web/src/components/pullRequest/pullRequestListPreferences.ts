@@ -1,12 +1,11 @@
 import * as Schema from "effect/Schema";
 
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  ProjectId,
   PullRequestInvolvement,
   PullRequestListFilters,
   PullRequestListState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 
 import { boundPullRequestFilterText, PULL_REQUEST_FILTER_TEXT_MAX } from "./pullRequestFilterText";
 

@@ -7,13 +7,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  HOST_COMPUTER_USE_GRANT_PATH,
-  EventId,
-  GuestShareId,
-  type OrchestrationV2AppThread,
-  ThreadId,
-} from "@t3tools/contracts";
+
 import { sealHostComputerUseGrant } from "@t3tools/shared/hostComputerUseGrant";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -25,6 +19,9 @@ import * as McpToolAccessTestkit from "../mcp/McpToolAccess.testkit.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as HostComputerUse from "./HostComputerUse.ts";
+import { HOST_COMPUTER_USE_GRANT_PATH } from "@t3tools/contracts/hostComputerUse";
+import { EventId, GuestShareId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 
 const FRAME = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
 

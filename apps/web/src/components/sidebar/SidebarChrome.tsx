@@ -1,6 +1,7 @@
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  GiftIcon,
   CalendarClockIcon,
   ChartNoAxesColumnIcon,
   Columns3Icon,
@@ -9,11 +10,9 @@ import {
   MessageSquareIcon,
   SettingsIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, memo, useState } from "react";
 import { part, plural, useGT } from "gt-react";
-import { memo, useState } from "react";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
-
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
@@ -27,6 +26,7 @@ import {
 import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
+import { useWrappedUnopened } from "../../state/wrappedNotice";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { APP_BASE_NAME } from "../../branding";
@@ -252,6 +252,7 @@ const NON_THREAD_DESTINATION_PATHS = new Set([
   "/pull-requests",
   "/issues",
   "/scheduled-tasks",
+  "/wrapped",
   "/usage",
 ]);
 
@@ -303,7 +304,8 @@ function SidebarRailButton({
   readonly onClick: () => void;
 }) {
   return (
-    <SidebarMenuItem className="shrink-0">
+    // Shrinks only when the footer row runs out of room.
+    <SidebarMenuItem className="min-w-0 *:max-w-full">
       <SharedTooltipTrigger
         render={
           <SidebarMenuButton
@@ -385,6 +387,7 @@ export const SidebarDestinationRail = memo(function SidebarDestinationRail({
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const pathname = useLocation({ select: (location) => location.pathname });
   const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
+  const isWrappedUnopened = useWrappedUnopened();
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
@@ -479,8 +482,30 @@ export const SidebarDestinationRail = memo(function SidebarDestinationRail({
     </>
   );
 
+  const handleWrappedClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/wrapped" });
+  };
+
   const utilityItems = (
     <>
+      <SidebarRailButton
+        icon={
+          <>
+            <GiftIcon />
+            {isWrappedUnopened ? (
+              <span
+                aria-hidden
+                className="absolute right-1 top-1 size-2 rounded-full bg-primary ring-2 ring-sidebar"
+              />
+            ) : null}
+          </>
+        }
+        label={gt`Wrapped 2026`}
+        isActive={pathname === "/wrapped"}
+        tooltipSide={tooltipSide}
+        onClick={handleWrappedClick}
+      />
       <SidebarHostPressureWarning />
       <SidebarUpdatePill placement={isMobile ? "footer" : "rail"} />
       {hiddenEntries.includes("usage") ? null : (

@@ -3,7 +3,7 @@ import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   RESTART_PROMPT_UNCONFIRMED,
   WORKSPACE_MISSING_ERROR_CODE,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { CHATGPT_WORKSPACE_USAGE_LIMIT_CODE } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import {

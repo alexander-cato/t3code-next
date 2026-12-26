@@ -1,10 +1,10 @@
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   type PullRequestDiffStat,
   type PullRequestListEntry,
   type PullRequestListResult,
   type PullRequestListStatsInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { mSource, msg, plural, part } from "gt-react-native";
 import type { MessageResolver } from "../../i18n/messages";
 

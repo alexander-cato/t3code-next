@@ -1,16 +1,18 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Bounded native subprocess output and fsync on a no-follow audit descriptor.
-import * as NodeCrypto from "node:crypto";
-import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
-import * as NodeFSP from "node:fs/promises";
-import * as NodeOS from "node:os";
 import {
   HOST_COMPUTER_USE_GRANT_PATH,
   HostComputerUseAuditEntry,
   HostComputerUsePermissions,
   HostComputerUsePreview,
   HostComputerUseTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/hostComputerUse";
+
+// oxlint-disable effecttsgo/node-builtin-import -- Bounded native subprocess output and fsync on a no-follow audit descriptor.
+import * as NodeCrypto from "node:crypto";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+
 import * as Electron from "electron";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

@@ -2,7 +2,8 @@ import {
   TASK_STATUS_ACCENTS,
   type TaskStatusColor,
 } from "@t3tools/client-runtime/orchestrator-presentation";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
 import {
   flattenThemeColor,

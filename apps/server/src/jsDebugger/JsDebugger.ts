@@ -1,13 +1,3 @@
-import {
-  isJsDebuggerScriptPath,
-  type JsDebuggerBreakpoints,
-  type JsDebuggerControlInput,
-  type JsDebuggerControlResult,
-  JsDebuggerError,
-  type JsDebuggerEvent,
-  type JsDebuggerScope,
-  type JsDebuggerStartInput,
-} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -40,6 +30,16 @@ import {
   toVariables,
   workspaceRelativePath,
 } from "./jsDebuggerProtocol.ts";
+import {
+  isJsDebuggerScriptPath,
+  type JsDebuggerBreakpoints,
+  type JsDebuggerControlInput,
+  type JsDebuggerControlResult,
+  JsDebuggerError,
+  type JsDebuggerEvent,
+  type JsDebuggerScope,
+  type JsDebuggerStartInput,
+} from "@t3tools/contracts/jsDebugger";
 
 const INSPECTOR_TIMEOUT = Duration.seconds(10);
 const MAX_REMEMBERED_RUNS = 500;

@@ -1,17 +1,17 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Content digests are computed synchronously.
 import * as NodeCrypto from "node:crypto";
 
-import {
-  ORCHESTRATOR_CONTEXT_FILE_MAX_CHARS,
-  OrchestratorError,
-  type OrchestratorContextFile,
-  type OrchestratorFileContent,
-} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import {
+  ORCHESTRATOR_CONTEXT_FILE_MAX_CHARS,
+  OrchestratorError,
+  type OrchestratorContextFile,
+  type OrchestratorFileContent,
+} from "@t3tools/contracts/orchestrators";
 
 const MAX_FILES = 500;
 const MAX_FILE_BYTES = ORCHESTRATOR_CONTEXT_FILE_MAX_CHARS * 4;

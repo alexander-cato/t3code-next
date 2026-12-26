@@ -9,7 +9,7 @@ import {
   todoDueState,
 } from "@t3tools/client-runtime/state/todos";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { TodoStatus } from "@t3tools/contracts";
+import type { TodoStatus } from "@t3tools/contracts/todos";
 import { T, useGT, useMessages } from "gt-react";
 import { EllipsisIcon, MessageSquareIcon } from "lucide-react";
 
