@@ -3,7 +3,7 @@ import {
   type DesignLayer,
   type DesignLayerChange,
   type DesignLayerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/design";
 
 /** Applies each change in order to `current`; returns a problem instead when the result cannot render. */
 export function applyDesignChanges(

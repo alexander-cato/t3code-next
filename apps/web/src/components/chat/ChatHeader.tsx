@@ -1,11 +1,6 @@
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  isGlobalOrchestratorThreadId,
-  isOrchestratorThreadId,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -63,6 +58,10 @@ import { ThreadTaskStageMenu } from "../orchestrator/TaskStage";
 import { ThreadOrchestratorButton } from "../orchestrator/ThreadOrchestratorButton";
 import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  isGlobalOrchestratorThreadId,
+  isOrchestratorThreadId,
+} from "@t3tools/contracts/orchestrators";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -76,6 +75,9 @@ interface ChatHeaderProps {
   /** How it came from there, for the link's tooltip and accessible name. */
   originDescription: string | null;
   onOpenOrigin: () => void;
+  /** The origin thread, for its own menu. Omitted when the thread came from a workflow run. */
+  originThreadEnvironmentId?: EnvironmentId | undefined;
+  originThreadId?: ThreadId | undefined;
   rightPanelOpen: boolean;
   projectTasksOpen?: boolean | undefined;
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
@@ -128,6 +130,8 @@ export const ChatHeader = memo(function ChatHeader({
   originTitle,
   originDescription,
   onOpenOrigin,
+  originThreadEnvironmentId,
+  originThreadId,
   rightPanelOpen,
   projectTasksOpen,
   onNewThreadInProject,
@@ -159,6 +163,13 @@ export const ChatHeader = memo(function ChatHeader({
     AuthOrchestrationOperateScope,
   );
   const canShareWithGuest = useAtomValue(canShareWithGuestAtom(activeThreadEnvironmentId));
+  const originThreadRef =
+    originThreadEnvironmentId !== undefined && originThreadId !== undefined
+      ? scopeThreadRef(originThreadEnvironmentId, originThreadId)
+      : null;
+  const canShareOriginWithGuest = useAtomValue(
+    canShareWithGuestAtom(originThreadEnvironmentId ?? activeThreadEnvironmentId),
+  );
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
@@ -236,6 +247,18 @@ export const ChatHeader = memo(function ChatHeader({
     canShareWithGuest,
     shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command),
   });
+  const { openMenu: openOriginMenu } = useThreadActionMenu({
+    threadRef: originThreadRef,
+    projectCwd: null,
+    canShareWithGuest: canShareOriginWithGuest,
+  });
+  const handleOriginContextMenu = (event: ReactMouseEvent) => {
+    // The header's own handler opens the current thread's menu.
+    event.stopPropagation();
+    if (originThreadRef === null) return;
+    event.preventDefault();
+    openOriginMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
+  };
   const openMenuFromTitle = (event: ReactMouseEvent<HTMLButtonElement>) => {
     if (isTrailingDoubleClick(event.detail)) return;
     const rect = event.currentTarget.getBoundingClientRect();
@@ -337,6 +360,7 @@ export const ChatHeader = memo(function ChatHeader({
                         breadcrumbControlClass,
                         "gap-1.5 text-muted-foreground hover:text-foreground",
                       )}
+                      data-abandons-rename
                     />
                   }
                   label={
@@ -365,10 +389,12 @@ export const ChatHeader = memo(function ChatHeader({
                     type="button"
                     aria-label={originDescription ?? originTitle}
                     onClick={onOpenOrigin}
+                    onContextMenu={handleOriginContextMenu}
                     className={cn(
                       breadcrumbControlClass,
                       "text-muted-foreground hover:text-foreground",
                     )}
+                    data-abandons-rename
                   />
                 }
                 label={originDescription ?? originTitle}
@@ -401,9 +427,10 @@ export const ChatHeader = memo(function ChatHeader({
               defaultValue={renamingTitle}
               onBlur={(event) => {
                 if (renameCommittedRef.current) return;
+                // Leaving by a breadcrumb button abandons an unfinished title; every other blur saves it.
                 if (
                   event.relatedTarget instanceof HTMLElement &&
-                  event.relatedTarget.closest("button")
+                  event.relatedTarget.closest("[data-abandons-rename]")
                 ) {
                   setRenaming(null);
                   return;

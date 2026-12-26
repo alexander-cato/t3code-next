@@ -2,7 +2,8 @@ import { dispatchingQueuedMessageIdsAtom } from "../../state/use-thread-outbox";
 import { useLaunchingThreads, usePendingNewTasks } from "../../state/use-pending-new-tasks";
 import { usePendingTaskListActions } from "../home/usePendingTaskListActions";
 import { useEnvironmentScope } from "../../state/session";
-import { AuthSourceControlWriteScope, type ScopedThreadRef } from "@t3tools/contracts";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { useAtomValue } from "@effect/atom-react";
 import { type StaticScreenProps, useIsFocused, useNavigation } from "@react-navigation/native";
@@ -20,8 +21,8 @@ import {
   type ProjectTaskGroup,
   projectTaskGroup,
   type ProjectTaskState,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrators";
+import { type ScopedProjectRef } from "@t3tools/contracts/environment";
 import { useGT, useMessages } from "gt-react-native";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { ScrollView, type TextInputInstance, View } from "react-native";

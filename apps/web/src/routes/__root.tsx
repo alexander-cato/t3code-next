@@ -1,6 +1,6 @@
 import { useBroadcastMode } from "~/hooks/useBroadcastMode";
 import { reportClientError } from "~/lib/clientErrorReporting";
-import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
+import type { ServerLifecycleWelcomePayload } from "@t3tools/contracts/server";
 import {
   Outlet,
   Link,
@@ -15,11 +15,10 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { DecisionInbox } from "../components/inbox/DecisionInbox";
-import { CommandPalette } from "../components/CommandPalette";
+import { CommandPalette } from "../components/CommandPaletteHost";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
@@ -31,7 +30,7 @@ import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { WorktreeLayoutApprovalDialogHost } from "../components/WorktreeLayoutApprovalDialogHost";
 import { DevReplayHost } from "../components/DevReplayHost";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
-import { ConnectOnboardingDialog } from "../components/cloud/ConnectOnboardingDialog";
+import { ConnectOnboardingDialogHost } from "../components/cloud/ConnectOnboardingDialogHost";
 import { RelayClientInstallDialog } from "../components/cloud/RelayClientInstallDialog";
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
 import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
@@ -59,7 +58,6 @@ import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedProm
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
 import { primaryServerWelcomeAtom } from "../state/server";
-
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { isChunkLoadError } from "../lib/chunkReloadGuard";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
@@ -200,7 +198,7 @@ function RootRouteBranch() {
       ) : null}
       {isElectron ? <RunningThreadKeepAlive /> : null}
       <RelayClientInstallDialog />
-      <ConnectOnboardingDialog />
+      <ConnectOnboardingDialogHost />
       <SshPasswordPromptDialog />
       <SnapShotCoordinator />
       <ReopenClosedViewShortcut />

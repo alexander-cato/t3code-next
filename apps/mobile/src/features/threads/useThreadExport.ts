@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useMessages } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";

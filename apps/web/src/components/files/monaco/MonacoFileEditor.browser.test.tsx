@@ -1,4 +1,6 @@
-import { ProjectWriteFileError, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import { ProjectWriteFileError } from "@t3tools/contracts/project";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as Effect from "effect/Effect";
 import { Suspense } from "react";

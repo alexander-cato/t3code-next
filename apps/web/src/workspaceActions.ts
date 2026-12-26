@@ -1,7 +1,7 @@
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { DelegatedWorkerAttention } from "@t3tools/client-runtime/state/delegated-worker-attention";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { AnyRouter } from "@tanstack/react-router";
 import { getMessages, msg } from "gt-react";
 

@@ -1,9 +1,3 @@
-import type {
-  OrchestrationV2ThreadShell,
-  OrchestratorBrief,
-  OrchestratorError,
-  ProjectId,
-} from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -27,6 +21,9 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as OrchestratorContext from "./OrchestratorContext.ts";
 import { briefPrompt } from "./orchestratorPrompt.ts";
 import { chatState, OrchestratorStore } from "./OrchestratorStore.ts";
+import { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorBrief, OrchestratorError } from "@t3tools/contracts/orchestrators";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 
 const OPEN_CHATS = 20;
 const FINISHED_CHATS = 12;

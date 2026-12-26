@@ -1,11 +1,8 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProjectId,
-  ProviderInstanceId,
-  type ServerObservability,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettingsPatch } from "@t3tools/contracts/settings";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type { ServerObservability } from "@t3tools/contracts/server";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -170,6 +167,7 @@ function environment(environmentId: string, label: string) {
         sidebarAutoSettleOnMerge: false,
       },
       environment: {
+        platform: { os: "darwin", arch: "arm64", machine: "laptop" },
         capabilities: { projectSettingsOverrides: true, threadAutoSettlement: true },
       },
       observability: {} as Pick<ServerObservability, "telemetryBlockedBy">,

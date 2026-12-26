@@ -1,4 +1,3 @@
-import { ServerHealth, SERVER_HEALTH_PATH, type ServerEventLoopHealth } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -7,9 +6,14 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
+import * as Prompt from "effect/cli/Prompt";
 import * as CliError from "effect/cli/CliError";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -40,6 +44,11 @@ import {
 import { resolveHostCliCommand } from "./invocation.ts";
 import * as CliService from "./service.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
+import {
+  ServerHealth,
+  SERVER_HEALTH_PATH,
+  type ServerEventLoopHealth,
+} from "@t3tools/contracts/server";
 
 export const UpConnectHooks = Context.Reference<{
   readonly hasCloudPublicConfig: boolean;

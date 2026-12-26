@@ -4,7 +4,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentHttpApi, EnvironmentId } from "@t3tools/contracts";
+
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Console from "effect/Console";
@@ -14,7 +14,9 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import { HttpClient, HttpRouter, HttpServer } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 
 import * as ServerAuth from "../../src/auth/EnvironmentAuth.ts";
 import * as AuthHttp from "../../src/auth/http.ts";
@@ -34,6 +36,8 @@ import * as HostSqlite from "../../src/persistence/Sqlite.ts";
 import * as HostRelay from "../../src/relay/AgentAwarenessRelay.ts";
 import * as HostSettings from "../../src/serverSettings.ts";
 import * as HostEventLoop from "../../src/observability/EventLoopMonitor.ts";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 const encodeHostReady = Schema.encodeEffect(
   Schema.fromJsonString(Schema.Struct({ port: Schema.Int, publicKey: Schema.String })),

@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { runThreadExport, type ThreadExportStep } from "@t3tools/client-runtime/thread-export";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

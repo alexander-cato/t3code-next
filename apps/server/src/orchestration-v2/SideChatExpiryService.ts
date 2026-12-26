@@ -1,8 +1,3 @@
-import {
-  CommandId,
-  isLiveSubagentShell,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -13,6 +8,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import { storageCleanupActivityAt } from "../storageCleanup.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import {
+  isLiveSubagentShell,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 
 /**
  * The idle side chat to archive now, or null. Archiving, not deleting, keeps the expiry reversible:

@@ -1,5 +1,5 @@
 import { createVirtualMachineEnvironmentAtoms } from "@t3tools/client-runtime/state/virtual-machines";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useServerConfigs } from "./entities";
 import { connectionAtomRuntime } from "../connection/runtime";
 

@@ -1,13 +1,10 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderGoal,
   OrchestrationV2ProviderSession,
-  ProviderDriverKind,
-  ThreadId,
-} from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   sideThreadOpenIntentOf,
@@ -22,7 +19,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
-import * as DateTime from "effect/DateTime";
 import { mSource, msg, T, Var } from "gt-react";
 import {
   CircleDashedIcon,
@@ -47,6 +43,9 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import type { ThreadNowItem } from "./ThreadNow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import * as DateTime from "effect/DateTime";
 
 export function extensionStatusBannerItem(
   statuses: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>,
@@ -199,6 +198,7 @@ export function goalNowItem(
 export function runStopNowItem(input: {
   readonly resolve: MessageResolver;
   readonly locale: string | undefined;
+  readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly stop: RunStopPresentation;
   readonly canForceStop: boolean;
@@ -225,7 +225,7 @@ export function runStopNowItem(input: {
     actions: (
       <>
         <span
-          ref={tickLiveDuration(requestedAtMs, input.resolve, input.locale)}
+          ref={tickLiveDuration(input.environmentId, requestedAtMs, input.resolve, input.locale)}
           className="tabular-nums"
         />
         {unresponsive && input.canForceStop ? (
@@ -369,10 +369,10 @@ function backgroundWorkNowItem(
         <span
           className="tabular-nums"
           ref={tickLiveDuration(
+            input.environmentId,
             Date.parse(watching.startedAt),
             resolve,
             input.locale,
-            input.environmentId,
           )}
         />
         {" · "}
@@ -428,7 +428,7 @@ function backgroundWorkNowItem(
       <>
         {startedAtMs === null ? null : (
           <span
-            ref={tickLiveDuration(startedAtMs, resolve, input.locale)}
+            ref={tickLiveDuration(input.environmentId, startedAtMs, resolve, input.locale)}
             className="tabular-nums"
           />
         )}

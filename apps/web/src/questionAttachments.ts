@@ -11,16 +11,10 @@ import {
   resolvedQuestionDraftKeys,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
-import {
-  type EnvironmentId,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  type RuntimeRequestId,
-  type ScopedThreadRef,
-  type ThreadContextRecord,
-  type ThreadId,
-  type ProviderUserInputAnswers,
-  type UserInputAttachments,
-} from "@t3tools/contracts";
+import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import type { ThreadContextRecord } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
 import { notifyIfDraftWorkPending } from "./components/chat/pendingDraftWork";
 import { movePendingKeys, pendingKeyOwners } from "./components/chat/pendingKeys";
@@ -39,6 +33,7 @@ import {
 } from "./components/chat/preparingComposerImages";
 import { msg } from "gt-react";
 import { composerDraftContentChanged } from "./components/chat/composerSend.logic";
+import { restoreDraftAttachments } from "./components/chat/restoreDraftAttachments";
 import {
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
@@ -51,6 +46,10 @@ import {
   threadContextsReferencedByAnswer,
 } from "./pendingUserInput";
 import { hasActiveVoiceInputMatching } from "./speech/voiceInputSession";
+import type {
+  ProviderUserInputAnswers,
+  UserInputAttachments,
+} from "@t3tools/contracts/providerPolicy";
 
 /** Edited question answers, keyed by `userInputDraftKey`; suggested answers are not stored. */
 export const usePendingUserInputAnswers = create<
@@ -310,7 +309,8 @@ export function clearQuestionAttachmentDraft(
 /**
  * Moves a draft's files and images (only `ids`, when given) to another draft and returns the
  * ids that arrived. One the destination has no room for, or already holds a copy of, is
- * released. Thread chips stay behind: an answer restored with undo still references them.
+ * released, and a toast names the ones without room. Thread chips stay behind: an answer
+ * restored with undo still references them.
  */
 export function moveDraftAttachments(
   from: ComposerThreadTarget,
@@ -324,8 +324,7 @@ export function moveDraftAttachments(
   const files = draft?.files.filter(wanted) ?? [];
   const attachments = [...images, ...files];
   if (!draft || attachments.length === 0) return [];
-  store.addImages(to, images);
-  store.addFiles(to, files);
+  restoreDraftAttachments(to, images, files);
   const destination = useComposerDraftStore.getState().getComposerDraft(to);
   const arrived = new Set(
     [...(destination?.images ?? []), ...(destination?.files ?? [])].map(({ id }) => id),
@@ -394,7 +393,7 @@ function pruneResolvedQuestionAttachmentDrafts(
 }
 
 /**
- * Stop cancels an open question and a provider timeout expires it; neither sent
+ * A question closed by Stop, a provider timeout or a dismissal never sent
  * the typed answers, so they move to the thread's own draft (not a queued-message
  * edit the composer may be showing) with the thread chips they reference and
  * every file or image attached to them.
@@ -453,8 +452,7 @@ function returnUnsentAnswersToThreadDraft(
   const images = questionDrafts.flatMap(([, draft]) => draft.images);
   const files = questionDrafts.flatMap(([, draft]) => draft.files);
   if (images.length === 0 && files.length === 0) return;
-  store.addImages(target, images);
-  store.addFiles(target, files);
+  restoreDraftAttachments(target, images, files);
   const moved = useComposerDraftStore.getState().getComposerDraft(target);
   const movedIds = new Set([...(moved?.images ?? []), ...(moved?.files ?? [])].map(({ id }) => id));
   // Only a mounted composer re-serializes images, so carry their saved copies for a reload.

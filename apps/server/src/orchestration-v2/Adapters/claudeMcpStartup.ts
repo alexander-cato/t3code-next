@@ -1,11 +1,13 @@
 import type { McpServerStatus } from "@anthropic-ai/claude-agent-sdk";
-import type { ProviderInstanceId, ProviderThreadId, ThreadId } from "@t3tools/contracts";
+
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import type { ClaudeAgentSdkQuerySession } from "./ClaudeAdapterSupport.ts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 type Query = Pick<ClaudeAgentSdkQuerySession, "mcpServerStatus" | "reconnectMcpServer">;
 
@@ -41,6 +43,9 @@ export const makeClaudeMcpStartup = (options: {
   readonly instanceId: ProviderInstanceId;
   readonly sessions: McpProviderSessions.McpProviderSessions["Service"];
   readonly t3Server: string;
+  readonly currentSettings?: Effect.Effect<
+    import("@t3tools/contracts/settings").ServerSettings | undefined
+  >;
   readonly isTurnedOff: (server: string) => Effect.Effect<boolean>;
   readonly gatewaySignInRequired: (threadId: ThreadId, server: string) => Effect.Effect<boolean>;
 }) => {
@@ -197,7 +202,7 @@ export const makeClaudeMcpStartup = (options: {
       const origin = originOf(status);
       if (status.status === "connected") {
         if (origin === "user" && !sawConnected(query, name)) continue;
-        yield* sessions.reportStartup(threadId, instanceId, name, null, origin);
+        yield* sessions.reportStartup(threadId, instanceId, name, null, undefined, origin);
         continue;
       }
       if (status.status !== "needs-auth" && status.status !== "failed") continue;
@@ -211,6 +216,7 @@ export const makeClaudeMcpStartup = (options: {
         instanceId,
         name,
         { canDisable: true, ...(signIn ? { signIn: { threadId, providerThreadId } } : {}) },
+        yield* options.currentSettings ?? Effect.undefined,
         origin,
       );
     }

@@ -1,8 +1,3 @@
-import {
-  type McpToolDescriptor,
-  OrchestratorMcpFailure,
-  type PreviewAutomationOperation,
-} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 
@@ -13,6 +8,9 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { PreviewAutomationBroker } from "../../PreviewAutomationBroker.ts";
 import { assertLiveCaller, loadCaller } from "../../threadAccess.ts";
 import { ConnectorToolkit } from "./tools.ts";
+import { type McpToolDescriptor } from "@t3tools/contracts/mcpConnectors";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { type PreviewAutomationOperation } from "@t3tools/contracts/previewAutomation";
 
 const connectorCaller = Effect.gen(function* () {
   const caller = yield* loadCaller();

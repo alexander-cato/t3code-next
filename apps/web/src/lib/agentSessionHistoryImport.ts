@@ -1,4 +1,4 @@
-import type { AgentSessionImportResult } from "@t3tools/contracts";
+import type { AgentSessionImportResult } from "@t3tools/contracts/agentSessions";
 import { mSource, msg, plural, part } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";

@@ -1,5 +1,6 @@
+import { TextGenerationError } from "@t3tools/contracts/git";
 import * as NativeTerminalAuth from "@t3tools/provider-core/server/nativeTerminalAuth";
-import { TextGenerationError } from "@t3tools/contracts";
+
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";

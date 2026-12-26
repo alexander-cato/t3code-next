@@ -8,7 +8,7 @@ import {
   type InboxQuestion,
   withoutHeldRequests,
 } from "@t3tools/client-runtime/state/question-inbox";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
 
 import { type NeedsYouEntry, rankNeedsYou } from "../../needsYou";
@@ -17,6 +17,7 @@ import {
   useHiddenThreadKeys,
   useQuietThreadShells,
 } from "../../state/entities";
+import { environmentPresentations } from "../../state/presentation";
 import { questionInbox } from "../../state/questionInbox";
 import { useSnoozeWakeClock } from "../Sidebar.logic";
 import { useSidebarVisibility } from "../ui/sidebar";
@@ -33,6 +34,7 @@ interface InboxRequests {
   readonly held: HeldRequests;
 }
 
+const noProvidersAtom = Atom.make(() => undefined);
 const liveRequestsAtom = Atom.make((get): InboxRequests => ({
   approvals: get(questionInbox.approvals),
   queue: get(questionInbox.queue),
@@ -59,6 +61,11 @@ export function useNeedsYouInbox(enabled = true): {
 } {
   const { approvals, queue, held } = useAtomValue(enabled ? liveRequestsAtom : noRequestsAtom);
   const shells = useQuietThreadShells();
+  const providersByEnvironment = useAtomValue(
+    enabled && shells.some((shell) => shell.runtime?.signInRequiredInstanceId != null)
+      ? environmentPresentations.providersByEnvironmentAtom
+      : noProvidersAtom,
+  );
   const hidden = useHiddenThreadKeys();
   const delegatedUnderParent = useDelegatedUnderParent();
   const clockMs = useSnoozeWakeClock(shells);
@@ -69,6 +76,7 @@ export function useNeedsYouInbox(enabled = true): {
     {
       now: new Date(clockMs).toISOString(),
       delegatedUnderParent,
+      ...(providersByEnvironment && { providersByEnvironment }),
       workerAttention: delegatedWorkerAttentionByParent(shells),
     },
   );

@@ -1,16 +1,15 @@
+import * as HttpClientError from "effect/http/HttpClientError";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
-import {
-  HttpClient,
-  HttpClientError,
-  HttpClientResponse,
-  type HttpClientRequest,
-} from "effect/http";
-import { GraphQLClient, GraphQLResolver } from "effect/graphql";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import type * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as GraphQLClient from "effect/graphql/GraphQLClient";
+import * as GraphQLResolver from "effect/graphql/GraphQLResolver";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 import * as GitHubRest from "./GitHubRest.ts";

@@ -1,7 +1,8 @@
+import { DAILY_RECAP_MAX_LENGTH } from "@t3tools/contracts/threadNotes";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 // oxlint-disable effecttsgo/global-date -- Recap days follow the local calendar of the client that saves them.
-import { DAILY_RECAP_MAX_LENGTH, isListedThreadLineage } from "@t3tools/contracts";
-import { mSource, msg, plural, part } from "gt-i18n";
-import type { M } from "gt-i18n";
+
+import { mSource, msg, plural, part, type M } from "gt-i18n";
 
 import { threadNeedsUser } from "./state/inboxBuckets.ts";
 import type { EnvironmentThreadShell } from "./state/models.ts";

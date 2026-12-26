@@ -1,15 +1,12 @@
 import { expect, it } from "@effect/vitest";
-import {
-  EventId,
-  ProjectId,
-  ProviderInstanceId,
-  ScheduledTaskUpsertInput,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -184,6 +181,68 @@ const slowLaunchLayer = makeScheduledTaskServiceLayer({
     isNonGitProject: () => Effect.succeed(false),
   }),
 });
+
+it.effect(
+  "a task turned on during recovery from a failed Run now recording keeps its next run",
+  () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const onOriginRead = yield* Ref.make<Effect.Effect<unknown>>(Effect.void);
+      const layer = makeScheduledTaskServiceLayer({
+        decorateLaunch: (real) => ({
+          ...real,
+          launch: (request) =>
+            Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Deferred.await(finish)),
+              Effect.as(makeStubLaunchResult(ThreadId.make("thread:manual-recovery"), request)),
+            ),
+          isNonGitProject: () => Effect.succeed(false),
+        }),
+      }).pipe(
+        Layer.provide(
+          Layer.succeed(
+            ScheduledTaskService.ScheduledTaskWebhookOrigin,
+            Ref.getAndSet(onOriginRead, Effect.void).pipe(
+              Effect.flatten,
+              Effect.as({ relayHookBaseUrl: null }),
+            ),
+          ),
+        ),
+      );
+
+      yield* TestClock.setTime(Date.parse("2026-07-01T12:00:00.000Z"));
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const { task } = yield* service.upsert(
+          yield* decodeInput({
+            ...input,
+            enabled: false,
+            schedule: { type: "interval", everyMs: 10 * 60_000 },
+          }),
+        );
+        const manual = yield* service.runNow({ id: task.id }).pipe(Effect.forkChild);
+        yield* Deferred.await(entered);
+        // Cancelling the caller leaves dispatch running. Fail the completion read, then
+        // enable the task on releaseStuckRun's read before it writes the failed outcome.
+        const enable = service.setEnabled({ id: task.id, enabled: true }).pipe(Effect.orDie);
+        yield* Ref.set(
+          onOriginRead,
+          Ref.set(onOriginRead, enable).pipe(Effect.andThen(Effect.die("recording failed"))),
+        );
+        yield* Deferred.succeed(finish, undefined);
+        expect((yield* Fiber.await(manual))._tag).toBe("Failure");
+
+        const [after] = (yield* service.list()).tasks;
+        expect(after).toMatchObject({
+          enabled: true,
+          lastRunStatus: "failed",
+          lastRunError: "recording failed",
+          nextRunAt: "2026-07-01T12:10:00.000Z",
+        });
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provideService(ServerActivation, Effect.never)),
+);
 
 it.effect("runs a one-time schedule once and rejects past times", () =>
   Effect.gen(function* () {

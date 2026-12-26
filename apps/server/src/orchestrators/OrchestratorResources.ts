@@ -1,15 +1,3 @@
-import {
-  type DeviceError,
-  type DeviceSession,
-  type DeviceSummary,
-  DeviceToolUnavailableError,
-  type OrchestrationV2ThreadShell,
-  OrchestratorMcpFailure,
-  type OrchestratorResourceInput,
-  type OrchestratorResourceLease,
-  type OrchestratorResourceResult,
-  type ThreadId,
-} from "@t3tools/contracts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -23,6 +11,20 @@ import * as Devices from "../device/DeviceService.ts";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
 import * as Vms from "../vm/VirtualMachineService.ts";
 import { isAgentBusy } from "./OrchestratorStore.ts";
+import {
+  type DeviceError,
+  type DeviceSession,
+  type DeviceSummary,
+  DeviceToolUnavailableError,
+} from "@t3tools/contracts/device";
+import { type OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import {
+  type OrchestratorResourceInput,
+  type OrchestratorResourceLease,
+  type OrchestratorResourceResult,
+} from "@t3tools/contracts/orchestratorResources";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 
 type Resource = Pick<OrchestratorResourceLease, "kind" | "hostId" | "target">;
 type Owner = Pick<

@@ -3,7 +3,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { effectiveSnoozed, unseenRunBlocker } from "@t3tools/client-runtime/state/thread-settled";
 import type { DelegatedWorkerAttention } from "@t3tools/client-runtime/state/delegated-worker-attention";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg, type Msg } from "gt-react";
 
 import { isLatestRunSettled } from "./session-logic";
@@ -84,6 +84,10 @@ export function rankNeedsYou(
   threads: ReadonlyArray<NeedsYouShell>,
   options: {
     readonly now: string;
+    readonly providersByEnvironment?: ReadonlyMap<
+      EnvironmentThreadShell["environmentId"],
+      Parameters<typeof unseenRunBlocker>[1]
+    >;
     readonly delegatedUnderParent: ReadonlySet<string>;
     /** From `delegatedWorkerAttentionByParent`: workers are listed under their parent. */
     readonly workerAttention?: ReadonlyMap<string, ReadonlyArray<DelegatedWorkerAttention>>;
@@ -98,7 +102,10 @@ export function rankNeedsYou(
     const key = scopedThreadKey(ref);
     const worker = options.workerAttention?.get(key)?.[0];
     const own = pendingReason(thread);
-    const failure = !own && !worker ? unseenRunBlocker(thread) : null;
+    const failure =
+      !own && !worker
+        ? unseenRunBlocker(thread, options.providersByEnvironment?.get(thread.environmentId))
+        : null;
     // A stuck worker outranks the parent's own plan or failure, not its own questions.
     const reason =
       worker && (own === null || rankOf(own) > rankOf("worker"))

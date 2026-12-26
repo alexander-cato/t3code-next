@@ -2,7 +2,8 @@ import {
   pullRequestReferenceKey,
   threadPullRequestKeysEqual,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import type { EnvironmentId, ProjectId, ThreadPullRequestKey } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
 import { useMessages } from "gt-react";
 import type { ReactNode } from "react";
 

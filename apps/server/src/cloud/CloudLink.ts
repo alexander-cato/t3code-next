@@ -1,8 +1,8 @@
-import {
-  type EnvironmentCloudLinkStateResult,
-  type EnvironmentCloudPreferencesRequest,
-  type EnvironmentCloudRelayConfigResult,
-} from "@t3tools/contracts";
+import type {
+  EnvironmentCloudLinkStateResult,
+  EnvironmentCloudPreferencesRequest,
+  EnvironmentCloudRelayConfigResult,
+} from "@t3tools/contracts/environmentHttp";
 import {
   isManagedEndpointProviderKind,
   RelayCloudEnvironmentHealthProofPayload,
@@ -56,7 +56,9 @@ import * as Schedule from "effect/Schedule";
 import type * as SqlError from "effect/sql/SqlError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import type * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
@@ -394,7 +396,11 @@ type ManagedTunnelRecoveryProofInput = {
       readonly tunnelId: string;
       readonly origin: RelayManagedEndpointOrigin;
     }
-  | { readonly action: "recover"; readonly origin: RelayManagedEndpointOrigin }
+  | {
+      readonly action: "recover";
+      readonly origin: RelayManagedEndpointOrigin;
+      readonly dnsMissing: boolean;
+    }
 );
 
 export type CloudLinkError =
@@ -531,6 +537,7 @@ export class CloudLink extends Context.Service<
       options?: {
         readonly retryRuntimeFailures?: boolean;
         readonly onRelayRequest?: Effect.Effect<void>;
+        readonly dnsMissing?: boolean;
       },
     ) => Effect.Effect<boolean, CloudLinkBackgroundError>;
     readonly startManagedTunnelIfOriginConfirmed: (
@@ -1136,7 +1143,12 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
             tunnelId: input.tunnelId,
             origin: input.origin,
           }
-        : { ...claims, action: "recover" as const, origin: input.origin };
+        : {
+            ...claims,
+            action: "recover" as const,
+            origin: input.origin,
+            ...(input.dnsMissing ? { dnsMissing: true } : {}),
+          };
 
     return yield* signingKey
       .sign({
@@ -1280,6 +1292,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     options?: {
       readonly retryRuntimeFailures?: boolean;
       readonly onRelayRequest?: Effect.Effect<void>;
+      readonly dnsMissing?: boolean;
     },
   ) {
     const [runtimeConfig, relayUrl, cloudUserId, environmentCredential] = yield* Effect.all([
@@ -1320,6 +1333,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       cloudUserId: cloudUserIdValue,
       relayUrl: relayUrlValue,
       origin,
+      dnsMissing: options?.dnsMissing === true,
     });
     const credential = bytesToString(environmentCredential.value);
     if (options?.onRelayRequest !== undefined) {

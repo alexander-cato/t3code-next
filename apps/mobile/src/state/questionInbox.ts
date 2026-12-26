@@ -1,7 +1,15 @@
-import { Atom } from "effect/reactivity";
-import type { QuestionDrafts } from "@t3tools/client-runtime/state/question-inbox";
-import { questionAnswerModel } from "@t3tools/client-runtime/state/thread-requests";
-import type { ScopedThreadRef, ProviderUserInputAnswers } from "@t3tools/contracts";
+import * as Atom from "effect/reactivity/Atom";
+import {
+  type QuestionDrafts,
+  createQuestionInbox,
+} from "@t3tools/client-runtime/state/question-inbox";
+import {
+  questionAnswerModel,
+  seedUserInputDraftAnswers,
+  type ThreadPendingUserInput,
+} from "@t3tools/client-runtime/state/thread-requests";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { useEnvironmentServerConfig } from "./entities";
 import {
   composerAttachmentUploadsAtom,
@@ -10,10 +18,7 @@ import {
 } from "./composer-attachment-uploads";
 import { useAtomValue } from "@effect/atom-react";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
-import {
-  seedUserInputDraftAnswers,
-  type ThreadPendingUserInput,
-} from "@t3tools/client-runtime/state/thread-requests";
+
 import { useMessages, msg } from "gt-react-native";
 import * as Dialog from "../components/ui/Dialog";
 import type { MessageResolver } from "../i18n/messages";
@@ -29,7 +34,7 @@ import {
   questionAttachmentDraftPrefix,
   questionAttachmentPreparationAtom,
 } from "./question-attachments";
-import { createQuestionInbox } from "@t3tools/client-runtime/state/question-inbox";
+
 import { appAtomRegistry } from "./atom-registry";
 import { readEnvironmentScope } from "./session";
 import { environmentThreadDetails, environmentThreadShells, threadEnvironment } from "./threads";
@@ -80,7 +85,7 @@ export function prepareMobileAnswer(
 ) {
   const attachmentsByQuestionId = new Map<
     string,
-    import("@t3tools/contracts").UserInputAttachments[string]
+    import("@t3tools/contracts/providerPolicy").UserInputAttachments[string]
   >();
   for (const question of request.questions) {
     const key = questionAttachmentDraftKey(

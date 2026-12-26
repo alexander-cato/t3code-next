@@ -1,20 +1,20 @@
+import * as Schema from "effect/Schema";
 import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
   RelayConnectionTarget,
   type EnvironmentConnectionPhase,
 } from "@t3tools/client-runtime/connection";
-import { EnvironmentId, type KeybindingRule, ServerConfig } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { KeybindingRule } from "@t3tools/contracts/keybindings";
+import { ServerConfig } from "@t3tools/contracts/server";
 import {
   DEFAULT_KEYBINDINGS,
   DEFAULT_RESOLVED_KEYBINDINGS,
   compileResolvedKeybindingsConfig,
   extractKeybindingOverrides,
 } from "@t3tools/shared/keybindings";
-import { Atom, AtomRegistry } from "effect/reactivity";
-import * as Schema from "effect/Schema";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-
 import {
   shouldSubscribeEnvironmentThemes,
   WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
@@ -30,6 +30,8 @@ import {
   serverEnvironment,
 } from "./server";
 import { environmentSession } from "./session";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 const PRIMARY = EnvironmentId.make("primary");
 const A = EnvironmentId.make("a");

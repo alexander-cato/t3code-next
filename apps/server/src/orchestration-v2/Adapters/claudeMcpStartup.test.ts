@@ -1,10 +1,12 @@
 import type { McpServerStatus } from "@anthropic-ai/claude-agent-sdk";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderThreadId, ThreadId } from "@t3tools/contracts";
+
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Effect from "effect/Effect";
 
 import { makeClaudeMcpStartup } from "./claudeMcpStartup.ts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 const instanceId = ProviderInstanceId.make("claude");
 

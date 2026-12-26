@@ -1,5 +1,6 @@
 import { openWork } from "~/components/orchestrator/orchestratorPanelStore";
-import type { ProjectId, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { ProjectId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
 import { GlobeIcon, ListChecksIcon, NetworkIcon } from "lucide-react";
 

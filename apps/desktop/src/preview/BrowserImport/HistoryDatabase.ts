@@ -1,4 +1,8 @@
-import { BROWSER_HISTORY_IMPORT_LIMIT, type ImportedBrowserHistoryEntry } from "@t3tools/contracts";
+import {
+  BROWSER_HISTORY_IMPORT_LIMIT,
+  type ImportedBrowserHistoryEntry,
+} from "@t3tools/contracts/browserImport";
+
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

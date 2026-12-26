@@ -9,7 +9,7 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { groupTodosByStatus, TODO_STATUS_LABELS } from "@t3tools/client-runtime/state/todos";
 import { localDayOf } from "@t3tools/client-runtime/daily-recap";
-import { TODOS_DONE_LISTED, type TodoStatus } from "@t3tools/contracts";
+import { TODOS_DONE_LISTED, type TodoStatus } from "@t3tools/contracts/todos";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { PlusIcon } from "lucide-react";

@@ -1,9 +1,3 @@
-import {
-  OrchestratorMcpFailure,
-  TODOS_DONE_LIMIT_MAX,
-  TODOS_DONE_LISTED,
-  type TodosError,
-} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as Todos from "../../../todos/Todos.ts";
@@ -11,6 +5,8 @@ import { assertNotFromLink } from "../../linkOrigin.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { loadCaller } from "../../threadAccess.ts";
 import { TodosToolkit } from "./tools.ts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { TODOS_DONE_LIMIT_MAX, TODOS_DONE_LISTED, type TodosError } from "@t3tools/contracts/todos";
 
 const toFailure = (error: TodosError) =>
   new OrchestratorMcpFailure({

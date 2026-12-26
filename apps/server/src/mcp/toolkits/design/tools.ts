@@ -1,19 +1,19 @@
+import * as Schema from "effect/Schema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
+
+import * as Designs from "../../../design/Designs.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import {
   Design,
   DesignId,
   DesignLibrary,
   DesignName,
   DesignUpdateInput,
-  NonNegativeInt,
-  OrchestratorMcpFailure,
-  ProjectId,
-} from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
-
-import * as Designs from "../../../design/Designs.ts";
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
-import * as McpInvocationContext from "../../McpInvocationContext.ts";
+} from "@t3tools/contracts/design";
+import { NonNegativeInt, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 
 const shared = {
   failure: OrchestratorMcpFailure,

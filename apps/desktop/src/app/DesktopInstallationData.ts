@@ -1,5 +1,6 @@
+import type { DesktopInstallationDataState } from "@t3tools/contracts/ipc";
 import * as NodeSqlite from "node:sqlite";
-import type { DesktopInstallationDataState } from "@t3tools/contracts";
+
 import * as DateTime from "effect/DateTime";
 import type * as PlatformError from "effect/PlatformError";
 import * as Context from "effect/Context";

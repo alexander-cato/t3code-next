@@ -7,12 +7,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  type EnvironmentId,
-  MessageId,
-  NATIVE_SUBAGENT_MESSAGE_MAX_LENGTH,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { type EnvironmentId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { NATIVE_SUBAGENT_MESSAGE_MAX_LENGTH } from "@t3tools/contracts/orchestrationV2";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { TextInput, View } from "react-native";

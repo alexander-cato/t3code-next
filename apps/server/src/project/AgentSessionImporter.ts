@@ -1,28 +1,33 @@
 import {
-  DEFAULT_MODEL,
-  DEFAULT_MODEL_BY_PROVIDER,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  DEFAULT_RUNTIME_MODE,
-  isRuntimeModeAbove,
   AgentSessionImportProjectChangedError,
   AgentSessionImportProjectNotFoundError,
   AgentSessionScanError,
   AgentSessionSource,
-  EventId,
-  MessageId,
-  ProjectId,
-  ProviderDriverKind,
-  ThreadId,
-  TurnItemId,
   type AgentSessionImportInput,
   type AgentSessionImportResult,
   type AgentSessionImportSource,
+} from "@t3tools/contracts/agentSessions";
+import {
+  EventId,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+  MessageId,
+} from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_MODEL, DEFAULT_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
+import {
   type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  DEFAULT_RUNTIME_MODE,
+  isRuntimeModeAbove,
+} from "@t3tools/contracts/providerPolicy";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
@@ -50,6 +55,12 @@ const IMPORT_EVENT_PREFIX = "agent-session-import:v2";
 const THREAD_METADATA_BATCH_SIZE = 10_000;
 const CLAUDE_SESSION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+type ImportSkipReason =
+  | AgentSessionScanner.AgentSessionSkipReason
+  | "thread-diverged"
+  | "thread-deleting"
+  | "failed";
 
 class AgentSessionUnresumableSessionError extends Schema.TaggedError<AgentSessionUnresumableSessionError>()(
   "AgentSessionUnresumableSessionError",
@@ -82,6 +93,15 @@ class AgentSessionThreadModifiedError extends Schema.TaggedError<AgentSessionThr
 ) {
   override get message(): string {
     return `Imported thread '${this.threadId}' already contains non-imported activity.`;
+  }
+}
+
+class NativeHistoryUnsupportedError extends Schema.TaggedError<NativeHistoryUnsupportedError>()(
+  "NativeHistoryUnsupportedError",
+  { threadId: ThreadId },
+) {
+  override get message(): string {
+    return `The agent of thread '${this.threadId}' cannot load its native session's history.`;
   }
 }
 
@@ -594,6 +614,11 @@ const make = Effect.gen(function* () {
     let conflictedCount = 0;
     let remainingCount = 0;
     let truncated = false;
+    const skipped = new Map<ImportSkipReason, number>();
+    const skip = (reason: ImportSkipReason) => {
+      skippedCount += 1;
+      skipped.set(reason, (skipped.get(reason) ?? 0) + 1);
+    };
 
     yield* Stream.runForEach(outcomes, (outcome) =>
       Effect.gen(function* () {
@@ -606,7 +631,7 @@ const make = Effect.gen(function* () {
           return;
         }
         if (outcome._tag === "Skipped") {
-          skippedCount += 1;
+          skip(outcome.reason);
           return;
         }
         const source = outcome.source;
@@ -696,7 +721,10 @@ const make = Effect.gen(function* () {
               });
               const existing = yield* Effect.option(orchestrator.getThreadRecords(threadId, []));
               if (Option.isSome(existing)) {
-                if (existing.value.thread.projectId !== input.projectId) {
+                if (
+                  existing.value.thread.deletedAt === null &&
+                  existing.value.thread.projectId !== input.projectId
+                ) {
                   return yield* new AgentSessionThreadProjectConflictError({
                     threadId,
                     expectedProjectId: input.projectId,
@@ -917,7 +945,7 @@ const make = Effect.gen(function* () {
                     });
                   });
               const committed = yield* commit;
-              if (committed === null) return false;
+              if (committed === null) return "thread-deleting" as const;
               if (committed.length === 0) return null;
               yield* persistRuntime;
               if (outcome.fullMessages !== undefined) {
@@ -933,7 +961,7 @@ const make = Effect.gen(function* () {
                 provider: outcome.thread.source,
                 sessionId: outcome.thread.providerSessionId,
                 cause,
-              }).pipe(Effect.as(false)),
+              }).pipe(Effect.as("failed" as const)),
             ),
           );
         if (imported === "conflict" || imported === "backfilledWithConflict") {
@@ -944,12 +972,18 @@ const make = Effect.gen(function* () {
           importedCount += 1;
         } else if (imported === "conflict") {
           outcome.releaseFullHistorySlot?.();
-        } else if (imported === false) {
+        } else if (imported === false || imported === "failed" || imported === "thread-deleting") {
           outcome.releaseFullHistorySlot?.();
-          skippedCount += 1;
+          skip(imported === false ? "thread-diverged" : imported);
         }
       }),
     );
+    if (skippedCount > 0) {
+      yield* Effect.logWarning("Skipped agent sessions during import", {
+        projectId: input.projectId,
+        skipped: Object.fromEntries(skipped),
+      });
+    }
 
     return {
       importedCount,
@@ -1032,6 +1066,7 @@ const make = Effect.gen(function* () {
           cwd: thread.worktreePath ?? input.workspaceRoot,
         },
         initialNativeThreadId: nativeThreadId,
+        requireExistingSession: true,
         ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
           ? {}
           : {
@@ -1039,7 +1074,15 @@ const make = Effect.gen(function* () {
             }),
       })
       .pipe(
-        Effect.flatMap((session) => session.readThreadSnapshot({ providerThread })),
+        Effect.flatMap(
+          Effect.fnUntraced(function* (session) {
+            // session/resume replays nothing, so its empty snapshot is not an empty conversation.
+            if (!session.providerSession.capabilities.threads.canReadThreadSnapshot) {
+              return yield* new NativeHistoryUnsupportedError({ threadId: input.threadId });
+            }
+            return yield* session.readThreadSnapshot({ providerThread });
+          }),
+        ),
         Effect.timeout(NATIVE_HISTORY_READ_TIMEOUT),
         Effect.scoped,
       );

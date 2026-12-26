@@ -1,4 +1,5 @@
-import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { CHATGPT_WORKSPACE_USAGE_LIMIT_CODE } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -152,6 +153,51 @@ describe("rankNeedsYou", () => {
       "sign_in",
       "workspace",
     ]);
+    const instanceId = ProviderInstanceId.make("signed-out");
+    const signIn = {
+      ...failed,
+      runtime: {
+        ...runtime,
+        lastErrorCode: "t3_provider_sign_in_required",
+        signInRequiredInstanceId: instanceId,
+      },
+    };
+    const provider = {
+      instanceId,
+      auth: { status: "authenticated" as const },
+      checkedAt: "2026-11-29T12:00:01.000Z",
+    };
+    const options = {
+      now: NOW,
+      delegatedUnderParent: new Set<string>(),
+      providersByEnvironment: new Map([[environmentId, [provider]]]),
+    };
+    expect(rankNeedsYou([signIn, { ...signIn, id: ThreadId.make("second") }], options)).toEqual([]);
+    expect(rankNeedsYou([failed], options)[0]?.failure).toBe("fetch");
+    expect(
+      rankNeedsYou([{ ...signIn, environmentId: EnvironmentId.make("other") }], options)[0]
+        ?.failure,
+    ).toBe("sign_in");
+    expect(
+      rankNeedsYou(
+        [{ ...signIn, runtime: { ...runtime, lastErrorCode: "t3_provider_sign_in_required" } }],
+        options,
+      )[0]?.failure,
+    ).toBe("sign_in");
+    for (const snapshot of [
+      { ...provider, checkedAt: NOW },
+      { ...provider, instanceId: runtime.providerInstanceId },
+      { ...provider, auth: { status: "unknown" as const } },
+      { ...provider, auth: { status: "unauthenticated" as const } },
+      { ...provider, checkedAt: "2026-11-29T11:59:59.000Z" },
+    ]) {
+      expect(
+        rankNeedsYou([signIn], {
+          ...options,
+          providersByEnvironment: new Map([[environmentId, [snapshot]]]),
+        })[0]?.failure,
+      ).toBe("sign_in");
+    }
     expect(JSON.stringify(entries)).not.toMatch(/Bearer|GitVcsDriver/);
     expect(rank([{ ...failed, lastVisitedAt: NOW }])).toEqual([]);
     expect(rank([{ ...failed, runtime: { ...runtime, status: "preparing" } }])).toEqual([]);

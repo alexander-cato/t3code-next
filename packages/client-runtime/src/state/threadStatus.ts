@@ -1,4 +1,5 @@
-import { isOrchestratorThreadId } from "@t3tools/contracts";
+import { isOrchestratorThreadId } from "@t3tools/contracts/orchestrators";
+
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
 
@@ -40,7 +41,7 @@ export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRu
   readonly source?:
     | Pick<
         EnvironmentThreadShell["source"],
-        "id" | "latestRunQuiet" | "quietCompletion" | "readPosition"
+        "id" | "latestRunQuiet" | "lastResultAt" | "quietCompletion" | "readPosition"
       >
     | undefined;
 };
@@ -60,8 +61,8 @@ export function isExplicitThreadUnread(
 
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
   const completedAt = thread.latestRun?.completedAt;
-  if (!completedAt) return false;
   if (
+    completedAt &&
     thread.source?.quietCompletion &&
     isOrchestratorThreadId(thread.source.id) &&
     thread.latestRun?.status === "completed"
@@ -71,13 +72,15 @@ export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolea
       ? isExplicitThreadUnread(thread.lastVisitedAt, completedAt)
       : position.before === true;
   }
+  // A scheduled check that said nothing has no result to mark Done, but the one before it may.
+  const completedAtMs =
+    thread.source?.latestRunQuiet === true
+      ? (thread.source.lastResultAt?.epochMilliseconds ?? NaN)
+      : Date.parse(completedAt ?? "");
+  if (Number.isNaN(completedAtMs)) return false;
   if (thread.latestRun?.status === "interrupted" || thread.latestRun?.status === "cancelled") {
     return false;
   }
-  // A scheduled check that said nothing has no result to mark Done.
-  if (thread.source?.latestRunQuiet === true) return false;
-  const completedAtMs = Date.parse(completedAt);
-  if (Number.isNaN(completedAtMs)) return false;
   if (!thread.lastVisitedAt) return false;
   const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
   if (Number.isNaN(lastVisitedAtMs)) return true;

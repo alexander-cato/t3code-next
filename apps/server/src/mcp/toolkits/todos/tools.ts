@@ -1,6 +1,13 @@
+import * as Schema from "effect/Schema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
+
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as Todos from "../../../todos/Todos.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  OrchestratorMcpFailure,
-  ProjectId,
   Todo,
   TodoDeleteResult,
   TodoDoneLimit,
@@ -11,13 +18,7 @@ import {
   TodoPriority,
   TodoStatus,
   TodoTitle,
-} from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
-
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
-import * as Todos from "../../../todos/Todos.ts";
-import * as McpInvocationContext from "../../McpInvocationContext.ts";
+} from "@t3tools/contracts/todos";
 
 const shared = {
   failure: OrchestratorMcpFailure,

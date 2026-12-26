@@ -4,16 +4,17 @@ import {
   MessageId,
   ProviderThreadId,
   ProviderSessionId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   RuntimeRequestId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   WORKSPACE_MISSING_ERROR_CODE,
   type OrchestrationV2RunStatus,
   type OrchestrationV2RuntimeRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import {
   usageLimitBlockedRun,
@@ -145,11 +146,18 @@ describe("thread execution presentation", () => {
         updatedAt: DateTime.subtract(now, { minutes: 1 }),
       };
       const other = { ...retained, id: ProviderSessionId.make("failed-session:b") };
+      const previousInstance = ProviderInstanceId.make("previous");
       expect(
-        deriveThreadRuntime({ ...projection, turnItems, providerSessions: [retained, other] }),
+        deriveThreadRuntime({
+          ...projection,
+          runs: [{ ...failed, providerInstanceId: previousInstance }],
+          turnItems,
+          providerSessions: [session("Unrelated newer error"), other],
+        }),
       ).toMatchObject({
         lastError: "Start failed",
         lastErrorCode: code,
+        signInRequiredInstanceId: code === "t3_provider_sign_in_required" ? previousInstance : null,
         lastErrorSource: "limit-error@2026-07-28T10:00:00.000Z",
       });
       expect(

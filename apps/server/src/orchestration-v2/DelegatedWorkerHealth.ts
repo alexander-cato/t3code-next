@@ -1,10 +1,3 @@
-import {
-  CommandId,
-  isOrchestrationV2WorkActive,
-  MessageId,
-  type OrchestrationV2ThreadShell,
-  type ThreadId,
-} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -24,6 +17,11 @@ import {
   WORKER_START_TIMEOUT,
   workerToolTypes,
 } from "./workerHealth.ts";
+import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 
 export class DelegatedWorkerHealth extends Context.Service<
   DelegatedWorkerHealth,

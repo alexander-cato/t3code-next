@@ -1,28 +1,34 @@
-import {
-  OrchestratorAgentLimit,
-  OrchestratorDecisionInput,
-  OrchestratorDecisionResult,
-  OrchestratorList,
-  OrchestratorHistoryInput,
-  OrchestratorWorkPage,
-  OrchestratorEvidence,
-  OrchestratorTaskPlan,
-  OrchestratorTask,
-  ProjectId,
-  TrimmedNonEmptyString,
-  OrchestratorMcpFailure,
-  ThreadId,
-  RunId,
-  TurnItemId,
-} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import { OrchestratorService } from "../../../orchestrators/OrchestratorService.ts";
 import { OrchestratorDecisions } from "../../../orchestrators/OrchestratorDecisions.ts";
 import { OrchestratorMcpService } from "../../OrchestratorMcpService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import {
+  OrchestratorAgentLimit,
+  OrchestratorList,
+  OrchestratorHistoryInput,
+  OrchestratorWorkPage,
+  OrchestratorEvidence,
+  OrchestratorTaskPlan,
+  OrchestratorTask,
+} from "@t3tools/contracts/orchestrators";
+import {
+  OrchestratorDecisionInput,
+  OrchestratorDecisionResult,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  ProjectId,
+  TrimmedNonEmptyString,
+  ThreadId,
+  RunId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 
 const OrchestratorTool = Tool.make("t3_orchestrator", {
   description:

@@ -5,7 +5,8 @@ import {
   PROVIDER_SIGN_IN_REQUIRED_CODE,
   RESTORED_WORKSPACE_SETUP_FAILED_CODE,
   WORKSPACE_MISSING_ERROR_CODE,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { CHATGPT_WORKSPACE_USAGE_LIMIT_CODE } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import {
@@ -536,14 +537,24 @@ export function unseenRunBlocker(
     EnvironmentThreadShell,
     "runtime" | "latestRun" | "lastVisitedAt" | "settledAt" | "unreadAfterSettlement"
   >,
+  providers?: ReadonlyArray<Pick<ServerProvider, "instanceId" | "auth" | "checkedAt">>,
 ) {
   const { runtime } = thread;
   if (!hasUnseenRunFailure(thread) || (runtime && runtime.status !== "failed")) return null;
   switch (runtime?.lastErrorCode) {
     case RESTART_PROMPT_UNCONFIRMED:
       return "unconfirmed";
-    case PROVIDER_SIGN_IN_REQUIRED_CODE:
-      return "sign_in";
+    case PROVIDER_SIGN_IN_REQUIRED_CODE: {
+      const instanceId = runtime.signInRequiredInstanceId;
+      const completedAt = thread.latestRun?.completedAt;
+      const provider = providers?.find((entry) => entry.instanceId === instanceId);
+      return instanceId != null &&
+        completedAt != null &&
+        provider?.auth.status === "authenticated" &&
+        Date.parse(provider.checkedAt) > Date.parse(completedAt)
+        ? null
+        : "sign_in";
+    }
     case RESTORED_WORKSPACE_SETUP_FAILED_CODE:
       return "workspace";
     case WORKSPACE_MISSING_ERROR_CODE:

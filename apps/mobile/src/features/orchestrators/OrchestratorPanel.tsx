@@ -13,16 +13,16 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   isGlobalOrchestratorThreadId,
-  CLIENT_GUARDED_RPC_SCOPES,
   isOrchestratorThreadId,
-  WS_METHODS,
-  type EnvironmentId,
   type OrchestratorBrief,
-  type ScopedThreadRef,
   type ProjectTaskState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrators";
+import { CLIENT_GUARDED_RPC_SCOPES } from "@t3tools/contracts/clientRpcPermissions";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useState } from "react";
 import { Keyboard, Platform, Pressable, ScrollView, View } from "react-native";

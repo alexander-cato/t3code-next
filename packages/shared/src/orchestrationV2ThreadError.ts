@@ -2,15 +2,13 @@ import {
   PROVIDER_SIGN_IN_REQUIRED_CODE,
   RESTORED_WORKSPACE_SETUP_FAILED_CODE,
   RESTART_PROMPT_UNCONFIRMED,
-} from "@t3tools/contracts";
-import type {
-  OrchestrationV2LimitRecovery,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2ProviderSession,
-  OrchestrationV2Run,
-  ProviderInstanceId,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+  type OrchestrationV2LimitRecovery,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;
@@ -72,21 +70,29 @@ export function latestBoundProviderSession(projection: {
   return latest;
 }
 
-/** Startup can fail before a new session attaches, leaving the previous session's error bound. */
+/** The bound session can predate startup or belong to a provider selected after the run failed. */
 export function threadErrorSummaryForItem(
   item: ErrorTurnItem | null,
   sessionError: string | null,
   sessionUpdatedAt: DateTime.Utc | string | null,
+  runInstanceId: ProviderInstanceId | null,
+  boundInstanceId: ProviderInstanceId,
 ) {
   const retained =
     item !== null &&
     sessionError !== null &&
-    sessionUpdatedAt !== null &&
     (item.failure.code === PROVIDER_SIGN_IN_REQUIRED_CODE ||
       item.failure.code === RESTORED_WORKSPACE_SETUP_FAILED_CODE) &&
-    DateTime.toEpochMillis(DateTime.makeUnsafe(sessionUpdatedAt)) <=
-      DateTime.toEpochMillis(item.completedAt ?? item.updatedAt);
-  return threadErrorSummary(item?.failure ?? null, retained ? null : sessionError);
+    ((runInstanceId !== null && runInstanceId !== boundInstanceId) ||
+      (sessionUpdatedAt !== null &&
+        DateTime.toEpochMillis(DateTime.makeUnsafe(sessionUpdatedAt)) <=
+          DateTime.toEpochMillis(item.completedAt ?? item.updatedAt)));
+  const summary = threadErrorSummary(item?.failure ?? null, retained ? null : sessionError);
+  return {
+    ...summary,
+    signInRequiredInstanceId:
+      summary.lastErrorCode === PROVIDER_SIGN_IN_REQUIRED_CODE ? runInstanceId : null,
+  };
 }
 
 export function threadErrorSummary(
@@ -263,13 +269,15 @@ export function usageLimitRunPresentedAsLatest(
 export function latestUnheldRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): OrchestrationV2Run | null {
-  let latest: OrchestrationV2Run | null = null;
-  for (const run of runs) {
-    if (run.status === "queued" && run.queueHeld === true) continue;
-    if (outlivedBeforeStart(run, runs)) continue;
-    if (latest === null || run.ordinal > latest.ordinal) latest = run;
-  }
-  return latest;
+  // Newest first, since each skipped run is checked against every other run.
+  return (
+    [...runs]
+      .sort((left, right) => right.ordinal - left.ordinal)
+      .find(
+        (run) =>
+          !(run.status === "queued" && run.queueHeld === true) && !outlivedBeforeStart(run, runs),
+      ) ?? null
+  );
 }
 
 // Steering a queued message cancels its run before it starts and hands the message to the

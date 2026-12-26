@@ -1,11 +1,13 @@
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ScopedThreadRef } from "@t3tools/contracts";
+import { insertInAddedOrder } from "@t3tools/client-runtime/state/attachments";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { mergeSharedText } from "../features/sharing/incomingShareModel.ts";
 import {
-  beginDraftImport,
   copySharedAttachmentFiles,
   readDraftAttachments,
   restoreDraftAttachments,
+  trackDraftImport,
 } from "./composerAttachments.ts";
 import { discardAttachmentFiles } from "./attachmentCache.ts";
 import {
@@ -35,55 +37,50 @@ export async function receiveComposerShare(
   const key = `${ref.environmentId}:${ref.threadId}`;
   const owner = currentQueuedRunEdit(ref);
   const saving = isQueuedRunEditSaving(ref);
-  const finish = beginDraftImport(key);
-  const { environmentId } = ref;
-  let copy: Awaited<ReturnType<typeof copySharedAttachmentFiles>>;
-  try {
+  return trackDraftImport(key, async (isCurrent, addition) => {
+    const { environmentId } = ref;
     await waitForComposerDraftsLoaded();
-    if (!destinationCurrent()) {
-      finish();
-      return null;
-    }
+    if (!destinationCurrent()) return null;
     const remaining = Math.max(
       0,
       PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(key).length,
     );
-    copy = await copySharedAttachmentFiles({
+    const copy = await copySharedAttachmentFiles({
       environmentId,
       fileURLs: share.fileURLs,
       remaining,
     });
-  } catch (error) {
-    finish();
-    throw error;
-  }
-  const owned = finish();
-  const { attachments, warnings } = copy;
-  const edit = currentQueuedRunEdit(ref);
-  const displaced = !owned || saving || edit !== owner || isQueuedRunEditSaving(ref);
-  const current = readDraftAttachments(key);
-  const mustDefer =
-    displaced ||
-    owner !== null ||
-    edit !== null ||
-    current.length + attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
-  if (!destinationCurrent() || (mustDefer && copy.copyFailed)) {
-    discardAttachmentFiles(attachments);
-    return null;
-  }
-  if (!share.text && attachments.length === 0) return mustDefer ? null : warnings;
-  if (mustDefer) {
-    deferDraft(key, { text: share.text, records: [], attachments });
+    const { attachments, warnings } = copy;
+    const edit = currentQueuedRunEdit(ref);
+    const displaced = !isCurrent() || saving || edit !== owner || isQueuedRunEditSaving(ref);
+    const current = readDraftAttachments(key);
+    const mustDefer =
+      displaced ||
+      owner !== null ||
+      edit !== null ||
+      current.length + attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
+    if (!destinationCurrent() || (mustDefer && copy.copyFailed)) {
+      discardAttachmentFiles(attachments);
+      return null;
+    }
+    if (!share.text && attachments.length === 0) return mustDefer ? null : warnings;
+    if (mustDefer) {
+      deferDraft(key, { text: share.text, records: [], attachments });
+      return warnings;
+    }
+    if (share.text) {
+      const draft = readComposerDraft(key);
+      const text = mergeSharedText(draft.text, share.text);
+      setComposerDraftText(key, text);
+      draftLoaders.get(key)?.replace(text);
+    }
+    if (attachments.length > 0) {
+      restoreDraftAttachments(
+        key,
+        environmentId,
+        insertInAddedOrder(current, attachments, addition),
+      );
+    }
     return warnings;
-  }
-  if (share.text) {
-    const draft = readComposerDraft(key);
-    const text = mergeSharedText(draft.text, share.text);
-    setComposerDraftText(key, text);
-    draftLoaders.get(key)?.replace(text);
-  }
-  if (attachments.length > 0) {
-    restoreDraftAttachments(key, environmentId, [...current, ...attachments]);
-  }
-  return warnings;
+  });
 }

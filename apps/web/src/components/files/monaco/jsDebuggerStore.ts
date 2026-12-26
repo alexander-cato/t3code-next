@@ -1,4 +1,5 @@
-import type { EnvironmentId, JsDebuggerBreakpoints } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { JsDebuggerBreakpoints } from "@t3tools/contracts/jsDebugger";
 import { create } from "zustand";
 
 import { normalizeBreakpointLines } from "./monacoSupport";

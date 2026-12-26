@@ -1,10 +1,3 @@
-import {
-  McpConnectorConfig,
-  McpConnectorError,
-  type McpConnectorStatus,
-  type McpToolDescriptor,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -23,6 +16,13 @@ import {
   upstreamFailed,
   withConnectorSession,
 } from "./ConnectorHttp.ts";
+import {
+  McpConnectorConfig,
+  McpConnectorError,
+  type McpConnectorStatus,
+  type McpToolDescriptor,
+} from "@t3tools/contracts/mcpConnectors";
+import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 const REGISTRY_KEY = "mcp-connector-registry";
 const MAX_CONNECTORS = 32;

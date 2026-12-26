@@ -5,7 +5,8 @@ import {
   HostComputerUseSession,
   HostComputerUseState,
   HostComputerUseTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/hostComputerUse";
+
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as MacHostComputerUse from "../../computerUse/MacHostComputerUse.ts";

@@ -1,17 +1,19 @@
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   isOrchestratorThreadId,
-  isWellKnownTaskStageKey,
-  type ProjectId,
   type ProjectTask,
   type ProjectTaskState,
-  type ScopedThreadRef,
+} from "@t3tools/contracts/orchestrators";
+import {
+  isWellKnownTaskStageKey,
   type TaskStage,
-  type ThreadId,
   type WellKnownTaskStageKey,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/taskStage";
+
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, type M } from "gt-i18n";
 
 import {

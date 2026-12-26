@@ -5,9 +5,10 @@ import {
   editedMessageError,
   readLastFinishedRunId,
 } from "@t3tools/client-runtime/state/thread-rewind";
-import { CommandId, MessageId, type RunId, type ScopedThreadRef } from "@t3tools/contracts";
+import { CommandId, MessageId, type RunId } from "@t3tools/contracts/baseSchemas";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T3UIKit } from "app-t3uikit";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { renderRoot, Text, TextInput, ViewController } from "nitro-ui-renderer";
 import { useState } from "react";

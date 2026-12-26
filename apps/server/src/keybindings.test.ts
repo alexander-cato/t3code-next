@@ -1,4 +1,8 @@
-import { KeybindingRule, KeybindingsConfig } from "@t3tools/contracts";
+import {
+  KeybindingRule,
+  KeybindingsConfig,
+  KeybindingsConfigError,
+} from "@t3tools/contracts/keybindings";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { assertFailure } from "@effect/vitest/utils";
@@ -11,7 +15,6 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "./config.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as SharedKeybindings from "@t3tools/shared/keybindings";
-import { KeybindingsConfigError } from "@t3tools/contracts";
 
 const KeybindingsConfigJson = Schema.fromJsonString(KeybindingsConfig);
 const encodeKeybindingsConfigJson = Schema.encodeEffect(KeybindingsConfigJson);
@@ -314,6 +317,57 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       yield* keybindings.upsertKeybindingRule(retired);
       yield* keybindings.syncDefaultKeybindingsOnStartup;
       assert.deepEqual(yield* saved, [custom, inbox, retired]);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
+  it.effect("adds Ctrl+Tab to stable configs that already recorded the first migrations", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const saved: readonly KeybindingRule[] = [
+        { key: "mod+alt+[", command: "workspace.previousTab", when: "!terminalFocus" },
+        { key: "mod+alt+]", command: "workspace.nextTab", when: "!terminalFocus" },
+      ];
+      const keybindings = yield* Keybindings.Keybindings;
+      const tabRulesAfterSync = Effect.gen(function* () {
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+        const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+        return persisted.filter((rule) => rule.key.endsWith("+tab"));
+      });
+      const tabRulesAfterUpgrade = Effect.fnUntraced(function* (rules: readonly KeybindingRule[]) {
+        yield* writeKeybindingsConfig(keybindingsConfigPath, rules);
+        yield* fileSystem.writeFileString(
+          path.join(path.dirname(keybindingsConfigPath), "keybindings-migrations"),
+          "workspace.nextTab:ctrl+tab\nworkspace.previousTab:ctrl+shift+tab\n",
+        );
+        return yield* tabRulesAfterSync;
+      });
+      assert.deepEqual(yield* tabRulesAfterUpgrade(saved), [
+        { key: "ctrl+tab", command: "workspace.nextTab", when: "isDesktop" },
+        { key: "ctrl+shift+tab", command: "workspace.previousTab", when: "isDesktop" },
+      ]);
+
+      // Deleting them afterwards sticks.
+      yield* writeKeybindingsConfig(keybindingsConfigPath, saved);
+      assert.deepEqual(yield* tabRulesAfterSync, []);
+
+      // A condition the user narrowed is not widened by a second rule.
+      const narrowed: readonly KeybindingRule[] = [
+        { key: "ctrl+tab", command: "workspace.nextTab", when: "isDesktop && !terminalFocus" },
+        {
+          key: "ctrl+shift+tab",
+          command: "workspace.previousTab",
+          when: "isDesktop && !terminalFocus",
+        },
+      ];
+      assert.deepEqual(yield* tabRulesAfterUpgrade([...saved, ...narrowed]), narrowed);
+
+      // A direction the user moved to another key keeps only that key.
+      const remapped: KeybindingRule = { key: "ctrl+alt+y", command: "workspace.nextTab" };
+      assert.deepEqual(yield* tabRulesAfterUpgrade([...saved, remapped]), [
+        { key: "ctrl+shift+tab", command: "workspace.previousTab", when: "isDesktop" },
+      ]);
     }).pipe(Effect.provide(layerKeybindings())),
   );
 

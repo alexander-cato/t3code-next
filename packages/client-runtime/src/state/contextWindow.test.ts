@@ -1,13 +1,8 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderThreadId,
-  RunAttemptId,
-  RunId,
-  type ServerProvider,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { RunAttemptId, ProviderThreadId, RunId } from "@t3tools/contracts/baseSchemas";
+
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import {
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
   formatClaudeResumeCompactionQuestion,

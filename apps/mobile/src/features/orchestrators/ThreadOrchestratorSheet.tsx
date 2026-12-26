@@ -27,17 +27,14 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationReadScope,
-  AuthOrchestrationOperateScope,
   isGlobalOrchestratorThreadId,
   type OrchestratorHistoryItem,
-  type ProjectId,
   type ProjectTaskState,
-  type EnvironmentId,
   ORCHESTRATOR_MAX_AGENT_LIMIT,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrators";
+import { type ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { TaskStagePosition } from "@t3tools/shared/taskStages";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";

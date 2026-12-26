@@ -1,11 +1,12 @@
+import { ServerHealth, SERVER_HEALTH_PATH } from "@t3tools/contracts/server";
+
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-// oxlint-disable-next-line eslint/no-restricted-imports -- The host health schema has no subpath, and tests never load in the Worker.
-import { ServerHealth, SERVER_HEALTH_PATH } from "@t3tools/contracts";
+
 import { RelayApi, RelayDpopClientAuth, RelayClientPrincipal } from "@t3tools/contracts/relay";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -16,15 +17,14 @@ import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientRequest,
-  HttpClientResponse,
-  HttpRouter,
-  HttpServer,
-} from "effect/http";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { makePgliteRelayDb } from "../../testkit/PGliteRelayDb.ts";
@@ -36,7 +36,7 @@ import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as EnvironmentConnector from "./EnvironmentConnector.ts";
-import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
+import type * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 
 const cloudKeyPair = NodeCrypto.generateKeyPairSync("ed25519", {
   privateKeyEncoding: { format: "pem", type: "pkcs8" },
@@ -73,62 +73,45 @@ function layerConnectorTest(
     Layer.provide(CloudMintSigner.layer),
     Layer.provide(NodeCryptoLayer.layer),
     Layer.provide(Layer.succeed(EnvironmentLinks.EnvironmentLinks, links)),
-    Layer.provide(
-      Layer.succeed(ManagedEndpointAllocations.ManagedEndpointAllocations, makeAllocations()),
-    ),
     Layer.provide(RelayConfiguration.layer(settings)),
     Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(execute))),
   );
 }
 
-function makeAllocations(): ManagedEndpointAllocations.ManagedEndpointAllocations["Service"] {
-  const allocation: ManagedEndpointAllocations.ManagedEndpointAllocation = {
-    userId: "user_123",
-    environmentId: "env-connector-test",
-    hostname: "env.example.test",
-    tunnelId: "tunnel-id",
-    tunnelName: "tunnel-name",
-    dnsRecordId: "dns-record-id",
-    readyAt: "2026-05-25T00:00:00.000Z",
-    origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
-    updatedAt: "2026-05-25T00:00:00.000Z",
-    generation: 1,
-    tunnelReleasedAt: null,
-    connectorToken: null,
-  };
-  return {
-    getByTunnelName: () => Effect.die("unused getByTunnelName"),
-    get: () => Effect.succeed(allocation),
-    reserve: () => Effect.die("unused"),
-    recordTunnel: () => Effect.die("unused"),
-    recordDns: () => Effect.die("unused"),
-    markReady: () => Effect.die("unused"),
-    recordConnectorToken: () => Effect.die("unused"),
-    enableRecovery: () => Effect.die("unused"),
-    listByTunnelNames: () => Effect.die("unused"),
-    claimRelease: () => Effect.die("unused"),
-    withClaimedTunnel: () => Effect.die("unused"),
-    claimDeprovision: () => Effect.die("unused"),
-    removeClaimed: () => Effect.die("unused"),
-  };
-}
-
+const allocation: ManagedEndpointAllocations.ManagedEndpointAllocation = {
+  userId: "user_123",
+  environmentId: "env-connector-test",
+  hostname: "env.example.test",
+  tunnelId: "tunnel-id",
+  tunnelName: "tunnel-name",
+  dnsRecordId: "dns-record-id",
+  readyAt: "2026-05-25T00:00:00.000Z",
+  origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+  updatedAt: "2026-05-25T00:00:00.000Z",
+  generation: 1,
+  tunnelReleasedAt: null,
+  connectorToken: null,
+};
 function makeLinks(environmentPublicKey: string): EnvironmentLinks.EnvironmentLinks["Service"] {
   return {
     upsert: () => Effect.void,
     listDeliveryUsersForEnvironment: () => Effect.succeed([]),
     listForUser: () => Effect.succeed([]),
-    getForUser: () =>
+    getForUser: () => Effect.die("unused"),
+    getWithAllocationForUser: () =>
       Effect.succeed({
-        environmentId: "env-connector-test" as never,
-        label: "Connector Test Environment",
-        endpoint: {
-          httpBaseUrl: "https://env.example.test/",
-          wsBaseUrl: "wss://env.example.test/ws",
-          providerKind: "cloudflare_tunnel",
+        allocation,
+        link: {
+          environmentId: "env-connector-test" as never,
+          label: "Connector Test Environment",
+          endpoint: {
+            httpBaseUrl: "https://env.example.test/",
+            wsBaseUrl: "wss://env.example.test/ws",
+            providerKind: "cloudflare_tunnel",
+          },
+          linkedAt: "2026-05-25T00:00:00.000Z",
+          environmentPublicKey,
         },
-        linkedAt: "2026-05-25T00:00:00.000Z",
-        environmentPublicKey,
       }),
     findActiveManagedForEnvironment: () => Effect.succeed([]),
     updateLiveActivityPreference: () => Effect.die("unexpected Live Activity preference update"),

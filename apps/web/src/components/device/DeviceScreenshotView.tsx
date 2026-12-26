@@ -2,7 +2,8 @@ import {
   captureDeviceScreenshotDataUrl,
   DeviceScreenshotError,
 } from "@t3tools/client-runtime/device/screenshot";
-import type { DeviceSummary, EnvironmentId } from "@t3tools/contracts";
+import type { DeviceSummary } from "@t3tools/contracts/device";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
 import { useState } from "react";

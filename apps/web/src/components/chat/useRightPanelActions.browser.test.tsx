@@ -1,12 +1,10 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type DeviceServiceState,
-  type ScopedThreadRef,
-  ThreadId,
-  type VirtualMachineState,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { DeviceServiceState } from "@t3tools/contracts/device";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { VirtualMachineState } from "@t3tools/contracts/virtualMachine";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it } from "vite-plus/test";
 

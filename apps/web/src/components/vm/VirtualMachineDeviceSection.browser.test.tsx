@@ -1,12 +1,8 @@
 import "~/index.css";
-import {
-  AuthOrchestrationReadScope,
-  type AuthEnvironmentScope,
-  ThreadId,
-  VirtualMachineError,
-  type VirtualMachineState,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { VirtualMachineError, type VirtualMachineState } from "@t3tools/contracts/virtualMachine";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

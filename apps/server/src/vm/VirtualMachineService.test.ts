@@ -3,13 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import {
-  EventId,
-  ThreadId,
-  VirtualMachineError,
-  VirtualMachineSavedPolicy,
-  VIRTUAL_MACHINE_RETENTION_DAYS,
-} from "@t3tools/contracts";
+
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Scope from "effect/Scope";
@@ -35,6 +29,12 @@ import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as McpToolAccessTestkit from "../mcp/McpToolAccess.testkit.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as VirtualMachineService from "./VirtualMachineService.ts";
+import { EventId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  VirtualMachineError,
+  VirtualMachineSavedPolicy,
+  VIRTUAL_MACHINE_RETENTION_DAYS,
+} from "@t3tools/contracts/virtualMachine";
 
 const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const encodeVmError = Schema.encodeSync(VirtualMachineError);
@@ -1763,6 +1763,26 @@ it.effect("a closed or reopened session reports its own reason, not another thre
       yield* vms.configure(false);
       yield* vms.configure(true);
       expect((yield* run(threadId)).closedBy).toBe("disable");
+    }),
+  ),
+);
+
+it.effect("bulk shutdown cannot suspend a VM closed while device shutdown was pending", () =>
+  provide(
+    Effect.gen(function* () {
+      const { vms, calls } = yield* fixture();
+      yield* vms.open({ name: "native-tile", threadId });
+      const devicesClosed = yield* Deferred.make<void>();
+      const [session] = (yield* vms.state).sessions;
+      const pending = yield* Deferred.await(devicesClosed).pipe(
+        Effect.andThen(vms.stop(session!.name, { forThread: threadId, preserve: true })),
+        Effect.flip,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* vms.close({ name: "native-tile", threadId });
+      yield* Deferred.succeed(devicesClosed, undefined);
+      expect((yield* Fiber.join(pending)).reason).toBe("not-open");
+      expect(calls.some((call) => call.args.includes("suspend"))).toBe(false);
     }),
   ),
 );

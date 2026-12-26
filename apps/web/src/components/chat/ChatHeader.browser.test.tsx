@@ -1,7 +1,12 @@
-import { EnvironmentId, ProjectId, type ProjectTaskPage, ThreadId } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { EnvironmentId, ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import { render } from "../../../test/render";
+import { orchestratorEnvironment } from "../../state/orchestrators";
+import { ChatHeader } from "./ChatHeader";
+import type { ProjectTaskPage } from "@t3tools/contracts/orchestrators";
 
 const persisted = vi.hoisted(() => ({ title: "" }));
 const openMenu = vi.hoisted(() => vi.fn());
@@ -19,7 +24,11 @@ vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) 
     }) as never,
 }));
 vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
-  useThreadActionMenu: () => ({ openMenu, closeMenu: () => {}, readMenu: () => null }),
+  useThreadActionMenu: ({ threadRef }) => ({
+    openMenu: () => openMenu(threadRef?.threadId),
+    closeMenu: () => {},
+    readMenu: () => null,
+  }),
 }));
 
 vi.mock(import("../../state/orchestrators"), async (original) => ({
@@ -31,10 +40,7 @@ vi.mock(import("../../state/shell"), async (original) => ({
   useEnvironmentShellStatus: () => "live" as const,
 }));
 
-import { render } from "../../../test/render";
-import { orchestratorEnvironment } from "../../state/orchestrators";
 import ProjectTasksPanel from "../orchestrator/ProjectTasksPanel";
-import { ChatHeader } from "./ChatHeader";
 
 function header(title: string) {
   return (
@@ -188,4 +194,33 @@ it("keeps project tasks scoped when searching, filtering or paging past the chat
   await expect
     .element(screen.getByRole("searchbox", { name: "Search tasks" }))
     .not.toBeInTheDocument();
+});
+
+it("does not open the current thread's menu when the parent is right-clicked", async () => {
+  openMenu.mockClear();
+  await using screen = await render(
+    <ChatHeader
+      activeThreadEnvironmentId={EnvironmentId.make("environment")}
+      activeThreadId={ThreadId.make("thread")}
+      activeThreadTitle="Child thread"
+      isServerThread
+      activeProject={null}
+      originTitle="Parent thread"
+      originDescription="Open parent thread: Parent thread"
+      onOpenOrigin={() => {}}
+      originThreadEnvironmentId={EnvironmentId.make("environment")}
+      originThreadId={ThreadId.make("parent")}
+      rightPanelOpen={false}
+    />,
+  );
+  await screen
+    .getByRole("button", { name: "Open parent thread: Parent thread" })
+    .click({ button: "right" });
+  expect(openMenu).not.toHaveBeenCalledWith("thread");
+  expect(openMenu).toHaveBeenLastCalledWith("parent");
+
+  await screen
+    .getByRole("button", { name: "Thread actions for Child thread" })
+    .click({ button: "right" });
+  expect(openMenu).toHaveBeenLastCalledWith("thread");
 });

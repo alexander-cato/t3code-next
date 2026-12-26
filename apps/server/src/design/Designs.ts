@@ -1,16 +1,3 @@
-import {
-  type Design,
-  type DesignCreateInput,
-  type DesignDeleteInput,
-  type DesignDeleteResult,
-  DesignError,
-  DesignId,
-  DesignLayer,
-  type DesignLibrary,
-  type DesignUpdateInput,
-  DESIGNS_PER_PROJECT_MAX,
-  ProjectId,
-} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -25,6 +12,19 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProjectService from "../project/ProjectService.ts";
 import { applyDesignChanges } from "./designLayers.ts";
+import {
+  type Design,
+  type DesignCreateInput,
+  type DesignDeleteInput,
+  type DesignDeleteResult,
+  DesignError,
+  DesignId,
+  DesignLayer,
+  type DesignLibrary,
+  type DesignUpdateInput,
+  DESIGNS_PER_PROJECT_MAX,
+} from "@t3tools/contracts/design";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 
 export class Designs extends Context.Service<
   Designs,

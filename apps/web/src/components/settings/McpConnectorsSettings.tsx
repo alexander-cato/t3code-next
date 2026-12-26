@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, McpConnectorStatus, ProviderInstanceId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { McpConnectorStatus } from "@t3tools/contracts/mcpConnectors";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { CheckIcon, CopyIcon, EllipsisIcon, ExternalLinkIcon, PlusIcon } from "lucide-react";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useId, useRef, useState } from "react";

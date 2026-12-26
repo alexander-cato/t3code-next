@@ -1,9 +1,11 @@
-import { describe, expect, it, vi } from "vite-plus/test";
 import type {
   HostComputerUseAction,
   HostComputerUseAuditEntry,
   HostComputerUseGrant,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/hostComputerUse";
+
+import { describe, expect, it, vi } from "vite-plus/test";
+
 import { createHostComputerUse, type NativeTarget } from "./HostComputerUse.ts";
 import type { AgentSocketInput } from "./HostComputerUseAgent.ts";
 

@@ -1,4 +1,5 @@
-import { type RuntimeRequestId, type ScopedThreadRef } from "@t3tools/contracts";
+import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { markdownFieldsDirection, markdownProseDirection, textDirection } from "~/textDirection";
 import { useGT } from "gt-react";
 import {
@@ -12,6 +13,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { flushSync } from "react-dom";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { isDirectChoice } from "@t3tools/client-runtime/state/question-inbox";
 import { SendIcon } from "lucide-react";
@@ -118,11 +120,26 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   );
   const isCollapsed = collapsedQuestionId !== null && collapsedQuestionId === activeQuestion?.id;
 
-  const handleOptionSelection = (questionId: string, optionValue: string) => {
-    if (responseDisabled || !activeQuestion || activeQuestion.id !== questionId) return;
-    if (!onToggleOption(questionId, optionValue)) return;
-    if (direct) return onAdvance();
-    if (activeQuestion.multiSelect || progress.isLastQuestion) return;
+  const autoAdvanceTimer = useRef<number | null>(null);
+  const cancelAutoAdvance = useStableCallback(() => {
+    if (autoAdvanceTimer.current === null) return;
+    window.clearTimeout(autoAdvanceTimer.current);
+    autoAdvanceTimer.current = null;
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the timer belongs to one answerable question
+  useEffect(() => {
+    if (responseDisabled || activeQuestion?.id === undefined) return;
+    return cancelAutoAdvance;
+  }, [activeQuestion?.id, responseDisabled, cancelAutoAdvance]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- typing replaces the selection before its timer fires
+  useEffect(() => {
+    if (progress.customAnswer.length > 0) cancelAutoAdvance();
+  }, [progress.customAnswer, cancelAutoAdvance]);
+
+  const advanceWithFocus = useStableCallback(() => {
+    autoAdvanceTimer.current = null;
     const hadFocus = optionsRef.current?.contains(ownerDocument.activeElement) ?? false;
     flushSync(onAdvance);
     const options = optionsRef.current;
@@ -131,6 +148,15 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       options.querySelector<HTMLElement>('[aria-pressed="true"]') ??
       options.querySelector<HTMLElement>("button")
     )?.focus();
+  });
+
+  const handleOptionSelection = (questionId: string, optionValue: string) => {
+    if (responseDisabled || !activeQuestion || activeQuestion.id !== questionId) return;
+    if (!onToggleOption(questionId, optionValue)) return;
+    if (direct) return onAdvance();
+    if (activeQuestion.multiSelect || progress.isLastQuestion) return;
+    cancelAutoAdvance();
+    autoAdvanceTimer.current = window.setTimeout(advanceWithFocus, 200);
   };
 
   const selectOptionFromShortcut = useEffectEvent(handleOptionSelection);
@@ -313,7 +339,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                       {direct ? (
                         <SendIcon aria-hidden className="size-4" />
                       ) : activeQuestion.multiSelect ? (
-                        <CheckboxMark checked={isSelected} variant="contrast" />
+                        <CheckboxMark checked={isSelected} />
                       ) : (
                         <OptionRadio checked={isSelected} />
                       )}

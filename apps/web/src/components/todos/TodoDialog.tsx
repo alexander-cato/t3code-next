@@ -7,14 +7,13 @@ import {
   TODO_STATUS_LABELS,
   TODO_STATUSES,
 } from "@t3tools/client-runtime/state/todos";
+import { type EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
-  ProjectId,
   TODO_NOTES_MAX_LENGTH,
   TODO_TITLE_MAX_LENGTH,
   type TodoPriority,
   type TodoStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/todos";
 import { T, useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";
 

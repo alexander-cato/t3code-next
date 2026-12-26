@@ -5,7 +5,8 @@ import {
 } from "@t3tools/client-runtime/state/inbox-buckets";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
-import { isListedThreadLineage, type Todo } from "@t3tools/contracts";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import type { Todo } from "@t3tools/contracts/todos";
 
 export interface KanbanThreadColumns<T> {
   /** Threads waiting on the user first, then running ones. */

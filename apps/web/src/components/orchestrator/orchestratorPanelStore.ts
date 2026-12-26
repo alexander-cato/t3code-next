@@ -1,6 +1,7 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { useRightPanelStore } from "../../rightPanelStore";
-import type { ProjectTaskState, ScopedThreadRef } from "@t3tools/contracts";
+import type { ProjectTaskState } from "@t3tools/contracts/orchestrators";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
 
 type OrchestratorPanelView = "work" | "history" | "context";

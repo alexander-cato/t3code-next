@@ -1,8 +1,6 @@
-import {
-  isJsDebuggerScriptPath,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { isJsDebuggerScriptPath } from "@t3tools/contracts/jsDebugger";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT, useLocale, plural, part } from "gt-react";
 import { BugIcon, CircleXIcon, TriangleAlertIcon } from "lucide-react";
 import type * as MonacoModule from "monaco-editor";

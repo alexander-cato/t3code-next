@@ -1,20 +1,10 @@
-import {
-  type EnvironmentId,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ProviderUsageAccess,
-  type UsageProviderKind,
-  withProviderUsageAccess,
-} from "@t3tools/contracts";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
-  usageAccessNamesCurrentAgent,
+  saveUsageAccess,
+  type UsageAccessPrompt,
+  usageAccessPromptKey as promptKey,
   usageAccessReadsLabel,
 } from "@t3tools/client-runtime/state/usage-access";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
@@ -39,17 +29,6 @@ import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 
-export interface UsageAccessPrompt {
-  readonly environmentId: EnvironmentId;
-  /** Shown only when the prompt spans environments. */
-  readonly environmentLabel: string;
-  readonly instanceId: ProviderInstanceId;
-  readonly driver: ProviderDriverKind;
-  readonly provider: UsageProviderKind | undefined;
-}
-
-const promptKey = (prompt: UsageAccessPrompt) => `${prompt.environmentId}\0${prompt.instanceId}`;
-
 /** Each environment keeps its own answer per agent; one choice here saves to every listed environment. */
 function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered: () => void) {
   const gt = useGT();
@@ -68,48 +47,19 @@ function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered
     });
 
   const answer = async (allowSelected: boolean) => {
-    const configs = prompts.map((prompt) =>
-      appAtomRegistry.get(serverEnvironment.configValueAtom(prompt.environmentId)),
-    );
-    // A save rewrites the instance from its saved settings, so it waits until they have loaded.
-    if (configs.some((config) => config === null)) {
-      toastManager.add({ type: "error", title: gt`Could not save usage access` });
-      return;
-    }
     setSaving(true);
-    const results = await Promise.all(
-      prompts.flatMap((prompt, index) => {
-        const config = configs[index];
-        if (!config || !usageAccessNamesCurrentAgent(prompt, config.settings)) return [];
-        const access: ProviderUsageAccess =
-          allowSelected && !declined.has(promptKey(prompt)) ? "allowed" : "denied";
-        return mutateProviderInstance({
-          environmentId: prompt.environmentId,
-          input: {
-            patch: {},
-            providerInstanceMutation: {
-              operation: "upsert",
-              instanceId: prompt.instanceId,
-              instance: withProviderUsageAccess(
-                config.settings.providerInstances[prompt.instanceId],
-                prompt.driver,
-                access,
-              ),
-            },
-          },
-        });
-      }),
+    const failure = await saveUsageAccess(
+      prompts,
+      (prompt) => allowSelected && !declined.has(promptKey(prompt)),
+      (environmentId) => appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+      mutateProviderInstance,
     );
     setSaving(false);
-    const failure = results.find(
-      (result) => result._tag === "Failure" && !isAtomCommandInterrupted(result),
-    );
-    if (failure !== undefined && failure._tag === "Failure") {
-      const cause = squashAtomCommandFailure(failure);
+    if (failure !== null) {
       toastManager.add({
         type: "error",
         title: gt`Could not save usage access`,
-        ...(cause instanceof Error ? { description: cause.message } : {}),
+        ...(failure.cause instanceof Error ? { description: failure.cause.message } : {}),
       });
       return;
     }

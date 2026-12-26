@@ -1,5 +1,5 @@
 import * as NativeTerminalAuth from "@t3tools/provider-core/server/nativeTerminalAuth";
-import { TextGenerationError } from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import { FxSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SecureRandom from "effect/crypto/SecureRandom";

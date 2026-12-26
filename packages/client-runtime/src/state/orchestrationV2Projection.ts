@@ -1,15 +1,15 @@
+import {
+  selectsProviderThread,
+  applyOrchestrationV2ThreadVisit,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadTextDelta,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import { applyThreadPullRequestLinkUpdate } from "../threadPullRequests.ts";
-import { applyOrchestrationV2ThreadVisit, selectsProviderThread } from "@t3tools/contracts";
-import type {
-  MessageId,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2Run,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadTextDelta,
-  OrchestrationV2TurnItem,
-  PlanId,
-  TurnItemId,
-} from "@t3tools/contracts";
+import type { MessageId, PlanId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+
 import type * as DateTime from "effect/DateTime";
 import {
   restoreSubagentBodies,

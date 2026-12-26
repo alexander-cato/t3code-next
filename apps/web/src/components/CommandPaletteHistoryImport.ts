@@ -1,4 +1,4 @@
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { getMessages, msg, plural, part } from "gt-react";
 
 import { reportProjectFailure } from "../hooks/useProjectGroupUpdate";

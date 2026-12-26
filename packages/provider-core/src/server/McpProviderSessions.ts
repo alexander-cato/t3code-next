@@ -1,15 +1,20 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous hashing keeps page matching bounded without a runtime dependency.
-import * as NodeCrypto from "node:crypto";
 import type {
-  McpStartupFailure,
   ProviderApprovalAccessRequest,
   ProviderApprovalOption,
   ProviderApprovalPushHooks,
-  ProviderInstanceId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
+
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+// oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous hashing keeps page matching bounded without a runtime dependency.
+import * as NodeCrypto from "node:crypto";
+
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+
+import type { McpStartupFailure } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import { applyThreadToolOverrides, isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import * as Context from "effect/Context";
@@ -99,6 +104,26 @@ type StartupStatus = Pick<McpStartupFailure, "canDisable" | "signIn">;
 type WaitingStatus = StartupStatus & Pick<McpStartupFailure, "projectDefined">;
 type StartupFailureScope = Omit<StartupFailure, keyof WaitingStatus>;
 
+/** Whether a new process for this thread would still load the server `definedBy` names. */
+const stillLoads = (
+  settings: ServerSettings,
+  project: McpProviderSessionConfig["mcpProject"],
+  name: string,
+  definedBy: StartupFailure["definedBy"],
+): boolean => {
+  if (definedBy === "agent") return !isAgentMcpServerOff(settings, name);
+  const projectId = project?.id ?? null;
+  const projectOwns =
+    projectId !== null &&
+    settings.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport !== undefined;
+  if (projectOwns !== (definedBy === "project")) return false;
+  const { mcpServers } = applyThreadToolOverrides(
+    resolveProjectSettings(settings, projectId).settings,
+    project?.toolOverrides,
+  );
+  return mcpServers[name]?.enabled === true;
+};
+
 interface WaitingThreads {
   readonly threads: Map<ThreadId, WaitingStatus>;
   /** Whose report the row shows. */
@@ -117,11 +142,16 @@ export class McpProviderSessions extends Context.Service<
   {
     readonly startupFailures: Effect.Effect<ReadonlyArray<StartupFailure>>;
     readonly startupFailureChanges: Stream.Stream<ReadonlyArray<StartupFailure>>;
+    /**
+     * A running process keeps listing servers removed or turned off since it started. With the
+     * current `settings`, a failure of one is dropped, since nothing would clear it later.
+     */
     readonly reportStartup: (
       threadId: ThreadId,
       instanceId: ProviderInstanceId,
       name: string,
       failure: StartupStatus | null,
+      settings?: ServerSettings,
       /**
        * Which config of the agent's own defines the server, when the agent says. One sign-in to a
        * "user" server serves every project, so it is reported once for the environment.
@@ -385,7 +415,7 @@ const make = Effect.gen(function* () {
     startupFailures: SubscriptionRef.get(failures),
     startupFailureChanges: SubscriptionRef.changes(failures),
     reportStartup: Effect.fn("McpProviderSessions.reportStartup")(
-      function* (threadId, instanceId, name, status, origin) {
+      function* (threadId, instanceId, name, status, settings, origin) {
         if (status === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
         const { sessions } = yield* Ref.get(store);
         const session = sessions.get(threadId);
@@ -396,6 +426,12 @@ const make = Effect.gen(function* () {
           : session?.mcpProject?.servers.has(name)
             ? "project"
             : "settings";
+        if (
+          status !== null &&
+          settings &&
+          !stillLoads(settings, session?.mcpProject, name, definedBy)
+        )
+          return;
         const ownProjectId = session?.mcpProject?.id ?? null;
         const userWide = definedBy === "agent" && origin === "user";
         // A failed start can depend on the project's folder; a missing sign-in can't.

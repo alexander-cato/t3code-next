@@ -1,5 +1,7 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { MessageId, ScopedThreadRef, ThreadMessagePinRole } from "@t3tools/contracts";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadMessagePinRole } from "@t3tools/contracts/threadNotes";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import { PinIcon, PinOffIcon } from "lucide-react";

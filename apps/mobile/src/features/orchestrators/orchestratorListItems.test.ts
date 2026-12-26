@@ -8,13 +8,8 @@ import {
   buildThreadListRowItems,
   isNestedInOrchestrators,
 } from "@t3tools/client-runtime/state/thread-list";
-import {
-  EnvironmentId,
-  makeOrchestratorThreadId,
-  ProjectId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { makeOrchestratorThreadId } from "@t3tools/contracts/orchestrators";
 import { describe, expect, it } from "vite-plus/test";
 
 import { scopedThreadKey } from "../../lib/scopedEntities";

@@ -5,12 +5,12 @@ Run [Muse Code](https://dev.meta.ai/docs/muse-code) on your CCode server. Muse C
 ## Set up Muse Code
 
 1. Install Muse Code on the server machine.
-2. Open **Settings → Providers**, select the environment, enable **Muse Code** (set **Binary path** if not on `PATH`), and refresh provider status.
+2. Open **Settings → Providers**, select the environment, enable **Muse Code** (set **Command** if not on `PATH`), and refresh provider status.
 3. Sign in from **Settings → Providers →** the instance **→ Account → Sign in** (web and desktop) or **Settings → Providers →** the provider **→ Sign in** on mobile. CCode runs `muse login` on the server, as the user running CCode, and shows its terminal in the app.
 
 > Note: Provider status does not verify login—if you are signed out, turns fail until you sign in again.
 
-- **API key**: CCode ignores inherited server `META_API_KEY`. To bill an instance via API key instead of `muse login`, add `META_API_KEY` in that instance's **Environment** settings (overrides the saved login).
+- **API key**: CCode ignores inherited server `META_API_KEY`. To bill an instance via API key instead of `muse login`, add `META_API_KEY` in that instance's **Environment variables** (overrides the saved login).
 - **Multiple instances**: Instances on the same host share one Muse login unless given their own `META_API_KEY`, which also hides **Sign in**. To sign out, use the CLI on the server machine; CCode has no sign-out for it.
 - **Updates**: In-app updates work when CCode recognizes the Muse launcher; otherwise update Muse on the host manually.
 

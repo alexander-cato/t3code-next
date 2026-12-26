@@ -62,7 +62,11 @@ export function SideChatSettingsRows() {
     selection?.instanceId,
     selection?.model,
   );
-  const modelDisabledReason = useScopedModelDisabledReason(settings, entries);
+  const modelDisabledReason = useScopedModelDisabledReason(
+    "sideChatModelSelection",
+    settings,
+    entries,
+  );
   if (!supported) return null;
 
   return (

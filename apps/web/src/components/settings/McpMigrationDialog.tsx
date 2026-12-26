@@ -1,5 +1,5 @@
-import type { EnvironmentId, McpMigrationInput, McpMigrationPreview } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { McpMigrationInput, McpMigrationPreview } from "@t3tools/contracts/agentTools";
 import { T, useGT, useMessages } from "gt-react";
 import { useRef, useState, type FormEvent } from "react";
 
@@ -284,7 +284,10 @@ function MigrationReview({
           )}
           {preview.gatewayEnabled ? null : (
             <p className="text-muted-foreground">
-              <T>The gateway is off. Turn it on in Labs before applying this migration.</T>
+              <T>
+                The MCP gateway is off, so you can't sign in here and agents don't use these
+                sign-ins.
+              </T>
             </p>
           )}
           {error === null ? null : (
@@ -303,20 +306,7 @@ function MigrationReview({
             <T>Refresh preview</T>
           </Button>
         )}
-        {!preview.gatewayEnabled && !preview.applied ? (
-          <Button
-            type="button"
-            render={
-              <Link
-                to="/settings/labs"
-                search={{ machine: environmentId }}
-                hash="mcp-gateway-beta"
-              />
-            }
-          >
-            <T>Open Labs</T>
-          </Button>
-        ) : !preview.applied ? (
+        {!preview.applied ? (
           <Button type="submit" disabled={!canApply || busy}>
             {busy && <Spinner size="sm" />}
             <T>Apply migration</T>
