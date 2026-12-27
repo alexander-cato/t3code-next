@@ -1,4 +1,5 @@
 import { ThreadAgentsSheet } from "../threads/ThreadAgentsSheet";
+import { GlobalWork } from "./GlobalWork";
 import { ProjectWork } from "./ProjectTasksSheet";
 import { useCanReadProjectTasks } from "../../state/orchestrators";
 import { useAtom, useAtomValue } from "@effect/atom-react";
@@ -44,6 +45,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import type { AppBarMenu } from "../../components/ui/AppBar.types";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";
@@ -52,7 +54,6 @@ import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SearchField } from "../../components/ui/SearchField";
-import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { useNavigateToPullRequest, useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -108,62 +109,115 @@ export function ThreadOrchestratorSheet({
   const read = useEnvironmentScope(route.params.environmentId, AuthOrchestrationReadScope);
   const current = useOrchestrator(route.params);
   const orchestrator = read ? current : null;
-  const projectWork =
-    useCanReadProjectTasks(route.params.environmentId) &&
-    !isGlobalOrchestratorThreadId(route.params.threadId);
-  const [tab, setTab] = useState<Tab>(
-    projectWork && route.params.section === "history" ? "history" : (route.params.tab ?? "chats"),
-  );
+  const supported = useCanReadProjectTasks(route.params.environmentId);
   const global = isGlobalOrchestratorThreadId(route.params.threadId);
+  const [tab, setTab] = useState<Tab>(
+    supported && route.params.section === "history" ? "history" : (route.params.tab ?? "chats"),
+  );
+  const [showActivity, setShowActivity] = useAtom(
+    environmentThreadDetails.showOrchestratorActivityAtom(route.params),
+  );
+  const limit = useAgentLimit(orchestrator);
   const project = useProject(
     orchestrator && {
       environmentId: orchestrator.environmentId,
       projectId: orchestrator.projectId,
     },
   );
-  const tabs = orchestrator ? (
-    <SegmentedControl
-      role="tab"
-      selected={tab}
-      onSelect={setTab}
-      options={[
-        { value: "chats", label: gt`Work` },
-        ...(projectWork ? [{ value: "history" as const, label: gt`History` }] : []),
-        {
-          value: "listening",
-          label: gt({ context: "what wakes an orchestrator" })`Listening`,
-        },
-        {
-          value: "context",
-          label: gt({ context: "an orchestrator's shared files" })`Context`,
-        },
-      ]}
-    />
-  ) : null;
+  const menu: AppBarMenu = {
+    title: gt`Work options`,
+    icon: "ellipsis",
+    items: [
+      ...(supported
+        ? [
+            {
+              id: "history",
+              title: gt`Finished work and history`,
+              icon: "clock.arrow.circlepath",
+              onPress: () => setTab("history"),
+            },
+          ]
+        : []),
+      {
+        id: "listening",
+        title: gt({ context: "what wakes an orchestrator" })`Listening`,
+        icon: "bell",
+        onPress: () => setTab("listening"),
+      },
+      {
+        id: "context",
+        title: gt({ context: "files an orchestrator shares with its agents" })`Shared files`,
+        subtitle: gt({
+          context: "folder of files an orchestrator shares with its agents",
+        })`Context`,
+        icon: "folder",
+        onPress: () => setTab("context"),
+      },
+      ...(limit.value === undefined
+        ? []
+        : [
+            {
+              id: "limit",
+              title: gt`Agents at once: ${{ count: limit.value }}`,
+              items: [
+                {
+                  id: "more",
+                  title: gt`More agents at once`,
+                  icon: "plus",
+                  disabled: !limit.canSet || limit.value >= ORCHESTRATOR_MAX_AGENT_LIMIT,
+                  onPress: () => void limit.change(1),
+                },
+                {
+                  id: "fewer",
+                  title: gt`Fewer agents at once`,
+                  icon: "minus",
+                  disabled: !limit.canSet || limit.value <= 1,
+                  onPress: () => void limit.change(-1),
+                },
+              ],
+            },
+          ]),
+      {
+        id: "activity",
+        title: gt`Show background activity`,
+        selected: showActivity,
+        onPress: () => setShowActivity(!showActivity),
+      },
+    ],
+  };
+  const family = <ThreadAgentsSheet route={route} presentation="embedded" />;
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader
         title={global ? gt`Global orchestrator` : (project?.title ?? gt`Orchestrator`)}
         onClose={() => navigation.goBack()}
+        {...(orchestrator ? { menus: [menu] } : {})}
       />
       <ScreenContent>
-        {projectWork && orchestrator && tab === "chats" ? (
-          <ProjectWork
-            projectRef={orchestrator}
-            header={tabs}
-            key={route.params.filter ?? route.params.section ?? "all"}
-            initialState={
-              route.params.filter ??
-              (route.params.section === "inbox"
-                ? "needs-you"
-                : route.params.section === "ready"
-                  ? "ready"
-                  : undefined)
-            }
-          >
-            <ThreadAgentsSheet route={route} presentation="embedded" />
-            <Queue orchestrator={orchestrator} limitOnly />
-          </ProjectWork>
+        {supported && orchestrator && tab === "chats" ? (
+          global ? (
+            <GlobalWork
+              environmentId={orchestrator.environmentId}
+              onHistory={() => setTab("history")}
+            >
+              {family}
+            </GlobalWork>
+          ) : (
+            <ProjectWork
+              projectRef={orchestrator}
+              key={route.params.filter ?? route.params.section ?? "all"}
+              initialState={
+                route.params.filter ??
+                (route.params.section === "inbox"
+                  ? "needs-you"
+                  : route.params.section === "ready"
+                    ? "ready"
+                    : undefined)
+              }
+            >
+              {family}
+            </ProjectWork>
+          )
         ) : (
           <ScrollView
             {...fieldAnchor}
@@ -181,8 +235,17 @@ export function ThreadOrchestratorSheet({
               </Note>
             ) : (
               <>
-                {tabs}
-                {tab === "chats" && <ThreadAgentsSheet route={route} presentation="embedded" />}
+                {tab === "chats" ? (
+                  family
+                ) : (
+                  <ListSection>
+                    <ListActionRow
+                      icon="chevron.left"
+                      label={gt`Work`}
+                      onPress={() => setTab("chats")}
+                    />
+                  </ListSection>
+                )}
                 {tab === "context" ? (
                   <ContextFiles orchestrator={orchestrator} />
                 ) : tab === "listening" ? (
@@ -201,6 +264,34 @@ export function ThreadOrchestratorSheet({
       </ScreenContent>
     </View>
   );
+}
+
+/** How many agents an orchestrator runs at once. Older servers have no limit to change. */
+function useAgentLimit(orchestrator: EnvironmentOrchestrator | null) {
+  const gt = useGT();
+  const m = useMessages();
+  const environmentId = orchestrator?.environmentId ?? null;
+  const connected = useAtomValue(
+    connectedEnvironmentIdsAtom,
+    (ids) => environmentId !== null && ids.includes(environmentId),
+  );
+  const canSet = useCanSetOrchestratorAgent(environmentId) && connected;
+  const setLimit = useAtomCommand(orchestratorEnvironment.setAgentLimit, { reportFailure: false });
+  const value = orchestrator?.agentLimit;
+  const change = async (by: number) => {
+    if (!orchestrator || value === undefined) return;
+    void Haptics.selectionAsync();
+    const result = await setLimit({
+      environmentId: orchestrator.environmentId,
+      input: { orchestratorThreadId: orchestrator.threadId, agentLimit: value + by },
+    });
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    Dialog.alert(
+      gt`Could not change how many agents work at once`,
+      errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
+    );
+  };
+  return { value, canSet, change };
 }
 
 function Note(props: { readonly children: ReactNode }) {
@@ -298,9 +389,6 @@ function WorkRows({
   const m = useMessages();
   const returnToThread = useOpenThread();
   const { environmentId, projectId, threadId } = orchestrator;
-  const [showActivity, setShowActivity] = useAtom(
-    environmentThreadDetails.showOrchestratorActivityAtom(orchestrator),
-  );
   const global = isGlobalOrchestratorThreadId(threadId);
   const { ownerByThreadKey, globalByEnvironmentId } = useOrchestratorArrangement();
   const connected = useAtomValue(connectedEnvironmentIdsAtom, (ids) => ids.includes(environmentId));
@@ -521,48 +609,18 @@ function WorkRows({
           <ListActionRow label={gt`Retry`} onPress={pages.refresh} />
         </ListSection>
       ) : null}
-      <ListSection>
-        <ListActionRow
-          label={showActivity ? gt`Hide background activity` : gt`Show background activity`}
-          onPress={() => {
-            setShowActivity(!showActivity);
-            returnToThread({ environmentId, threadId });
-          }}
-        />
-      </ListSection>
     </>
   );
 }
 
 /** How many agents work at once, and the launches waiting for one of them to finish. */
-function Queue({
-  orchestrator,
-  limitOnly,
-}: {
-  readonly orchestrator: EnvironmentOrchestrator;
-  readonly limitOnly?: boolean;
-}) {
+function Queue({ orchestrator }: { readonly orchestrator: EnvironmentOrchestrator }) {
   const gt = useGT();
   const m = useMessages();
-  const { environmentId, agentLimit, queue = [] } = orchestrator;
-  const connected = useAtomValue(connectedEnvironmentIdsAtom, (ids) => ids.includes(environmentId));
-  const canSet = useCanSetOrchestratorAgent(environmentId) && connected;
+  const { environmentId, queue = [] } = orchestrator;
   const setAgent = useSetOrchestratorAgent();
-  const setLimit = useAtomCommand(orchestratorEnvironment.setAgentLimit, { reportFailure: false });
-  // Older servers have no queue.
+  const { value: agentLimit, canSet, change } = useAgentLimit(orchestrator);
   if (agentLimit === undefined) return null;
-  const change = async (next: number) => {
-    void Haptics.selectionAsync();
-    const result = await setLimit({
-      environmentId,
-      input: { orchestratorThreadId: orchestrator.threadId, agentLimit: next },
-    });
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
-    Dialog.alert(
-      gt`Could not change how many agents work at once`,
-      errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
-    );
-  };
   return (
     <ListSection title={gt({ context: "launches waiting for a free agent" })`Queue`}>
       <View className="min-h-14 flex-row items-center gap-3 px-4">
@@ -575,7 +633,7 @@ function Queue({
             accessibilityLabel={gt`Fewer agents at once`}
             disabled={agentLimit <= 1}
             className="size-11 items-center justify-center active:opacity-60 disabled:opacity-40"
-            onPress={() => void change(agentLimit - 1)}
+            onPress={() => void change(-1)}
           >
             <SymbolView name="minus" size={16} tintColorClassName="accent-icon" />
           </Pressable>
@@ -589,44 +647,42 @@ function Queue({
             accessibilityLabel={gt`More agents at once`}
             disabled={agentLimit >= ORCHESTRATOR_MAX_AGENT_LIMIT}
             className="size-11 items-center justify-center active:opacity-60 disabled:opacity-40"
-            onPress={() => void change(agentLimit + 1)}
+            onPress={() => void change(1)}
           >
             <SymbolView name="plus" size={16} tintColorClassName="accent-icon" />
           </Pressable>
         ) : null}
       </View>
-      {limitOnly
-        ? null
-        : queue.map((entry) => (
-            <View key={entry.threadId}>
-              <ActionRow
-                icon="clock"
-                label={entry.title}
-                description={chatDescription(
-                  gt({ context: "a launch waiting for a free agent" })`Queued`,
-                  formatCompactRelativeTime(entry.queuedAt, m),
-                )}
-                onPress={undefined}
-                action={
-                  canSet
-                    ? {
-                        title: gt`Remove from queue`,
-                        destructive: true,
-                        run: () =>
-                          void setAgent.cancelLaunch({ environmentId, threadId: entry.threadId }),
-                      }
-                    : null
-                }
-              />
-              {entry.task?.dependsOn?.length ? (
-                <WorkDependencies
-                  environmentId={environmentId}
-                  threadId={entry.threadId}
-                  task={entry.task}
-                />
-              ) : null}
-            </View>
-          ))}
+      {queue.map((entry) => (
+        <View key={entry.threadId}>
+          <ActionRow
+            icon="clock"
+            label={entry.title}
+            description={chatDescription(
+              gt({ context: "a launch waiting for a free agent" })`Queued`,
+              formatCompactRelativeTime(entry.queuedAt, m),
+            )}
+            onPress={undefined}
+            action={
+              canSet
+                ? {
+                    title: gt`Remove from queue`,
+                    destructive: true,
+                    run: () =>
+                      void setAgent.cancelLaunch({ environmentId, threadId: entry.threadId }),
+                  }
+                : null
+            }
+          />
+          {entry.task?.dependsOn?.length ? (
+            <WorkDependencies
+              environmentId={environmentId}
+              threadId={entry.threadId}
+              task={entry.task}
+            />
+          ) : null}
+        </View>
+      ))}
     </ListSection>
   );
 }

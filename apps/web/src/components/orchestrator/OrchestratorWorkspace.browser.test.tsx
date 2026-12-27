@@ -621,7 +621,7 @@ describe("OrchestratorWorkspace", () => {
     );
     const questionHeading = screen.getByRole("heading", { name: "Release now?" });
     await expect.element(questionHeading).toBeVisible();
-    const needs = screen.getByRole("region", { name: "Needs your answer" });
+    const needs = screen.getByRole("region", { name: "Needs you" });
     await expect
       .element(needs.getByRole("button", { name: new RegExp(idleAgent.title) }))
       .toBeVisible();

@@ -64,8 +64,10 @@ export const OrchestratorTaskPlan = Schema.Struct({
     Schema.Literals(["external", "approval", "review", "release", "install"]),
   ),
   instructions: Schema.optionalKey(TaskDetail),
-  /** The tracked task this agent reviews or checks. Work lists show it as that task's agent. */
-  helps: Schema.optionalKey(ThreadId),
+  /** Work lists show a task with `helps` as an agent of the task it names. */
+  helps: Schema.optionalKey(
+    ThreadId.annotate({ description: "The tracked thread this one reviews or checks." }),
+  ),
 });
 export type OrchestratorTaskPlan = typeof OrchestratorTaskPlan.Type;
 

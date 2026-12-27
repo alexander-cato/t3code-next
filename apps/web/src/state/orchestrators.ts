@@ -15,9 +15,12 @@ import {
 } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { createOrchestratorEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestrators";
-import { createProjectPromptsAtom, type WorkPrompt } from "@t3tools/client-runtime/project-work";
+import {
+  createEnvironmentPromptsAtom,
+  createProjectPromptsAtom,
+} from "@t3tools/client-runtime/project-work";
 import { AuthOrchestrationReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -60,24 +63,13 @@ export const projectPromptsAtom = createProjectPromptsAtom({
   requestRowsAtom: orchestratorRequestRowsAtom,
 });
 
-/** The open requests of every project with an orchestrator there, for the Global list. */
-const environmentPromptsAtom = Atom.family((key: string) => {
-  const [environmentId, canWrite] = JSON.parse(key) as [EnvironmentId, boolean];
-  return Atom.make((get) => {
-    const prompts = new Map<ProjectId, ReadonlyArray<WorkPrompt>>();
-    for (const lead of get(orchestratorEnvironment.arrangementAtom).orchestrators) {
-      if (lead.environmentId !== environmentId) continue;
-      prompts.set(
-        lead.projectId,
-        get(projectPromptsAtom({ environmentId, projectId: lead.projectId }, canWrite)),
-      );
-    }
-    return prompts;
-  }).pipe(Atom.setIdleTTL(0));
+const environmentPromptsAtom = createEnvironmentPromptsAtom({
+  arrangementAtom: orchestratorEnvironment.arrangementAtom,
+  projectPromptsAtom,
 });
 
 export function useEnvironmentPrompts(environmentId: EnvironmentId, canWrite: boolean) {
-  return useAtomValue(environmentPromptsAtom(JSON.stringify([environmentId, canWrite])));
+  return useAtomValue(environmentPromptsAtom(environmentId, canWrite));
 }
 
 /** By `projectStandingKey`. */

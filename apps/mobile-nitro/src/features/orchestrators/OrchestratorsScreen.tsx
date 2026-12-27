@@ -61,7 +61,7 @@ import {
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -78,6 +78,7 @@ import {
   useUnarchiveTask,
   WorkDependencies,
 } from "./WorkDetails.tsx";
+import { GlobalWork } from "./GlobalWork.tsx";
 import { ProjectWork } from "./ProjectWork.tsx";
 
 export function OrchestratorsScreen() {
@@ -359,12 +360,11 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
       .filter((project) => project.environmentId === environmentId)
       .map((project) => [project.id, project.title]),
   );
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const openThread = useOpenWorkThread();
   const queue = orchestratorQueue(thread, arrangement, work);
-  const projectWork = !global && arrangement.globalByEnvironmentId.has(environmentId);
+  const supported = arrangement.globalByEnvironmentId.has(environmentId);
   const [section, setSection] = useState<OrchestratorWorkItem["section"]>(() =>
-    projectWork
+    supported
       ? "progress"
       : (ORCHESTRATOR_WORK_SECTIONS.find(
           (key) =>
@@ -393,38 +393,49 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
     return (
       <Note text={m(msg("This orchestrator is not available. It may be archived or offline."))} />
     );
-  const tabs = (
-    <>
-      <SegmentedControl
-        options={ORCHESTRATOR_WORK_SECTIONS.filter(
-          (key) => !projectWork || key === "history" || key === "progress",
-        ).map((key) => ({
-          value: key,
-          label:
-            projectWork && key === "progress" ? m(msg("Work")) : m(ORCHESTRATOR_WORK_LABELS[key]),
-        }))}
-        selected={section}
-        onSelect={(value) => {
-          setSearch("");
-          setSection(value);
-        }}
-        compact
-      />
-      <Button
-        tone="text"
-        label={
-          showActivity ? m(msg("Hide background activity")) : m(msg("Show background activity"))
-        }
-        onPress={() => {
-          setShowActivity(!showActivity);
-          navigation.goBack();
-        }}
-      />
-    </>
+  const show = (next: OrchestratorWorkItem["section"]) => {
+    setSearch("");
+    setSection(next);
+  };
+  const activity: MenuItem = {
+    id: "activity",
+    title: m(msg("Show background activity")),
+    icon: "eye",
+    selected: showActivity,
+    onPress: () => setShowActivity(!showActivity),
+  };
+  const menu: ReadonlyArray<MenuItem> = [
+    section === "history"
+      ? { id: "work", title: m(msg("Work")), icon: "chevron.left", onPress: () => show("progress") }
+      : {
+          id: "history",
+          title: m(msg("Finished work and history")),
+          icon: "clock.arrow.circlepath",
+          onPress: () => show("history"),
+        },
+    activity,
+  ];
+  // An older server has no project tasks, so its work stays in the sections it reports.
+  const tabs = supported ? (
+    <GroupedRow title={m(msg("Work"))} icon="chevron.left" onPress={() => show("progress")} />
+  ) : (
+    <SegmentedControl
+      options={ORCHESTRATOR_WORK_SECTIONS.map((key) => ({
+        value: key,
+        label: m(ORCHESTRATOR_WORK_LABELS[key]),
+      }))}
+      selected={section}
+      onSelect={show}
+      compact
+    />
   );
-  if (projectWork && section !== "history")
-    return (
-      <ProjectWork projectRef={lead} header={tabs}>
+  if (supported && section !== "history")
+    return global ? (
+      <GlobalWork environmentId={environmentId} menu={menu} onHistory={() => show("history")}>
+        <ThreadAgentFamily inspector={thread} embedded />
+      </GlobalWork>
+    ) : (
+      <ProjectWork projectRef={lead} menu={menu}>
         <ThreadAgentFamily inspector={thread} embedded />
       </ProjectWork>
     );
@@ -444,6 +455,7 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
               },
             }
           : {})}
+        menu={{ title: m(msg("Work options")), items: supported ? menu : [activity] }}
       />
       {remote ? (
         <History

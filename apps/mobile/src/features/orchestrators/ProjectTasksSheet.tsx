@@ -10,12 +10,18 @@ import { type StaticScreenProps, useIsFocused, useNavigation } from "@react-navi
 import {
   type ProjectWorkReceipts,
   type ProjectWorkCreation,
-  type ProjectWorkRow,
   projectWorkPage,
-  PROJECT_TASK_STATES,
   projectTaskStateLabel,
+  projectWorkStateLabel,
 } from "@t3tools/client-runtime/orchestrator-presentation";
-import { projectWorkSections } from "@t3tools/client-runtime/project-work";
+import {
+  startOfToday,
+  type WorkNode,
+  workStanding,
+  type WorkView,
+  workView,
+  workViewNodes,
+} from "@t3tools/client-runtime/project-work";
 import {
   type ProjectTaskCursor,
   type ProjectTaskGroup,
@@ -25,7 +31,7 @@ import {
 import { type ScopedProjectRef } from "@t3tools/contracts/environment";
 import { useGT, useMessages } from "gt-react-native";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
-import { ScrollView, type TextInputInstance, View } from "react-native";
+import { Pressable, ScrollView, type TextInputInstance, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -38,6 +44,7 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { cn } from "../../lib/cn";
 import { useAppActive } from "../../lib/appState";
+import { useNowMinuteMs } from "../../lib/clock";
 import { useProject } from "../../state/entities";
 import {
   orchestratorEnvironment,
@@ -47,12 +54,13 @@ import {
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
-import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
   AnswerBlock,
   FoldGroup,
+  Prompt,
   WORK_TONE_CLASS,
+  WorkDetail,
   WorkRow,
   type WorkRowContext,
   type WorkTone,
@@ -62,7 +70,15 @@ import { useFocusedFieldAnchor } from "./useFocusedFieldAnchor";
 
 type WorkCursors = Readonly<Record<ProjectTaskGroup, readonly ProjectTaskCursor[]>>;
 const FIRST_PAGES: WorkCursors = { open: [], finished: [] };
-const FOLDED = { waiting: false, finished: false };
+const LOUD: ReadonlySet<ProjectTaskState> = new Set(["needs-you", "working", "blocked"]);
+/** Where a link into Work points: the fold that holds tasks in that state opens. */
+const folds = (state: ProjectTaskState | undefined) => ({
+  waiting: state !== undefined && projectTaskGroup(state) === "open" && !LOUD.has(state),
+  finished: state !== undefined && projectTaskGroup(state) === "finished",
+});
+/** The width at which the selected task gets a pane beside the list, as on an iPad. */
+export const TWO_PANES = 760;
+export const LIST_WIDTH = 412;
 
 export function ProjectTasksSheet({ route }: StaticScreenProps<ScopedProjectRef>) {
   const gt = useGT();
@@ -86,16 +102,14 @@ export function useProjectWorkPosition(
   const [owner, setOwner] = useState(scope);
   const [receipts, setReceipts] = useState<ProjectWorkReceipts>(() => new Map());
   const [search, setSearch] = useState("");
-  const [state, setState] = useState(initialState);
   const [cursors, setCursors] = useState(FIRST_PAGES);
-  const [expanded, setExpanded] = useState(FOLDED);
+  const [expanded, setExpanded] = useState(() => folds(initialState));
   const [selection, setSelection] = useState<ScopedThreadRef | null>(null);
   if (owner !== scope) {
     setOwner(scope);
     setSearch("");
-    setState(initialState);
     setCursors(FIRST_PAGES);
-    setExpanded(FOLDED);
+    setExpanded(folds(initialState));
     setSelection(null);
     setReceipts(new Map());
   } else if (retain && receipts.size) {
@@ -105,8 +119,6 @@ export function useProjectWorkPosition(
   return {
     search,
     setSearch,
-    state,
-    setState,
     cursors,
     setCursors,
     expanded,
@@ -126,9 +138,7 @@ export function ProjectWork({
   onOpen,
   projectRef,
   children,
-  header,
 }: {
-  readonly header?: ReactNode;
   readonly position?: WorkPosition | undefined;
   readonly initialState?: ProjectTaskState | undefined;
   readonly onOpen?: OpenWorkThread | undefined;
@@ -136,7 +146,6 @@ export function ProjectWork({
   readonly children?: ReactNode;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const barOverlap = useBarOverlap();
   const { environmentId, projectId } = projectRef;
   const supported = useCanReadProjectTasks(environmentId);
@@ -146,14 +155,12 @@ export function ProjectWork({
     supported ? JSON.stringify([environmentId, projectId]) : null,
   );
   const current = position ?? local;
-  const { search, setSearch, state, setState, setCursors } = current;
+  const { search, setSearch, setCursors } = current;
   const inputRef = useRef<TextInputInstance>(null);
   const query = useDebouncedValue(search.trim(), 180);
-  const all = gt`All states`;
   const label = gt`Search tasks`;
   return (
     <View className="flex-1 gap-3" style={{ paddingTop: barOverlap + 8 }}>
-      {header ? <View className="px-4">{header}</View> : null}
       <View className="flex-row items-center gap-2 px-4">
         <SearchField
           inputRef={inputRef}
@@ -168,23 +175,6 @@ export function ProjectWork({
             setSearch(value);
           }}
         />
-        <ListFilterMenu
-          label={state ? projectTaskStateLabel(state, m) : all}
-          accessibilityLabel={gt`Status`}
-          active={state !== undefined}
-          actions={[
-            { id: "all", title: all, state: !state ? "on" : "off" },
-            ...PROJECT_TASK_STATES.map((id) => ({
-              id,
-              title: projectTaskStateLabel(id, m),
-              state: id === state ? ("on" as const) : ("off" as const),
-            })),
-          ]}
-          onSelect={(id) => {
-            setCursors(FIRST_PAGES);
-            setState(PROJECT_TASK_STATES.find((key) => key === id));
-          }}
-        />
       </View>
       {supported ? (
         <TaskPages
@@ -194,7 +184,6 @@ export function ProjectWork({
           onOpen={onOpen}
           projectRef={projectRef}
           query={query}
-          state={state}
         >
           {children}
         </TaskPages>
@@ -213,7 +202,7 @@ function useWorkPage({
   enabled,
   projectRef: { environmentId, projectId },
   query,
-  state,
+  shippedSince,
   creations,
 }: {
   readonly group: ProjectTaskGroup;
@@ -221,20 +210,20 @@ function useWorkPage({
   readonly enabled: boolean;
   readonly projectRef: ScopedProjectRef;
   readonly query: string;
-  readonly state: ProjectTaskState | undefined;
+  /** Asks the first page how many tasks shipped since then. */
+  readonly shippedSince?: string;
   readonly creations?: readonly ProjectWorkCreation[];
 }) {
-  const asked = state === undefined || projectTaskGroup(state) === group;
   const cursors = position.cursors[group];
   const cursor = cursors.at(-1);
   const input = {
     projectId,
     query,
-    ...(state ? { state } : { group }),
-    ...(cursor ? { cursor } : {}),
+    group,
+    ...(cursor ? { cursor } : shippedSince ? { shippedSince } : {}),
   };
   const { data, dataTimestamp, isPending, error, refresh } = useEnvironmentQuery(
-    enabled && asked ? orchestratorEnvironment.projectTasks({ environmentId, input }) : null,
+    enabled ? orchestratorEnvironment.projectTasks({ environmentId, input }) : null,
   );
   const page = projectWorkPage(
     environmentId,
@@ -248,15 +237,16 @@ function useWorkPage({
     dataTimestamp,
   );
   return {
-    rows: asked ? page.items : [],
-    next: asked ? page.nextCursor : null,
+    rows: page.items,
+    next: page.nextCursor,
+    shipped: data?.shipped,
     acknowledged: page.acknowledged,
     cursors,
     setCursors: (next: readonly ProjectTaskCursor[]) =>
       position.setCursors({ ...position.cursors, [group]: next }),
-    loading: enabled && asked && !data && !error,
+    loading: enabled && !data && !error,
     isPending,
-    error: asked ? error : null,
+    error,
     refresh,
   };
 }
@@ -270,14 +260,12 @@ function TaskPages({
   onOpen,
   projectRef,
   query,
-  state,
 }: {
   readonly position: WorkPosition;
   readonly connected: boolean;
   readonly onOpen?: OpenWorkThread | undefined;
   readonly projectRef: ScopedProjectRef;
   readonly query: string;
-  readonly state: ProjectTaskState | undefined;
   readonly children?: ReactNode;
 }) {
   const gt = useGT();
@@ -315,10 +303,13 @@ function TaskPages({
   );
   const dispatching = useAtomValue(dispatchingQueuedMessageIdsAtom);
   const launching = useLaunchingThreads([]);
-  const shared = { position, enabled: connected && focused && active, projectRef, query, state };
+  const [width, setWidth] = useState(0);
+  const wide = width >= TWO_PANES;
+  const shared = { position, enabled: connected && focused && active, projectRef, query };
   const current = useWorkPage({
     ...shared,
     group: "open",
+    shippedSince: startOfToday(useNowMinuteMs()),
     creations: [
       ...Array.from(pending.values(), (task) => ({
         environmentId,
@@ -346,150 +337,245 @@ function TaskPages({
   }, [acknowledged, receipts, setReceipts]);
   const creations = current.rows.filter((row) => row.creation);
   const seen = new Set(current.rows.map((row) => row.threadId));
-  const sections = projectWorkSections(
+  const view = workView(
     [
       ...current.rows.filter((row) => !row.creation),
       ...closed.rows.filter((row) => !seen.has(row.threadId)),
     ],
     prompts,
-    state ?? "all",
     query,
     m,
   );
+  const nodes = workViewNodes(view);
+  const chosen = position.selection?.environmentId === environmentId ? position.selection : null;
+  const shown = wide
+    ? (nodes.find((node) => node.row.threadId === chosen?.threadId) ?? nodes[0] ?? null)
+    : null;
   const context: WorkRowContext = {
     environmentId,
     connected,
     leadThreadId: lead?.threadId,
-    selectedThreadId:
-      position.selection?.environmentId === environmentId ? position.selection.threadId : null,
+    selectedThreadId: wide ? (shown?.row.threadId ?? null) : (chosen?.threadId ?? null),
     onOpen: open,
+    select: wide ? (threadId) => position.setSelection({ environmentId, threadId }) : undefined,
   };
-  const filtered = query !== "" || state !== undefined;
+  const filtered = query !== "";
   const family = filtered ? null : children;
-  const empty =
-    creations.length +
-      sections.answers.length +
-      sections.blocked.length +
-      sections.working.length +
-      sections.waitingCount +
-      sections.finished.length ===
-    0;
+  const finished = [...view.done, ...view.otherOutcomes];
+  const empty = creations.length === 0 && view.empty;
   const more = current.next !== null || current.cursors.length > 0;
+  const standing = workStanding(view.answerCount, current.shipped, m);
+  const { expanded, setExpanded } = position;
 
   return (
-    <ScrollView
-      {...fieldAnchor}
-      automaticallyAdjustKeyboardInsets
-      nestedScrollEnabled
-      keyboardShouldPersistTaps="handled"
-      contentContainerClassName="gap-3 px-4"
-      contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
+    <View
+      className="flex-1 flex-row"
+      onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
     >
-      {!connected && <Text className="text-foreground-muted">{gt`Environment offline`}</Text>}
-      {sections.answers.length ? (
-        <View className="overflow-hidden rounded-2xl bg-warning pb-1">
-          <GroupTitle label={gt`Needs your answer`} count={sections.answerCount} tone="need" />
-          {sections.answers.map((answer) => (
-            <AnswerBlock key={answer.key} context={context} answer={answer} />
-          ))}
-        </View>
-      ) : null}
-      <OpenGroup
-        label={gt`Blocked`}
-        rows={sections.blocked}
-        tone="blocked"
-        context={context}
-        agentLine
-      />
-      <OpenGroup
-        label={gt`Working now`}
-        rows={sections.working}
-        tone="working"
-        context={context}
-        agentLine
-      />
-      {creations.length ? (
-        <ListSection>
-          {creations.map((entry) => {
-            const unsent = entry.creation === "unsent" ? pending.get(entry.threadId) : undefined;
-            return unsent ? (
-              <ActionRow
-                key={entry.threadId}
-                label={unsent.title}
-                icon="clock"
-                description={gt`Unsent`}
-                onPress={() => open({ environmentId, threadId: entry.threadId }, entry.threadId)}
-                action={{
-                  title: gt({ context: "verb, thread action" })`Delete`,
-                  destructive: true,
-                  run: () => confirmDeletePendingTask(unsent),
-                }}
-              />
-            ) : (
-              <ActionRow
-                key={entry.threadId}
-                label={entry.title}
-                icon="circle.dashed"
-                description={projectTaskStateLabel(entry.state, m)}
-                onPress={undefined}
-                action={null}
-              />
-            );
-          })}
-        </ListSection>
-      ) : null}
-      {current.error ? <LoadError page={current} /> : null}
-      {sections.waitingCount ? (
-        <FoldGroup
-          label={gt`Waiting`}
-          count={`${sections.waitingCount}${more ? "+" : ""}`}
-          reveal={filtered}
-          expanded={position.expanded.waiting}
-          onExpandedChange={(waiting) => position.setExpanded({ ...position.expanded, waiting })}
-        >
-          {sections.waiting.map((group) => (
-            <View key={group.key}>
-              <Text
-                textRole="footnote"
-                accessibilityRole="header"
-                className="pe-4 ps-12 pt-2 font-t3-medium text-foreground-muted"
-              >
-                {`${group.label}  ${group.rows.length}`}
-              </Text>
-              {group.rows.map((row) => (
-                <WorkRow key={row.threadId} context={context} row={row} tone="waiting" />
-              ))}
-            </View>
-          ))}
+      <ScrollView
+        {...fieldAnchor}
+        automaticallyAdjustKeyboardInsets
+        nestedScrollEnabled
+        keyboardShouldPersistTaps="handled"
+        style={wide ? { flexGrow: 0, width: LIST_WIDTH } : undefined}
+        contentContainerClassName="gap-3 px-4"
+        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
+      >
+        {!connected && <Text className="text-foreground-muted">{gt`Environment offline`}</Text>}
+        {empty ? null : (
+          <Standing
+            standing={standing}
+            onShipped={() => setExpanded({ ...expanded, finished: true })}
+          />
+        )}
+        <NeedsYou view={view} context={context} />
+        <OpenGroup label={gt`Blocked`} nodes={view.blocked} tone="blocked" context={context} />
+        <OpenGroup label={gt`Working now`} nodes={view.working} tone="working" context={context} />
+        {creations.length ? (
+          <ListSection>
+            {creations.map((entry) => {
+              const unsent = entry.creation === "unsent" ? pending.get(entry.threadId) : undefined;
+              return unsent ? (
+                <ActionRow
+                  key={entry.threadId}
+                  label={unsent.title}
+                  icon="clock"
+                  description={gt`Unsent`}
+                  onPress={() => open({ environmentId, threadId: entry.threadId }, entry.threadId)}
+                  action={{
+                    title: gt({ context: "verb, thread action" })`Delete`,
+                    destructive: true,
+                    run: () => confirmDeletePendingTask(unsent),
+                  }}
+                />
+              ) : (
+                <ActionRow
+                  key={entry.threadId}
+                  label={entry.title}
+                  icon="circle.dashed"
+                  description={projectTaskStateLabel(entry.state, m)}
+                  onPress={undefined}
+                  action={null}
+                />
+              );
+            })}
+          </ListSection>
+        ) : null}
+        {current.error ? <LoadError page={current} /> : null}
+        {view.waitingCount ? (
+          <FoldGroup
+            label={gt`Waiting`}
+            count={`${view.waitingCount}${more ? "+" : ""}`}
+            reveal={filtered || view.waitingOpen}
+            expanded={expanded.waiting}
+            onExpandedChange={(waiting) => setExpanded({ ...expanded, waiting })}
+          >
+            {view.waiting.map((node) => (
+              <WorkRow key={node.row.threadId} context={context} node={node} />
+            ))}
+            <Pager page={current} />
+          </FoldGroup>
+        ) : (
           <Pager page={current} />
-        </FoldGroup>
-      ) : (
-        <Pager page={current} />
-      )}
-      {sections.finished.length || closed.error || closed.next || closed.cursors.length ? (
-        <FoldGroup
-          label={gt`Finished`}
-          finished
-          count={`${closed.cursors.length * 40 + sections.finished.length}${closed.next ? "+" : ""}`}
-          reveal={filtered}
-          expanded={position.expanded.finished}
-          onExpandedChange={(finished) => position.setExpanded({ ...position.expanded, finished })}
-        >
-          {sections.finished.map((row) => (
-            <WorkRow key={row.threadId} context={context} row={row} tone="finished" />
-          ))}
-          {closed.error ? <LoadError page={closed} /> : null}
-          <Pager page={closed} />
-        </FoldGroup>
+        )}
+        {finished.length || closed.error || closed.next || closed.cursors.length ? (
+          <FoldGroup
+            label={gt`Finished`}
+            finished
+            count={`${closed.cursors.length * 40 + finished.length}${closed.next ? "+" : ""}`}
+            reveal={filtered}
+            expanded={expanded.finished}
+            onExpandedChange={(open) => setExpanded({ ...expanded, finished: open })}
+          >
+            {finished.map((node) => (
+              <WorkRow key={node.row.threadId} context={context} node={node} tone="finished" />
+            ))}
+            {closed.error ? <LoadError page={closed} /> : null}
+            <Pager page={closed} />
+          </FoldGroup>
+        ) : null}
+        {(current.loading || closed.loading) && empty ? (
+          <AppActivityIndicator />
+        ) : empty && !current.error && !closed.error && !family ? (
+          filtered ? (
+            <Text className="px-2 text-sm text-foreground-muted">{gt`No results found.`}</Text>
+          ) : (
+            <WorkEmpty />
+          )
+        ) : null}
+        {family}
+      </ScrollView>
+      {wide ? <WorkPane view={view} node={shown} context={context} /> : null}
+    </View>
+  );
+}
+
+/** "2 need you · 3 shipped today". The shipped count opens the finished tasks. */
+export function Standing({
+  standing,
+  onShipped,
+}: {
+  readonly standing: ReturnType<typeof workStanding>;
+  readonly onShipped: () => void;
+}) {
+  return (
+    <View className="flex-row flex-wrap items-center gap-x-1.5 px-2">
+      <Text textRole="footnote" className="text-foreground-muted">
+        {standing.need}
+      </Text>
+      {standing.shipped ? (
+        <>
+          <Text textRole="footnote" className="text-foreground-muted">
+            ·
+          </Text>
+          <Pressable accessibilityRole="button" hitSlop={10} onPress={onShipped}>
+            <Text textRole="footnote" className="text-primary-text">
+              {standing.shipped}
+            </Text>
+          </Pressable>
+        </>
       ) : null}
-      {(current.loading || closed.loading) && empty ? (
-        <AppActivityIndicator />
-      ) : empty && !current.error && !closed.error && !family ? (
-        <Text className="px-2 text-sm text-foreground-muted">
-          {filtered ? gt`No results found.` : gt`No tasks in this project.`}
+    </View>
+  );
+}
+
+export function WorkEmpty() {
+  const gt = useGT();
+  return (
+    <View accessibilityRole="summary" className="items-center gap-1 px-6 py-10">
+      <Text className="font-t3-medium text-foreground">{gt`No tasks yet`}</Text>
+      <Text textRole="footnote" className="text-center text-foreground-muted">
+        {gt`Ask the orchestrator for something. Each thing it takes on shows here, with the agents working on it.`}
+      </Text>
+    </View>
+  );
+}
+
+export function NeedsYou({
+  view,
+  context,
+  contextFor,
+}: {
+  readonly view: Pick<WorkView, "answers" | "answerCount">;
+  readonly context: WorkRowContext;
+  /** Where the blocks come from several projects, each one's own context. */
+  readonly contextFor?: (answer: WorkView["answers"][number]) => WorkRowContext;
+}) {
+  const gt = useGT();
+  if (!view.answers.length) return null;
+  return (
+    <View className="overflow-hidden rounded-2xl bg-warning pb-1">
+      <GroupTitle label={gt`Needs you`} count={view.answerCount} tone="need" />
+      {view.answers.map((answer) => (
+        <AnswerBlock key={answer.key} context={contextFor?.(answer) ?? context} answer={answer} />
+      ))}
+    </View>
+  );
+}
+
+/** The selected task beside a wide list: what it asks, then everything its row leaves out. */
+export function WorkPane({
+  view,
+  node,
+  context,
+}: {
+  readonly view: Pick<WorkView, "answers">;
+  readonly node: WorkNode | null;
+  readonly context: WorkRowContext;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  if (!node) return <View className="flex-1" />;
+  const { row } = node;
+  const answer = view.answers.find(({ tasks }) =>
+    tasks.some((task) => task.threadId === row.threadId),
+  );
+  const tone: WorkTone = answer
+    ? "need"
+    : row.state === "blocked"
+      ? "blocked"
+      : row.state === "working"
+        ? "working"
+        : "waiting";
+  return (
+    <ScrollView
+      key={row.threadId}
+      className="flex-1 border-l border-border"
+      keyboardShouldPersistTaps="handled"
+      contentContainerClassName="gap-3 p-6"
+    >
+      <View className="gap-1">
+        <Text textRole="footnote" className={cn("font-t3-medium", WORK_TONE_CLASS[tone])}>
+          {answer ? gt`Needs you` : projectWorkStateLabel(row, m)}
         </Text>
-      ) : null}
-      {family}
+        <Text accessibilityRole="header" textRole="title" className="text-foreground">
+          {row.title}
+        </Text>
+      </View>
+      {answer?.prompts.map((prompt) => (
+        <Prompt key={prompt.key} context={context} prompt={prompt} tasks={answer.tasks} pane />
+      ))}
+      <WorkDetail context={context} node={node} pane />
     </ScrollView>
   );
 }
@@ -513,23 +599,21 @@ function GroupTitle({
 
 function OpenGroup({
   label,
-  rows,
+  nodes,
   tone,
   context,
-  agentLine = false,
 }: {
   readonly label: string;
-  readonly rows: readonly ProjectWorkRow[];
+  readonly nodes: readonly WorkNode[];
   readonly tone: WorkTone;
   readonly context: WorkRowContext;
-  readonly agentLine?: boolean;
 }) {
-  if (!rows.length) return null;
+  if (!nodes.length) return null;
   return (
     <View className="overflow-hidden rounded-2xl bg-grouped-card pb-1">
-      <GroupTitle label={label} count={rows.length} tone={tone} />
-      {rows.map((row) => (
-        <WorkRow key={row.threadId} context={context} row={row} tone={tone} agentLine={agentLine} />
+      <GroupTitle label={label} count={nodes.length} tone={tone} />
+      {nodes.map((node) => (
+        <WorkRow key={node.row.threadId} context={context} node={node} tone={tone} />
       ))}
     </View>
   );

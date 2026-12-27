@@ -159,6 +159,34 @@ export function createProjectPromptsAtom(input: {
   ) => family(JSON.stringify([project.environmentId, project.projectId, canWriteSourceControl]));
 }
 
+/** The open requests of every project with an orchestrator in an environment, for the Global list. */
+export function createEnvironmentPromptsAtom(input: {
+  readonly arrangementAtom: Atom.Atom<{
+    readonly orchestrators: ReadonlyArray<{
+      readonly environmentId: EnvironmentId;
+      readonly projectId: ProjectId;
+    }>;
+  }>;
+  readonly projectPromptsAtom: ReturnType<typeof createProjectPromptsAtom>;
+}) {
+  const family = Atom.family((key: string) => {
+    const [environmentId, canWrite] = JSON.parse(key) as [EnvironmentId, boolean];
+    return Atom.make((get) => {
+      const prompts = new Map<ProjectId, ReadonlyArray<WorkPrompt>>();
+      for (const lead of get(input.arrangementAtom).orchestrators) {
+        if (lead.environmentId !== environmentId) continue;
+        prompts.set(
+          lead.projectId,
+          get(input.projectPromptsAtom({ environmentId, projectId: lead.projectId }, canWrite)),
+        );
+      }
+      return prompts;
+    }).pipe(Atom.setIdleTTL(0));
+  });
+  return (environmentId: EnvironmentId, canWrite: boolean) =>
+    family(JSON.stringify([environmentId, canWrite]));
+}
+
 const askedAt = (prompt: WorkPrompt) =>
   prompt.kind === "question"
     ? prompt.question.createdAt

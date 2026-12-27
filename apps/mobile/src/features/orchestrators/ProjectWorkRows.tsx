@@ -3,9 +3,6 @@ import {
   orchestratorRequestRowCopy,
   assignmentChat,
   ownThreadPullRequests,
-  projectTaskDetails,
-  projectTaskReasonLabel,
-  projectWorkStateLabel,
   type ProjectWorkRow,
   taskStageName,
 } from "@t3tools/client-runtime/orchestrator-presentation";
@@ -13,7 +10,12 @@ import {
   taskStageMark,
   type TaskStageMark,
   type WorkAnswer,
+  workAgents,
+  workFact,
+  type WorkFactContext,
+  type WorkNode,
   type WorkPrompt,
+  workSummary,
 } from "@t3tools/client-runtime/project-work";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
@@ -32,20 +34,19 @@ import { useResolveClassNames } from "uniwind";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { useNavigateToPullRequest } from "../../native/useOpenPullRequest";
 import { useEnvironmentServerConfig, useQuietThreadShell } from "../../state/entities";
 import { environmentThreadDetails } from "../../state/threads";
 import { ThreadApproval } from "../threads/ChildThreadApprovals";
 import { QuestionAnswer } from "../threads/NextActions";
-import { SubagentProviderMark, useSubagentProvider } from "../threads/SubagentRow";
 import {
-  Evidence,
-  useOpenRequest,
-  useTaskAction,
-  useUnarchiveTask,
-  WorkDependencies,
-} from "./TaskRow";
+  normalizeServerProviders,
+  SubagentProviderMark,
+  useSubagentProvider,
+} from "../threads/SubagentRow";
+import { Evidence, useOpenRequest, useTaskAction, useUnarchiveTask } from "./TaskRow";
 
 /** Each group's color. The circle's fill is the task's stage. */
 export type WorkTone = "need" | "working" | "waiting" | "blocked" | "finished";
@@ -158,6 +159,24 @@ export interface WorkRowContext {
   readonly leadThreadId: ThreadId | undefined;
   readonly selectedThreadId: ThreadId | null;
   readonly onOpen: (ref: ScopedThreadRef, origin: ThreadId) => void;
+  /** Beside a pane, a row shows its task there instead of opening under itself. */
+  readonly select?: ((threadId: ThreadId) => void) | undefined;
+  /** In a list of several projects, the project a task that needs the user belongs to. */
+  readonly projectTitle?: ((row: ProjectWorkRow) => string | undefined) | undefined;
+}
+
+export function useWorkFactContext(environmentId: EnvironmentId): WorkFactContext {
+  const m = useMessages();
+  const providers = normalizeServerProviders(useEnvironmentServerConfig(environmentId));
+  const now = useNowMinuteMs();
+  return {
+    m,
+    now,
+    agentName: (agent) => {
+      const provider = providers.find((candidate) => candidate.instanceId === agent);
+      return provider ? resolveProviderInstanceDisplayName(provider) : undefined;
+    },
+  };
 }
 
 function TextLink(props: { readonly label: string; readonly onPress: () => void }) {
@@ -174,116 +193,118 @@ function TextLink(props: { readonly label: string; readonly onPress: () => void 
   );
 }
 
+const TONE_BY_STATE = {
+  "needs-you": "need",
+  blocked: "blocked",
+  working: "working",
+  complete: "finished",
+} as const satisfies Partial<Record<ProjectWorkRow["state"], WorkTone>>;
+
+const rowTone = (row: ProjectWorkRow): WorkTone =>
+  row.state in TONE_BY_STATE ? TONE_BY_STATE[row.state as keyof typeof TONE_BY_STATE] : "waiting";
+
+/** One task: its stage, its title, the one fact about it and its agents. Chains hang under it. */
 export function WorkRow({
   context,
-  row,
-  tone,
-  agentLine = false,
+  node,
+  tone = rowTone(node.row),
 }: {
   readonly context: WorkRowContext;
-  readonly row: ProjectWorkRow;
-  readonly tone: WorkTone;
-  /** Under the title: who works on it and how far, or what stopped it. Opens the chat. */
-  readonly agentLine?: boolean;
+  readonly node: WorkNode;
+  readonly tone?: WorkTone;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [open, setOpen] = useState(false);
-  const { environmentId } = context;
-  const ref = { environmentId, threadId: row.threadId };
-  const shell = useQuietThreadShell(row.queuedLaunch || row.archived ? null : ref);
+  const [opened, setOpened] = useState(false);
+  const { row } = node;
+  const { environmentId, select } = context;
   const settings = useEnvironmentServerConfig(environmentId)?.settings ?? DEFAULT_SERVER_SETTINGS;
   const stages = resolveTaskStages(
     resolveProjectSettings(settings, row.projectId).settings.taskStages,
   );
+  const fact = workFact(node, useWorkFactContext(environmentId));
   const stage = row.stage
     ? (row.stageLabel ?? taskStageName({ key: row.stage }, m, row.delivery === "merged"))
     : undefined;
-  const state = projectWorkStateLabel(row, m);
-  const progress =
-    tone === "blocked" && row.reason ? projectTaskReasonLabel(row.reason, m) : (stage ?? state);
-  const current =
-    shell?.runtime?.providerInstanceId ?? shell?.modelSelection.instanceId ?? row.agents?.[0];
-  const openChat = () =>
-    context.onOpen(
-      { environmentId, threadId: row.queuedLaunch ? row.ownerThreadId : row.threadId },
-      row.threadId,
-    );
+  const agents = workAgents(node, m);
+  const lively = tone === "working" || tone === "need" || tone === "blocked";
   const selected = context.selectedThreadId === row.threadId;
+  const open = !select && opened;
+  const project = context.projectTitle?.(row);
   return (
-    <View
-      accessibilityState={{ selected }}
-      className={selected ? "border-l-2 border-accent" : undefined}
-    >
-      <View className="flex-row items-start">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={[row.title, stage ?? gt`No stage reported`].join(", ")}
-          accessibilityState={{ expanded: open }}
-          className="min-h-11 min-w-0 flex-1 flex-row items-start gap-3 px-4 py-2.5 active:opacity-60"
-          onPress={() => setOpen(!open)}
-        >
-          <View className="pt-0.5">
-            <StageMark mark={taskStageMark(row, stages)} tone={tone} />
-          </View>
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={[row.title, project, fact?.text ?? stage ?? gt`No stage reported`]
+          .filter(Boolean)
+          .join(", ")}
+        accessibilityState={select ? { selected } : { expanded: open }}
+        className={cn(
+          "min-h-11 flex-row items-start gap-3 px-4 py-2.5 active:opacity-60",
+          selected && (select ? "bg-subtle-strong" : "border-l-2 border-accent"),
+        )}
+        onPress={() => (select ? select(row.threadId) : setOpened(!opened))}
+      >
+        <View className="pt-0.5">
+          <StageMark mark={taskStageMark(row, stages)} tone={tone} />
+        </View>
+        <View className="min-w-0 flex-1 gap-0.5">
           <Text
             textRole="body"
-            className={cn("min-w-0 flex-1 text-foreground", tone === "need" && "font-t3-bold")}
+            className={cn("text-foreground", tone === "need" && "font-t3-bold")}
           >
             {row.title}
           </Text>
-        </Pressable>
-        {!agentLine && current ? (
-          <View className="pe-4 pt-3.5">
-            <AgentLogo environmentId={environmentId} instanceId={current} />
-          </View>
-        ) : null}
-      </View>
-      {agentLine ? (
-        <Pressable
-          accessibilityRole="link"
-          accessibilityLabel={gt`${{ stage: progress }}. Open ${{ title: row.title }}`}
-          hitSlop={{ bottom: 6 }}
-          className="-mt-2 min-h-9 flex-row items-center gap-1.5 pe-4 ps-12 active:opacity-60"
-          onPress={openChat}
-        >
-          {current ? <AgentLogo environmentId={environmentId} instanceId={current} brand /> : null}
-          <Text textRole="footnote" className="min-w-0 shrink text-foreground-muted">
-            {progress}
-          </Text>
-        </Pressable>
-      ) : null}
-      {open ? (
-        <RowDetails
-          context={context}
-          row={row}
-          stage={stage}
-          current={current}
-          finished={tone === "finished"}
-          onOpen={openChat}
-        />
+          {project || fact ? (
+            <Text
+              textRole="footnote"
+              className={fact?.bad ? "text-danger-foreground" : "text-foreground-muted"}
+            >
+              {[project, fact?.text].filter(Boolean).join(" · ")}
+            </Text>
+          ) : null}
+        </View>
+        <View className="flex-row items-center gap-1 pt-1">
+          {agents.map((agent) =>
+            agent.agent === undefined ? null : (
+              <AgentLogo
+                key={agent.key}
+                environmentId={environmentId}
+                instanceId={agent.agent}
+                brand={lively || agent.active}
+              />
+            ),
+          )}
+        </View>
+      </Pressable>
+      {open ? <WorkDetail context={context} node={node} /> : null}
+      {node.kids.length ? (
+        <View className="ms-[25px] border-l border-border">
+          {node.kids.map((kid) => (
+            <WorkRow key={kid.row.threadId} context={context} node={kid} />
+          ))}
+        </View>
       ) : null}
     </View>
   );
 }
 
-function RowDetails({
+/**
+ * Everything about one task that its row leaves out: where it stands in a sentence, the agents on
+ * it and the ways into its chat. Under the row on a phone, in the pane beside a wide list.
+ */
+export function WorkDetail({
   context,
-  row,
-  stage,
-  current,
-  finished,
-  onOpen,
+  node,
+  pane = false,
 }: {
   readonly context: WorkRowContext;
-  readonly row: ProjectWorkRow;
-  readonly stage: string | undefined;
-  readonly current: ProviderInstanceId | undefined;
-  readonly finished: boolean;
-  readonly onOpen: () => void;
+  readonly node: WorkNode;
+  readonly pane?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
+  const { row } = node;
   const { environmentId } = context;
   const shell = useQuietThreadShell(
     row.queuedLaunch || row.archived ? null : { environmentId, threadId: row.threadId },
@@ -291,39 +312,45 @@ function RowDetails({
   const action = useTaskAction(environmentId, row, shell, context.connected);
   const unarchive = useUnarchiveTask(environmentId, context.connected);
   const openPullRequest = useNavigateToPullRequest({ replace: false });
+  const summary = workSummary(node, useWorkFactContext(environmentId));
+  const agents = workAgents(node, m);
+  const earlier = (row.agents ?? []).slice(1);
   const pr = shell
     ? resolveThreadCurrentPullRequestLink(ownThreadPullRequests(assignmentChat(shell, row.task)))
     : null;
-  const earlier = (row.agents ?? []).filter((agent) => agent !== current);
   const owner =
     !row.userStarted && row.ownerTitle && row.ownerThreadId !== row.threadId
       ? gt`Managed by ${{ orchestrator: row.ownerTitle }}`
       : null;
-  const details = [
-    stage,
-    finished && row.state !== "complete" ? projectWorkStateLabel(row, m) : null,
-    ...projectTaskDetails(row, m).filter((part) => part !== stage),
-    owner,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const openChat = (threadId: ThreadId) =>
+    context.onOpen({ environmentId, threadId }, row.threadId);
+  const onOpen = () => openChat(row.queuedLaunch ? row.ownerThreadId : row.threadId);
   return (
     <View className="pb-2">
-      <View className="gap-1 pe-4 ps-12">
-        {details ? (
-          <Text textRole="footnote" className="text-foreground-muted">
-            {details}
+      <View className={cn("gap-1.5", pane ? "" : "pe-4 ps-12")}>
+        {summary ? (
+          <Text textRole={pane ? "body" : "footnote"} className="text-foreground-muted">
+            {summary}
           </Text>
         ) : null}
-        {row.task && !finished ? (
-          <Text textRole="footnote" className="text-foreground">
-            <Text textRole="footnote" className="text-foreground-muted">
-              {gt({ context: "label before a task's next step" })`Next`}
-              {" · "}
-            </Text>
-            {row.task.nextAction}
-          </Text>
-        ) : null}
+        {agents.map((agent) =>
+          agent.agent === undefined ? null : (
+            <View key={agent.key} className="flex-row flex-wrap items-center gap-x-2">
+              <AgentLogo
+                environmentId={environmentId}
+                instanceId={agent.agent}
+                brand={agent.active}
+                named
+              />
+              <Text textRole="footnote" className="min-w-0 flex-1 text-foreground-muted">
+                {agent.what}
+              </Text>
+              {agent.key === row.threadId ? null : (
+                <TextLink label={gt`Open chat`} onPress={() => openChat(agent.threadId)} />
+              )}
+            </View>
+          ),
+        )}
         {earlier.length ? (
           <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
             <Text textRole="footnote" className="text-foreground-muted">
@@ -353,38 +380,36 @@ function RowDetails({
           ) : null}
           {action ? <TextLink label={action.title} onPress={action.run} /> : null}
         </View>
+        {owner ? (
+          <Text textRole="footnote" className="text-foreground-muted">
+            {owner}
+          </Text>
+        ) : null}
       </View>
-      {!finished ? (
-        <WorkDependencies
-          environmentId={environmentId}
-          threadId={row.threadId}
-          task={row.task}
-          onOpen={(ref) => context.onOpen(ref, row.threadId)}
-        />
-      ) : null}
       {row.task ? <Evidence task={row.task} /> : null}
     </View>
   );
 }
 
-function Prompt({
+export function Prompt({
   context,
   prompt,
-  answer,
+  tasks,
+  pane = false,
 }: {
   readonly context: WorkRowContext;
   readonly prompt: WorkPrompt;
-  readonly answer: WorkAnswer;
+  readonly tasks: WorkAnswer["tasks"];
+  readonly pane?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
   const { request, ref } = prompt;
   const openRequest = useOpenRequest((target) => context.onOpen(target, ref.threadId));
   const elsewhere =
-    ref.threadId !== context.leadThreadId &&
-    !answer.tasks.every((task) => task.threadId === ref.threadId);
+    ref.threadId !== context.leadThreadId && !tasks.every((task) => task.threadId === ref.threadId);
   return (
-    <View className="gap-2 pb-3 pe-4 ps-12">
+    <View className={cn("gap-2 pb-3", pane ? "" : "pe-4 ps-12")}>
       {elsewhere ? (
         <Text textRole="footnote" className="text-foreground-muted">
           {gt`From ${{ title: request.source.title }}`}
@@ -420,24 +445,27 @@ function WorkApproval({ prompt }: { readonly prompt: Extract<WorkPrompt, { kind:
   );
 }
 
+/** A request and the tasks it holds up. Beside a pane, the rows stand alone and the pane asks. */
 export function AnswerBlock({
   context,
   answer,
 }: {
   readonly context: WorkRowContext;
-  readonly answer: WorkAnswer;
+  readonly answer: WorkAnswer & { readonly nodes: ReadonlyArray<WorkNode> };
 }) {
   const gt = useGT();
   const task = answer.tasks[0];
   return (
     <View>
-      {answer.tasks.map((row) => (
-        <WorkRow key={row.threadId} context={context} row={row} tone="need" />
+      {answer.nodes.map((node) => (
+        <WorkRow key={node.row.threadId} context={context} node={node} tone="need" />
       ))}
-      {answer.prompts.map((prompt) => (
-        <Prompt key={prompt.key} context={context} prompt={prompt} answer={answer} />
-      ))}
-      {answer.prompts.length === 0 && task ? (
+      {context.select
+        ? null
+        : answer.prompts.map((prompt) => (
+            <Prompt key={prompt.key} context={context} prompt={prompt} tasks={answer.tasks} />
+          ))}
+      {!context.select && answer.prompts.length === 0 && task ? (
         <View className="pe-4 ps-12">
           <TextLink
             label={gt`Open chat`}

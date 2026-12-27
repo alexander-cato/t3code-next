@@ -6,20 +6,21 @@ Use **Global orchestrator** to catch up across projects on one environment. Ask 
 
 Open **Work** beside a project chat, in the project menu or from the command palette. On mobile, choose **Work** in the chat header or the project’s actions. You can do this before you’ve opened an orchestrator.
 
-Search current and older work together by title, owner, branch, pull request, next action or delivery evidence. Choose **All states** to narrow the results and use the page arrows to go further back. The list includes tasks you started yourself, agents and queued launches. The same list includes open chats without tracked tasks. Child agents appear with their parent conversation. Side chats stay separate.
+Search current and older work together by title, owner, branch, pull request, next action or delivery evidence. Use the page arrows to go further back. The list includes tasks you started yourself, agents and queued launches. The same list includes open chats without tracked tasks. Child agents appear with their parent conversation. Side chats stay separate.
 
-Questions and approvals that need you come first. Answer them there with the original options or a reply of your own. A question about several tasks is listed once. Below them is the work under way, then **Waiting** and **Finished**, which stay collapsed until you open them, search or pick a state.
+The line under the title says how many requests need you and how much shipped today. Questions and approvals that need you come first, under **Needs you**. Answer them there with the original options or a reply of your own. A question about several tasks is listed once. Below them is blocked work, then the work under way, then **Waiting** and **Finished**. A short waiting list stays open. Otherwise both stay collapsed until you open them or search.
 
-The circle beside a task fills as its stage advances, and a dashed circle means no stage was reported. Select a task to see its details and open its chat. A queued launch opens the project orchestrator that owns the queue. You can find snoozed work here without waking it. To resume an archived chat, unarchive it first. Stopping or archiving work doesn’t confirm that it shipped.
+Each task says one thing beside its title: how long it has been building, how many checks have finished, who reviews it, when a usage limit resets or what it waits for. The logos show the agents on it, including an agent that reviews or checks it. A task that starts when another finishes hangs under that task, marked **Next** or **Then**.
+
+The circle beside a task fills as its stage advances, and a dashed circle means no stage was reported. Select a task to see its details and open its chat. On a wide window or an iPad the details open beside the list. Use the arrow keys to move through the list. A queued launch opens the project orchestrator that owns the queue. You can find snoozed work here without waking it. To resume an archived chat, unarchive it first. Stopping or archiving work doesn’t confirm that it shipped.
 
 ## See where projects stand
 
 Open **Work** in the global or project orchestrator to see what needs attention.
 
-- **Inbox** contains questions, approvals and decisions you can act on. Open the source chat to respond. Answered requests leave the inbox.
-- **In progress** separates working agents from waits for checks, dependencies or a provider reset. Blocked work shows what prevented it from continuing.
-- **Ready** includes changes awaiting review, release or installation.
-- **History** searches past work. Recently delivered items highlight outcomes with evidence.
+The global orchestrator lists every project with the same rows. Requests from all projects come first, each with its project's name. Each project then shows its blocked and working tasks, and one line for what waits there. Projects where nothing moves are named in a line at the end.
+
+The **⋯** menu holds the rest. **Finished work and history** searches past work, and recently delivered items highlight outcomes with evidence. **Shared files** opens the orchestrator's Context folder. **Agents at once** and **Show background activity** are there too.
 
 ### Web and desktop
 
@@ -27,9 +28,9 @@ Project summaries start collapsed. Choose **Summary** (the chevron beside **Work
 
 Answer the orchestrator’s questions above the message box. Use the arrows to switch questions without losing a draft. **Needs you** lists other requests, including approvals and questions from agents. Answer in place where available or open the source chat.
 
-Choose **Work** above the message box to see active chats and checks. Under **Waiting on**, open a prerequisite to visit its chat or expand its branch to follow the chain without leaving the list.
+Choose **Work** above the message box to see active chats and checks. A task that waits for another is listed under the task it follows, so you can read a chain without leaving the list.
 
-The conversation keeps replies, results and requests for your attention in view. Routine reports between agents stay out of the conversation. Choose **Show background activity** in the orchestrator panel to inspect those reports and the steps the lead took. Choose **Hide background activity** to return to the conversation. Manage agents and their queue in **Work**.
+The conversation keeps replies, results and requests for your attention in view. Routine reports between agents stay out of the conversation. Choose **Show background activity** in the **⋯** menu of **Work** to inspect those reports and the steps the lead took. Turn it off there to return to the conversation. Manage agents and their queue in **Work**.
 
 On web and desktop, open **+ → Work** beside the orchestrator. Work brings project chats, queued work, agents and shared files into one surface. Press **A** for this chat's agents, **H** for the project Hub, or **K** for project work when those shortcuts are shown. Choose **Side chat** to ask a separate question.
 
@@ -43,7 +44,7 @@ You can keep writing while work runs. The lead handles quick answers and delegat
 
 Agents are ordinary chats. You can open one, message it or stop it, and the orchestrator keeps track. It gets a message when an agent finishes, fails, asks something or goes quiet. It starts the next steps you authorized as soon as their prerequisites are ready. It checks how the changes work together and sends gaps back to the agents before reporting the result. If you press **Stop** on the orchestrator, it stays still until your next message.
 
-Six of its agents work at once by default. Additional launches wait for a free slot. A task with an outstanding prerequisite waits for it too. Automatic thread grouping bypasses the concurrency limit but still waits for prerequisites and approvals. Change the number with **Agents at once** in the panel, or tell the orchestrator. Remove a waiting item to cancel it. While the orchestrator's chat is archived, its queue waits.
+Six of its agents work at once by default. Additional launches wait for a free slot. A task with an outstanding prerequisite waits for it too. Automatic thread grouping bypasses the concurrency limit but still waits for prerequisites and approvals. Change the number with **Agents at once** in the **⋯** menu of **Work**, or tell the orchestrator. Remove a waiting item to cancel it. While the orchestrator's chat is archived, its queue waits.
 
 To have it follow a chat you started, choose **Add to orchestrator** in that chat's menu. **Remove from orchestrator** undoes it.
 

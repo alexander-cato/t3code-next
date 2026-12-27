@@ -2,7 +2,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { EnvironmentId, ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { orchestratorEnvironment } from "../../state/orchestrators";
 import { ChatHeader } from "./ChatHeader";
@@ -182,9 +182,6 @@ it("keeps project tasks scoped when searching, filtering or paging past the chat
   await expect
     .element(screen.getByRole("button", { name: "Unarchive Release candidate" }))
     .toBeVisible();
-  await screen.getByRole("button", { name: "Task status" }).click();
-  await page.getByRole("menuitemradio", { name: "Working" }).click();
-  await expect.element(screen.getByText("No results found.")).toBeVisible();
   await screen.rerender(<ProjectTasksPanel projectRef={{ environmentId: remote, projectId }} />);
   await waiting.getByRole("button", { name: /Waiting/ }).click();
   await waiting.getByRole("button", { name: /Fix notifications/ }).click();
