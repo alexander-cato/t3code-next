@@ -8758,5 +8758,13 @@
   "55e70d8f878f898c": "Não foi possível atualizar o acesso ao CCloud.",
   "53265dbd61806484": "Dispositivos novos aguardam",
   "0106597be38c458b": "Aguarde até que as configurações atuais do CCloud possam ser lidas.",
-  "8f05b7fe8e552f80": ["Em ", ["environments"], ", eles podem entrar de novo pelo CCloud, porque a aprovação está desativada."]
+  "8f05b7fe8e552f80": ["Em ", ["environments"], ", eles podem entrar de novo pelo CCloud, porque a aprovação está desativada."],
+  "7e11663d5385e332": "Threads compartilhadas",
+  "f8f6f073d678ce29": "Checkpoint ignorado: mais de 256 MB de dados novos em uma pasta do projeto. As alterações dela neste turno não podem ser exibidas como diff, e voltar a conversa pode não restaurá-la. Para voltar a salvar checkpoints, adicione pastas grandes de build ou cache ao .gitignore.",
+  "5c77c39ac18de9b7": [["count", "plural", { "one": ["Tentou alterar ", ["count"], " arquivo"], "other": ["Tentou alterar ", ["count"], " arquivos"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "one": ["Tentou executar ", ["count"], " comando"], "other": ["Tentou executar ", ["count"], " comandos"] }]],
+  "3ef224a6d1edb064": "Não foi possível verificar atualizações",
+  "0408f69f10dfe816": "Esta máquina não conseguiu consultar a versão mais recente. Pode haver uma mais nova.",
+  "b69a52f49e86a2bd": ["Não foi possível verificar atualizações dos provedores: ", ["machines"]],
+  "7281db75fc850ed0": "link de convidado parar de compartilhar revogar encerrar acesso"
 }

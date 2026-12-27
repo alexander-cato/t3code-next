@@ -13856,5 +13856,13 @@
   "3ab951221d6d1105": "The provider requires sign-in.",
   "8d657deca274c0d6": "Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.",
   "344b046f45cf423f": "Fold background updates",
-  "d5bb83c5a9dc2b6a": "beta collapse hide subagent review pull request watch status replies chat"
+  "d5bb83c5a9dc2b6a": "beta collapse hide subagent review pull request watch status replies chat",
+  "f8f6f073d678ce29": "Checkpoint skipped: over 256 MB of new data in a project folder. Its changes in this turn can't be shown as a diff, and a rewind may not restore it. To save checkpoints again, add large build or cache folders to .gitignore.",
+  "850ba6fd38377f70": "Could not stop sharing",
+  "5c77c39ac18de9b7": [["count", "plural", { "one": ["Tried to change ", ["count"], " file"], "other": ["Tried to change ", ["count"], " files"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "one": ["Tried to run ", ["count"], " command"], "other": ["Tried to run ", ["count"], " commands"] }]],
+  "0408f69f10dfe816": "This machine could not look up the latest version. A newer one may be out.",
+  "7e11663d5385e332": "Shared threads",
+  "7281db75fc850ed0": "guest link stop sharing revoke end access",
+  "b69a52f49e86a2bd": ["Could not check for provider updates: ", ["machines"]]
 }

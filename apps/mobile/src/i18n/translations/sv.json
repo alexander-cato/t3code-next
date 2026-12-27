@@ -8539,5 +8539,13 @@
   "55e70d8f878f898c": "Kunde inte uppdatera åtkomsten till CCloud.",
   "53265dbd61806484": "Nya enheter väntar",
   "0106597be38c458b": "Vänta tills de aktuella CCloud-inställningarna kan läsas.",
-  "8f05b7fe8e552f80": ["På ", ["environments"], " kan de logga in igen via CCloud, eftersom godkännande är avstängt."]
+  "8f05b7fe8e552f80": ["På ", ["environments"], " kan de logga in igen via CCloud, eftersom godkännande är avstängt."],
+  "7e11663d5385e332": "Delade trådar",
+  "f8f6f073d678ce29": "Kontrollpunkten hoppades över: mer än 256 MB nya data i en projektmapp. Mappens ändringar under den här turen kan inte visas som diff, och den kanske inte återställs vid tillbakaspolning. Lägg till stora bygg- eller cachemappar i .gitignore för att spara kontrollpunkter igen.",
+  "5c77c39ac18de9b7": [["count", "plural", { "one": ["Försökte ändra ", ["count"], " fil"], "other": ["Försökte ändra ", ["count"], " filer"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "one": ["Försökte köra ", ["count"], " kommando"], "other": ["Försökte köra ", ["count"], " kommandon"] }]],
+  "3ef224a6d1edb064": "Kunde inte söka efter uppdateringar",
+  "0408f69f10dfe816": "Den här datorn kunde inte slå upp den senaste versionen. Det kan finnas en nyare.",
+  "b69a52f49e86a2bd": ["Kunde inte söka efter leverantörsuppdateringar: ", ["machines"]],
+  "7281db75fc850ed0": "gästlänk sluta dela återkalla avsluta åtkomst"
 }

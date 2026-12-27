@@ -237,6 +237,8 @@ function settingsSections(input: {
           title: m(msg("Environments")),
           detail: String(input.environmentCount),
           terms: [
+            msg("Shared threads"),
+            msg("guest link stop sharing revoke end access"),
             msg({ context: "settings search keyword" })`servers`,
             msg({ context: "settings search keyword" })`connections`,
             msg({ context: "settings search keyword" })`pair`,
@@ -452,6 +454,8 @@ function settingsSections(input: {
             msg("Native sessions"),
             msg({ context: "settings field, the program a provider runs" })`Command`,
             msg("Display name"),
+            msg("Config folder"),
+            msg("Account folder"),
             msg("Name"),
             msg("Automatic updates"),
             msg("Status checks"),
@@ -478,6 +482,7 @@ function settingsSections(input: {
           disabled: noServer,
           terms: [
             msg("Auto-settle"),
+            msg("Usage limits"),
             msg({ context: "settings search keyword" })`new threads`,
             msg({ context: "settings search keyword" })`default workspace`,
             msg({ context: "settings search keyword" })`default permissions`,
@@ -544,6 +549,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`delete project`,
             msg({ context: "settings search keyword" })`pin`,
             msg({ context: "settings search keyword" })`archive`,
+            msg("Archive project"),
           ],
           open: openPage("Projects"),
         },
