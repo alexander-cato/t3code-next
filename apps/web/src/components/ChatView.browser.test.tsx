@@ -169,6 +169,55 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
   };
 });
 
+it("replaces an unavailable window and asks only for the new window on the next send", async () => {
+  const thread = threadWithHistory("window-picker", 1);
+  const target = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const shareMentions = vi
+    .fn(async () => ({ status: "declined" }))
+    .mockResolvedValueOnce({ status: "window-gone" });
+  using _bridge = stubGlobal("desktopBridge", {
+    getLocalEnvironmentEnabled: () => true,
+    getLocalEnvironmentBootstraps: () => [],
+    getWindowZoomFactor: () => 1,
+    hostComputerUse: {
+      getState: async () => ({
+        available: true,
+        enabled: true,
+        permissions: { accessibility: true, screenRecording: true },
+        session: null,
+      }),
+      listMentionApps: async () => [
+        { name: "Mixer", windows: [{ mentionId: "window_first", title: "Faders" }] },
+        { name: "Player", windows: [{ mentionId: "window_second", title: "Main" }] },
+      ],
+      shareMentions,
+      cancelMentions: async () => {},
+    },
+  });
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await insertText("Check @");
+  await userEvent.click(page.getByText("Mixer", { exact: true }));
+  await insertText("before playback");
+  await userEvent.keyboard("{Enter}");
+
+  await userEvent.click(page.getByRole("button", { name: "Choose a window" }));
+  await userEvent.click(page.getByText("Player", { exact: true }));
+  expect(shareMentions).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ threadId: thread.id, mentionIds: ["window_first"] }),
+  );
+  await userEvent.keyboard("{Enter}");
+
+  await expect.element(page.getByRole("button", { name: "Share and send" })).toBeVisible();
+  expect(shareMentions).toHaveBeenLastCalledWith(
+    expect.objectContaining({ threadId: thread.id, mentionIds: ["window_second"] }),
+  );
+  expect(readComposerDraftPrompt(target)).toMatch(/^Check .+ before playback$/);
+  expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual([]);
+});
+
 it("a new draft does not load its reserved thread before the server lists it", async () => {
   using _environment = installFakeEnvironment([]);
   using fetchSpy = vi.spyOn(globalThis, "fetch");

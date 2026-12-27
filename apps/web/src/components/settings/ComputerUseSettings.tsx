@@ -1,9 +1,7 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   HostComputerUseAuditEntry,
   HostComputerUseBridge,
-  HostComputerUsePreview,
   HostComputerUseSession,
   HostComputerUseState,
   HostComputerUseTarget,
@@ -18,8 +16,7 @@ import {
   RefreshCwIcon,
   Share2Icon,
 } from "lucide-react";
-import { getMessages, T, useGT, useMessages, Var } from "gt-react";
-import type { MessageResolver } from "../../i18n/messages";
+import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
@@ -42,7 +39,9 @@ import {
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import { HostWindowPreview } from "./HostWindowPreview";
 import {
+  computerUseErrorText,
   computerUseOperationLabel,
   computerUseOutcomeLabel,
   computerUseOutcomeVariant,
@@ -63,12 +62,7 @@ import {
 import { useSearchableSetting } from "./settingsSearch";
 
 const SESSION_REFRESH_MS = 2000;
-const PREVIEW_INTERVAL_MS = 1000;
 const AUDIT_ROWS_SHOWN = 50;
-
-function errorText(error: unknown, m: MessageResolver): string {
-  return thrownErrorMessage(error, m) ?? (error instanceof Error ? error.message : String(error));
-}
 
 export function ComputerUseSettings() {
   const gt = useGT();
@@ -98,7 +92,7 @@ export function ComputerUseSettings() {
       setLoadError(null);
       setNowMs(Date.now());
     } catch (error) {
-      if (id === readId.current) setLoadError(errorText(error, messages));
+      if (id === readId.current) setLoadError(computerUseErrorText(error, messages));
     }
   };
 
@@ -146,7 +140,7 @@ export function ComputerUseSettings() {
       toastManager.add({
         type: "error",
         title: next ? gt`Couldn't turn on computer use` : gt`Couldn't turn off computer use`,
-        description: errorText(error, messages),
+        description: computerUseErrorText(error, messages),
       });
     }
     setBusy(null);
@@ -160,7 +154,7 @@ export function ComputerUseSettings() {
       toastManager.add({
         type: "error",
         title: gt`Couldn't open System Settings`,
-        description: errorText(error, messages),
+        description: computerUseErrorText(error, messages),
       });
     }
   };
@@ -172,7 +166,7 @@ export function ComputerUseSettings() {
     try {
       setTargets(await bridge.listTargets());
     } catch (error) {
-      setTargetsError(errorText(error, messages));
+      setTargetsError(computerUseErrorText(error, messages));
     }
   };
 
@@ -192,7 +186,7 @@ export function ComputerUseSettings() {
       toastManager.add({
         type: "error",
         title: gt`Couldn't start a session`,
-        description: errorText(error, messages),
+        description: computerUseErrorText(error, messages),
       });
     }
     await refresh(bridge);
@@ -208,7 +202,7 @@ export function ComputerUseSettings() {
       toastManager.add({
         type: "error",
         title: gt`Couldn't stop the session`,
-        description: gt`${{ error: errorText(error, messages) }} Press Command-Shift-Escape to stop it from any app.`,
+        description: gt`${{ error: computerUseErrorText(error, messages) }} Press Command-Shift-Escape to stop it from any app.`,
       });
     }
     await refresh(bridge);
@@ -317,7 +311,7 @@ export function ComputerUseSettings() {
               title={gt`No session`}
               description={
                 ready
-                  ? gt`Choose a window to start one. macOS asks you to approve it, and it ends when it expires or you stop it.`
+                  ? gt`Choose a window to start one, or mention it with @ in a chat. macOS asks you to approve it.`
                   : gt`Allow both permissions above to start a session.`
               }
             />
@@ -432,7 +426,7 @@ function ActiveSession({
       toastManager.add({
         type: "error",
         title: gt`Couldn't share the session`,
-        description: errorText(error, messages),
+        description: computerUseErrorText(error, messages),
       });
     }
     setSharing(false);
@@ -447,7 +441,7 @@ function ActiveSession({
       toastManager.add({
         type: "error",
         title: gt`Couldn't stop sharing`,
-        description: errorText(error, messages),
+        description: computerUseErrorText(error, messages),
       });
     }
     setSharing(false);
@@ -474,7 +468,7 @@ function ActiveSession({
       toastManager.add({
         type: "error",
         title: gt`Couldn't copy agent instructions`,
-        description: errorText(error, messages),
+        description: computerUseErrorText(error, messages),
       });
     }
     setSharing(false);
@@ -482,11 +476,11 @@ function ActiveSession({
   return (
     <>
       <SettingsRow
-        title={computerUseTargetLabel(session.target)}
+        title={computerUseTargetLabel(session.targets[0])}
         description={
           session.threadId
-            ? gt`Shared with “${{ title: sharedTitle }}”. ${{ expiry: formatExpiresInLabel(session.expiresAt, nowMs, messages) }}. Bring this window to the front to let the agent use it.`
-            : gt`${{ expiry: formatExpiresInLabel(session.expiresAt, nowMs, messages) }}. Bring this window to the front to let the agent use it.`
+            ? gt`Shared with “${{ title: sharedTitle }}” until you stop it or that chat is finished. Some buttons and fields work while it is behind other windows. For the rest, bring it to the front.`
+            : gt`${{ expiry: formatExpiresInLabel(session.expiresAt ?? "", nowMs, messages) }}. Some buttons and fields work while it is behind other windows. For the rest, bring it to the front.`
         }
         status={
           <T>
@@ -516,7 +510,7 @@ function ActiveSession({
                     </MenuGroupLabel>
                     {threads.length === 0 ? (
                       <MenuItem disabled>
-                        <T>No threads yet</T>
+                        <T>No active threads found.</T>
                       </MenuItem>
                     ) : (
                       threads.map((thread) => (
@@ -558,76 +552,13 @@ function ActiveSession({
           </>
         }
       />
-      <SessionPreview bridge={bridge} sessionId={session.id} onFailed={onChanged} />
+      <HostWindowPreview
+        key={session.id}
+        bridge={bridge}
+        sessionId={session.id}
+        onFailed={onChanged}
+      />
     </>
-  );
-}
-
-function SessionPreview({
-  bridge,
-  sessionId,
-  onFailed,
-}: {
-  bridge: HostComputerUseBridge;
-  sessionId: string;
-  onFailed: () => void;
-}) {
-  const gt = useGT();
-  const [preview, setPreview] = useState<HostComputerUsePreview | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  // Closing the window ends the session from outside this page, so a failed read checks it again.
-  const failed = useEffectEvent(onFailed);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the desktop's window capture about once a second while the page is visible; the next read waits for the last
-  useEffect(() => {
-    let cancelled = false;
-    let timer: number | undefined;
-    const tick = async () => {
-      if (document.visibilityState === "visible") {
-        try {
-          const next = await bridge.preview(sessionId);
-          if (cancelled) return;
-          setPreview(next);
-          setError(null);
-        } catch (cause) {
-          const m = await getMessages();
-          if (cancelled) return;
-          setError(errorText(cause, m));
-          failed();
-        }
-      }
-      if (!cancelled) timer = window.setTimeout(() => void tick(), PREVIEW_INTERVAL_MS);
-    };
-    void tick();
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [bridge, sessionId]);
-
-  return (
-    <div className="px-3 py-3 sm:px-4">
-      {preview ? (
-        <img
-          src={preview.dataUrl}
-          width={preview.width}
-          height={preview.height}
-          alt={gt`Live view of the controlled window`}
-          className="h-auto max-h-[28rem] w-full rounded-md border border-border/60 bg-muted/30 object-contain"
-        />
-      ) : (
-        <div className="flex aspect-video w-full items-center justify-center rounded-md border border-dashed border-border/60 text-xs text-muted-foreground">
-          {error ?? gt`Loading live view…`}
-        </div>
-      )}
-      {preview && error ? (
-        <p className="mt-2 text-xs text-muted-foreground">
-          <T>
-            Live view paused: <Var>{error}</Var>
-          </T>
-        </p>
-      ) : null}
-    </div>
   );
 }
 

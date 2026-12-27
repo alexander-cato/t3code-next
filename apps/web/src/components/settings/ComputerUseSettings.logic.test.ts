@@ -1,4 +1,7 @@
-import type { HostComputerUseState } from "@t3tools/contracts/hostComputerUse";
+import type {
+  HostComputerUseSession,
+  HostComputerUseState,
+} from "@t3tools/contracts/hostComputerUse";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -70,12 +73,20 @@ describe("computerUseTargetLabel", () => {
 });
 
 describe("liveComputerUseSession", () => {
-  const session = { id: "s1", target, expiresAt: "2026-11-29T12:00:00.000Z" };
-  const expiresMs = Date.parse(session.expiresAt);
+  const expiresAt = "2026-11-29T12:00:00.000Z";
+  const expiresMs = Date.parse(expiresAt);
+  const session: HostComputerUseSession = { id: "s1", targets: [target], expiresAt };
 
   it("keeps a session until it expires", () => {
     expect(liveComputerUseSession(state({ session }), expiresMs - 1)).toBe(session);
     expect(liveComputerUseSession(state({ session }), expiresMs)).toBeNull();
+  });
+
+  it("keeps a thread's share, which has no time limit", () => {
+    const shared: HostComputerUseSession = { id: "s1", targets: [target], threadId: "thread" };
+    expect(liveComputerUseSession(state({ session: shared }), Number.MAX_SAFE_INTEGER)).toBe(
+      shared,
+    );
   });
 
   it("has no session without state", () => {

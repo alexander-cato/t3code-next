@@ -25,6 +25,10 @@
   "98f22d2462790e6b": "Lokale Umgebung ausschalten?",
   "e65d5f3cc928b924": "Der Hintergrunddienst läuft bereits, daher kann CCode keinen eigenen Server starten. Der Dienst läuft weiter, und du kannst dich unter Einstellungen → Umgebungen mit ihm verbinden.",
   "ef38662af2745542": "Ausschalten und öffnen",
+  "94fbef1f6143eba3": "Alle in diesem Chat können den Agenten bitten, dieses Fenster anzusehen, zu steuern, zu verschieben, seine Größe zu ändern und App-Menüs zu verwenden. Im Hintergrund kann er Tasten drücken, Regler einstellen und Formulare absenden. Beende den Chat, klicke auf „Stopp“ oder drücke Command+Shift+Escape, um die Freigabe zu beenden.",
+  "3245da189cec751a": "In den Vordergrund",
+  "2ba55a0c50fa7369": [["app"], " in den Vordergrund bringen?"],
+  "19576b3713fcfccf": "Für diese Aktion muss das geteilte Fenster im Vordergrund sein. Ihre Tastatureingaben gehen dann an dieses Fenster.",
   "8d0e24a49eef1cd1": "Prüfe den Entwicklungsserver und versuche es erneut.",
   "84da4a267b180590": "Baue die Web-App in diesen Ordner. Das Fenster lädt neu, sobald index.html erscheint.",
   "248cca9d2ff58753": "Eigenes Frontend nicht verfügbar",
@@ -171,12 +175,10 @@
     ["port"],
     "). Wenn eine CCode-App auf einem anderen Rechner ihn über SSH gestartet hat, startet diese App ihn neu: Entferne oder trenne dort diese SSH-Umgebung oder beende diese App. Stoppe dann den Server und öffne CCode erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
   ],
-  "ef720924d04203f1": "5 Minuten erlauben",
   "14fd7f5ceffb4f83": "Computersteuerung auf diesem Mac erlauben?",
-  "a330085fd5890513": "CCode kann dieses App-Fenster 5 Minuten lang sehen und bedienen und die Menüs der App verwenden. Drücke jederzeit Befehl+Umschalt+Escape, um es zu beenden.",
+  "6c17c8cd49d0398e": ["CCode kann dieses Fenster ansehen, steuern, verschieben und seine Größe ändern, App-Menüs verwenden und im Hintergrund Formulare absenden. Der Zugriff endet nach ", ["minutes"], " Minuten, außer du teilst das Fenster mit einem Chat. Mit Command+Shift+Escape kannst du jederzeit stoppen."],
   "e27a3b6ca0b79abb": "Agent-Zugriff erlauben",
   "7db727c318684e80": "Diese Sitzung mit einem Agenten teilen?",
-  "d21e9f671abdbfb2": "Jeder, der auf diesem Mac mit den kopierten Anweisungen läuft, kann dieses App-Fenster steuern, bis die Sitzung endet.",
   "58ad63f57b8df7c7": "↑ Ziehe CCode in die Liste oben",
   "fe96c20661ca5f68": "Ziehe CCode in die Systemeinstellungen oder klicke, um es im Finder anzuzeigen",
   "e6f991e3b83eac36": "macOS hat CCode den Zugriff auf deine Kamera und dein Mikrofon verweigert",
@@ -201,6 +203,10 @@
   ],
   "e04ea1c325c18d2a": ["Der CCode-Hintergrunddienst verwendet dieses CCode-Home (PID ", ["pid"], ", Port ", ["port"], ", Version ", ["version"], "). Stoppe ihn mit `", ["command"], "` und öffne CCode dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."],
   "9abd0fa4346de844": ["Der CCode-Hintergrunddienst verwendet dieses CCode-Home (PID ", ["pid"], ", Port ", ["port"], "). Stoppe ihn mit `", ["command"], "` und öffne CCode dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."],
-  "a47fd3d683ef960f": ["Diese Sitzung mit dem Agenten in „", ["title"], "“ teilen?"],
-  "6711f8217e3a1037": "Der Agent in diesem Thread kann dieses App-Fenster sehen und darin klicken, tippen und die Menüs verwenden, bis die Sitzung endet."
+  "5f136b98e8613f12": ["Jeder, der auf diesem Mac mit den kopierten Anweisungen läuft, kann dieses App-Fenster bis zu ", ["minutes"], " Minuten lang steuern."],
+  "9765e66859505221": ["Damit endet die aktuelle Sitzung mit ", ["app"], "."],
+  "0e60bbdfafce1e99": ["Dieses Fenster mit „", ["title"], "“ teilen?"],
+  "a4620bf76d66be52": "Erlauben",
+  "508f1bedf37dbccf": ["Damit wird ", ["app"], " nicht mehr mit „", ["title"], "“ geteilt."],
+  "babd8173b3b0095b": "Fenster teilen"
 }

@@ -1,8 +1,11 @@
 import {
   HostComputerUseAction,
   HostComputerUseAuditEntry,
+  HostComputerUseMentionApp,
+  HostComputerUseMentionId,
   HostComputerUsePreview,
   HostComputerUseSession,
+  HostComputerUseShareResult,
   HostComputerUseState,
   HostComputerUseTarget,
 } from "@t3tools/contracts/hostComputerUse";
@@ -17,6 +20,10 @@ class HostComputerUseError extends Schema.TaggedError<
   HostComputerUseError,
   { readonly brand: unique symbol }
 >()("HostComputerUseError", { message: Schema.String }) {}
+
+const ThreadId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
+const ThreadTitle = Schema.String.check(Schema.isMaxLength(512));
+const MentionIds = Schema.Array(HostComputerUseMentionId).check(Schema.isMaxLength(100));
 
 const Request = Schema.Union([
   Schema.Struct({ operation: Schema.Literal("getState") }),
@@ -35,8 +42,19 @@ const Request = Schema.Union([
   Schema.Struct({
     operation: Schema.Literal("shareWithThread"),
     sessionId: Schema.String,
-    threadId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
-    threadTitle: Schema.String.check(Schema.isMaxLength(512)),
+    threadId: ThreadId,
+    threadTitle: ThreadTitle,
+  }),
+  Schema.Struct({ operation: Schema.Literal("listMentionApps") }),
+  Schema.Struct({
+    operation: Schema.Literal("shareMentions"),
+    mentionIds: MentionIds,
+    threadId: ThreadId,
+    threadTitle: ThreadTitle,
+  }),
+  Schema.Struct({
+    operation: Schema.Literals(["cancelMentions", "dropMentions"]),
+    mentionIds: MentionIds,
   }),
   Schema.Struct({ operation: Schema.Literal("stopSharing"), sessionId: Schema.String }),
   Schema.Struct({
@@ -48,6 +66,8 @@ const Request = Schema.Union([
 const Result = Schema.Union([
   HostComputerUseState,
   Schema.Array(HostComputerUseTarget),
+  Schema.Array(HostComputerUseMentionApp),
+  HostComputerUseShareResult,
   Schema.NullOr(HostComputerUseSession),
   HostComputerUsePreview,
   Schema.Array(HostComputerUseAuditEntry),
@@ -88,6 +108,14 @@ export const install = Effect.fn("desktop.ipc.hostComputerUse.install")(function
                 return (await service.shareWithThread?.(request)) ?? false;
               case "stopSharing":
                 return service.stopSharing?.(request.sessionId);
+              case "listMentionApps":
+                return (await service.listMentionApps?.()) ?? [];
+              case "shareMentions":
+                return (await service.shareMentions?.(request)) ?? { status: "off" as const };
+              case "cancelMentions":
+                return service.cancelMentions?.(request.mentionIds);
+              case "dropMentions":
+                return service.dropMentions?.(request.mentionIds);
               case "audit":
                 return service.audit();
               case "openPermissions":

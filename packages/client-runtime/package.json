@@ -37,6 +37,7 @@
     "./thread-row-layout": "./src/threadRowLayout.ts",
     "./thread-row-preview-threads": "./src/threadRowPreviewThreads.ts",
     "./saved-views": "./src/savedViews.ts",
+    "./composerWindowItems": "./src/composerWindowItems.ts",
     "./composerThreadItems": "./src/composerThreadItems.ts",
     "./keybinding-when": "./src/keybindingWhen.ts",
     "./composer-shortcut-context": "./src/composerShortcutContext.ts",
@@ -325,6 +326,7 @@
     "./orchestrator-presentation": "./src/orchestratorPresentation.ts",
     "./project-work": "./src/projectWork.ts",
     "./state/virtual-machines": "./src/state/virtualMachines.ts",
+    "./state/computer-use": "./src/state/computerUse.ts",
     "./state/orchestrators": "./src/state/orchestrators.ts"
   },
   "dependencies": {

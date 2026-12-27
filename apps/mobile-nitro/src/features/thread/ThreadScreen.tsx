@@ -224,6 +224,7 @@ import {
 } from "./threadInspectorContext.ts";
 import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
+import { ThreadSharedWindowBar } from "./ThreadSharedWindowBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
 import {
@@ -1527,6 +1528,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           />
         ) : null}
         {decisionsReplaceCards ? null : <ChildThreadApprovals threadRef={threadRef} />}
+        <ThreadSharedWindowBar threadRef={threadRef} />
         {guestShare !== null ? (
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
         ) : null}
@@ -1762,6 +1764,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             }}
           >
             {unreadJump === null ? null : <UnreadJumpButton unread={unreadJump} />}
+            <ThreadSharedWindowBar threadRef={threadRef} />
             <ThreadHandoffCard thread={shell} />
           </View>
         ) : (

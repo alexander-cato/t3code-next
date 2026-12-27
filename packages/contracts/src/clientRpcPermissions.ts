@@ -33,6 +33,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.virtualMachineDismiss]: AuthOrchestrationOperateScope,
   [WS_METHODS.virtualMachineAdopt]: AuthOrchestrationOperateScope,
   [WS_METHODS.virtualMachineScreenshot]: AuthOrchestrationOperateScope,
+  [WS_METHODS.computerUseStopShare]: AuthOrchestrationOperateScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   // Previewing clones a repository, and an update check fetches every source.
   [WS_METHODS.skillsPreviewSource]: AuthProvidersManageScope,
