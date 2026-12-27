@@ -2148,6 +2148,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const retainedContextPayloads = useRetainedContextPayloads(composerDraftTargetKey);
 
+  const reconcileWindowContexts = (referenced: ReadonlySet<string>) => {
+    const retained = retainedContextPayloads.windows;
+    const liveWindowIds = new Set<string>(composerWindowContexts.map((record) => record.contextId));
+    const restoredWindows = [...referenced].flatMap((contextId) => {
+      const record = liveWindowIds.has(contextId) ? undefined : retained.get(contextId);
+      return record ? [record] : [];
+    });
+    const nextWindows = [
+      ...composerWindowContexts.filter((record) => referenced.has(record.contextId)),
+      ...restoredWindows,
+    ];
+    for (const record of composerWindowContexts) {
+      if (!referenced.has(record.contextId)) retained.set(record.contextId, record);
+    }
+    if (nextWindows.length !== composerWindowContexts.length || restoredWindows.length > 0) {
+      setComposerDraftWindowContexts(composerDraftTarget, nextWindows);
+    }
+  };
+
   const onPromptChange = (
     nextPrompt: string,
     nextCursor: number,
@@ -2256,21 +2275,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerDraftEnvironmentContexts(composerDraftTarget, nextEnvironments);
     }
 
-    const liveWindowIds = new Set<string>(composerWindowContexts.map((record) => record.contextId));
-    const restoredWindows = [...referenced].flatMap((contextId) => {
-      const record = liveWindowIds.has(contextId) ? undefined : retained.windows.get(contextId);
-      return record ? [record] : [];
-    });
-    const nextWindows = [
-      ...composerWindowContexts.filter((record) => referenced.has(record.contextId)),
-      ...restoredWindows,
-    ];
-    for (const record of composerWindowContexts) {
-      if (!referenced.has(record.contextId)) retained.windows.set(record.contextId, record);
-    }
-    if (nextWindows.length !== composerWindowContexts.length || restoredWindows.length > 0) {
-      setComposerDraftWindowContexts(composerDraftTarget, nextWindows);
-    }
+    reconcileWindowContexts(referenced);
 
     for (const comment of composerReviewComments) {
       const contextId = reviewCommentContextId(comment.id);
@@ -2403,6 +2408,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       );
     } else {
       setPrompt(next.text);
+      // Controlled replacements skip the editor's onPromptChange, including "Choose a window".
+      if (composerWindowContexts.length > 0) {
+        reconcileWindowContexts(new Set(collectInlineContextIds(next.text)));
+      }
       onTypingGuardDraftChange();
     }
     setComposerCursor(nextCursor);
@@ -3735,10 +3744,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       );
       const before = rest.slice(0, cursor);
       const mention = /(?:^|\s)$/u.test(before) ? "@" : " @";
+      const after = rest.slice(cursor);
+      // A bare @ joined to the next word would turn that word into a file chip.
+      const separator = /^\S/u.test(after) ? " " : "";
       applyPromptReplacement(
         0,
         promptRef.current.length,
-        `${before}${mention}${rest.slice(cursor)}`,
+        `${before}${mention}${separator}${after}`,
         { expandedCursorAfterReplace: cursor + mention.length },
       );
     },
