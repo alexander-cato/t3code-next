@@ -1,4 +1,5 @@
 import {
+  GOAL_CONTINUATION_MESSAGE_PREFIX,
   type PullRequestMonitorProgress,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
@@ -9,7 +10,9 @@ import {
   WORKSPACE_MISSING_ERROR_CODE,
   type OrchestrationV2NotificationSource,
   type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2GoalPauseReason,
   type OrchestrationV2ProviderGoal,
+  type OrchestrationV2Run,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2LimitRecovery,
@@ -1222,11 +1225,14 @@ export interface ProviderGoalPresentation {
   readonly title: string;
   readonly objective: string;
   readonly usage: string | null;
+  /** What the agent last reported: the result of an achieved goal or what blocks it. */
+  readonly note: string | null;
 }
 
 /**
  * The goal controls to offer. The server rejects every Antigravity goal control and Claude
- * resume. Resume would stop unrelated work, so it waits for the thread to go idle.
+ * resume. Resume would stop unrelated work, so it waits for the thread to go idle. Only a goal
+ * CCode keeps can be paused from here; a native one pauses when its turn is stopped.
  */
 export function providerGoalControls(input: {
   readonly goal: OrchestrationV2ProviderGoal;
@@ -1235,16 +1241,48 @@ export function providerGoalControls(input: {
   readonly busy: boolean;
 }) {
   const { driver, goal } = input;
-  const canClear = driver !== "antigravity";
+  const appOwned = goal.appOwned === true;
+  const canClear = appOwned || driver !== "antigravity";
   return {
     canClear,
+    canPause: appOwned && goal.status === "active",
     canResume:
       canClear &&
-      driver !== "claudeAgent" &&
+      (appOwned || driver !== "claudeAgent") &&
       !input.busy &&
       goal.status !== "active" &&
       goal.status !== "complete",
   };
+}
+
+/**
+ * What a Stop confirmed for an earlier run still stops. CCode starts a goal's next turn by itself,
+ * so the confirmation covers that turn, but never one the user or something else started. Between
+ * turns there is no run to name. Null: nothing.
+ */
+export function lateGoalStopTarget(input: {
+  readonly requestedGoal: OrchestrationV2ProviderGoal | null | undefined;
+  readonly goal: OrchestrationV2ProviderGoal | null | undefined;
+  readonly liveRunId: RunId | null;
+  /** Unset while the thread is not loaded. */
+  readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "userMessageId">> | undefined;
+}): { readonly runId?: RunId } | null {
+  const { goal, liveRunId, requestedGoal, runs } = input;
+  if (
+    runs === undefined ||
+    requestedGoal?.appOwned !== true ||
+    requestedGoal.goalId === undefined ||
+    goal?.appOwned !== true ||
+    goal.status !== "active" ||
+    goal.goalId !== requestedGoal.goalId
+  ) {
+    return null;
+  }
+  if (liveRunId === null) return {};
+  const live = runs.find((run) => run.id === liveRunId);
+  return live?.userMessageId.startsWith(GOAL_CONTINUATION_MESSAGE_PREFIX) === true
+    ? { runId: live.id }
+    : null;
 }
 
 const PROVIDER_GOAL_TITLES: Record<OrchestrationV2ProviderGoal["status"], string> = {
@@ -1254,6 +1292,16 @@ const PROVIDER_GOAL_TITLES: Record<OrchestrationV2ProviderGoal["status"], string
   usage_limited: msg("Goal hit a usage limit"),
   budget_limited: msg("Goal reached its token budget"),
   complete: msg("Goal complete"),
+};
+
+const GOAL_PAUSE_TITLES: Record<OrchestrationV2GoalPauseReason, string> = {
+  restart: msg("Goal paused by a restart"),
+  turn_limit: msg("Goal paused at its turn limit"),
+  turn_failed: msg("Goal paused because a turn failed"),
+  plan_mode: msg("Goal paused in Plan mode"),
+  thread_inactive: msg("Goal paused with its chat"),
+  queue_held: msg("Goal paused while queued messages are on hold"),
+  native_goal: msg("Goal paused because another provider has its own goal here"),
 };
 
 const goalMillionFormats = new Map<string | undefined, Intl.NumberFormat>();
@@ -1303,13 +1351,31 @@ export function presentProviderGoal(
       ),
     );
   }
+  if (goal.continuations !== undefined && goal.continuations > 0) {
+    usage.push(
+      resolve(
+        msg`${plural(
+          { count: goal.continuations },
+          {
+            one: part`${{ count: goal.continuations }} automatic turn`,
+            other: part`${{ count: goal.continuations }} automatic turns`,
+          },
+        )}`,
+      ),
+    );
+  }
   return {
     title:
       goal.status === "active" && !working
         ? resolve(msg("Goal set"))
-        : resolve(PROVIDER_GOAL_TITLES[goal.status]),
+        : resolve(
+            goal.status === "paused" && goal.pauseReason !== undefined
+              ? GOAL_PAUSE_TITLES[goal.pauseReason]
+              : PROVIDER_GOAL_TITLES[goal.status],
+          ),
     objective: goal.objective,
     usage: usage.length === 0 ? null : usage.join(" · "),
+    note: goal.lastCheck?.trim() || null,
   };
 }
 

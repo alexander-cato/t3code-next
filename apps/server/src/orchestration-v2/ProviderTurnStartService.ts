@@ -24,6 +24,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProviderGoal,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
@@ -111,6 +112,7 @@ import {
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion";
+import { goalContinuationPrompt } from "./AppGoal.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { joinWaitingSteers, restartSteerPrompt } from "./restartSteerPrompt.ts";
@@ -452,18 +454,27 @@ export const isProviderTurnStartRunStateMissingError = Schema.is(
   ProviderTurnStartRunStateMissingError,
 );
 
-function portableGoalPrompt(goal: NonNullable<ReturnType<typeof parseGoalCommand>>): string {
+/** CCode keeps the goal for these providers; the prompt tells the agent where it stands. */
+function portableGoalPrompt(
+  goal: NonNullable<ReturnType<typeof parseGoalCommand>>,
+  threadGoal: OrchestrationV2ProviderGoal | null | undefined,
+): string {
+  const current = threadGoal?.appOwned === true ? threadGoal : undefined;
   switch (goal.type) {
     case "set":
-      return `Work toward this objective in the current thread. Keep working while there are actionable steps and verify the outcome before reporting completion. If blocked, report the specific blocker and what remains.\n\nObjective: ${goal.objective}`;
+      return goalContinuationPrompt(current ?? goal, "start");
     case "show":
-      return "Report the goal most recently set in this conversation and the work that remains. If no goal was set, say so.";
+      return current === undefined
+        ? "The user asked for the thread goal, and none is set. Say so."
+        : `Report progress toward the thread goal and the work that remains. Its status is ${current.status.replace("_", " ")}.\n\nGoal: ${current.objective}`;
     case "clear":
-      return "Clear the previous goal in this conversation. Stop work on it and acknowledge the change.";
+      return "The user cleared the thread goal. Stop working on it and acknowledge the change.";
     case "pause":
-      return "Pause the goal in this conversation and report where work stopped.";
+      return "The user paused the thread goal. Stop working on it and report where work stopped.";
     case "resume":
-      return "Resume the most recent paused goal in this conversation. If there is no paused goal, say so.";
+      return current?.status === "active"
+        ? goalContinuationPrompt(current)
+        : "The user asked to resume the thread goal, but no paused goal exists. Say so.";
   }
 }
 
@@ -2538,7 +2549,7 @@ export const layer: Layer.Layer<
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goal = parseGoalCommand(providerMessage);
-      const goalCommand = nativeGoals && goal !== null;
+      const goalCommand = nativeGoals && goal !== null && providerMessage.appGoal !== true;
       const debug = parseDebugCommand(providerMessage.text);
       const portablePrompt =
         debug !== null
@@ -2548,8 +2559,8 @@ export const layer: Layer.Layer<
             ]
               .filter(Boolean)
               .join("\n\n")
-          : goal !== null && !nativeGoals
-            ? portableGoalPrompt(goal)
+          : goal !== null && !goalCommand
+            ? portableGoalPrompt(goal, projection.thread.goal)
             : undefined;
       const slashCommand = portablePrompt === undefined && isSlashCommandMessage(providerMessage);
       const followUp = resumeSource ?? run;

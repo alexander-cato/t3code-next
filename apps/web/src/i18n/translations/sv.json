@@ -14183,5 +14183,15 @@
   "5b7bceabe895853f": "Tryckte på kontroll",
   "fd2ec3c077efcc0b": "Fyllde i fält",
   "b954e63622ffcc8a": "Skickade fält",
-  "ca47adaf9edcf571": "Läste kontroller"
+  "ca47adaf9edcf571": "Läste kontroller",
+  "18958565a9e6b6f4": "Målet pausades efter en omstart",
+  "26c33012cdda4821": "Målet pausades vid turgränsen",
+  "ea783d897bf94afd": "Målet pausades eftersom en tur misslyckades",
+  "909b73b942460484": "Målet pausades i planläge",
+  "bf2e493c5d6df04d": "Målet pausades med sin chatt",
+  "5260d2928d5a9560": "Målet pausades medan köade meddelanden hålls kvar",
+  "b1a508fb843dfe45": "Målet pausades eftersom en annan leverantör har ett eget mål här",
+  "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " automatisk tur"], "other": [["count"], " automatiska turer"] }]],
+  "f7e9eef3990643cb": "Det gick inte att pausa målet.",
+  "06792c13c56b04bf": "Pausa"
 }

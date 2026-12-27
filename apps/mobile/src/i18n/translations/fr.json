@@ -8820,5 +8820,15 @@
   "5edf8f1b46396e61": ["Partage de ", ["app"]],
   "d0006e898ba3da14": "App",
   "d24d2fe54aa27801": ["Partage de ", ["app"], " : ", ["title"]],
-  "4e6aec640a3c9363": "Impossible d’arrêter le partage de la fenêtre"
+  "4e6aec640a3c9363": "Impossible d’arrêter le partage de la fenêtre",
+  "18958565a9e6b6f4": "Objectif suspendu après un redémarrage",
+  "26c33012cdda4821": "Objectif suspendu à la limite de tours",
+  "ea783d897bf94afd": "Objectif suspendu après l’échec d’un tour",
+  "909b73b942460484": "Objectif suspendu en mode Plan",
+  "bf2e493c5d6df04d": "Objectif suspendu avec sa conversation",
+  "5260d2928d5a9560": "Objectif suspendu tant que les messages en file sont en attente",
+  "b1a508fb843dfe45": "Objectif suspendu car un autre fournisseur a son propre objectif ici",
+  "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " tour automatique"], "other": [["count"], " tours automatiques"] }]],
+  "fbaf54bd2e9604ee": "Mettre l'objectif en pause",
+  "5b7b15cba30c0188": "Rapport de l'agent"
 }

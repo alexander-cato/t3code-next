@@ -13908,5 +13908,15 @@
   "5b7bceabe895853f": "Pressed control",
   "fd2ec3c077efcc0b": "Filled in field",
   "b954e63622ffcc8a": "Submitted field",
-  "ca47adaf9edcf571": "Read controls"
+  "ca47adaf9edcf571": "Read controls",
+  "18958565a9e6b6f4": "Goal paused by a restart",
+  "26c33012cdda4821": "Goal paused at its turn limit",
+  "ea783d897bf94afd": "Goal paused because a turn failed",
+  "909b73b942460484": "Goal paused in Plan mode",
+  "bf2e493c5d6df04d": "Goal paused with its chat",
+  "5260d2928d5a9560": "Goal paused while queued messages are on hold",
+  "b1a508fb843dfe45": "Goal paused because another provider has its own goal here",
+  "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " automatic turn"], "other": [["count"], " automatic turns"] }]],
+  "f7e9eef3990643cb": "Failed to pause goal.",
+  "06792c13c56b04bf": "Pause"
 }
