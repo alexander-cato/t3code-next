@@ -177,6 +177,7 @@ import {
 import { usePagePanelRef } from "../state/pagePanel";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
+import { useSharedThreadKeys } from "../state/computerUse";
 import { environmentProjects, projectIconFallbacksByKeyAtom } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
@@ -675,6 +676,7 @@ function useSidebarThreads(input: {
     expanded: settledShelfExpanded,
     visibleCount: settledVisibleCount,
   });
+  const sharedThreadKeys = useSharedThreadKeys();
   const shelves = deriveThreadListShelves({
     workingThreads,
     snoozedThreads,
@@ -684,6 +686,7 @@ function useSidebarThreads(input: {
     settledShelfExpanded,
     workingRouteThreadKey: routeRowThreadKey,
     parkedRouteThreadKey: shelfRouteThreadKey,
+    keptThreadKeys: sharedThreadKeys,
     settledLimit: settledVisibleCount,
     isListedSettled: olderSettledShelf.isListed,
     unloadedSettledCount: olderSettledShelf.unloadedCount(partition.visibleThreads),
@@ -733,6 +736,7 @@ function useSidebarThreads(input: {
     settledCount,
     olderSettledShelf,
     olderSettledFailed,
+    sharedThreadKeys,
     hiddenSettledCount,
     showMoreSettled: () =>
       setSettledTail((current) => ({
@@ -1526,6 +1530,7 @@ export default function Sidebar({
     settledCount,
     olderSettledShelf,
     olderSettledFailed,
+    sharedThreadKeys,
     hiddenSettledCount,
     showMoreSettled,
     settledShelfExpanded,
@@ -1713,6 +1718,7 @@ export default function Sidebar({
         ["settled", settledShelfExpanded ? renderedSettledThreads : []],
       ],
       routeKey: routeRowThreadKey,
+      keptThreadKeys: sharedThreadKeys,
       threadKeys: allOrderedThreadKeys,
       settledThreads,
       loadedThreads: threads,
@@ -2748,8 +2754,11 @@ export default function Sidebar({
             key,
             ...placement,
             group,
-            // A collapsed group keeps the open thread's row, so the user can see where they are.
-            ...(outline.collapsed && key !== routeRowThreadKey ? { hidden: true } : {}),
+            // A collapsed group keeps the open thread's row, so the user can see where they are,
+            // and a shared thread's, so a share is never out of sight.
+            ...(outline.collapsed && key !== routeRowThreadKey && !sharedThreadKeys.has(key)
+              ? { hidden: true }
+              : {}),
           },
         ];
       });

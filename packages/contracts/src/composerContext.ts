@@ -29,6 +29,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "skill",
   "thread",
   "environment",
+  "window",
   "response",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
@@ -247,6 +248,19 @@ export const EnvironmentContextRecord = Schema.Struct({
 export type EnvironmentContextRecord = typeof EnvironmentContextRecord.Type;
 
 /**
+ * A Mac window the user named with `@` for computer use. It only names the window: access comes
+ * from the approval on that Mac, so nothing here identifies the window to the system.
+ */
+export const WindowContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("window"),
+  app: ContextLabel,
+  /** Absent when the app gave the window no title. */
+  title: Schema.optionalKey(ContextLabel),
+});
+export type WindowContextRecord = typeof WindowContextRecord.Type;
+
+/**
  * An earlier assistant response the user is replying to. Only its identity and opening travel:
  * the agent rereads the rest by item id, so a reply costs the same however long the response is.
  */
@@ -301,6 +315,7 @@ export const KnownComposerContextRecord = Schema.Union([
   SkillContextRecord,
   ThreadContextRecord,
   EnvironmentContextRecord,
+  WindowContextRecord,
   ResponseContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;

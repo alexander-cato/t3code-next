@@ -179,6 +179,8 @@ import {
   showThreadHostPressureNote,
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon";
+import { ThreadSharedWindowIcon } from "./ThreadSharedWindowIcon";
+import { useThreadSharedApp } from "../../state/computerUse";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
@@ -1530,6 +1532,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const { snoozeWakeLabelText } = props;
   const liveHostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const hostPressure = props.preview ? null : liveHostPressure;
+  const liveSharedApp = useThreadSharedApp(thread.environmentId, thread.id);
+  const sharedApp = props.preview ? null : liveSharedApp;
   const firstIssue = thread.issues?.[0];
   const issueCount = thread.issues?.length ?? 0;
   const issueBadgeLabel =
@@ -1558,7 +1562,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     },
     m,
   );
-  const rowAccessibilityLabel = [baseAccessibilityLabel, ownershipLabel, hostPressure?.title]
+  const rowAccessibilityLabel = [
+    baseAccessibilityLabel,
+    ownershipLabel,
+    sharedApp === null ? null : gt`Sharing ${{ app: sharedApp }}`,
+    hostPressure?.title,
+  ]
     .filter(Boolean)
     .join(", ");
 
@@ -2313,7 +2322,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   };
   const showsError =
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
-  const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
+  const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure || sharedApp);
   const statusNode = pendingSync ? (
     <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
   ) : showsWoke ? (
@@ -2414,6 +2423,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
                     : rowAppearance.mutedIconTintClassName
                 }
                 type="monochrome"
+              />
+            ) : null}
+            {sharedApp ? (
+              <ThreadSharedWindowIcon
+                tintColorClassName={
+                  selected
+                    ? selectedThreadRowColors.iconTintClassName
+                    : rowAppearance.mutedIconTintClassName
+                }
               />
             ) : null}
             {hostPressure ? (
@@ -2670,6 +2688,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
                   : rowAppearance.mutedIconTintClassName
               }
               type="monochrome"
+            />
+          ) : null}
+          {sharedApp ? (
+            <ThreadSharedWindowIcon
+              tintColorClassName={
+                selected
+                  ? selectedThreadRowColors.iconTintClassName
+                  : rowAppearance.mutedIconTintClassName
+              }
             />
           ) : null}
           {hostPressure ? (

@@ -13,13 +13,18 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as McpToolAccessTestkit from "../mcp/McpToolAccess.testkit.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as HostComputerUse from "./HostComputerUse.ts";
-import { HOST_COMPUTER_USE_GRANT_PATH } from "@t3tools/contracts/hostComputerUse";
+import {
+  type ComputerUseShare,
+  HOST_COMPUTER_USE_GRANT_PATH,
+} from "@t3tools/contracts/hostComputerUse";
 import { EventId, GuestShareId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 
@@ -30,8 +35,11 @@ const desktopSocket = Effect.acquireRelease(
     const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-cu-test-"));
     const socketPath = NodePath.join(directory, "agent.sock");
     /** Connections to drop unanswered, and whether actions hang, as when the desktop is busy. */
-    const faults = { drop: 0, hang: false };
+    const faults = { drop: 0, hang: false, lockOnLook: false, refuseKey: false };
+    const frameHeaders: Record<string, string> = {};
     const hung = Promise.withResolvers<void>();
+    const dropped = Promise.withResolvers<void>();
+    const ended = Promise.withResolvers<void>();
     const requests: Array<{
       method: string | undefined;
       path: string | undefined;
@@ -41,6 +49,7 @@ const desktopSocket = Effect.acquireRelease(
     const server = NodeHttp.createServer(async (request, response) => {
       if (request.method === "DELETE" && faults.drop > 0) {
         faults.drop -= 1;
+        dropped.resolve();
         request.socket.destroy();
         return;
       }
@@ -52,20 +61,36 @@ const desktopSocket = Effect.acquireRelease(
         auth: request.headers.authorization,
         body,
       });
+      if (request.method === "DELETE") ended.resolve();
       if (request.url === "/act" && faults.hang) {
         hung.resolve();
         return;
       }
       if (request.url === "/preview") {
-        response.writeHead(200, { "X-Image-Width": 800, "X-Image-Height": 400 });
+        response.writeHead(200, { "X-Image-Width": 800, "X-Image-Height": 400, ...frameHeaders });
         response.end(FRAME);
+      } else if (request.url === "/controls") {
+        if (faults.lockOnLook) {
+          response.writeHead(409);
+          response.end("The Mac's screen is locked.");
+          return;
+        }
+        response.end('abcde-1 button "Save" at 40,20');
+      } else if (request.url === "/act") {
+        const { kind } = JSON.parse(body);
+        if (kind === "key" && faults.refuseKey) {
+          response.writeHead(409);
+          response.end("The approved window is no longer in front.");
+          return;
+        }
+        response.end(JSON.stringify({ outcome: kind === "press" ? "pressed" : "in-front" }));
       } else {
         response.writeHead(204);
         response.end();
       }
     });
     await new Promise<void>((resolve) => server.listen(socketPath, resolve));
-    return { directory, socketPath, requests, faults, hung, server };
+    return { directory, socketPath, requests, faults, frameHeaders, hung, dropped, ended, server };
   }),
   ({ directory, server }) =>
     Effect.promise(async () => {
@@ -84,18 +109,28 @@ const writeGrant = (threadId: string, socketPath: string, edit = (text: string) 
       shareId: `share-${threadId}`,
       threadId,
       socketPath,
-      expiresAt: "2999-01-01T00:00:00.000Z",
-      target: { name: "TextEdit", bundleId: "com.apple.TextEdit", title: "Notes" },
+      targets: [{ name: "TextEdit", bundleId: "com.apple.TextEdit", title: "Notes" }],
     });
     assert.notInclude(text, token);
     yield* Effect.promise(async () => {
       await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });
-      await NodeFSP.writeFile(path, edit(text));
+      // Match the desktop grant replacement so the watcher never observes a partial write.
+      await NodeFSP.writeFile(path + ".staged", edit(text));
+      await NodeFSP.rename(path + ".staged", path);
     });
     return token;
   });
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+
+const GUEST_SHARE = {
+  id: GuestShareId.make("guest-share"),
+  host: "guest.example.test",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  expiresAt: "2999-01-01T00:00:00.000Z",
+  guestName: null,
+  messages: [],
+};
 
 const createThread = Effect.fn(function* (
   threadId: ThreadId,
@@ -129,6 +164,25 @@ const TestLayer = HostComputerUse.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
+it.live("withholds a buffered preview when the Mac locks while reading controls", () =>
+  Effect.gen(function* () {
+    const socket = yield* desktopSocket;
+    const granted = ThreadId.make("thread-granted");
+    yield* writeGrant(granted, socket.socketPath);
+    yield* createThread(granted);
+    const computer = yield* HostComputerUse.HostComputerUse;
+    yield* computer.screenshot(granted);
+    socket.faults.lockOnLook = true;
+    const refused = yield* computer.screenshot(granted).pipe(Effect.flip);
+    assert.include(refused.message, "screen is locked");
+    const click = yield* computer.act(granted, { kind: "click", x: 1, y: 1 }).pipe(Effect.flip);
+    assert.include(click.message, "computer_screenshot first");
+    const pressed = yield* computer.act(granted, { kind: "key", key: "tab" }).pipe(Effect.flip);
+    assert.include(pressed.message, "key was done");
+    assert.include(pressed.message, "screen is locked");
+  }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+);
+
 it.live("only the granted thread reaches the session, in screenshot pixels", () =>
   Effect.gen(function* () {
     const socket = yield* desktopSocket;
@@ -154,10 +208,112 @@ it.live("only the granted thread reaches the session, in screenshot pixels", () 
       height: 400,
     });
 
-    yield* computer.act(granted, { kind: "click", x: 200, y: 300 });
+    const clicked = yield* computer.act(granted, { kind: "click", x: 200, y: 300 });
+    assert.include(clicked.action, "in front");
     const click = socket.requests.find((request) => request.path === "/act");
     assert.strictEqual(click?.auth, `Bearer ${token}`);
     assert.deepStrictEqual(JSON.parse(click!.body), { kind: "click", x: 0.25, y: 0.75 });
+
+    const [, element] = /^(\S+) button/.exec(frame.controls ?? "") ?? [];
+    const pressed = yield* computer.act(granted, { kind: "press", element: element! });
+    assert.include(pressed.action, "background");
+    assert.deepStrictEqual(
+      JSON.parse(socket.requests.findLast(({ path }) => path === "/act")!.body),
+      {
+        kind: "press",
+        element: "abcde-1",
+      },
+    );
+  }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+);
+
+it.live("uses zoomed image pixels for every point of a drag, then returns to the full window", () =>
+  Effect.gen(function* () {
+    const socket = yield* desktopSocket;
+    const thread = ThreadId.make("thread-granted");
+    yield* writeGrant(thread, socket.socketPath);
+    yield* createThread(thread);
+    const computer = yield* HostComputerUse.HostComputerUse;
+    yield* computer.screenshot(thread);
+    yield* computer.screenshot(thread, { zoom: [200, 100, 400, 200] });
+    const zoom = socket.requests.find((req) => req.method === "POST" && req.path === "/preview");
+    assert.deepStrictEqual(JSON.parse(zoom!.body), { x: 0.25, y: 0.25, width: 0.5, height: 0.5 });
+    const drag = { kind: "drag", x: 0, y: 0, modifiers: ["shift"], durationMs: 600 } as const;
+    yield* computer
+      .act(thread, {
+        ...drag,
+        points: [
+          [400, 200],
+          [800, 0],
+        ],
+      })
+      .pipe(Effect.flip);
+    assert.isFalse(socket.requests.some((req) => req.path === "/act"));
+    yield* computer.act(thread, {
+      ...drag,
+      points: [
+        [400, 200],
+        [600, 300],
+      ],
+    });
+    yield* computer.act(thread, { kind: "click", button: "right", x: 0, y: 0 });
+    assert.deepStrictEqual(
+      socket.requests.filter((req) => req.path === "/act").map((req) => JSON.parse(req.body)),
+      [
+        {
+          ...drag,
+          x: 0.25,
+          y: 0.25,
+          points: [
+            [0.5, 0.5],
+            [0.625, 0.625],
+          ],
+        },
+        { kind: "click", button: "right", x: 0, y: 0 },
+      ],
+    );
+  }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+);
+
+it.live("checks the entire sequence before acting and stops on the first desktop refusal", () =>
+  Effect.gen(function* () {
+    const socket = yield* desktopSocket;
+    const thread = ThreadId.make("thread-granted");
+    yield* writeGrant(thread, socket.socketPath);
+    yield* createThread(thread);
+    const computer = yield* HostComputerUse.HostComputerUse;
+    socket.frameHeaders["X-Window-Width"] = "1600";
+    socket.frameHeaders["X-Window-Height"] = "800";
+    socket.frameHeaders["X-Window-In-Front"] = "true";
+    const frame = yield* computer.screenshot(thread, { query: "sAVe", waitMs: 5000 });
+    assert.isTrue(frame.window.inFront);
+    assert.include(frame.controls, "Save");
+    assert.strictEqual(socket.requests.filter((r) => r.path === "/preview").length, 1);
+    const click = { kind: "click", x: 400, y: 100 } as const;
+    const key = { kind: "key", key: "tab" } as const;
+    const acts = () =>
+      socket.requests.filter((r) => r.path === "/act").map((r) => JSON.parse(r.body));
+    yield* computer.act(thread, { kind: "frame", frame: [0.5, 0, 0.7, 1] }).pipe(Effect.flip);
+    yield* computer
+      .act(thread, { kind: "steps", steps: [click, { kind: "key", key: "invalid" }] })
+      .pipe(Effect.flip);
+    assert.deepStrictEqual(acts(), []);
+    socket.faults.refuseKey = true;
+    const refused = yield* computer
+      .act(thread, { kind: "steps", steps: [click, key, click] })
+      .pipe(Effect.flip);
+    assert.include(refused.message, "step 2 of 3");
+    assert.include(refused.message, "no longer in front");
+    assert.deepStrictEqual(acts(), [
+      { kind: "click", x: 0.5, y: 0.25, sourceSize: [1600, 800] },
+      key,
+    ]);
+    yield* computer.act(thread, click).pipe(Effect.flip);
+    assert.lengthOf(acts(), 2);
+    socket.faults.refuseKey = false;
+    const done = yield* computer.act(thread, { kind: "steps", steps: [key, key] });
+    assert.include(done.action, "2 steps");
+    assert.strictEqual(socket.requests.filter((r) => r.path === "/preview").length, 2);
   }).pipe(Effect.scoped, Effect.provide(TestLayer)),
 );
 
@@ -185,14 +341,7 @@ it.live("a thread that ended, opened to a guest or came from a limited link lose
       deleted: { deletedAt: now },
       settled: { settledOverride: "settled", settledAt: now },
       guest: {
-        guestShare: {
-          id: GuestShareId.make("guest-share"),
-          host: "guest.example.test",
-          createdAt: "2026-01-01T00:00:00.000Z",
-          expiresAt: "2999-01-01T00:00:00.000Z",
-          guestName: null,
-          messages: [],
-        },
+        guestShare: GUEST_SHARE,
       },
       linked: { linkOrigin: { sessionId: "link", label: "Laptop", access: "approval-required" } },
     };
@@ -220,6 +369,8 @@ it.live("ending a share stops the thread's running call and outlasts a dropped r
       .act(thread, { kind: "type", text: "long" })
       .pipe(Effect.flip, Effect.forkChild);
     yield* Effect.promise(() => socket.hung.promise);
+    const overlapping = yield* computer.screenshot(thread).pipe(Effect.flip);
+    assert.include(overlapping.message, "Wait for the current");
 
     yield* computer.revoke(thread);
     assert.include((yield* Fiber.join(call)).message, "session has ended");
@@ -230,5 +381,77 @@ it.live("ending a share stops the thread's running call and outlasts a dropped r
     );
     // Nothing listens any more, so there is no share left to end.
     yield* computer.revoke(thread);
+  }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+);
+
+it.live("a client that disconnects after Stop still ends the share", () =>
+  Effect.gen(function* () {
+    const socket = yield* desktopSocket;
+    const thread = ThreadId.make("thread-granted");
+    yield* writeGrant(thread, socket.socketPath);
+    const computer = yield* HostComputerUse.HostComputerUse;
+    socket.faults.drop = 1;
+    const stop = yield* computer.revoke(thread).pipe(Effect.forkChild);
+    yield* Effect.promise(() => socket.dropped.promise);
+    yield* Fiber.interrupt(stop);
+    yield* Effect.promise(() => socket.ended.promise);
+  }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+);
+
+it.live(
+  "a thread that opened to a guest while the user was asked loses its new share at once",
+  () =>
+    Effect.gen(function* () {
+      const socket = yield* desktopSocket;
+      const computer = yield* HostComputerUse.HostComputerUse;
+      const seen = yield* Queue.unbounded<ComputerUseShare | null>();
+      yield* computer.shares.pipe(
+        Stream.runForEach((share) => Queue.offer(seen, share)),
+        Effect.forkScoped,
+      );
+      yield* computer.endRefusedShares.pipe(Effect.forkScoped);
+      assert.isNull(yield* Queue.take(seen));
+
+      // Their message is still on its way. It creates the one and reopens the other.
+      const now = yield* DateTime.now;
+      yield* createThread(ThreadId.make("settled"), { settledOverride: "settled", settledAt: now });
+      for (const id of ["not-created-yet", "settled"]) {
+        yield* writeGrant(id, socket.socketPath);
+        assert.strictEqual((yield* Queue.take(seen))?.threadId, id);
+      }
+      yield* createThread(ThreadId.make("guest"), { guestShare: GUEST_SHARE });
+      const token = yield* writeGrant("guest", socket.socketPath);
+      yield* Effect.promise(() => socket.ended.promise);
+      assert.deepStrictEqual(
+        socket.requests.map(({ method, auth }) => ({ method, auth })),
+        [{ method: "DELETE", auth: `Bearer ${token}` }],
+      );
+    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+);
+
+it.live("every client sees a share start and end, and can end it", () =>
+  Effect.gen(function* () {
+    const socket = yield* desktopSocket;
+    const thread = ThreadId.make("thread-granted");
+    const computer = yield* HostComputerUse.HostComputerUse;
+    const seen = yield* Queue.unbounded<ComputerUseShare | null>();
+    yield* computer.shares.pipe(
+      Stream.runForEach((share) => Queue.offer(seen, share)),
+      Effect.forkScoped,
+    );
+    assert.isNull(yield* Queue.take(seen));
+
+    yield* writeGrant(thread, socket.socketPath);
+    assert.deepStrictEqual(yield* Queue.take(seen), {
+      shareId: "share-thread-granted",
+      threadId: thread,
+      windows: [{ app: "TextEdit", title: "Notes" }],
+    });
+
+    yield* computer.revoke(ThreadId.make("thread-other"));
+    assert.lengthOf(socket.requests, 0);
+    // The grant stays on disk, as it does when the desktop app crashed.
+    yield* computer.revoke(thread);
+    assert.isNull(yield* Queue.take(seen));
   }).pipe(Effect.scoped, Effect.provide(TestLayer)),
 );

@@ -37,6 +37,7 @@
     "./thread-row-layout": "./src/threadRowLayout.ts",
     "./thread-row-preview-threads": "./src/threadRowPreviewThreads.ts",
     "./saved-views": "./src/savedViews.ts",
+    "./composerWindowItems": "./src/composerWindowItems.ts",
     "./composerThreadItems": "./src/composerThreadItems.ts",
     "./keybinding-when": "./src/keybindingWhen.ts",
     "./composer-shortcut-context": "./src/composerShortcutContext.ts",
@@ -254,6 +255,7 @@
     "./pull-request-project-filter": "./src/pullRequestProjectFilter.ts",
     "./thread-pull-request-compatibility": "./src/threadPullRequestCompatibility.ts",
     "./file-preview": "./src/filePreview.ts",
+    "./signed-number": "./src/signedNumber.ts",
     "./device/frame": "./src/device/frame.ts",
     "./device/phone-viewer": "./src/device/phoneViewer.ts",
     "./device/phone-interaction": "./src/device/phoneInteraction.ts",
@@ -324,6 +326,7 @@
     "./orchestrator-presentation": "./src/orchestratorPresentation.ts",
     "./project-work": "./src/projectWork.ts",
     "./state/virtual-machines": "./src/state/virtualMachines.ts",
+    "./state/computer-use": "./src/state/computerUse.ts",
     "./state/orchestrators": "./src/state/orchestrators.ts"
   },
   "dependencies": {

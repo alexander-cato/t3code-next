@@ -132,6 +132,134 @@ describe("Spec: goals on providers without native goals", () => {
     );
   });
 
+  it.effect.each(["pause", "clear"] as const)(
+    "does not interrupt a user turn to %s the goal",
+    (action) => {
+      const t1 = Thread.ref("goal-control-" + action);
+      return story(
+        ...goalTurn(t1),
+        Story.when(Thread.queue(t1, "use vitest")),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "use vitest"),
+        Story.when(Thread.queue(t1, "/goal " + action, { deliveryIntent: "auto" })),
+        goalIs(t1, action === "pause" ? { status: "paused" } : null),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, /The user (paused|cleared) the thread goal/),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed", "completed", "completed"]),
+      );
+    },
+  );
+
+  for (const work of ["goal", "ordinary"] as const) {
+    it.effect.each([
+      ["pause", "restart", "send"],
+      ["clear", "limit", "send"],
+      ["clear", "restart", "promote"],
+      ["pause", "limit then restart", "promote"],
+    ] as const)(`%s during recovered ${work} work (%s, %s)`, ([action, recovery, delivery]) => {
+      const t1 = Thread.ref("goal-recovered");
+      const control = "/goal " + action;
+      return story(
+        ...goalTurn(t1),
+        ...(work === "ordinary"
+          ? [
+              Story.when(Thread.queue(t1, "check the types")),
+              Story.emit(Provider.turnCompleted(t1)),
+              ...Story.turnStarts(t1, "check the types"),
+            ]
+          : []),
+        ...(recovery === "restart"
+          ? []
+          : [
+              Story.emit(
+                Provider.turnFailed(t1, {
+                  message: "Usage limit reached",
+                  class: "usage_limit",
+                  code: "usage_limit",
+                  resetInMs: 60_000,
+                }),
+              ),
+              Story.when(Thread.armLimitResume(t1)),
+              Story.advance("2 minutes"),
+              Story.when(Thread.limitResume(t1)),
+              ...Story.turnStarts(t1, /Continue where you left off/),
+            ]),
+        ...(recovery === "limit"
+          ? []
+          : [Story.reconcile("startup"), ...Story.turnStarts(t1, /Continue where you left off/)]),
+        goalIs(t1, { status: "active" }),
+        ...(delivery === "send"
+          ? [Story.when(Thread.queue(t1, control, { deliveryIntent: "auto" }))]
+          : [
+              Story.when(Thread.queue(t1, control)),
+              Story.when(Thread.promoteQueued(t1)),
+              ...(work === "ordinary"
+                ? [Story.rejected("OrchestratorDispatchError", /it will run next/)]
+                : []),
+            ]),
+        ...(work === "goal" ? Story.turnInterrupts(t1) : [Story.emit(Provider.turnCompleted(t1))]),
+        Story.turnStarts(t1, /The user (paused|cleared) the thread goal/),
+        Story.emit(Provider.turnCompleted(t1)),
+        goalIs(t1, action === "pause" ? { status: "paused" } : null),
+      );
+    });
+  }
+
+  it.effect("refuses automatic turns without a reporting channel", () => {
+    const external = Story.make({
+      name: "external-goal",
+      providers: {
+        opencode: {
+          driver: "opencode",
+          capabilities: { turns: { supportsNativeGoals: false, supportsGoalReports: false } },
+        },
+      },
+    });
+    const t1 = Thread.ref("goal-external");
+    return external(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "/goal ship it")),
+      Story.rejected("OrchestratorDispatchError", /cannot report progress/),
+      goalIs(t1, null),
+      Story.runs(t1, []),
+    );
+  });
+
+  it.effect(
+    "pauses an existing goal on a switch to external OpenCode even with native goals",
+    () => {
+      const switching = Story.make({
+        name: "external-switch",
+        providers: {
+          cursor: { driver: "cursor" },
+          opencode: {
+            driver: "opencode",
+            capabilities: { turns: { supportsNativeGoals: true, supportsGoalReports: false } },
+          },
+        },
+      });
+      const t1 = Thread.ref("external-switch");
+      const modelSelection = { instanceId: ProviderInstanceId.make("opencode"), model: "test" };
+      return switching(
+        ...goalTurn(t1),
+        Story.when(Thread.queue(t1, "check the types", { modelSelection })),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.call(switching.providers.cursor.unloadThread, { threadId: t1 }),
+        Story.succeed(switching.providers.cursor.unloadThread),
+        Story.turnStarts(t1, /check the types/, { provider: switching.providers.opencode }),
+        Story.emit(Provider.turnCompleted(t1)),
+        goalIs(t1, { status: "paused" }),
+        Story.when(Thread.send(t1, "/goal resume")),
+        Story.rejected("OrchestratorDispatchError", /cannot report progress/),
+        Story.when(Thread.send(t1, "/goal ship it")),
+        Story.turnStarts(t1, "/goal ship it"),
+        goalIs(t1, null),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    },
+  );
+
   it.effect("a queued goal takes effect only when its turn starts", () => {
     const t1 = Thread.ref("goal-queued");
     return story(
@@ -343,12 +471,18 @@ describe("Spec: goals on providers without native goals", () => {
       Story.when(Thread.create(t1)),
       Story.when(Thread.send(t1, "/goal ship it")),
       Story.turnStarts(t1, "/goal ship it"),
+      Story.when(Thread.queue(t1, "/goal all tests pass", { modelSelection: cursor })),
+      Story.when(Thread.queue(t1, "check the types", { modelSelection: cursor })),
       Story.emit(Provider.nativeGoal(t1, { objective: "ship it", status: "active" })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(beside.providers.codex.unloadThread, { threadId: t1 }),
+      Story.succeed(beside.providers.codex.unloadThread),
+      Story.turnStarts(t1, /check the types/, { provider: beside.providers.cursor }),
       Story.emit(Provider.turnCompleted(t1)),
       Story.when(Thread.send(t1, "/goal all tests pass", { modelSelection: cursor })),
       Story.rejected("OrchestratorDispatchError", /Codex is still working toward its own goal/),
       goalIs(t1, null),
-      Story.runs(t1, ["completed"]),
+      Story.runs(t1, ["completed", "failed", "completed"]),
     );
   });
 
@@ -418,6 +552,8 @@ describe("Spec: goals on providers without native goals", () => {
       Story.turnStarts(child, /Goal: all tests pass/),
       Story.emit(Provider.turnCompleted(parent)),
       Story.emit(Provider.assistantMessage(child, "STEP_ONE")),
+      Story.when(Thread.watchPr(child, 7)),
+      Story.rejected("OrchestratorDispatchError", /its parent thread watches pull requests/),
       ...goalContinues(child),
       Story.projection(parent, (p) => assert.isNull(p.subagents[0]?.result)),
       Story.when(Thread.reportGoal(child, "achieve", "done")),

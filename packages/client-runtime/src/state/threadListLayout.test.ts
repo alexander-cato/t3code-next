@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { editedThreadGroup, groupDraft, threadGroupEdits } from "../threadGroupEditor.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
 import { threadGroupEditTargets } from "./threadGroups.ts";
 import { sortActiveThreadsByOrderKey } from "./threadSort.ts";
 // Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
@@ -60,6 +61,30 @@ it("swaps Snooze into full swipe without promoting the second button when snooze
 });
 
 describe("buildThreadListItems", () => {
+  it("keeps a shared thread listed under a closed shelf and in a collapsed group", () => {
+    const key = (thread: EnvironmentThreadShell) => `${thread.environmentId}:${thread.id}`;
+    const group = { id: "group-a", name: "Alpha" };
+    const input = {
+      threads: [working!, settledOther!, { ...active!, group }, { ...pinned!, group }],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+      isWorking: (thread: EnvironmentThreadShell) =>
+        thread.id === working!.id || thread.id === settledOther!.id,
+      toggledGroupKeys: new Set([group.id]),
+    };
+    const listed = (keptThreadKeys?: ReadonlySet<string>) =>
+      buildThreadListItems({ ...input, ...(keptThreadKeys && { keptThreadKeys }) }).items.map(
+        ({ thread, groupEnd }) => [thread.id, groupEnd === true],
+      );
+    expect(listed()).toEqual([]);
+    expect(listed(new Set([key(working!), key(active!)]))).toEqual([
+      [active!.id, true],
+      [working!.id, false],
+    ]);
+  });
+
   it("starts each shelf where its rows begin and keeps the open thread under a collapsed one", () => {
     const threads = [
       { ...settledOther!, settledOverride: "settled" as const },

@@ -1,3 +1,4 @@
+import { makeBuildQueue } from "./BuildQueue.ts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -151,6 +152,7 @@ const candidates = Effect.fn("OrchestratorResources.candidates")(function* (
 
 const make = Effect.gen(function* () {
   const threads = yield* Threads.ThreadManagementService;
+  const builds = yield* makeBuildQueue();
   const lock = yield* Semaphore.make(1);
   // As with the sessions they protect, reservations belong to this running environment.
   const reservations = new Map<string, Reservation>();
@@ -336,7 +338,22 @@ const make = Effect.gen(function* () {
     update: Effect.fn("OrchestratorResources.update")(function* (owner, input, deviceAccess) {
       if (owner.latestRunStopRequested && (input.action === "reserve" || input.cleanup))
         return yield* invalid("The user stopped this run. Do not reserve or clean up resources.");
-      if (input.action === "release") return yield* release(owner, input, deviceAccess);
+      if (input.action === "release")
+        return yield* input.leaseId?.startsWith("build-")
+          ? builds({ owner, input })
+          : release(owner, input, deviceAccess);
+      if (input.kind === "build") {
+        if (input.targets || input.hostId)
+          return yield* invalid("Build uses one slot. Omit targets and hostId.");
+        return yield* builds({ owner, input });
+      }
+      if (input.action === "list" && !input.kind) {
+        const result = yield* reserveOrList(owner, input, deviceAccess);
+        const build = yield* builds({ owner, input });
+        if (result.status === "listed" && build.status === "listed")
+          return { ...build, leases: [...build.leases, ...result.leases] };
+        return result;
+      }
       return yield* reserveOrList(owner, input, deviceAccess);
     }),
     openDevice: Effect.fn("OrchestratorResources.openDevice")(

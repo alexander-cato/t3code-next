@@ -25,6 +25,10 @@
   "98f22d2462790e6b": "Wyłączyć środowisko lokalne?",
   "e65d5f3cc928b924": "Usługa w tle już działa, więc CCode nie może uruchomić własnego serwera. Usługa będzie nadal działać i możesz się z nią połączyć w sekcji Ustawienia → Środowiska.",
   "ef38662af2745542": "Wyłącz i otwórz",
+  "94fbef1f6143eba3": "Każda osoba na tym czacie może poprosić agenta o podgląd, obsługę, przesunięcie lub zmianę rozmiaru tego okna i korzystanie z menu aplikacji. W tle agent może naciskać przyciski, ustawiać suwaki i wysyłać formularze. Aby zakończyć udostępnianie, zakończ czat, kliknij Zatrzymaj lub naciśnij Command+Shift+Escape.",
+  "3245da189cec751a": "Przenieś na wierzch",
+  "2ba55a0c50fa7369": ["Przenieść ", ["app"], " na wierzch?"],
+  "19576b3713fcfccf": "Do tej czynności agent potrzebuje udostępnionego okna na pierwszym planie. To do niego trafią znaki wpisywane na klawiaturze.",
   "8d0e24a49eef1cd1": "Sprawdź serwer deweloperski i spróbuj ponownie.",
   "84da4a267b180590": "Zbuduj aplikację webową do tego folderu. Okno przeładuje się, gdy pojawi się index.html.",
   "248cca9d2ff58753": "Własny frontend jest niedostępny",
@@ -171,12 +175,10 @@
     ["port"],
     "). Jeśli aplikacja CCode na innym komputerze uruchomiła go przez SSH, ta aplikacja zrestartuje go ponownie: usuń lub rozłącz tam to środowisko SSH albo zamknij tę aplikację. Następnie zatrzymaj serwer i otwórz CCode ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
   ],
-  "ef720924d04203f1": "Zezwól na 5 minut",
   "14fd7f5ceffb4f83": "Zezwolić na sterowanie tym Makiem?",
-  "a330085fd5890513": "CCode może przez 5 minut widzieć to okno aplikacji, wchodzić z nim w interakcję i korzystać z menu aplikacji. Naciśnij w dowolnej chwili Command+Shift+Escape, aby zatrzymać.",
+  "6c17c8cd49d0398e": ["CCode może wyświetlać, obsługiwać, przesuwać i zmieniać rozmiar tego okna, korzystać z menu aplikacji i wysyłać formularze w tle. Jeśli nie udostępnisz okna na czacie, dostęp wygaśnie po ", ["minutes"], " minutach. Możesz go zakończyć w każdej chwili skrótem Command+Shift+Escape."],
   "e27a3b6ca0b79abb": "Zezwól na dostęp agenta",
   "7db727c318684e80": "Udostępnić tę sesję agentowi?",
-  "d21e9f671abdbfb2": "Wszystko, co działa na tym Macu i ma skopiowane instrukcje, może sterować tym oknem aplikacji do końca sesji.",
   "58ad63f57b8df7c7": "↑ Przeciągnij CCode na powyższą listę",
   "fe96c20661ca5f68": "Przeciągnij CCode do Ustawień systemowych albo kliknij, aby pokazać go w Finderze",
   "e6f991e3b83eac36": "macOS zablokował CCode możliwość korzystania z kamery i mikrofonu",
@@ -201,6 +203,10 @@
   ],
   "e04ea1c325c18d2a": ["Usługa w tle CCode korzysta z tego katalogu domowego CCode (PID ", ["pid"], ", port ", ["port"], ", wersja ", ["version"], "). Zatrzymaj ją poleceniem `", ["command"], "`, a następnie otwórz CCode ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."],
   "9abd0fa4346de844": ["Usługa w tle CCode korzysta z tego katalogu domowego CCode (PID ", ["pid"], ", port ", ["port"], "). Zatrzymaj ją poleceniem `", ["command"], "`, a następnie otwórz CCode ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."],
-  "a47fd3d683ef960f": ["Udostępnić tę sesję agentowi w „", ["title"], "”?"],
-  "6711f8217e3a1037": "Agent w tym wątku może widzieć to okno aplikacji, klikać w nim, pisać i używać jego menu aż do końca sesji."
+  "5f136b98e8613f12": ["Wszystko, co działa na tym Macu i ma skopiowane instrukcje, może sterować tym oknem aplikacji przez maksymalnie ", ["minutes"], " min."],
+  "9765e66859505221": ["Zakończy to bieżącą sesję z ", ["app"], "."],
+  "0e60bbdfafce1e99": ["Udostępnić to okno w „", ["title"], "”?"],
+  "a4620bf76d66be52": "Zezwól",
+  "508f1bedf37dbccf": ["Zakończy to udostępnianie ", ["app"], " w „", ["title"], "”."],
+  "babd8173b3b0095b": "Udostępnij okno"
 }

@@ -10,6 +10,7 @@ import {
   threadGroupHeadingPermissions,
 } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
+import { computerUseEnvironment } from "../../state/computerUse";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
@@ -398,6 +399,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
+    keptThreadKeys: useAtomValue(computerUseEnvironment.sharedThreadKeysAtom),
     orchestrators: useOrchestratorList(),
     toggledGroupKeys,
   });

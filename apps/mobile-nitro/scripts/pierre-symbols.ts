@@ -163,6 +163,7 @@ const SYMBOLS: Record<string, string> = {
   "lock.open": "IconUnlock",
   macmini: "IconServer",
   macstudio: "IconDesktop",
+  macwindow: "IconDesktop",
   magnifyingglass: "IconMagnifyingGlass",
   mic: "IconMic",
   "mic.slash": "IconMicSlash",

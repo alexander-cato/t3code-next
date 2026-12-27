@@ -1,6 +1,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { DatabaseMigrationProgress } from "@t3tools/contracts/server";
@@ -25,6 +26,8 @@ export class DesktopState extends Context.Service<
     /** True only while keepRunningInTray is on and a tray icon exists. */
     readonly closeToTray: Ref.Ref<boolean>;
     readonly primaryBackendStartup: SubscriptionRef.SubscriptionRef<PrimaryBackendStartup>;
+    /** Publishes each time the primary local backend exits or is stopped. */
+    readonly primaryBackendStopped: PubSub.PubSub<void>;
     readonly databaseMigrationProgress: Ref.Ref<DatabaseMigrationProgress | null>;
   }
 >()("@t3tools/desktop/app/DesktopState") {}
@@ -36,6 +39,7 @@ const make = Effect.all({
   canInstallUpdates: Ref.make(false),
   closeToTray: Ref.make(false),
   primaryBackendStartup: SubscriptionRef.make<PrimaryBackendStartup>({ _tag: "Starting" }),
+  primaryBackendStopped: PubSub.unbounded<void>(),
   databaseMigrationProgress: Ref.make<DatabaseMigrationProgress | null>(null),
 });
 

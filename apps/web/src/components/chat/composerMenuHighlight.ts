@@ -1,5 +1,5 @@
 export function resolveComposerMenuActiveItemId(input: {
-  items: ReadonlyArray<{ id: string }>;
+  items: ReadonlyArray<{ id: string; type?: string }>;
   highlightedItemId: string | null;
   currentSearchKey: string | null;
   highlightedSearchKey: string | null;
@@ -16,5 +16,6 @@ export function resolveComposerMenuActiveItemId(input: {
     return input.highlightedItemId;
   }
 
-  return input.items[0]?.id ?? null;
+  // Return must never change a setting that nobody moved to.
+  return input.items.find((item) => item.type !== "window-setup")?.id ?? null;
 }

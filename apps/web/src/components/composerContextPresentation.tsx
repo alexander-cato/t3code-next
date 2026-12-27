@@ -10,6 +10,7 @@ import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
+  WindowContextRecord,
   ComposerContextId,
   EnvironmentContextRecord,
   ThreadContextRecord,
@@ -54,6 +55,7 @@ import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./chat/queuedMessageEdit";
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
+import { WindowContextChip } from "./WindowContextChip";
 import { ThreadContextChip } from "./ThreadContextChip";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import {
@@ -98,7 +100,8 @@ export type ComposerDraftContextRecord =
       contextId?: ComposerContextId | undefined;
     }
   | { kind: "thread"; record: ThreadContextRecord }
-  | { kind: "environment"; record: EnvironmentContextRecord };
+  | { kind: "environment"; record: EnvironmentContextRecord }
+  | { kind: "window"; record: WindowContextRecord };
 
 export {
   ComposerContextActionsContext,
@@ -124,6 +127,7 @@ export function composerContextRecordsFromDraft(input: {
   previewAnnotations?: ReadonlyArray<PreviewAnnotationPayload>;
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
+  windowContexts?: ReadonlyArray<WindowContextRecord>;
   images?: ReadonlyArray<ComposerImageAttachment>;
   files?: ReadonlyArray<ComposerFileAttachment>;
   existingAttachments?:
@@ -197,6 +201,9 @@ export function composerContextRecordsFromDraft(input: {
   }
   for (const record of input.environmentContexts ?? []) {
     records.set(record.contextId, { kind: "environment", record });
+  }
+  for (const record of input.windowContexts ?? []) {
+    records.set(record.contextId, { kind: "window", record });
   }
   return records;
 }
@@ -604,6 +611,7 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
     "preview-annotation",
     "thread",
     "environment",
+    "window",
   ],
   handlers: [
     {
@@ -700,6 +708,16 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
       render: (entry, context) =>
         entry.kind === "environment" ? (
           <EnvironmentContextChip record={entry.record} />
+        ) : (
+          <UnresolvedContextChip label={context.label} />
+        ),
+    },
+    {
+      kind: "window",
+      canRender: (entry) => entry.kind === "window",
+      render: (entry, context) =>
+        entry.kind === "window" ? (
+          <WindowContextChip record={entry.record} />
         ) : (
           <UnresolvedContextChip label={context.label} />
         ),

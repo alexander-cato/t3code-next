@@ -226,6 +226,7 @@ import {
 import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
 import { ThreadGoalRow } from "./ThreadGoalRow.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
+import { ThreadSharedWindowBar } from "./ThreadSharedWindowBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
 import {
@@ -1545,6 +1546,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           />
         ) : null}
         {decisionsReplaceCards ? null : <ChildThreadApprovals threadRef={threadRef} />}
+        <ThreadSharedWindowBar threadRef={threadRef} />
         {shell?.goal && hasComposer ? (
           <ThreadGoalRow
             thread={shell}
@@ -1792,6 +1794,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             }}
           >
             {unreadJump === null ? null : <UnreadJumpButton unread={unreadJump} />}
+            <ThreadSharedWindowBar threadRef={threadRef} />
             <ThreadHandoffCard thread={shell} />
           </View>
         ) : (

@@ -57,7 +57,8 @@ Mobile keeps local copies of draft attachments so you can preview them and queue
 
 ## Custom models and defaults
 
-- **Remembered defaults**: CCode remembers your last provider, model, and options for new threads. A project's configured model overrides this. Leaving reasoning level or service tier unset uses the provider's default.
+- **New thread model**: New threads use the project's default model, or the environment's if the project has none or its provider is turned off. Set either in **Settings → Threads** on web or desktop. With no default set, web and desktop reuse the current thread's model or your last pick, and mobile reuses the last model you picked for a new thread. If there is nothing to reuse, CCode chooses a model automatically.
+- **Remembered options**: CCode remembers the options you last used with a model. Leaving reasoning level or service tier unset uses the provider's default.
 - **Custom models**: Add unlisted models under **Models** on a provider's page in **Settings → Providers** (not supported for Antigravity, which uses its account catalog).
 - **Rename a built-in model across all clients**: Add an entry in the server's `userdata/settings.json`:
 
@@ -223,7 +224,9 @@ such as `.claude/skills`, are not managed here.
 
 Send `/goal <criteria>` (for example, `/goal all tests in packages/api pass`) so the agent keeps working toward it. Write the goal as an outcome the agent can check, since it starts turns on its own until the goal is met.
 
-Codex, Claude, OpenCode 2.2.5+, and recent Antigravity versions run goals themselves. For every other provider, CCode keeps the goal on the thread:
+Codex, Claude, OpenCode 2.2.5+, and recent Antigravity versions run goals themselves. An external OpenCode server needs version 2.2.5 or later because it cannot report completion to CCode. Switching to an external OpenCode server pauses a goal CCode keeps. Switch back to resume it, or set a new native goal there.
+
+For providers without native goals that can report completion, CCode keeps the goal on the thread:
 
 - After each turn that ends well, CCode starts another one. It waits for queued messages, open questions, background work, delegated tasks, and watched pull requests. If that wait ends without another turn, CCode checks the goal again.
 - The goal ends when the agent reports it achieved. It stops as blocked when the agent reports a blocker three turns in a row, and pauses after 25 automatic turns. The goal row shows the agent's last report and why a goal paused.

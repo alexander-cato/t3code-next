@@ -33,6 +33,7 @@ import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
+  WindowContextRecord,
   ComposerContextRecord,
   ResponseContextRecord,
   ThreadContextRecord,
@@ -115,6 +116,7 @@ import {
   previewAnnotationContextReference,
   responseContextReference,
 } from "../../lib/composerContextRecords";
+import { readPrimaryEnvironmentId } from "../../state/environments";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { startComposerTurn, threadEnvironment } from "../../state/threads";
@@ -159,6 +161,11 @@ import {
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
+import {
+  type SendWindowShare,
+  shareMentionedWindows,
+  withWindowShare,
+} from "./composerWindowShare";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
@@ -477,7 +484,8 @@ export function useComposerSend(input: ComposerSendInput) {
     composer.resetCursorState({ prompt, ...cursorState });
     return true;
   };
-  const onSend = async (
+  const sendComposer = async (
+    windowShare: SendWindowShare,
     e?: { preventDefault: () => void },
     dispatchMode: ComposerDispatchMode = "auto",
     submissionIntent: ComposerSubmissionIntent = "foreground",
@@ -663,6 +671,7 @@ export function useComposerSend(input: ComposerSendInput) {
           reviewComments: draftAfterHold.reviewComments,
           threadContexts: draftAfterHold.threadContexts,
           environmentContexts: draftAfterHold.environmentContexts,
+          windowContexts: draftAfterHold.windowContexts,
         };
       }
     }
@@ -706,6 +715,38 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return true;
     };
+    const shareWindows = (
+      records: ReadonlyArray<WindowContextRecord>,
+      refusal: "several-models" | "side-chat" | null,
+    ) => {
+      sendInFlightRef.current = true;
+      return shareMentionedWindows({
+        share: windowShare,
+        target: composerDraftTarget,
+        prompt: promptAtSend,
+        records,
+        environmentId,
+        primaryEnvironmentId: readPrimaryEnvironmentId(),
+        threadId: activeThread.id,
+        threadTitle: activeThread.title,
+        refusal,
+        dispatchMode,
+        submissionIntent,
+        m,
+      })
+        .then((result) => {
+          if (result === "draft-changed") {
+            setThreadError(
+              activeThread.id,
+              m(msg("Draft changed while preparing this message. Review it and send again.")),
+            );
+          }
+          return result === "ready";
+        })
+        .finally(() => {
+          sendInFlightRef.current = false;
+        });
+    };
     if (onSideChat && sendCtx && sideChatCommand && sideChatDisabledReason === null) {
       const replyTo =
         useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
@@ -719,7 +760,8 @@ export function useComposerSend(input: ComposerSendInput) {
           sendCtx.previewAnnotations.length +
           sendCtx.reviewComments.length +
           sendCtx.threadContexts.length +
-          sendCtx.environmentContexts.length,
+          sendCtx.environmentContexts.length +
+          sendCtx.windowContexts.length,
       });
       // An answer's text and attachments live in the question's draft, apart from this one.
       if (
@@ -731,7 +773,8 @@ export function useComposerSend(input: ComposerSendInput) {
           sendCtx.previewAnnotations.length > 0 ||
           sendCtx.reviewComments.length > 0 ||
           sendCtx.threadContexts.length > 0 ||
-          sendCtx.environmentContexts.length > 0)
+          sendCtx.environmentContexts.length > 0 ||
+          sendCtx.windowContexts.length > 0)
       ) {
         toastManager.add(
           stackedThreadToast({
@@ -755,6 +798,12 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
       const sendsDraft = hasSendableContent && !sendCtx.answeringPendingUserInput;
+      if (
+        sendCtx.windowContexts.length > 0 &&
+        !(await shareWindows(sendCtx.windowContexts, "side-chat"))
+      ) {
+        return;
+      }
       sendInFlightRef.current = true;
       if (capabilities.supportsAttachmentUploads) startDraftAttachmentUploads(snapshot.attachments);
       const wasFollowUpDraft = sendsDraft && isFollowUpDraft(composerDraftTarget);
@@ -796,6 +845,7 @@ export function useComposerSend(input: ComposerSendInput) {
         sendInFlightRef.current = false;
       });
       const startedOk = started._tag === "Success" && started.value;
+      if (startedOk) windowShare.sent();
       if (started._tag === "Failure") {
         const error = squashAtomCommandFailure(started);
         setThreadError(
@@ -892,6 +942,7 @@ export function useComposerSend(input: ComposerSendInput) {
       reviewComments: composerReviewComments,
       threadContexts: composerThreadContexts,
       environmentContexts: composerEnvironmentContexts,
+      windowContexts: composerWindowContexts,
       selectedProvider: ctxSelectedProvider,
       selectedModel: ctxSelectedModel,
       selectedProviderModels: ctxSelectedProviderModels,
@@ -930,9 +981,14 @@ export function useComposerSend(input: ComposerSendInput) {
         );
         return;
       }
+      // The message's own windows were settled when it was queued.
+      const newWindows = composerWindowContexts.filter(
+        (record) => !queuedRunEdit.originalContextIds.has(record.contextId),
+      );
+      if (newWindows.length > 0 && !(await shareWindows(newWindows, null))) return;
       // Edit mode repurposes the composer: sending saves the queued message
       // in place instead of dispatching a new turn.
-      await queuedRunEdit.saveEdit(
+      const saved = await queuedRunEdit.saveEdit(
         {
           modelSelection: ctxSelectedModelSelection,
           prompt: promptForSend,
@@ -943,11 +999,13 @@ export function useComposerSend(input: ComposerSendInput) {
           previewAnnotations: composerPreviewAnnotations,
           threadContexts: composerThreadContexts,
           environmentContexts: composerEnvironmentContexts,
+          windowContexts: composerWindowContexts,
           replyTo,
         },
         setThreadError,
         { dispatchMode, submissionIntent },
       );
+      if (saved) windowShare.sent();
       return;
     }
     const {
@@ -963,7 +1021,8 @@ export function useComposerSend(input: ComposerSendInput) {
         composerPreviewAnnotations.length +
         composerReviewComments.length +
         composerThreadContexts.length +
-        composerEnvironmentContexts.length,
+        composerEnvironmentContexts.length +
+        composerWindowContexts.length,
     });
     const feedbackCommand =
       ctxSelectedProvider === "codex" &&
@@ -973,7 +1032,8 @@ export function useComposerSend(input: ComposerSendInput) {
       composerPreviewAnnotations.length === 0 &&
       composerReviewComments.length === 0 &&
       composerThreadContexts.length === 0 &&
-      composerEnvironmentContexts.length === 0
+      composerEnvironmentContexts.length === 0 &&
+      composerWindowContexts.length === 0
         ? parseCodexFeedbackCommand(trimmed)
         : null;
     if (feedbackCommand && multipleModelSelections === null) {
@@ -1036,6 +1096,7 @@ export function useComposerSend(input: ComposerSendInput) {
       composerReviewComments.length === 0 &&
       composerThreadContexts.length === 0 &&
       composerEnvironmentContexts.length === 0 &&
+      composerWindowContexts.length === 0 &&
       replyTo === null;
     if (freshSessionAvailable && composerHoldsOnlyText && isClearComposerCommand(trimmed)) {
       armFreshSession(routeThreadKey);
@@ -1083,6 +1144,7 @@ export function useComposerSend(input: ComposerSendInput) {
       reviewComments: composerReviewComments,
       threadContexts: composerThreadContexts,
       environmentContexts: composerEnvironmentContexts,
+      windowContexts: composerWindowContexts,
       replyTo,
     });
     const {
@@ -1093,6 +1155,7 @@ export function useComposerSend(input: ComposerSendInput) {
       reviewComments: composerReviewCommentsSnapshot,
       threadContexts: composerThreadContextsSnapshot,
       environmentContexts: composerEnvironmentContextsSnapshot,
+      windowContexts: composerWindowContextsSnapshot,
       messageText: messageTextForSend,
     } = sendSnapshot;
     let projectIsGitRepo = knownIsGitRepo;
@@ -1210,6 +1273,17 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
     }
+    // Approval feedback refuses added context below, so it must not ask first.
+    if (
+      approvalFeedbackTarget === undefined &&
+      composerWindowContexts.length > 0 &&
+      !(await shareWindows(
+        composerWindowContexts,
+        multipleModelSelections === null ? null : "several-models",
+      ))
+    ) {
+      return;
+    }
     // Records bind attachments by the id each side knows: the local id for the optimistic
     // row, the upload id (or local id on the data-URL path) on the wire; the server
     // rebinds them to the persisted id.
@@ -1220,6 +1294,7 @@ export function useComposerSend(input: ComposerSendInput) {
         previewAnnotations: composerPreviewAnnotationsSnapshot,
         threadContexts: composerThreadContextsSnapshot,
         environmentContexts: composerEnvironmentContextsSnapshot,
+        windowContexts: composerWindowContextsSnapshot,
         replyTo,
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
           attachment,
@@ -1551,6 +1626,7 @@ export function useComposerSend(input: ComposerSendInput) {
         isCurrentSend: () => composerSendGenerationRef.current === sendGeneration,
         draftChangedDuringPreparation,
       });
+      windowShare.sent();
       return;
     }
     const optimisticAttachments = optimisticMessageAttachments(composerAttachmentsSnapshot);
@@ -1791,6 +1867,7 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        windowShare.sent();
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,
@@ -2094,6 +2171,11 @@ export function useComposerSend(input: ComposerSendInput) {
       if (!sendQueuesBehindSetup && isCurrentRouteThread()) resetLocalDispatch();
     }
   };
+
+  type SendArguments =
+    Parameters<typeof sendComposer> extends [unknown, ...infer Rest] ? Rest : never;
+  const onSend = (...args: SendArguments) =>
+    withWindowShare((windowShare) => sendComposer(windowShare, ...args));
 
   const onSendLatest = useStableCallback(onSend);
   const notSentToastId = `chat-send-draft-not-sent:${draftId}`;

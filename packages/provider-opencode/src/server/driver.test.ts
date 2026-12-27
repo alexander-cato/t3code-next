@@ -262,11 +262,33 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         );
         yield* instance.snapshot.resolveMaintenance({ fresh: true });
         const capabilities = yield* instance.orchestrationAdapter.getCapabilities();
+        assert.isTrue(capabilities.turns.supportsGoalReports);
         assert.equal(
           capabilities.turns.supportsNativeGoals === true,
           version.endsWith("2.2.5") || version.endsWith("2.2.6"),
         );
       }),
+  );
+
+  it.effect.each(["2.2.4", "2.2.5"])("external OpenCode %s can only use native goals", (version) =>
+    Effect.gen(function* () {
+      const info = OPENCODE_2_RESPONSES["/api/info"];
+      const http = replayOpenCodeServer(
+        {
+          ...OPENCODE_2_RESPONSES,
+          "/api/info": { ...info, body: JSON.stringify({ ...JSON.parse(info.body), version }) },
+        },
+        "secret",
+      );
+      const instance = yield* create(
+        { serverUrl: "http://127.0.0.1:4096", serverPassword: "secret" },
+        http,
+      );
+      yield* instance.snapshot.resolveMaintenance({ fresh: true });
+      const { turns } = yield* instance.orchestrationAdapter.getCapabilities();
+      assert.isFalse(turns.supportsGoalReports);
+      assert.equal(turns.supportsNativeGoals, version === "2.2.5");
+    }),
   );
 
   it.effect("caches a cold OpenCode 2 directory's skills only after its scan ends", () =>
