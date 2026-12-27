@@ -69,7 +69,7 @@ To correct a stage on web or desktop, open the agent's chat and choose a stage f
 
 Use **Context** in the global orchestrator for preferences that apply across this environment. Use the project orchestrator’s `preferences.md` for conventions specific to that project. Keep one-time constraints with the task. A preference never grants permission to merge, release or install a change.
 
-Each project also has a shared folder outside the repository. Agents use `notes.md` for the plan and progress, `workflows/` for repeatable steps, and `library/` for deliverables such as reports and specs. Read these files in the project’s **Context** view. You can edit them on web and desktop.
+Each project also has a shared folder outside the repository. The plan and progress live in the project's task list. The orchestrator keeps `notes.md` for standing decisions and architecture notes, `workflows/` for repeatable steps, and `library/` for deliverables such as reports and specs. Read these files in the project’s **Context** view. You can edit them on web and desktop.
 
 ## Start over
 

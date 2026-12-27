@@ -457,6 +457,8 @@ export const McpToolUseCase = Schema.Struct({
       Schema.Struct({
         kind: Schema.Literals(["orchestrator", "agent", "global"]),
         agents: Schema.optional(Schema.Array(Schema.String)),
+        /** A Global handoff is waiting on this orchestrator, so its note carries that protocol. */
+        handoff: Schema.optional(Schema.Boolean),
       }),
     ),
     precedingScheduledResponse: Schema.optional(Schema.String),
@@ -3803,6 +3805,7 @@ export const withT3Note = (testCase: McpToolUseCase): McpToolUseCase => {
             ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
             note.agents ?? [],
             [],
+            note.handoff === true,
           )
         : agentNote(
             { id: ThreadId.make("thread:orchestrator"), title: "Acme app" },

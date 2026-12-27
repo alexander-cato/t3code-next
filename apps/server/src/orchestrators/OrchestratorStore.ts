@@ -569,6 +569,8 @@ export const make = Effect.fnUntraced(function* (
     ),
   );
 
+  const handoffReports = yield* OrchestratorReports.make(projections, global, orchestrators);
+
   return OrchestratorStore.of({
     global,
     globalDirectory,
@@ -721,7 +723,7 @@ export const make = Effect.fnUntraced(function* (
       };
     }),
     orchestrators,
-    handoffReports: yield* OrchestratorReports.make(projections, global, orchestrators),
+    handoffReports,
     hasOrchestratorHistory: Effect.fn("OrchestratorStore.hasOrchestratorHistory")(
       function* (projectId) {
         const rows = yield* sql`
@@ -888,6 +890,8 @@ export const make = Effect.fnUntraced(function* (
               yield* agentLimit(orchestrator.projectId),
               yield* roster(threadId),
               yield* otherChats(orchestrator.projectId),
+              // Unknown counts as owed: a lead without the protocol cannot answer Global.
+              yield* handoffReports.owed(threadId).pipe(Effect.orElseSucceed(() => true)),
             )
           : agentNote(
               orchestrator,

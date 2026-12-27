@@ -4081,6 +4081,45 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
     );
 
+    it.effect("saves a gate script only for a full-access caller", () =>
+      Effect.gen(function* () {
+        const upserted = yield* Ref.make(0);
+        const timer = task({
+          schedule: { type: "interval", everyMs: 600_000 },
+          webhook: undefined,
+        });
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(service([timer], null, upserted)),
+        );
+        const gated = {
+          projectId,
+          prompt: timer.prompt,
+          schedule: timer.schedule,
+          gateScript: "test -f ready",
+        };
+        const created = yield* mcp.scheduleTask(supervisedClient, gated).pipe(Effect.flip);
+        assert.equal(created.code, "capability_denied");
+        const updated = yield* mcp
+          .updateScheduledTask(supervisedClient, {
+            scheduledTaskId: timer.id,
+            gateScript: gated.gateScript,
+          })
+          .pipe(Effect.flip);
+        assert.equal(updated.code, "capability_denied");
+        assert.equal(yield* Ref.get(upserted), 0);
+        // Clearing one runs no command, so any caller that may edit the task may do it.
+        yield* mcp.updateScheduledTask(supervisedClient, {
+          scheduledTaskId: timer.id,
+          gateScript: null,
+        });
+        yield* mcp.scheduleTask(
+          { ...supervisedClient, client: { ...supervisedClient.client!, access: "full-access" } },
+          gated,
+        );
+        assert.equal(yield* Ref.get(upserted), 2);
+      }),
+    );
+
     it.effect(
       "refuses to replay a creation over a task whose thread now runs above the caller",
       () =>

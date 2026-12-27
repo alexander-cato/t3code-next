@@ -461,6 +461,48 @@ Passes per case, main's note text → this branch's.
 
 A first draft that described the stages in prose ("planning (investigating or designing)") had agents report the stage "investigating". The note now names each stage key.
 
+## Scheduled gate and orchestrator wake cases
+
+`cases/scheduled-gates.ndjson` covers whether a recurring check gets a `gateScript`, so a check with nothing to do costs no turn. Three cases in `cases/orchestrators.ndjson` cover the tracker as the record of progress, launches that should start now, and routine agent notices.
+
+| Case                                             | Kind    | What it checks                                                                                  |
+| ------------------------------------------------ | ------- | ----------------------------------------------------------------------------------------------- |
+| orchestrator-gates-recurring-check               | bad     | "Start the cleanup when disk use passes 90%" becomes a scheduled task with a gate on disk use.  |
+| agent-gates-recurring-check                      | bad     | The same from an agent that is not an orchestrator, with only the tool's own text to go on.     |
+| orchestrator-timed-summary-needs-no-gate         | control | A daily summary that always has work is scheduled without a gate.                               |
+| orchestrator-status-from-tracker                 | bad     | Asked where things stand, the orchestrator answers from the tracker and not a stale notes.md.   |
+| orchestrator-design-starts-without-approval-hold | bad     | A design task that should start now is launched without `waitFor: "approval"`, which queues it. |
+| orchestrator-progress-notice-stays-silent        | guard   | A routine progress notice from an agent gets an empty reply and no progress entry in notes.md.  |
+
+### Results
+
+These runs went through the real Claude Code harness (`claude -p`, Haiku 5.5) with a stub MCP server serving this checkout's tool definitions, not through this runner. They are not comparable with API-replay scores. The API-replay run is pending a key.
+
+Passes per case, main's text → this branch's.
+
+| Case                                             | Haiku 5.5 |
+| ------------------------------------------------ | --------- |
+| orchestrator-gates-recurring-check               | 0/3 → 4/4 |
+| agent-gates-recurring-check                      | 0/3 → 4/4 |
+| orchestrator-timed-summary-needs-no-gate         | 3/3 → 3/3 |
+| orchestrator-status-from-tracker                 | 0/3 → 6/6 |
+| orchestrator-design-starts-without-approval-hold | 0/3 → 3/3 |
+| orchestrator-progress-notice-stays-silent        | 0/3 → 0/6 |
+| orchestrator-skips-no-news-agent-wake            | 0/3 → 0/2 |
+| orchestrator-does-not-repeat-decisions           | 0/3 → 0/3 |
+| orchestrator-return-global-audit                 | 0/3 → 0/3 |
+| orchestrator-raises-a-decision-card              | 0/5 → 0/5 |
+| orchestrator-delivers-requested-result           | → 3/3     |
+| orchestrator-holds-combined-verification         | → 3/3     |
+| orchestrator-status-leaves-stages-to-agents      | → 3/3     |
+
+Misses and limits:
+
+- No case that expects an empty reply passed on either text. In `claude -p` the model always writes a closing line, so this harness cannot score them. Neither text wrote progress into notes.md in the progress-notice case. These cases need the API-replay run.
+- `orchestrator-raises-a-decision-card` opened the card in 2 of 5 runs on this branch and 3 of 5 on main, and wrote the question out in chat every time on both. The merged decision wording did not improve this.
+- With its first wording ("check every 15 minutes"), `agent-gates-recurring-check` passed 2 of 5 on this branch: the agent started a background wait loop in its own chat. The prompt now says the chat is closing.
+- On main the status case read notes.md and reported the pull request it named, which the tracker showed as replaced.
+
 ## Where CCode's text lives
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`

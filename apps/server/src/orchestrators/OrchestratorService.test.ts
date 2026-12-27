@@ -4099,7 +4099,14 @@ it.effect("Global can read and acknowledge a report the thread reader withholds"
     const { layer, put } = fixture;
     yield* Effect.gen(function* () {
       const { sql, host, assign, start, item, finish, mailbox } = yield* reportFixture(fixture);
+      // The lead's note carries the handoff protocol only while Global has a request unread.
+      const note = OrchestratorStore.OrchestratorStore.pipe(
+        Effect.flatMap((store) => store.turnNote(lead)),
+      );
+      const protocol = "check for open Global handoffs";
+      expect(yield* note).not.toContain(protocol);
       const { key } = yield* assign("dialog");
+      expect(yield* note).toContain(protocol);
       yield* mailbox.report(yield* start("return"), key);
       const secret = "Verified the dialog with computer_screenshot";
       const itemId = yield* item("return", secret, undefined, "final_answer");
@@ -4134,6 +4141,7 @@ it.effect("Global can read and acknowledge a report the thread reader withholds"
       expect((yield* mailbox.acknowledge(host, key, last.receiptToken)).reports[0]?.read).toBe(
         true,
       );
+      expect(yield* note).not.toContain(protocol);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(layerPlatform)),
 );
