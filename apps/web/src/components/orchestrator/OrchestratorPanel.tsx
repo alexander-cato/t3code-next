@@ -104,7 +104,7 @@ export function OrchestratorPanel({
         <>
           <BackHeader title={gt`Finished work and history`} onBack={back} />
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <OrchestratorWork key={key} threadRef={threadRef} history />
+            <OrchestratorWork key={key} threadRef={threadRef} />
           </div>
         </>
       ) : hasWork && global ? (
