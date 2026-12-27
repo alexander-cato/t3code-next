@@ -27,6 +27,19 @@ export const REMOVAL_MARK = "t3-removing";
 // Git's own removal and the checks that mirror it share one bound.
 export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
 
+// Git can report a clean worktree while a paused operation holds local edits in its autostash.
+export const PAUSED_OPERATION_STATES = [
+  "rebase-merge",
+  "rebase-apply",
+  "MERGE_HEAD",
+  "MERGE_AUTOSTASH",
+  "CHERRY_PICK_HEAD",
+  "REVERT_HEAD",
+  // Holds the rest of a multi-commit pick or revert after `git commit` ends a conflict.
+  "sequencer",
+  "BISECT_LOG",
+] as const;
+
 /**
  * With `core.fsmonitor`, reading a checkout starts a daemon that writes into its Git directory,
  * which for an embedded repository is inside the checkout: the inspection would change what it

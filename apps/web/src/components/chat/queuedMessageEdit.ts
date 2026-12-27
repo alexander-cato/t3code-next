@@ -6,6 +6,7 @@ import type {
   ChatImageAttachment,
 } from "@t3tools/contracts/chatAttachment";
 import type {
+  WindowContextRecord,
   ComposerContextId,
   ComposerContextRecord,
   EnvironmentContextRecord,
@@ -129,6 +130,7 @@ export interface HydratedQueuedEditContext {
   readonly reply: ResponseContextRecord | null;
   readonly threadContexts: ThreadContextRecord[];
   readonly environmentContexts: EnvironmentContextRecord[];
+  readonly windowContexts: WindowContextRecord[];
   readonly terminalContexts: TerminalContextDraft[];
   readonly reviewComments: ReviewCommentContext[];
   readonly previewAnnotations: PreviewAnnotationPayload[];
@@ -147,6 +149,7 @@ export function draftContextRecords(
     | "previewAnnotations"
     | "threadContexts"
     | "environmentContexts"
+    | "windowContexts"
   >,
 ): ReadonlyArray<ComposerContextRecord> {
   return (
@@ -156,6 +159,7 @@ export function draftContextRecords(
       previewAnnotations: draft.previewAnnotations,
       threadContexts: draft.threadContexts,
       environmentContexts: draft.environmentContexts,
+      windowContexts: draft.windowContexts,
     })?.records ?? []
   );
 }
@@ -194,6 +198,7 @@ export function hydrateQueuedEditContext(input: {
   const reply = records.find(isResponseContextRecord) ?? null;
   const threadContexts: ThreadContextRecord[] = [];
   const environmentContexts: EnvironmentContextRecord[] = [];
+  const windowContexts: WindowContextRecord[] = [];
   const terminalContexts: TerminalContextDraft[] = [];
   const reviewComments: ReviewCommentContext[] = [];
   const previewAnnotations: PreviewAnnotationPayload[] = [];
@@ -214,6 +219,9 @@ export function hydrateQueuedEditContext(input: {
         break;
       case "environment":
         environmentContexts.push(record);
+        break;
+      case "window":
+        windowContexts.push(record);
         break;
       case "terminal": {
         const imported = terminalContextDraftFromRecord(record, input.threadId);
@@ -278,6 +286,7 @@ export function hydrateQueuedEditContext(input: {
     reply,
     threadContexts,
     environmentContexts,
+    windowContexts,
     terminalContexts,
     reviewComments,
     previewAnnotations,
@@ -311,6 +320,11 @@ export function backfillResumedQueuedEditDraft(
       (entry) => chipIds.has(contextId(entry)) && !saved.some(({ id }) => id === entry.id),
     );
 
+  store.addWindowContexts(
+    target,
+    hydrated.windowContexts.filter((record) => chipIds.has(record.contextId)),
+    { appendReference: false },
+  );
   const terminals = missing(
     hydrated.terminalContexts,
     draft.terminalContexts,

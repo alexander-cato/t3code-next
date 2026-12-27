@@ -83,6 +83,8 @@ export function arrangeSidebarOrchestrators(input: {
   readonly hiddenThreadKeys: ReadonlySet<string>;
   readonly showAll: boolean;
   readonly openThreadKey: string | null;
+  /** Threads whose rows the short list never leaves out, as it keeps the open one. */
+  readonly keptThreadKeys?: ReadonlySet<string>;
 }): {
   readonly shelves: ReturnType<typeof projectShelves<SidebarOrchestratorRow>>;
   /** Project rows in the displayed status shelves. */
@@ -119,7 +121,9 @@ export function arrangeSidebarOrchestrators(input: {
     (row) =>
       shelfOf(row) !== "projects" ||
       ++quietCount <= ORCHESTRATOR_PROJECT_COUNT ||
-      isOrchestratorRowOpen(row, input.openThreadKey),
+      isOrchestratorRowOpen(row, input.openThreadKey) ||
+      (row.threadRef !== null &&
+        input.keptThreadKeys?.has(scopedThreadKey(row.threadRef)) === true),
   );
   const shelves = projectShelves(input.showAll ? scoped : short, (row) => ({
     shelf: shelfOf(row),

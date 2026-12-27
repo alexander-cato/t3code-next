@@ -297,6 +297,7 @@ import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtoco
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
+import * as HostComputerUse from "./computerUse/HostComputerUse.ts";
 import * as VirtualMachineService from "./vm/VirtualMachineService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
@@ -3572,6 +3573,7 @@ const layerWsRpc = (
         const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
         const deviceService = yield* DeviceService.DeviceService;
         const virtualMachines = yield* VirtualMachineService.VirtualMachineService;
+        const computerUse = yield* HostComputerUse.HostComputerUse;
         const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
         const random = yield* SecureRandom.SecureRandom;
         const serverCommandId = (tag: string) =>
@@ -5315,6 +5317,8 @@ const layerWsRpc = (
             virtualMachines.screenshot(input.threadId, input.name),
           [WS_METHODS.subscribeVirtualMachines]: () =>
             VirtualMachineService.stateStream(virtualMachines),
+          [WS_METHODS.computerUseStopShare]: ({ threadId }) => computerUse.revoke(threadId),
+          [WS_METHODS.subscribeComputerUseShare]: () => computerUse.shares,
           [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
             threadViewers.watchPreviewTheme(threadId, theme),
           [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),
@@ -5545,6 +5549,7 @@ export const layer = Layer.unwrap(
     const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
     const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
     const sql = yield* SqlClient.SqlClient;
+    const computerUse = yield* HostComputerUse.HostComputerUse;
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
         Effect.provide(
@@ -5566,9 +5571,10 @@ export const layer = Layer.unwrap(
               Layer.provide(DefectReporter.layer),
               Layer.provide(AcpRegistrySessions.layer),
               Layer.provide(
-                Layer.merge(
+                Layer.mergeAll(
                   Layer.succeed(SqlClient.SqlClient, sql),
                   Layer.succeed(McpConnectors, connectors),
+                  Layer.succeed(HostComputerUse.HostComputerUse, computerUse),
                 ),
               ),
               // Installs outlive the connection that started them and lock across clients.

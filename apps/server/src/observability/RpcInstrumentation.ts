@@ -347,6 +347,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.virtualMachineAdopt]: "vm",
   [WS_METHODS.virtualMachineScreenshot]: "vm",
   [WS_METHODS.subscribeVirtualMachines]: "vm",
+  [WS_METHODS.computerUseStopShare]: "computer-use",
+  [WS_METHODS.subscribeComputerUseShare]: "computer-use",
   [WS_METHODS.deviceConfigure]: "device",
   [WS_METHODS.deviceTestHost]: "device",
   [WS_METHODS.deviceEasAccount]: "device",

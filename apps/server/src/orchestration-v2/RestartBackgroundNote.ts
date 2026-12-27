@@ -5,6 +5,7 @@ import {
   isDeliveredProviderTurn,
   latestProviderTurnForAttempt,
   ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+  type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderThread,
@@ -510,6 +511,41 @@ export function cancelledBeforeStart(
   run: Pick<OrchestrationV2Run, "status" | "startedAt" | "restartContinuationOfRunId">,
 ): boolean {
   return run.status === "cancelled" && neverStarted(run);
+}
+
+/**
+ * A follow-up another agent's message started on a finished child. The parent tracks it and can
+ * read it, but its result wakes the parent only after the parent opts into wakes. It has no wake
+ * policy: restart recovery turns "settled_only", a blocking wait, into a wake.
+ */
+export function isQuietFollowup(
+  task: Pick<OrchestrationV2Subagent, "id" | "completionWake">,
+  child: Pick<OrchestrationV2AppThread, "forkedFrom">,
+): boolean {
+  return (
+    task.completionWake === undefined &&
+    child.forkedFrom?.type === "node" &&
+    task.id !== child.forkedFrom.nodeId
+  );
+}
+
+/** The parent or the user also wrote into a follow-up's runs, so the parent is owed its result. */
+export function parentJoinedFollowup(
+  messages: ReadonlyArray<
+    Pick<
+      OrchestrationV2ConversationMessage,
+      "role" | "createdBy" | "senderThreadId" | "notification" | "delegatedCompletion"
+    >
+  >,
+  parentThreadId: OrchestrationV2AppThread["id"],
+): boolean {
+  return messages.some(
+    (message) =>
+      message.role === "user" &&
+      message.notification === undefined &&
+      message.delegatedCompletion === undefined &&
+      (message.createdBy === "user" || message.senderThreadId === parentThreadId),
+  );
 }
 
 /** A follow-up task's runs: those tagged with it, and the untagged wakes for subagents they started. */

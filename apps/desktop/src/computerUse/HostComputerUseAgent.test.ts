@@ -5,22 +5,26 @@ import { agentInstructions, openAgentSocket } from "./HostComputerUseAgent.ts";
 
 it("serves agent requests only with the approved bearer and closes on revocation", async () => {
   const lifetime = new AbortController();
-  const act = vi.fn(async () => undefined);
+  const act = vi.fn(async () => "in-front" as const);
+  const look = vi.fn(async () => 'abcde-1 button "Save"');
   const preview = vi.fn(async () => ({
     dataUrl: "data:image/jpeg;base64,AA==",
     width: 1,
     height: 1,
   }));
   const revoke = vi.fn(async () => undefined);
-  const instructions = agentInstructions(
-    await openAgentSocket({
-      signal: lifetime.signal,
-      accepts: (bearer) => bearer === "Bearer thread",
-      act,
-      preview,
-      revoke,
-    }),
-  );
+  let token: string;
+  const socket = await openAgentSocket({
+    signal: lifetime.signal,
+    access: (bearer) =>
+      bearer === "Bearer thread" ? "thread" : bearer === "Bearer " + token ? "instructions" : null,
+    act,
+    look,
+    preview,
+    revoke,
+  });
+  token = socket.issueToken();
+  const instructions = agentInstructions(socket.path, token);
   const socketPath = instructions.match(/--unix-socket '([^']+)'/)?.[1];
   const authorization = instructions
     .match(/-H '(Authorization: Bearer [a-f0-9]+)'/)?.[1]
@@ -29,7 +33,7 @@ it("serves agent requests only with the approved bearer and closes on revocation
   expect(authorization).toMatch(/^Bearer [a-f0-9]{64}$/);
 
   const send = (
-    path: "/preview" | "/act" | "/share",
+    path: "/preview" | "/controls" | "/act" | "/share",
     bearer: string,
     input?: string,
     method = input === undefined ? "GET" : "POST",
@@ -55,17 +59,24 @@ it("serves agent requests only with the approved bearer and closes on revocation
     const action = '{"kind":"click","x":0.24,"y":0.8}';
     expect(await send("/preview", "Bearer unapproved")).toBe(403);
     expect(await send("/act", "Bearer unapproved", action)).toBe(403);
+    expect(await send("/controls", "Bearer unapproved")).toBe(403);
     expect(preview).not.toHaveBeenCalled();
+    expect(look).not.toHaveBeenCalled();
     expect(act).not.toHaveBeenCalled();
 
     expect(await send("/act", authorization!, '{"kind":"click","x":-1,"y":1}')).toBe(400);
-    expect(await send("/act", authorization!, action)).toBe(204);
+    expect(await send("/act", authorization!, action)).toBe(200);
     expect(act).toHaveBeenCalledExactlyOnceWith(
       { kind: "click", x: 0.24, y: 0.8 },
       { authorization, signal: expect.any(AbortSignal) },
     );
+    expect(await send("/preview", authorization!, '{"x":0.5,"y":0,"width":1,"height":1}')).toBe(
+      400,
+    );
     expect(await send("/preview", authorization!)).toBe(200);
     expect(await send("/preview", "Bearer thread")).toBe(200);
+    expect(await send("/controls", "Bearer thread")).toBe(200);
+    expect(look).toHaveBeenCalledOnce();
     expect(preview).toHaveBeenLastCalledWith({
       authorization: "Bearer thread",
       signal: expect.any(AbortSignal),
@@ -73,6 +84,8 @@ it("serves agent requests only with the approved bearer and closes on revocation
     // Copied instructions belong to no thread, so they cannot end one's share.
     expect(await send("/share", authorization!, undefined, "DELETE")).toBe(404);
     expect(revoke).not.toHaveBeenCalled();
+    token = socket.issueToken();
+    expect(await send("/preview", authorization!)).toBe(403);
     expect(await send("/share", "Bearer thread", undefined, "DELETE")).toBe(204);
     expect(revoke).toHaveBeenCalledOnce();
   } finally {
@@ -87,13 +100,14 @@ it("ends a thread's share while every operation slot is held", async () => {
   const share = new AbortController();
   const { path: socketPath } = await openAgentSocket({
     signal: lifetime.signal,
-    accepts: () => !share.signal.aborted,
+    access: () => (share.signal.aborted ? null : "thread"),
     act: (_action, { signal }) =>
       new Promise((_, reject) => {
         for (const ends of [signal, share.signal]) {
           ends.addEventListener("abort", () => reject(new Error("No longer shared.")));
         }
       }),
+    look: async () => "",
     preview: async () => ({ dataUrl: "data:image/jpeg;base64,AA==", width: 1, height: 1 }),
     revoke: async () => share.abort(),
   });

@@ -25,6 +25,10 @@
   "98f22d2462790e6b": "¿Desactivar el entorno local?",
   "e65d5f3cc928b924": "El servicio en segundo plano ya está en ejecución, así que CCode no puede iniciar su propio servidor. El servicio seguirá en ejecución y puedes conectarte a él en Ajustes → Entornos.",
   "ef38662af2745542": "Desactivar y abrir",
+  "94fbef1f6143eba3": "Cualquier persona de este chat puede pedir al agente que vea, controle, mueva o cambie de tamaño esta ventana y use los menús de la app. En segundo plano puede pulsar botones, ajustar controles y enviar formularios. Para dejar de compartir, finaliza el chat, haz clic en Detener o pulsa Command+Shift+Escape.",
+  "3245da189cec751a": "Traer al frente",
+  "2ba55a0c50fa7369": ["¿Traer ", ["app"], " al frente?"],
+  "19576b3713fcfccf": "El agente necesita la ventana compartida en primer plano para esta acción. Lo que escribas irá a esa ventana.",
   "8d0e24a49eef1cd1": "Comprueba el servidor de desarrollo y vuelve a intentarlo.",
   "84da4a267b180590": "Compila la app web en esta carpeta. La ventana se recarga cuando aparece index.html.",
   "248cca9d2ff58753": "Frontend personalizado no disponible",
@@ -171,12 +175,10 @@
     ["port"],
     "). Si lo inició por SSH una app de CCode en otra máquina, esa app lo reinicia: quita o desconecta allí ese entorno SSH, o cierra esa app. Después detén el servidor y vuelve a abrir CCode. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
-  "ef720924d04203f1": "Permitir durante 5 minutos",
   "14fd7f5ceffb4f83": "¿Permitir el control de este Mac?",
-  "a330085fd5890513": "CCode puede ver e interactuar con esta ventana de la app y usar sus menús durante 5 minutos. Pulsa Comando+Mayúsculas+Escape en cualquier momento para detenerlo.",
+  "6c17c8cd49d0398e": ["CCode puede ver, controlar, mover o cambiar de tamaño esta ventana, usar los menús de la app y enviar formularios en segundo plano. El acceso termina tras ", ["minutes"], " minutos, salvo que compartas la ventana con un chat. Puedes detenerlo con Command+Shift+Escape."],
   "e27a3b6ca0b79abb": "Permitir acceso al agente",
   "7db727c318684e80": "¿Compartir esta sesión con un agente?",
-  "d21e9f671abdbfb2": "Cualquier proceso de este Mac que tenga las instrucciones copiadas puede controlar esta ventana de la app hasta que termine la sesión.",
   "58ad63f57b8df7c7": "↑ Arrastra CCode a la lista de arriba",
   "fe96c20661ca5f68": "Arrastra CCode a Ajustes del Sistema o haz clic para mostrarlo en el Finder",
   "e6f991e3b83eac36": "macOS ha impedido que CCode use tu cámara y tu micrófono",
@@ -201,6 +203,10 @@
   ],
   "e04ea1c325c18d2a": ["El servicio en segundo plano de CCode está usando este directorio de CCode (PID ", ["pid"], ", puerto ", ["port"], ", versión ", ["version"], "). Detenlo con `", ["command"], "` y vuelve a abrir CCode. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."],
   "9abd0fa4346de844": ["El servicio en segundo plano de CCode está usando este directorio de CCode (PID ", ["pid"], ", puerto ", ["port"], "). Detenlo con `", ["command"], "` y vuelve a abrir CCode. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."],
-  "a47fd3d683ef960f": ["¿Compartir esta sesión con el agente de «", ["title"], "»?"],
-  "6711f8217e3a1037": "El agente de este hilo puede ver esta ventana de la app y hacer clic, escribir y usar sus menús hasta que termine la sesión."
+  "5f136b98e8613f12": ["Cualquier proceso de este Mac que tenga las instrucciones copiadas puede controlar esta ventana de la app durante un máximo de ", ["minutes"], " minutos."],
+  "9765e66859505221": ["Esto termina la sesión actual con ", ["app"], "."],
+  "0e60bbdfafce1e99": ["¿Compartir esta ventana con «", ["title"], "»?"],
+  "a4620bf76d66be52": "Permitir",
+  "508f1bedf37dbccf": ["Esto deja de compartir ", ["app"], " con «", ["title"], "»."],
+  "babd8173b3b0095b": "Compartir ventana"
 }

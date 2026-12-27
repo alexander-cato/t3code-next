@@ -97,6 +97,8 @@ import {
   type ThreadHostPressureNote,
   useThreadHostPressureNote,
 } from "../thread/ThreadHostPressureIcon.tsx";
+import { ThreadSharedWindowIcon } from "../thread/ThreadSharedWindowIcon.tsx";
+import { useThreadSharedApp } from "../../state/computerUse.ts";
 import * as Actions from "./threadListActions.ts";
 import {
   addThreadToNewGroup,
@@ -732,6 +734,9 @@ type ThreadPrBadge = NonNullable<ReturnType<typeof threadPrBadge>>;
 /** What a listed card reads and does beyond drawing its thread. */
 interface ThreadCardLive {
   readonly hostPressure: ThreadHostPressureNote | null;
+  /** The app whose Mac window the thread's agent can use. */
+  readonly sharedApp: string | null;
+  readonly onOpenThread: () => void;
   readonly onOpenPullRequest: (pr: ThreadPrBadge) => void;
   readonly onOpenIssues: (() => void) | undefined;
   readonly onAcknowledgeWoke: () => void;
@@ -837,6 +842,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
   const hostPressure = live?.hostPressure ?? null;
+  const sharedApp = live?.sharedApp ?? null;
   const project = context.project;
   const tone = props.tone ?? themeRowStyles(theme).screenTone;
   const attention = !context.selected && threadStatusIsAttention(card.status);
@@ -933,7 +939,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         ) : undefined
       }
       topTrailing={
-        props.hasQueuedMessages || props.pinned || hostPressure !== null ? (
+        props.hasQueuedMessages || props.pinned || sharedApp !== null || hostPressure !== null ? (
           <>
             {props.hasQueuedMessages ? (
               <Icon name="tray.and.arrow.up" size={12} color={tone.muted} opacity={fadeOpacity} />
@@ -941,6 +947,13 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
             {props.pinned ? (
               <Icon name="pin" size={11} color={tone.muted} opacity={fadeOpacity} />
             ) : null}
+            {live === undefined || sharedApp === null ? null : (
+              <ThreadSharedWindowIcon
+                app={sharedApp}
+                onPress={live.onOpenThread}
+                {...(tone.status === null ? {} : { color: tone.status })}
+              />
+            )}
             {hostPressure === null ? null : (
               <ThreadHostPressureIcon
                 note={hostPressure}
@@ -1106,6 +1119,13 @@ function defaultThreadCard(
           {props.pinned ? (
             <Icon name="pin" size={11} color={tone.muted} opacity={fadeOpacity} />
           ) : null}
+          {live.sharedApp === null ? null : (
+            <ThreadSharedWindowIcon
+              app={live.sharedApp}
+              onPress={live.onOpenThread}
+              {...(tone.status === null ? {} : { color: tone.status })}
+            />
+          )}
           {live.hostPressure === null ? null : (
             <ThreadHostPressureIcon
               note={live.hostPressure}
@@ -1610,6 +1630,7 @@ function ThreadListRowView(props: ThreadRowData) {
     ) : null;
 
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
+  const sharedApp = useThreadSharedApp(thread.environmentId, thread.id);
   const projectTitle = project?.title ?? "";
   const openThread = () => {
     rememberActiveThreadSearch();
@@ -1651,6 +1672,8 @@ function ThreadListRowView(props: ThreadRowData) {
         };
   const live: ThreadCardLive = {
     hostPressure,
+    sharedApp,
+    onOpenThread: openThread,
     onOpenPullRequest: (pr) => {
       if (selectionMode) return;
       if (pr.opensList) {
@@ -1816,6 +1839,13 @@ function ThreadListRowView(props: ThreadRowData) {
         {ownershipLabel === undefined ? null : (
           <ThreadOwnershipLabel label={ownershipLabel} color={tone.foreground} />
         )}
+        {sharedApp === null ? null : (
+          <ThreadSharedWindowIcon
+            app={sharedApp}
+            onPress={openThread}
+            {...(tone.status === null ? {} : { color: tone.status })}
+          />
+        )}
         {hostPressure === null ? null : (
           <ThreadHostPressureIcon
             note={hostPressure}
@@ -1916,9 +1946,13 @@ function ThreadListRowView(props: ThreadRowData) {
           items={[]}
           onSelect={() => {}}
           onPress={() => context.onToggleMultiSelect(thread)}
-          accessibilityTitle={
-            ownershipLabel === undefined ? selectionTitle : `${selectionTitle}, ${ownershipLabel}`
-          }
+          accessibilityTitle={[
+            selectionTitle,
+            ownershipLabel,
+            sharedApp === null ? null : m(msg`Sharing ${{ app: sharedApp }}`),
+          ]
+            .filter(Boolean)
+            .join(", ")}
         />
       </View>
     );

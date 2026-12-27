@@ -50,6 +50,7 @@ import {
   useTasksProjectId,
   orchestrators,
 } from "../../state/orchestrators.ts";
+import { computerUseEnvironment } from "../../state/computerUse.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
@@ -163,6 +164,11 @@ function EnvironmentRows(props: {
     requests.set(id, (requests.get(id) ?? 0) + count);
   }
   const inbox = (count: number) => description(m(ORCHESTRATOR_WORK_LABELS.inbox), String(count));
+  const share = useAtomValue(computerUseEnvironment.environmentShare(environmentId));
+  const sharing = (threadId: ThreadId | undefined) =>
+    share !== null && share.threadId === threadId
+      ? m(msg`Sharing ${{ app: share.windows[0].app }}`)
+      : null;
   const leads = new Map(
     arrangement.orchestrators
       .filter((lead) => lead.environmentId === environmentId)
@@ -258,7 +264,10 @@ function EnvironmentRows(props: {
       {global !== undefined && host ? (
         <GroupedRow
           title={m(msg("Global orchestrator"))}
-          subtitle={total ? inbox(total) : m(msg("All projects"))}
+          subtitle={description(
+            sharing(global?.threadId),
+            total ? inbox(total) : m(msg("All projects")),
+          )}
           icon="globe"
           chevron
           disabled={opening || (!global && (!canCreate || !props.connected))}
@@ -274,8 +283,13 @@ function EnvironmentRows(props: {
             <View layout={{ flex: 1 }}>
               <GroupedRow
                 title={project.title}
-                {...(requests.has(project.id)
-                  ? { subtitle: inbox(requests.get(project.id)!) }
+                {...(sharing(leads.get(project.id)) !== null || requests.has(project.id)
+                  ? {
+                      subtitle: description(
+                        sharing(leads.get(project.id)),
+                        requests.has(project.id) ? inbox(requests.get(project.id)!) : null,
+                      ),
+                    }
                   : {})}
                 icon="folder"
                 chevron

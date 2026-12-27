@@ -66,6 +66,7 @@ import {
   ChatGptHandoffInput,
   ChatGptHandoffState,
 } from "./providerSetup.ts";
+import { ComputerUseShare } from "./hostComputerUse.ts";
 import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
@@ -785,6 +786,8 @@ export const WS_METHODS = {
   virtualMachineAdopt: "vm.adopt",
   virtualMachineScreenshot: "vm.screenshot",
   subscribeVirtualMachines: "subscribeVirtualMachines",
+  computerUseStopShare: "computerUse.stopShare",
+  subscribeComputerUseShare: "subscribeComputerUseShare",
   deviceConfigure: "device.configure",
   deviceList: "device.list",
   deviceTestHost: "device.testHost",
@@ -2682,6 +2685,18 @@ const WsSubscribeVirtualMachinesRpc = Rpc.make(WS_METHODS.subscribeVirtualMachin
   stream: true,
 });
 
+const WsComputerUseStopShareRpc = Rpc.make(WS_METHODS.computerUseStopShare, {
+  payload: Schema.Struct({ threadId: ThreadId }),
+  success: Schema.Void,
+  error: EnvironmentAuthorizationError,
+});
+const WsSubscribeComputerUseShareRpc = Rpc.make(WS_METHODS.subscribeComputerUseShare, {
+  payload: Schema.Struct({}),
+  success: Schema.NullOr(ComputerUseShare),
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 const WsDeviceTestHostRpc = Rpc.make(WS_METHODS.deviceTestHost, {
   payload: SshDeviceHostConfig,
   success: DeviceHostSummary,
@@ -3663,6 +3678,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsVmAdoptRpc,
   WsVmScreenshotRpc,
   WsSubscribeVirtualMachinesRpc,
+  WsComputerUseStopShareRpc,
+  WsSubscribeComputerUseShareRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,

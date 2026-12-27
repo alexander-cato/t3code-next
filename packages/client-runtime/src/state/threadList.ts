@@ -369,15 +369,17 @@ function pushToSection<T>(
   }
 }
 
-function routeThreadOnly<T extends Pick<EnvironmentThreadShell, "environmentId" | "id">>(
+function keptThreadsOnly<T extends Pick<EnvironmentThreadShell, "environmentId" | "id">>(
   threads: readonly T[],
   routeThreadKey: string | null,
+  keptThreadKeys: ReadonlySet<string> | undefined,
 ): readonly T[] {
-  if (routeThreadKey === null) return EMPTY_THREADS;
-  const routeThread = threads.find(
-    (thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === routeThreadKey,
-  );
-  return routeThread === undefined ? EMPTY_THREADS : [routeThread];
+  if (routeThreadKey === null && !keptThreadKeys?.size) return EMPTY_THREADS;
+  const kept = threads.filter((thread) => {
+    const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    return key === routeThreadKey || keptThreadKeys?.has(key) === true;
+  });
+  return kept.length === 0 ? EMPTY_THREADS : kept;
 }
 
 export interface DeriveThreadListShelvesInput<
@@ -391,6 +393,8 @@ export interface DeriveThreadListShelvesInput<
   readonly settledShelfExpanded: boolean;
   readonly workingRouteThreadKey: string | null;
   readonly parkedRouteThreadKey: string | null;
+  /** By `scopedThreadKey`: threads a closed shelf still lists, as it does the open thread. */
+  readonly keptThreadKeys?: ReadonlySet<string> | undefined;
   readonly settledLimit: number;
   readonly isListedSettled?: ((thread: T) => boolean) | undefined;
   readonly unloadedSettledCount?: number | undefined;
@@ -442,13 +446,13 @@ export function deriveThreadListShelves<
   );
   const renderedSettledThreads = input.settledShelfExpanded
     ? visibleSettledThreads
-    : routeThreadOnly(visibleSettledThreads, input.parkedRouteThreadKey);
+    : keptThreadsOnly(visibleSettledThreads, input.parkedRouteThreadKey, input.keptThreadKeys);
   const visibleSnoozedThreads = input.snoozedShelfExpanded
     ? input.snoozedThreads
-    : routeThreadOnly(input.snoozedThreads, input.parkedRouteThreadKey);
+    : keptThreadsOnly(input.snoozedThreads, input.parkedRouteThreadKey, input.keptThreadKeys);
   const visibleWorkingThreads = input.workingShelfExpanded
     ? input.workingThreads
-    : routeThreadOnly(input.workingThreads, input.workingRouteThreadKey);
+    : keptThreadsOnly(input.workingThreads, input.workingRouteThreadKey, input.keptThreadKeys);
 
   return {
     listedSettledThreads,

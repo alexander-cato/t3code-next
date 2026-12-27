@@ -164,6 +164,8 @@ import {
   SidebarThreadHostPressureIcon,
   SidebarThreadHostPressureLine,
 } from "./SidebarThreadHostPressure";
+import { SidebarSharedWindowIcon } from "./SidebarSharedWindowIcon";
+import { useThreadSharedApp } from "../../state/computerUse";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import {
   resolveSidebarRowLines,
@@ -1437,8 +1439,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </span>
     ) : null;
 
+  const sharedApp = useThreadSharedApp(threadRef);
+  const sharedLabel = sharedApp === null ? null : gt`Sharing ${{ app: sharedApp }}`;
   const accessibility = resolveSidebarRowAccessibility({
-    title: ownership === null ? thread.title : `${thread.title}, ${ownership.label}`,
+    title: [thread.title, ownership?.label, sharedLabel].filter(Boolean).join(", "),
     statusLabel: pendingSync ? gt`Pending` : (topStatus?.label ?? null),
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
@@ -2094,6 +2098,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : null}
             {pinIndicator}
             {hostPressureIcon}
+            <SidebarSharedWindowIcon app={sharedApp} />
             {outline || !shows("terminals") ? null : terminalStatusIcon}
             {outline || !shows("issues") ? null : issueBadge}
             {isRegeneratingTitle ? (
@@ -2325,6 +2330,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   label for the wider row controls. */}
               {pinIndicator}
               {hostPressureIcon}
+              <SidebarSharedWindowIcon app={sharedApp} />
               {renderLine("top", topTokens.slice(leadingTopTokens))}
             </div>
             {sortable?.isDragging ? (
@@ -2479,14 +2485,17 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   ) => void;
   onFileDropThreads: (threadRef: ScopedThreadRef, files: File[]) => void;
 }) {
+  const gt = useGT();
   const messages = useMessages();
   const thread =
     useQuietThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ??
     props.thread;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const ownership = useThreadOwnership(threadRef);
+  const sharedApp = useThreadSharedApp(threadRef);
+  const sharedLabel = sharedApp === null ? null : gt`Sharing ${{ app: sharedApp }}`;
   const accessibility = resolveSidebarRowAccessibility({
-    title: ownership === null ? thread.title : `${thread.title}, ${ownership.label}`,
+    title: [thread.title, ownership?.label, sharedLabel].filter(Boolean).join(", "),
     statusLabel: null,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isRouteActive,
@@ -2661,6 +2670,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
               ) : null}
             </span>
+            <SidebarSharedWindowIcon app={sharedApp} />
             <span id={`${props.resultId}-pr`} className="contents">
               <ThreadSearchPullRequestNumber
                 thread={thread}
