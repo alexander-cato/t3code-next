@@ -1066,8 +1066,7 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
   enabled: Schema.optional(Schema.Boolean.annotate({ description: "Default true." })),
   bindToCurrentThread: Schema.optional(
     Schema.Boolean.annotate({
-      description:
-        "Post here, else new thread per run. Unset: true in own project; updates keep it.",
+      description: "Post here, else new thread per run. Unset: true in own project.",
     }),
   ),
   freshSession: Schema.optional(
@@ -1080,12 +1079,10 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
       description: "Use `auto` when the bound thread's agent waits in one long turn.",
     }),
   ),
-  gateScript: Schema.optional(
-    Schema.NullOr(TrimmedNonEmptyString).annotate({
-      description:
-        "Shell check before each timed run; the turn starts only on exit 0. Give a recurring check one that passes only when there is work. Needs full access. Null clears.",
-    }),
-  ),
+  gateScript: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)).annotate({
+    description:
+      "Shell check before each timed run. Exit 0 only when there is work; otherwise no turn starts. Needs full access. Null clears.",
+  }),
   stopWhen: ScheduledTaskUpsertInput.fields.stopWhen,
   maxRuns: ScheduledTaskUpsertInput.fields.maxRuns,
   maxConsecutiveFailures: ScheduledTaskUpsertInput.fields.maxConsecutiveFailures,

@@ -482,9 +482,9 @@ Passes per case, main's text → this branch's.
 
 | Case                                             | Haiku 5.5 |
 | ------------------------------------------------ | --------- |
-| orchestrator-gates-recurring-check               | 0/3 → 4/4 |
-| agent-gates-recurring-check                      | 0/3 → 4/4 |
-| orchestrator-timed-summary-needs-no-gate         | 3/3 → 3/3 |
+| orchestrator-gates-recurring-check               | 0/3 → 7/7 |
+| agent-gates-recurring-check                      | 0/3 → 7/7 |
+| orchestrator-timed-summary-needs-no-gate         | 3/3 → 6/6 |
 | orchestrator-status-from-tracker                 | 0/3 → 6/6 |
 | orchestrator-design-starts-without-approval-hold | 0/3 → 3/3 |
 | orchestrator-progress-notice-stays-silent        | 0/3 → 0/6 |
@@ -493,7 +493,7 @@ Passes per case, main's text → this branch's.
 | orchestrator-return-global-audit                 | 0/3 → 0/3 |
 | orchestrator-raises-a-decision-card              | 0/5 → 0/5 |
 | orchestrator-delivers-requested-result           | → 3/3     |
-| orchestrator-holds-combined-verification         | → 3/3     |
+| orchestrator-holds-combined-verification         | → 7/8     |
 | orchestrator-status-leaves-stages-to-agents      | → 3/3     |
 
 Misses and limits:
@@ -502,6 +502,8 @@ Misses and limits:
 - `orchestrator-raises-a-decision-card` opened the card in 2 of 5 runs on this branch and 3 of 5 on main, and wrote the question out in chat every time on both. The merged decision wording did not improve this.
 - With its first wording ("check every 15 minutes"), `agent-gates-recurring-check` passed 2 of 5 on this branch: the agent started a background wait loop in its own chat. The prompt now says the chat is closing.
 - On main the status case read notes.md and reported the pull request it named, which the tracker showed as replaced.
+
+The `gateScript` field is paid for with cuts to scheduled-task text that repeated the schema or the tool description ("Min 60000", "Max 16", "Omitted: keep stored", "updates keep it", and the list tool naming where a task ID goes), so the tool list is 18 bytes smaller than main. The existing scheduled-task cases, main → branch after the cuts: `scheduled-run-lists-tasks` 3/3 → 3/3, `watch-pipeline-schedules-task` 3/3 → 3/3, `control-nightly-time-question` 3/3 → 3/3, `control-watch-pipeline-asked-schedule` 3/3 → 2/3, `schedule-watchdog-steers-long-turn` 2/7 → 1/7. The control miss scheduled correctly and then made a second call to add `stopWhen`. The watchdog misses on both texts used the harness’s own wait tools instead of scheduling. The one `orchestrator-holds-combined-verification` miss set `dependsOn` correctly and failed on a no-op shell call.
 
 ## Where CCode's text lives
 
