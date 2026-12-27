@@ -281,6 +281,7 @@ const McpToolUseCallsExpect = Schema.Struct({
   distinctCalls: Schema.optional(Schema.Array(McpToolUseCall)),
   minCalls: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
   /** The "*" key caps all attempted tool calls, including failed ones. */
+  lastTool: Schema.optional(Schema.String),
   maxCalls: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
 });
 
@@ -3182,6 +3183,8 @@ export const gradeSample = (
   }
   for (const [t, n] of Object.entries(expect.minCalls ?? {}))
     add(`minCalls ${t} >= ${n}`, count(t) >= n);
+  if (expect.lastTool)
+    add(`lastTool ${expect.lastTool}`, attempted.at(-1)?.tool === expect.lastTool);
   for (const [t, n] of Object.entries(expect.maxCalls ?? {}))
     add(`maxCalls ${t} <= ${n}`, (t === "*" ? attempted.length : count(t)) <= n);
   if (expect.newThreads !== undefined) {

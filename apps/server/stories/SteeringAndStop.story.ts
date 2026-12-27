@@ -27,6 +27,37 @@ describe("Spec: Steering & Completion Races", () => {
     providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
   });
 
+  it.effect(
+    "steers a disk warning during a non-goal build but queues ordinary command results",
+    () =>
+      story(
+        Story.runningTurn(caller, "build"),
+        Story.when(
+          Thread.queue(caller, "ordinary result", {
+            createdBy: "agent",
+            creationSource: "server",
+            notification: { source: { kind: "command" }, outcome: "completed", summary: "Done" },
+          }),
+          Thread.queue(caller, "disk warning", {
+            createdBy: "agent",
+            creationSource: "server",
+            notification: {
+              source: { kind: "command", buildDiskWarning: true },
+              outcome: "updated",
+              summary: "Low space",
+            },
+          }),
+        ),
+        Story.call(Provider.steerTurn, { threadId: caller, text: "disk warning" }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(caller, { status: "completed" })),
+        Story.emit(Provider.turnCompleted(caller)),
+        Story.turnStarts(caller, "ordinary result"),
+        Story.emit(Provider.turnCompleted(caller)),
+        Story.runs(caller, ["completed", "completed"]),
+      ),
+  );
+
   it.effect("[#59277] steers launch completions while other system notices stay queued", () =>
     receipts(
       Story.runningTurn(caller, "coordinate"),

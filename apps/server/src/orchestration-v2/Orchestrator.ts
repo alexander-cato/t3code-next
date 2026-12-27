@@ -10315,6 +10315,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // Deliver background results under the thread lock. Never interrupt or restart a turn for one.
     const noticeKind = command.notification?.source.kind;
+    const buildWarning =
+      command.creationSource === "server" &&
+      command.notification?.source.kind === "command" &&
+      command.notification.source.buildDiskWarning === true;
     const goalNotice =
       command.creationSource === "server" &&
       (noticeKind === "command" ||
@@ -10347,7 +10351,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         active !== undefined &&
         activeTurn !== undefined &&
         providerThread?.providerSessionId != null &&
-        (!goalNotice || providerThread.goal?.status === "active") &&
+        (!goalNotice || buildWarning || providerThread.goal?.status === "active") &&
         (!launchNotice ||
           unattendedSteerAllowed(
             projection,
