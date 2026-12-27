@@ -3187,7 +3187,7 @@ const make = Effect.gen(function* () {
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
         ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
-        ...(input.gateScript == null ? {} : { gateScript: input.gateScript }),
+        ...(input.gateScript === undefined ? {} : { gateScript: input.gateScript }),
         createdBy: "agent",
         creationSource: "mcp",
         ...(createdFrom === undefined ? {} : { createdFrom }),
