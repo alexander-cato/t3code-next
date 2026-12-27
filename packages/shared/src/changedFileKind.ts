@@ -134,8 +134,6 @@ const LICENSE_VARIANT_NAME = /^(?:LICEN[SC]E|Licen[sc]e|COPYING)[-_][\w-]+(?:\.\
 const NOT_DOCS_NAME =
   /^(requirements.*|(dev|test)-requirements|constraints.*|CMakeLists|robots|llms)\.txt$/i;
 const REQUIREMENTS_PATH = /(^|\/)requirements\/[^/]+\.txt$/i;
-// Tapioca writes these Ruby type files. People write the ones in `sorbet/rbi/shims`.
-const TAPIOCA_RBI_PATH = /(^|\/)sorbet\/rbi\/(?:gems|dsl|annotations)\/.+\.rbi$/;
 
 /**
  * Sorts a changed file by its path alone, using common naming conventions. Lockfiles and build
@@ -156,24 +154,25 @@ function isCppTest(name: string, lowerCaseDirs: ReadonlyArray<string>): boolean 
   );
 }
 
-// Unity writes a .meta file beside each asset. Scan once even when directory names repeat.
-function isUnityMeta(segments: readonly string[], name: string): boolean {
-  if (!name.endsWith(".meta")) return false;
+// Scan the suffix once even when the same directory sequence occurs repeatedly.
+function isGeneratedUnder(
+  segments: readonly string[],
+  name: string,
+  extension: string,
+  matches: (dir: string, index: number) => boolean,
+): boolean {
+  if (!name.endsWith(extension)) return false;
   const lineBreak = /[\r\n\u2028\u2029]/u;
   if (lineBreak.test(name)) return false;
   for (let i = segments.length - 1; i >= 0; i--) {
     const dir = segments[i] ?? "";
-    if ((dir === "Assets" || dir === "Packages") && (name !== ".meta" || i < segments.length - 1)) {
-      return true;
-    }
     if (lineBreak.test(dir)) return false;
+    if ((name !== extension || i < segments.length - 1) && matches(dir, i)) return true;
   }
   return false;
 }
 
-// `go mod vendor` copies modules under their host, such as `vendor/github.com/spf13/cobra/`. Only
-// `.go` files count: a folder such as `vendor/acme.ui/` can hold product code in another language.
-const GO_VENDOR_PATH = /(^|\/)vendor\/(?:modules\.txt$|[a-z\d.-]+\.[a-z]+\/.+\.go$)/;
+const GO_MODULE_HOST = /^[a-z\d.-]+\.[a-z]+$/;
 
 // Paths come from Git, where `/` is the only separator and `\` is a legal filename character.
 export function classifyChangedFile(path: string): ChangedFileKind {
@@ -188,7 +187,19 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     inDir(GENERATED_DIRS)
   )
     return "generated";
-  if (TAPIOCA_RBI_PATH.test(path)) return "generated";
+  // Tapioca writes these Ruby type files. People write the ones in sorbet/rbi/shims.
+  if (
+    isGeneratedUnder(
+      segments,
+      name,
+      ".rbi",
+      (dir, i) =>
+        (dir === "gems" || dir === "dsl" || dir === "annotations") &&
+        segments[i - 1] === "rbi" &&
+        segments[i - 2] === "sorbet",
+    )
+  )
+    return "generated";
   if (
     MOCK_NAME.test(name) ||
     DOTNET_SNAPSHOT_NAME.test(name) ||
@@ -209,7 +220,17 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     isCppTest(name, dirs)
   )
     return "tests";
-  if (GO_VENDOR_PATH.test(path)) return "generated";
+  // A directory like vendor/acme.ui can also hold product code in another language.
+  if (
+    (name === "modules.txt" && segments.at(-1) === "vendor") ||
+    isGeneratedUnder(
+      segments,
+      name,
+      ".go",
+      (dir, i) => segments[i - 1] === "vendor" && GO_MODULE_HOST.test(dir),
+    )
+  )
+    return "generated";
   // After mocks and tests, so a snapshot in a fixture folder stays test support.
   if (MIGRATION_SNAPSHOT_PATH.test(path)) return "generated";
   if (ROOM_SCHEMA_PATH.test(path)) return "generated";
@@ -219,6 +240,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     !REQUIREMENTS_PATH.test(path)
   )
     return "docs";
-  if (isUnityMeta(segments, name)) return "generated";
+  if (isGeneratedUnder(segments, name, ".meta", (dir) => dir === "Assets" || dir === "Packages"))
+    return "generated";
   return "code";
 }

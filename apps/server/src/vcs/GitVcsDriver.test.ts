@@ -441,12 +441,14 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
 const checkpointLfsStorageCases = [undefined, "lfs objects\u00a0"];
 
 it.effect.each(checkpointLfsStorageCases)(
-  "checkpoint staging moves Git LFS objects into configured storage %s",
+  "checkpoint staging budgets only new Git LFS objects in storage %s",
   (configuredStorage) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const driver = yield* GitVcsDriver.makeVcsDriverShape({
+        checkpointNewObjectsMaxBytes: 8_192,
+      });
       const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t3-lfs-checkpoint-" });
       const cwd = path.join(sandbox, "repo");
       yield* fs.makeDirectory(cwd);
@@ -473,7 +475,8 @@ it.effect.each(checkpointLfsStorageCases)(
       yield* git(["config", "filter.lfs-standin.required", "true"]);
       if (configuredStorage !== undefined) yield* git(["config", "lfs.storage", configuredStorage]);
       yield* fs.writeFileString(path.join(cwd, ".gitattributes"), "*.npz filter=lfs-standin\n");
-      yield* fs.writeFileString(path.join(cwd, "weights.npz"), "large untracked data\n");
+      const original = "a".repeat(10_000);
+      yield* fs.writeFileString(path.join(cwd, "weights.npz"), original);
 
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 
@@ -484,9 +487,27 @@ it.effect.each(checkpointLfsStorageCases)(
         yield* fs.readFileString(
           path.join(storage, "objects", oid.slice(0, 2), oid.slice(2, 4), oid),
         ),
-        "large untracked data\n",
+        original,
       );
       assert.isFalse(yield* fs.exists(path.join(storage, "tmp")));
+
+      // A new name runs the clean filter again, but its payload is already stored.
+      yield* fs.writeFileString(path.join(cwd, "copy.npz"), original);
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd,
+        checkpointRef: CheckpointRef.make("refs/t3/checkpoints/copy"),
+      });
+      const objects = path.join(storage, "objects");
+      const before = yield* fs.readDirectory(objects, { recursive: true });
+      yield* fs.writeFileString(path.join(cwd, "weights.npz"), "b".repeat(5_000));
+      yield* fs.writeFileString(path.join(cwd, "copy.npz"), "c".repeat(5_000));
+      const next = CheckpointRef.make("refs/t3/checkpoints/next");
+      const error = yield* driver.checkpoints
+        .captureCheckpoint({ cwd, checkpointRef: next })
+        .pipe(Effect.flip);
+      assert.isTrue(error._tag === "VcsCheckpointSizeLimitError" && error.observed > 10_000);
+      assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: next }));
+      assert.sameMembers(yield* fs.readDirectory(objects, { recursive: true }), before);
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
