@@ -1805,6 +1805,7 @@ describe("AcpAdapter", () => {
   it.effect.each([
     {
       label: "a brand-new interleaved tool call arrives mid-inline-code token",
+      expectedPhase: "final_answer" as const,
       steps: [
         u.msg("Check permissions (bootstrap `umask 027` app `0750` & keyring `0"),
         u.tc("interleaved-cmd-1", "ls -la ./config", "execute", "in_progress", {
@@ -1815,6 +1816,16 @@ describe("AcpAdapter", () => {
       expectedAssistants: [
         "Check permissions (bootstrap `umask 027` app `0750` & keyring `0640`, OpenSSH `01-` ordering + `sshd -T`).",
       ],
+    },
+    {
+      label: "only whitespace follows a tool interruption inside code",
+      steps: [
+        u.msg("Checking `config"),
+        u.tc("interleaved-2", "Read config", "read", "in_progress"),
+        u.done("interleaved-2"),
+        u.msg(" "),
+      ],
+      expectedAssistants: ["Checking `config "],
     },
     {
       label: "an already-tracked background tool reports progress and completion mid-answer",
@@ -1842,8 +1853,9 @@ describe("AcpAdapter", () => {
       ],
       expectedAssistants: ["Let me check the config file.", "The config looks good."],
     },
-  ])("preserves unnamed ACP assistant streams when $label", ({ steps, expectedAssistants }) =>
+  ])("preserves unnamed ACP assistant streams when $label", (row) =>
     Effect.gen(function* () {
+      const { steps, expectedAssistants, expectedPhase } = row;
       const items = yield* runScriptedTextTurn(steps);
       const ordered = [...new Map(items.map((i) => [String(i.id), i])).values()].toSorted(
         (a, b) => a.ordinal - b.ordinal,
@@ -1854,6 +1866,7 @@ describe("AcpAdapter", () => {
         expectedAssistants,
       );
       for (const a of assistants) assert.equal(a.status, "completed");
+      assert.equal(assistants.at(-1)?.phase, expectedPhase);
       if (expectedAssistants.length === 2) {
         const tool = ordered.find(
           (i) => i.type === "dynamic_tool" || i.type === "command_execution",

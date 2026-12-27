@@ -4836,7 +4836,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             yield* markAssistantSegmentFinal(context, segment);
           }
-          // A resumed named reply keeps its original ordinal, which can precede the last tool.
+          // A resumed reply keeps its original ordinal, which can precede the last tool.
           if (last?.preToolText !== undefined && lastTextLength > 0)
             yield* markAssistantSegmentFinal(context, last);
         });
@@ -4844,11 +4844,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const closeTextStreamsForNewTool = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           for (const kind of ["assistant", "reasoning"] as const) {
             const segment = textStreamFor(context, kind).current;
-            if (
-              segment !== null &&
-              (segment.sourceMessageId !== null || !acpUnnamedTextEndsInsideCode(segment.text))
-            ) {
+            if (segment === null) continue;
+            if (segment.sourceMessageId !== null || !acpUnnamedTextEndsInsideCode(segment.text)) {
               yield* closeTextStream(context, kind);
+            } else if (kind === "assistant") {
+              segment.preToolText = segment.text;
             }
           }
           yield* closeTextStream(context, "user");
