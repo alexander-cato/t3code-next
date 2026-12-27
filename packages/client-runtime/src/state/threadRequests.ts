@@ -547,6 +547,11 @@ export interface ThreadPendingUserInput {
   >["decisionCard"];
 }
 
+/** A message-mode request, such as a decision card, leaves the run working: it is not a wait. */
+export function userInputBlocksRun(request: Pick<ThreadPendingUserInput, "responseMode">): boolean {
+  return request.responseMode !== "message";
+}
+
 export function questionAnswerModel(
   request: ThreadPendingUserInput,
   saved: ModelSelection | undefined,

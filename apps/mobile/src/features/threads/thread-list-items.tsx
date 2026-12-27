@@ -2359,7 +2359,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       }}
     />
   ) : readDone ? (
-    // A finished run the user has read keeps a quiet check beside the time.
+    // A finished run the user has read keeps a quiet check beside the time, or alone when the
+    // layout hides the time.
     <View className="flex-row items-center gap-1">
       <SymbolView
         name="checkmark.circle"
@@ -2369,7 +2370,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         }
         type="monochrome"
       />
-      <Text className={cn("text-xs", rowItemContent.tone.time)}>{timeLabel}</Text>
+      {rowLayout.hidden.some((token) => token.id === "time") ? null : (
+        <Text className={cn("text-xs", rowItemContent.tone.time)}>{timeLabel}</Text>
+      )}
     </View>
   ) : undefined;
   const replacesProjectIcon =

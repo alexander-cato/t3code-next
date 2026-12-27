@@ -1,4 +1,5 @@
 import { deriveAvailableRevertTurnCounts } from "@t3tools/client-runtime/state/thread-rewind";
+import { userInputBlocksRun } from "@t3tools/client-runtime/state/thread-requests";
 import { openWork } from "./orchestrator/orchestratorPanelStore";
 import {
   isWorkSurface,
@@ -2159,8 +2160,7 @@ export default function ChatView(props: ChatViewProps) {
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
   const remoteOpenState = useRemoteOpenState(openInEnvironmentId);
   const showOpenInPicker = shouldShowOpenInPicker({
-    // A chat has no project to open in an editor.
-    activeProjectName: activeProject?.isScratch ? undefined : activeProject?.title,
+    activeProjectName: activeProject?.title,
     activeThreadEnvironmentId: openInEnvironmentId,
     primaryEnvironmentId: primaryEnvironment?.environmentId ?? null,
     hostEnvironmentId,
@@ -4753,9 +4753,12 @@ export default function ChatView(props: ChatViewProps) {
                   awaitingUser={
                     activePendingApproval !== null
                       ? "approval"
-                      : activePendingUserInput !== null ||
-                          // A secret request has no runtime request; the shell carries it.
-                          activeThreadShell?.hasPendingUserInput === true
+                      : (
+                            activePendingUserInput !== null
+                              ? userInputBlocksRun(activePendingUserInput)
+                              : // A secret request has no runtime request; the shell carries it.
+                                activeThreadShell?.hasPendingUserInput === true
+                          )
                         ? "input"
                         : null
                   }

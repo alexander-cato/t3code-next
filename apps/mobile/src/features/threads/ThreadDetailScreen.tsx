@@ -100,6 +100,7 @@ import {
   sendApprovalFeedback,
   type ApprovalResponder,
   type ThreadUserInputQuestion,
+  userInputBlocksRun,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { useDeadlinePassed } from "../../lib/clock";
 import {
@@ -2075,7 +2076,7 @@ function ThreadDetailBody(
     awaitingUser:
       props.activePendingApproval !== null
         ? "approval"
-        : props.activePendingUserInput !== null
+        : props.activePendingUserInput !== null && userInputBlocksRun(props.activePendingUserInput)
           ? "input"
           : undefined,
     runlessWorkActive: props.runlessWorkActive ?? false,

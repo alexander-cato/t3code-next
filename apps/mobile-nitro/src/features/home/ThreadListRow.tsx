@@ -954,15 +954,17 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         ) : card.readDone ? (
           <View layout={ROW_CENTER_LAYOUT}>
             <Icon name={READ_DONE_ICON} size={13} color={statusColor} opacity={fadeOpacity} />
-            <Text
-              fontSize={13}
-              color={statusColor}
-              numberOfLines={1}
-              layout={MARGIN_LEFT_4_LAYOUT}
-              style={fadeStyle}
-            >
-              {props.timeLabel}
-            </Text>
+            {context.rowLayout.hidden.some((token) => token.id === "time") ? null : (
+              <Text
+                fontSize={13}
+                color={statusColor}
+                numberOfLines={1}
+                layout={MARGIN_LEFT_4_LAYOUT}
+                style={fadeStyle}
+              >
+                {props.timeLabel}
+              </Text>
+            )}
           </View>
         ) : undefined
       }

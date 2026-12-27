@@ -46,7 +46,10 @@ import {
   lateGoalStopTarget,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
-import type { ThreadPendingUserInput } from "@t3tools/client-runtime/state/thread-requests";
+import {
+  userInputBlocksRun,
+  type ThreadPendingUserInput,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
@@ -1721,7 +1724,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           awaitingUser={
             approval !== null
               ? "approval"
-              : (requests?.userInputs.length ?? 0) > 0
+              : requests?.userInputs.some(userInputBlocksRun) === true
                 ? "input"
                 : undefined
           }
