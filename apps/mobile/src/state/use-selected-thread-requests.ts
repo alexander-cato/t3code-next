@@ -36,7 +36,6 @@ import {
   seedUserInputDraftAnswers,
   unsentCustomAnswers,
   userInputDraftKey,
-  userInputBlocksRun,
 } from "@t3tools/client-runtime/state/thread-requests";
 
 import { environmentThreadDetails, threadEnvironment } from "./threads";
@@ -415,8 +414,8 @@ export function useSelectedThreadRequests() {
     activePendingApproval,
     activePendingApprovals,
     activePendingUserInput,
-    /** Any open question the run waits on, not only the one the composer shows. */
-    blockingUserInputPending: activePendingUserInputs.some(userInputBlocksRun),
+    /** Every open request, for the transcript's own wait. The composer shows only the first. */
+    pendingRequests,
     activePendingUserInputDrafts,
     activePendingUserInputAnswers,
     respondingApprovalId,

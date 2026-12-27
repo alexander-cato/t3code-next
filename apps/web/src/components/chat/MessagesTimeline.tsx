@@ -15,6 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-visits";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
+import type { TranscriptWaitKind } from "@t3tools/client-runtime/state/thread-requests";
 import {
   historyGapSeamsByRow,
   INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
@@ -338,7 +339,7 @@ interface MessagesTimelineProps {
   onOpenWorktreeSetupTerminal?: (terminalId: string) => void;
   isPreparingWorktree?: boolean;
   isCompacting?: boolean;
-  awaitingUser?: "approval" | "input" | null;
+  awaitingUser?: TranscriptWaitKind | null;
   /** Which request is waiting, so a second one of the same kind is announced too. */
   awaitingRequestId?: string | null;
   footer?: ReactNode;
@@ -1689,7 +1690,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const activityAnnouncer = (
     <ThreadActivityAnnouncer
       threadKey={announceTurnStatus ? listIdentityKey : null}
-      status={awaitingUser ?? (isWorking ? "working" : "idle")}
+      status={
+        awaitingUser === null
+          ? isWorking
+            ? "working"
+            : "idle"
+          : awaitingUser === "input"
+            ? "input"
+            : "approval"
+      }
       requestId={awaitingRequestId}
       runId={announcedRun?.runId ?? null}
       runStatus={announcedRun?.status ?? null}

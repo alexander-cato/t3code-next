@@ -2,6 +2,7 @@ import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkill
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
+import type { TranscriptWaitKind } from "@t3tools/client-runtime/state/thread-requests";
 import {
   type RuntimeRequestId,
   type EnvironmentId,
@@ -133,7 +134,7 @@ export interface TimelineRowActivityState {
   isCompacting: boolean;
   isRevertingCheckpoint: boolean;
   /** What the live turn waits on the user for, or null while it works. */
-  awaitingUser: "approval" | "input" | null;
+  awaitingUser: TranscriptWaitKind | null;
   isPreparingWorktree: boolean;
   providerStartingLabel: string | null;
   providerStarting: NonNullable<ThreadRunSummary["providerStarting"]> | null;

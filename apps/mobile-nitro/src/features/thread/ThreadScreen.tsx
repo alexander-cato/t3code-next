@@ -47,7 +47,7 @@ import {
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
-  userInputBlocksRun,
+  deriveTranscriptWait,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
@@ -1722,11 +1722,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           runlessWorkStartedAt={runlessWorkStartedAt}
           activeWorkStartedAt={activeWorkStartedAt}
           awaitingUser={
-            approval !== null
-              ? "approval"
-              : requests?.userInputs.some(userInputBlocksRun) === true
-                ? "input"
-                : undefined
+            deriveTranscriptWait({
+              requests,
+              runId: latestRun?.runId,
+              shellRequest: shell?.source?.pendingRuntimeRequest,
+            })?.kind
           }
           hasSubagents={hasSubagents}
           cwd={cwd}

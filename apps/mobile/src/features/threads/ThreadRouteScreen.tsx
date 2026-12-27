@@ -125,6 +125,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
 import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-state";
 import { useSelectedThreadRequests } from "../../state/use-selected-thread-requests";
+import { deriveTranscriptWait } from "@t3tools/client-runtime/state/thread-requests";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { threadComposerErrorsAtom } from "../../state/thread-composer-error";
@@ -1740,6 +1741,12 @@ function ThreadRouteContent(
     selectedThreadDetail.runs.findLast((run) => run.workspacePreparation !== undefined)
       ?.workspacePreparation?.type === "worktree";
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
+  // Separate from the composer's question and the inbox: only what stops this run counts.
+  const transcriptWait = deriveTranscriptWait({
+    requests: requests.pendingRequests,
+    runId: composer.selectedThreadActivityRun?.runId,
+    shellRequest: selectedThread?.source?.pendingRuntimeRequest,
+  });
   return (
     <>
       {inspectorHeader}
@@ -1839,7 +1846,7 @@ function ThreadRouteContent(
         activePendingApprovals={requests.activePendingApprovals}
         respondingApprovalId={requests.respondingApprovalId}
         activePendingUserInput={requests.activePendingUserInput}
-        blockingUserInputPending={requests.blockingUserInputPending}
+        awaitingUser={transcriptWait?.kind}
         activePendingUserInputDrafts={requests.activePendingUserInputDrafts}
         activePendingUserInputAnswers={requests.activePendingUserInputAnswers}
         respondingUserInputId={requests.respondingUserInputId}

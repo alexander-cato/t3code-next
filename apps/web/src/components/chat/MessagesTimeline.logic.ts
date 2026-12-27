@@ -37,7 +37,7 @@ import {
   commandlessCommandLabel,
   workEntryCommandDescription,
   genericCommandStatusLabel,
-  waitingCommandLabel,
+  heldCommandLabel,
   isCommandCompletion,
   liveActivityToolStatus,
   normalizeCompactToolLabel,
@@ -288,6 +288,13 @@ export function liveWorkEntryLabel(
       (status === "inProgress" ? resolve(msg("Thinking")) : resolve(msg("Thought")))
     );
   }
+  const held = heldCommandLabel(
+    entry,
+    awaitingApproval && status === "inProgress",
+    windowsHost,
+    resolve,
+  );
+  if (held !== null) return held;
   const toolPresentation = resolveWorkEntryToolPresentation(
     { ...entry, toolLifecycleStatus: status },
     undefined,
@@ -299,7 +306,6 @@ export function liveWorkEntryLabel(
   const command = entry.command?.trim();
   if (command) {
     const program = commandProgramName(command, windowsHost);
-    if (awaitingApproval && status === "inProgress") return waitingCommandLabel(program, resolve);
     if (program == null) {
       return genericCommandStatusLabel(status, resolve);
     }

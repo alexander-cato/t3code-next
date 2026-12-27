@@ -1,6 +1,7 @@
 import type {
   ProviderApprovalDetails,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2PendingRuntimeRequestSummary,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2UserInputQuestion,
 } from "@t3tools/contracts/orchestrationV2";
@@ -12,7 +13,12 @@ import type {
   ProviderApprovalDecision,
   ProviderRequestKind,
 } from "@t3tools/contracts/providerPolicy";
-import type { EnvironmentId, ThreadId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type {
+  EnvironmentId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 
@@ -67,6 +73,11 @@ export interface ThreadPendingApproval {
   readonly requestId: RuntimeRequestId;
   readonly requestKind: ProviderRequestKind;
   readonly createdAt: string;
+  /**
+   * The run that asked, or null when a background agent or an app asked outside any run. Absent
+   * when the request's card is not loaded.
+   */
+  readonly runId?: RunId | null;
   readonly detail?: string;
   readonly approvalDetails?: ProviderApprovalDetails;
   readonly reason?: string;
@@ -548,8 +559,61 @@ export interface ThreadPendingUserInput {
 }
 
 /** A message-mode request, such as a decision card, leaves the run working: it is not a wait. */
-export function userInputBlocksRun(request: Pick<ThreadPendingUserInput, "responseMode">): boolean {
+function userInputBlocksRun(request: Pick<ThreadPendingUserInput, "responseMode">): boolean {
   return request.responseMode !== "message";
+}
+
+/**
+ * What a working run waits on the user for. `command-approval` is an approval that holds a
+ * command, so the transcript can say that the command has not started.
+ */
+export type TranscriptWaitKind = "approval" | "command-approval" | "input";
+
+export interface TranscriptWait {
+  readonly kind: TranscriptWaitKind;
+  readonly requestId: string;
+}
+
+/**
+ * The wait the transcript shows in place of the working timer. The inbox counts every open
+ * request; this counts only one that stops `runId`: an approval that run asked for, a question
+ * the agent waits on, or a private card such as a secret request, which has no runtime request
+ * and reaches the client only through the shell.
+ */
+export function deriveTranscriptWait(input: {
+  readonly requests: PendingThreadRequests | null | undefined;
+  /** The run the transcript shows working. Null when the work has no run. */
+  readonly runId: RunId | null | undefined;
+  readonly shellRequest:
+    | Pick<OrchestrationV2PendingRuntimeRequestSummary, "id" | "kind" | "blocking">
+    | null
+    | undefined;
+}): TranscriptWait | null {
+  const approvals = input.requests?.approvals ?? [];
+  const userInputs = input.requests?.userInputs ?? [];
+  const approval = approvals.find(
+    (request) =>
+      request.runId === undefined ||
+      (request.runId !== null && (input.runId == null || request.runId === input.runId)),
+  );
+  if (approval) {
+    return {
+      kind: approval.requestKind === "command" ? "command-approval" : "approval",
+      requestId: approval.requestId,
+    };
+  }
+  const question = userInputs.find(userInputBlocksRun);
+  if (question) return { kind: "input", requestId: question.requestId };
+  const shell = input.shellRequest;
+  if (
+    shell != null &&
+    shell.kind === "user_input" &&
+    shell.blocking !== false &&
+    !userInputs.some((request) => request.requestId === shell.id)
+  ) {
+    return { kind: "input", requestId: shell.id };
+  }
+  return null;
 }
 
 export function questionAnswerModel(
@@ -784,6 +848,7 @@ export function derivePendingThreadRequests(
       requestId: request.id,
       requestKind: request.kind,
       createdAt: DateTime.formatIso(request.createdAt),
+      ...(item === undefined ? {} : { runId: item.runId }),
       ...(item?.type === "approval_request" && item.prompt ? { detail: item.prompt } : {}),
       ...(item?.type === "approval_request" && item.approvalDetails
         ? { approvalDetails: item.approvalDetails }

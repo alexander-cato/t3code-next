@@ -42,6 +42,7 @@ import {
   derivePendingThreadRequests,
   approvalTextParts,
   declinePendingApprovals,
+  deriveTranscriptWait,
   sendApprovalFeedback,
   makeThreadRequestsResolvedAnnouncer,
   onThreadRequestsResolved,
@@ -1027,4 +1028,74 @@ it("offers an access request to a session with its permissions, in words it know
   expect(unknown.question).toBe("Allow the agent to water the plants, once?");
   expect(unknown.rows).toEqual([{ label: "toString", code: "full-access" }]);
   expect(unknown.options.map(({ decision }) => decision)).toEqual(["decline"]);
+});
+
+describe("what the transcript waits on", () => {
+  const run = RunId.make("run-1");
+  const approval = (id: string, extra: Partial<ThreadPendingApproval> = {}) =>
+    ({
+      requestId: RuntimeRequestId.make(id),
+      requestKind: "command",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      responseCapability: "live",
+      runId: run,
+      ...extra,
+    }) satisfies ThreadPendingApproval;
+  const question = (id: string, responseMode?: "message") => ({
+    requestId: RuntimeRequestId.make(id),
+    createdAt: "2026-01-01T00:00:00.000Z",
+    questions: [],
+    responseCapability: responseMode === "message" ? ("message" as const) : ("live" as const),
+    dismissible: responseMode === "message",
+    ...(responseMode ? { responseMode } : {}),
+  });
+  const wait = (
+    approvals: ReadonlyArray<ThreadPendingApproval>,
+    userInputs: ReadonlyArray<ReturnType<typeof question>>,
+    shellRequest: Parameters<typeof deriveTranscriptWait>[0]["shellRequest"] = null,
+  ) => deriveTranscriptWait({ requests: { approvals, userInputs }, runId: run, shellRequest });
+
+  it("keeps the timer for a decision the agent does not wait on", () => {
+    expect(wait([], [question("decision", "message")])).toBeNull();
+    expect(
+      wait([], [question("decision", "message")], {
+        id: RuntimeRequestId.make("decision"),
+        kind: "user_input" as const,
+        blocking: false,
+      }),
+    ).toBeNull();
+  });
+
+  it("finds a blocking question behind an earlier one the agent did not wait on", () => {
+    expect(wait([], [question("async", "message"), question("blocking")])).toEqual({
+      kind: "input",
+      requestId: "blocking",
+    });
+  });
+
+  it("counts a private card, which only the shell carries", () => {
+    const secret = {
+      id: RuntimeRequestId.make("secret"),
+      kind: "user_input" as const,
+      blocking: true,
+    };
+    expect(wait([], [], secret)).toEqual({ kind: "input", requestId: "secret" });
+    expect(wait([], [question("async", "message")], secret)).toEqual({
+      kind: "input",
+      requestId: "secret",
+    });
+  });
+
+  it("ignores an approval that another run or no run asked for", () => {
+    expect(wait([approval("background", { runId: null })], [])).toBeNull();
+    expect(wait([approval("other", { runId: RunId.make("run-0") })], [])).toBeNull();
+    expect(wait([approval("background", { runId: null }), approval("mine")], [])).toEqual({
+      kind: "command-approval",
+      requestId: "mine",
+    });
+  });
+
+  it("says a command is held only for a command approval", () => {
+    expect(wait([approval("edit", { requestKind: "file-change" })], [])?.kind).toBe("approval");
+  });
 });

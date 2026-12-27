@@ -100,6 +100,7 @@ import {
   sendApprovalFeedback,
   type ApprovalResponder,
   type ThreadUserInputQuestion,
+  type TranscriptWaitKind,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { useDeadlinePassed } from "../../lib/clock";
 import {
@@ -352,7 +353,8 @@ export interface ThreadDetailScreenProps {
   readonly activePendingApprovals: ReadonlyArray<PendingApproval>;
   readonly respondingApprovalId: RuntimeRequestId | null;
   readonly activePendingUserInput: PendingUserInput | null;
-  readonly blockingUserInputPending: boolean;
+  /** What stops the working run, which is not always the request the composer shows. */
+  readonly awaitingUser: TranscriptWaitKind | undefined;
   readonly activePendingUserInputDrafts: Record<string, PendingUserInputDraftAnswer>;
   readonly activePendingUserInputAnswers: Record<string, string | ReadonlyArray<string>> | null;
   readonly respondingUserInputId: RuntimeRequestId | null;
@@ -2073,12 +2075,7 @@ function ThreadDetailBody(
     latestRun: props.activityRun,
     activeWorkStartedAt:
       props.activityRun?.runId === stalledQueueRunId ? null : props.activeWorkStartedAt,
-    awaitingUser:
-      props.activePendingApproval !== null
-        ? "approval"
-        : props.blockingUserInputPending
-          ? "input"
-          : undefined,
+    awaitingUser: props.awaitingUser,
     runlessWorkActive: props.runlessWorkActive ?? false,
     listRef,
     freeze,

@@ -423,7 +423,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     <T>Setting up worktree…</T>
   ) : compacting ? (
     <CompactingLabel createdAt={row.createdAt} />
-  ) : awaitingUser === "approval" ? (
+  ) : awaitingUser === "approval" || awaitingUser === "command-approval" ? (
     // Nothing runs while the agent waits on the user. A timer would call that work.
     m(WAITING_FOR_APPROVAL_LABEL)
   ) : awaitingUser === "input" ? (
@@ -537,7 +537,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   } = use(TimelineRowActivityCtx);
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
   // Nothing is thinking while an approval or a question waits on the user.
-  const live = ctx.pendingApprovals.size === 0 && awaitingUser === null;
+  const live = awaitingUser === null;
   const label =
     (providerStartingLabel === null ? null : m(providerStartingLabel)) ??
     row.label ??
@@ -730,7 +730,7 @@ export function LiveWorkEntryTimelineRow({
     row.active,
     m,
     ctx.windowsHost,
-    awaitingUser === "approval",
+    awaitingUser === "command-approval",
   );
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
 

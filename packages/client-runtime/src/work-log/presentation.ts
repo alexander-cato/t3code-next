@@ -40,6 +40,7 @@ import {
   type T3ToolSummaryCall,
 } from "@t3tools/client-runtime/t3ToolSummary";
 import { mSource, msg, plural, part } from "gt-i18n";
+import { commandProgramName } from "./commandLabel.ts";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
 import type { M } from "gt-i18n";
 
@@ -389,12 +390,22 @@ export function genericCommandStatusLabel(
   );
 }
 
-/** A command that is held for approval has not run, so it must not read "Running". */
-export function waitingCommandLabel(program: string | null | undefined, resolve: M = mSource) {
+/**
+ * The label for a command an approval holds, or null for any other row. It comes ahead of the
+ * command's own description: a held command has not run, so it must not read "Running".
+ */
+export function heldCommandLabel(
+  entry: Pick<WorkLogPresentationEntry, "command" | "structuredPayload">,
+  held: boolean,
+  windowsHost: boolean,
+  resolve: M = mSource,
+): string | null {
+  if (!held) return null;
+  const command = entry.command?.trim();
+  if (!command && entry.structuredPayload?.type !== "command_execution") return null;
+  const program = command ? commandProgramName(command, windowsHost) : null;
   return resolve(
-    program === null || program === undefined
-      ? msg("Waiting to run command")
-      : msg`Waiting to run ${{ program }}`,
+    program === null ? msg("Waiting to run command") : msg`Waiting to run ${{ program }}`,
   );
 }
 

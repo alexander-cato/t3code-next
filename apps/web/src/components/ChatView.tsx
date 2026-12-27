@@ -1,5 +1,5 @@
 import { deriveAvailableRevertTurnCounts } from "@t3tools/client-runtime/state/thread-rewind";
-import { userInputBlocksRun } from "@t3tools/client-runtime/state/thread-requests";
+import { deriveTranscriptWait } from "@t3tools/client-runtime/state/thread-requests";
 import { openWork } from "./orchestrator/orchestratorPanelStore";
 import {
   isWorkSurface,
@@ -1816,14 +1816,12 @@ export default function ChatView(props: ChatViewProps) {
     composerRef,
     setThreadError,
   });
-  // The transcript waits on any open question the run waits on, not only the one the composer
-  // shows: an older question the agent did not wait on can sit in front of it.
-  const blockingUserInput = pendingUserInputs.find(userInputBlocksRun);
-  const shellRequest = activeThreadShell?.source?.pendingRuntimeRequest;
-  const shellOnlyBlockingInput =
-    activeThreadShell?.hasPendingUserInput === true &&
-    shellRequest?.blocking !== false &&
-    !pendingUserInputs.some((request) => request.requestId === shellRequest?.id);
+  // Separate from the composer's question and the inbox: only what stops this run counts.
+  const transcriptWait = deriveTranscriptWait({
+    requests: serverPendingRequests,
+    runId: activeActivityRun?.runId,
+    shellRequest: activeThreadShell?.source?.pendingRuntimeRequest,
+  });
   const [heldApprovalRequestIds, setHeldApprovalRequestIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -4758,21 +4756,8 @@ export default function ChatView(props: ChatViewProps) {
                   isWorking={isWorking && !hideLiveProgress}
                   runlessWorkActive={runlessWorkStartedAt !== null}
                   isCompacting={isCompacting && !backgroundReport}
-                  awaitingUser={
-                    activePendingApproval !== null
-                      ? "approval"
-                      : blockingUserInput !== undefined ||
-                          // A secret request has no runtime request; the shell carries it.
-                          shellOnlyBlockingInput
-                        ? "input"
-                        : null
-                  }
-                  awaitingRequestId={
-                    activePendingApproval?.requestId ??
-                    blockingUserInput?.requestId ??
-                    activePendingUserInput?.requestId ??
-                    null
-                  }
+                  awaitingUser={transcriptWait?.kind ?? null}
+                  awaitingRequestId={transcriptWait?.requestId ?? null}
                   activeTurnStartedAt={hideLiveProgress ? null : activeWorkStartedAt}
                   providerStartingLabel={
                     providerStartingRun?.providerStartingLabelMsg

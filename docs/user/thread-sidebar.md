@@ -87,7 +87,7 @@ Mobile cannot drag threads or add several selected threads to a group; use web o
 
 ### Finishing rules and hooks
 
-- **Automatic finishing** runs even while your apps are closed. By default, the server finishes a thread after 7 days of inactivity or when [its PR](#link-a-pull-request) merges. A PR closed without merging keeps its thread open. Active work, pending questions or approvals, and background work the agent is waiting for block automatic finishment. Configure rules in **Settings → Threads** (per environment or **All environments**), including **Keep threads with a PR**. When an agent merges a PR or is woken by its merge, it can keep the thread open if work or a question for you is left.
+- **Automatic finishing** runs even while your apps are closed. By default, the server finishes a thread after 7 days of inactivity or when [its PR](#link-a-pull-request) merges. A PR closed without merging keeps its thread open. Active work, pending questions or approvals, and background work the agent is waiting for block automatic finishing. Configure rules in **Settings → Threads** (per environment or **All environments**), including **Keep threads with a PR**. When an agent merges a PR or is woken by its merge, it can keep the thread open if work or a question for you is left.
 - **Per-thread override**: Click the thread's title above the chat → **Auto-finish behavior → Never** to exempt a single thread.
 - **Drag-to-finish** (web/desktop): Press and drag down/up from a thread's **Finish**, **Reopen**, or **Wake** button to act on a contiguous range (`Esc` cancels).
 - **Offline finish/snooze**: Queues locally (**Pending** / **Waiting to sync**) and syncs on reconnect; remote changes take precedence if the thread changed in the meantime.

@@ -3,7 +3,11 @@ import {
   type MessageReadTarget,
   unreadGapBefore,
 } from "../state/threadVisits.ts";
-import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
+import type {
+  ThreadPendingApproval,
+  ThreadPendingUserInput,
+  TranscriptWaitKind,
+} from "../state/threadRequests.ts";
 import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Projection.ts";
 import type { CutOffRun, ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
@@ -58,7 +62,7 @@ import {
   type WorkLogPresentationEntry,
   type WorkLogToolLifecycleStatus,
   workEntryHiddenByToolCallVisibility,
-  waitingCommandLabel,
+  heldCommandLabel,
 } from "./presentation.ts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
@@ -2486,7 +2490,7 @@ export interface ThreadFeedDisplay {
   readonly awaitingUser?: ThreadFeedAwaitingUser | undefined;
 }
 
-export type ThreadFeedAwaitingUser = "approval" | "input";
+export type ThreadFeedAwaitingUser = TranscriptWaitKind;
 
 /** What decides which fold a message lands in. */
 export type ThreadFeedFoldDisplay = Pick<
@@ -3124,11 +3128,11 @@ function liveRunFoldRow(
   resolve: M,
 ) {
   const label = resolve(
-    awaitingUser === "approval"
-      ? WAITING_FOR_APPROVAL_LABEL
-      : awaitingUser === "input"
-        ? NEEDS_YOU_LABEL
-        : msg("Working"),
+    awaitingUser === "input"
+      ? NEEDS_YOU_LABEL
+      : awaitingUser === undefined
+        ? msg("Working")
+        : WAITING_FOR_APPROVAL_LABEL,
   );
   if (
     cachedLiveRunFoldRow?.runId !== runId ||
@@ -3431,7 +3435,7 @@ function appendToolGroupRows(
           live,
           windowsHost,
           resolve,
-          awaitingUser === "approval",
+          awaitingUser === "command-approval",
         )
     : singleActivity !== null &&
         singleActivity.toolLike &&
@@ -3516,6 +3520,8 @@ function appendToolGroupRows(
       groupedDetailActivity(
         activity,
         isWorking &&
+          // A row inside an open group is as still as its header while the run waits.
+          awaitingUser === undefined &&
           activity.id === latestActivity.id &&
           activity.lifecycleStatus === "inProgress" &&
           activity.runId === activeRunId,
@@ -3549,6 +3555,13 @@ function liveToolActivitySummary(
         (status === "inProgress" ? resolve(msg("Thinking")) : resolve(msg("Thought"))),
     );
   }
+  const held = heldCommandLabel(
+    activity.workEntry,
+    awaitingApproval && status === "inProgress",
+    windowsHost,
+    resolve,
+  );
+  if (held !== null) return held;
   const fileLabel = workEntryFileLabel(activity.workEntry, resolve);
   if (fileLabel) return compactWorkEntryText(fileLabel);
   const presentation = resolveWorkEntryToolPresentation(
@@ -3562,9 +3575,6 @@ function liveToolActivitySummary(
   const command = activity.workEntry.command?.trim();
   if (command) {
     const program = commandProgramName(command, windowsHost);
-    if (awaitingApproval && status === "inProgress") {
-      return waitingCommandLabel(program, resolve);
-    }
     if (program === null || program === undefined) {
       return status === "inProgress"
         ? resolve(msg("Running command"))
