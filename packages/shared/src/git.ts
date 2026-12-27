@@ -176,8 +176,14 @@ export function canonicalRepositoryPath(path: string): string {
 /** Git's `<helper>::<address>` remote form, which names a transport helper rather than a host. */
 const GIT_REMOTE_HELPER = /^\s*([a-z][a-z0-9+.-]*)::([\s\S]*)$/i;
 
-function lowerCaseRemote(value: string, dropSuffix = stripGitSuffix): string {
-  return dropSuffix(value.trim().replace(/\/+$/g, "")).toLowerCase();
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === "/") end--;
+  return value.slice(0, end);
+}
+
+function lowerCaseRemote(value: string): string {
+  return stripTrailingSlashes(value.trim()).toLowerCase();
 }
 
 /** A non-ASCII host in punycode, as `URL` spells it for https; SCP keeps it raw and ssh:// escapes it. */
@@ -202,18 +208,18 @@ export function parseGitRemoteRepository(
 ): { readonly host: string; readonly path: string } | null {
   if (GIT_REMOTE_HELPER.test(value)) return null;
   const dropSuffix = options?.keepGitSuffix ? (path: string) => path : stripGitSuffix;
-  const normalized = lowerCaseRemote(value, (remote) => remote);
+  const normalized = lowerCaseRemote(value);
 
   if (/^(?:ssh|https?|git):\/\//i.test(normalized)) {
     try {
       // Apply suffix policy to the path: `.git` may sit before a query or fragment.
       const url = new URL(value.trim().toLowerCase());
-      const path = canonicalRepositoryPath(url.pathname.replace(/\/+$/, ""));
+      const path = canonicalRepositoryPath(stripTrailingSlashes(url.pathname));
       const repositorySegments = path.split("/").filter((segment) => segment.length > 0);
       if (url.hostname && repositorySegments.length > 1) {
         return {
           host: asciiHost(url.hostname),
-          path: dropSuffix(repositorySegments.join("/")).replace(/\/+$/, ""),
+          path: stripTrailingSlashes(dropSuffix(repositorySegments.join("/"))),
         };
       }
     } catch {
@@ -230,9 +236,8 @@ export function parseGitRemoteRepository(
   const scpHost = scpStyleHostAndPath?.[1];
   const scpPath = scpStyleHostAndPath?.[2];
   if (!scpHost || !scpPath) return null;
-  const path = dropSuffix(canonicalRepositoryPath(scpPath.replace(/\/+/g, "/"))).replace(
-    /\/+$/,
-    "",
+  const path = stripTrailingSlashes(
+    dropSuffix(canonicalRepositoryPath(scpPath.replace(/\/+/g, "/"))),
   );
   if (!scpHost.startsWith("[")) return { host: asciiHost(scpHost), path };
   try {
@@ -258,11 +263,14 @@ export function normalizeGitRemoteUrl(value: string): string {
   // repository: no password, query or fragment, and a user only over SSH, where it is a login name.
   const remote = lowerCaseRemote(value);
   const url = /^([a-z][a-z0-9+.-]*):\/\/(?:([^/?#]*)@)?([^?#]*)/.exec(remote);
-  if (url === null) return remote;
+  if (url === null) return stripGitSuffix(remote);
   const [, scheme = "", userinfo = "", rest = ""] = url;
   const colonIndex = userinfo.indexOf(":");
   const user = colonIndex === -1 ? userinfo : userinfo.slice(0, colonIndex);
-  return lowerCaseRemote(`${scheme}://${scheme === "ssh" && user ? `${user}@` : ""}${rest}`);
+  const address = lowerCaseRemote(
+    `${scheme}://${scheme === "ssh" && user ? `${user}@` : ""}${rest}`,
+  );
+  return stripTrailingSlashes(stripGitSuffix(address));
 }
 
 function* gitConfigLines(configText: string) {

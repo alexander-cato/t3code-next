@@ -1805,6 +1805,7 @@ describe("AcpAdapter", () => {
   it.effect.each([
     {
       label: "a brand-new interleaved tool call arrives mid-inline-code token",
+      expectedPhase: "final_answer" as const,
       steps: [
         u.msg("Check permissions (bootstrap `umask 027` app `0750` & keyring `0"),
         u.tc("interleaved-cmd-1", "ls -la ./config", "execute", "in_progress", {
@@ -1815,6 +1816,16 @@ describe("AcpAdapter", () => {
       expectedAssistants: [
         "Check permissions (bootstrap `umask 027` app `0750` & keyring `0640`, OpenSSH `01-` ordering + `sshd -T`).",
       ],
+    },
+    {
+      label: "only whitespace follows a tool interruption inside code",
+      steps: [
+        u.msg("Checking `config"),
+        u.tc("interleaved-2", "Read config", "read", "in_progress"),
+        u.done("interleaved-2"),
+        u.msg(" "),
+      ],
+      expectedAssistants: ["Checking `config "],
     },
     {
       label: "an already-tracked background tool reports progress and completion mid-answer",
@@ -1842,8 +1853,9 @@ describe("AcpAdapter", () => {
       ],
       expectedAssistants: ["Let me check the config file.", "The config looks good."],
     },
-  ])("preserves unnamed ACP assistant streams when $label", ({ steps, expectedAssistants }) =>
+  ])("preserves unnamed ACP assistant streams when $label", (row) =>
     Effect.gen(function* () {
+      const { steps, expectedAssistants, expectedPhase } = row;
       const items = yield* runScriptedTextTurn(steps);
       const ordered = [...new Map(items.map((i) => [String(i.id), i])).values()].toSorted(
         (a, b) => a.ordinal - b.ordinal,
@@ -1854,6 +1866,7 @@ describe("AcpAdapter", () => {
         expectedAssistants,
       );
       for (const a of assistants) assert.equal(a.status, "completed");
+      assert.equal(assistants.at(-1)?.phase, expectedPhase);
       if (expectedAssistants.length === 2) {
         const tool = ordered.find(
           (i) => i.type === "dynamic_tool" || i.type === "command_execution",
@@ -1886,6 +1899,23 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each([
+    { label: "a whitespace delta", update: u.msg(" \n", "msg-same") },
+    { label: "an unchanged snapshot", update: u.msgAuth("msg-same", "Checking the branch.") },
+  ])("keeps pre-tool narration unphased after $label", ({ update }) =>
+    Effect.gen(function* () {
+      const items = yield* runScriptedTextTurn([
+        u.msg("Checking the branch.", "msg-same"),
+        u.tc("tool-1", "ls", "execute", "in_progress", { rawInput: { command: "ls" } }),
+        u.done("tool-1"),
+        update,
+      ]);
+      const reply = items.findLast((item) => item.type === "assistant_message");
+      assert.equal(reply?.text.trim(), "Checking the branch.");
+      assert.equal(reply?.phase, undefined);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "reopens a named assistant message intact when an interleaved tool call runs mid-message",
     () =>
@@ -1912,6 +1942,7 @@ describe("AcpAdapter", () => {
         assert.equal(new Set(snaps.map((i) => i.ordinal)).size, 1);
         assert.equal(new Set(snaps.map((i) => DateTime.formatIso(i.startedAt!))).size, 1);
         assert.equal(snaps.at(-1)?.text, "First part. Second part.");
+        assert.equal(snaps.at(-1)?.phase, "final_answer");
         assert.equal(snaps.at(-1)?.status, "completed");
       }).pipe(Effect.provide(layerTest)),
   );
@@ -5165,6 +5196,57 @@ describe("AcpAdapter", () => {
           assert.equal(acp.spawnCount(), 2);
           assert.equal(resumeCalls, 1);
         }
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "[#65641] runs a grouped command the session advertises as typed, and holds context back only then",
+    () =>
+      Effect.gen(function* () {
+        const prompts: Array<string> = [];
+        const open = Effect.fnUntraced(function* (advertised: string) {
+          const acp = yield* openAcpHarness({
+            runtime: () => ({
+              onPrompt: (payload) =>
+                Effect.sync(() => {
+                  prompts.push(promptText(payload));
+                  return END_TURN;
+                }),
+            }),
+          });
+          yield* acp.controller().emitSessionUpdate({
+            sessionUpdate: "available_commands_update",
+            availableCommands: [{ name: advertised, description: "A command" }],
+          });
+          return acp;
+        });
+        const withContext = "Earlier history\n\nUser message:\n/git/hello WORLD";
+        const send = Effect.fnUntraced(function* (advertised: string) {
+          const steps: Array<string> = [];
+          const acp = yield* open(advertised);
+          yield* acp.thread.turn(withContext, {
+            onPromptOffer: Effect.sync(() => void steps.push("context")),
+            bareCommand: {
+              text: "/git/hello WORLD",
+              onSend: Effect.sync(() => void steps.push("bare")),
+            },
+          });
+          return {
+            steps,
+            deferred: acp.harness.eventsOf("provider_turn.updated").at(-1)?.providerTurn
+              .contextDeferred,
+          };
+        });
+
+        assert.deepEqual(yield* send("git/hello"), { steps: ["bare"], deferred: true });
+        assert.equal(prompts.at(-1), "/git/hello WORLD");
+
+        assert.deepEqual(yield* send("git/other"), { steps: ["context"], deferred: undefined });
+        assert.include(prompts.at(-1), `<user_request>\n${withContext}\n</user_request>`);
+
+        // With nothing pending, the first prompt of a session is not wrapped in instructions either.
+        yield* (yield* open("git/hello")).thread.turn("/git/hello ALONE");
+        assert.equal(prompts.at(-1), "/git/hello ALONE");
       }).pipe(Effect.provide(layerTest)),
   );
 
