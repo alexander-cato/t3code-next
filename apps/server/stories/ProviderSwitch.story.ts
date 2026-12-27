@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { NodeId, ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
@@ -1271,6 +1271,50 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
 
         ...commandAfterSchedule,
         Story.turnStarts(scheduled, "/git/hello WORLD"),
+        Story.emit(Provider.assistantMessage(scheduled, "I'll open the release log.")),
+        Story.emit(
+          Provider.turnItem(scheduled, {
+            id: "release-log",
+            type: "command_execution",
+            status: "completed",
+            input: "cat release.log",
+          }),
+        ),
+        Story.emit(Provider.turnCompleted(scheduled)),
+        Story.when(Thread.send(scheduled, "yes")),
+        ...turn(scheduled, codex, { text: /Should I retry the build\?[\s\S]*User message:\nyes$/ }),
+
+        ...commandAfterSchedule,
+        Story.turnStarts(scheduled, "/git/hello WORLD"),
+        Story.emit(Provider.assistantMessage(scheduled, "I'll open the release log.")),
+        Story.emit(
+          Provider.turnItem(scheduled, {
+            id: "release-agent",
+            type: "subagent",
+            status: "completed",
+            subagentId: NodeId.make("node:release-agent"),
+            origin: "provider_native",
+            driver: ProviderDriverKind.make("opencode"),
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            childThreadId: null,
+            prompt: "Check the log",
+            result: "Done",
+          }),
+        ),
+        Story.emit(Provider.turnCompleted(scheduled)),
+        Story.when(Thread.send(scheduled, "yes")),
+        ...turn(scheduled, codex, { text: /Should I retry the build\?[\s\S]*User message:\nyes$/ }),
+
+        ...commandAfterSchedule,
+        Story.turnStarts(scheduled, "/git/hello WORLD"),
+        Story.emit(
+          Provider.turnItem(scheduled, {
+            id: "release-notes",
+            type: "command_execution",
+            status: "completed",
+            input: "cat release.log",
+          }),
+        ),
         Story.emit(Provider.assistantMessage(scheduled, "Show the release notes?")),
         Story.emit(Provider.turnCompleted(scheduled)),
         Story.when(Thread.send(scheduled, "yes")),

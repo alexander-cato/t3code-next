@@ -1999,6 +1999,7 @@ interface ActiveTextSegment {
   // Text changed since the last emission; a delayed flush is scheduled.
   dirty: boolean;
   finalAnswer?: boolean;
+  preToolText?: string;
 }
 
 interface ActiveTextStream {
@@ -4814,8 +4815,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // A reply the agent continues past without a tool call (e.g. after a Stop hook) is
         // still an answer, except short pre-reasoning narration superseded by a full final reply.
         const markClosingAssistantSegments = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
-          const lastTextLength = context.closingAssistantSegments.at(-1)?.text.trim().length ?? 0;
-          for (const segment of context.closingAssistantSegments.slice(0, -1)) {
+          // A replayed snapshot or whitespace delta can reopen narration without adding a reply.
+          const closing = context.closingAssistantSegments.filter(
+            (segment) =>
+              segment.preToolText === undefined ||
+              segment.text.trim() !== segment.preToolText.trim(),
+          );
+          const last = closing.at(-1);
+          const lastTextLength = last?.text.trim().length ?? 0;
+          for (const segment of closing.slice(0, -1)) {
             if (segment.finalAnswer === true) continue;
             const trimmed = segment.text.trim();
             if (trimmed.length === 0) continue;
@@ -4828,6 +4836,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             yield* markAssistantSegmentFinal(context, segment);
           }
+          // A resumed named reply keeps its original ordinal, which can precede the last tool.
+          if (last?.preToolText !== undefined && lastTextLength > 0)
+            yield* markAssistantSegmentFinal(context, last);
         });
 
         const closeTextStreamsForNewTool = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
@@ -4841,6 +4852,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
           }
           yield* closeTextStream(context, "user");
+          for (const segment of context.closingAssistantSegments) {
+            if (segment.sourceMessageId !== null) segment.preToolText = segment.text;
+          }
           context.closingAssistantSegments.length = 0;
         });
 

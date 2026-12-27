@@ -1886,6 +1886,23 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each([
+    { label: "a whitespace delta", update: u.msg(" \n", "msg-same") },
+    { label: "an unchanged snapshot", update: u.msgAuth("msg-same", "Checking the branch.") },
+  ])("keeps pre-tool narration unphased after $label", ({ update }) =>
+    Effect.gen(function* () {
+      const items = yield* runScriptedTextTurn([
+        u.msg("Checking the branch.", "msg-same"),
+        u.tc("tool-1", "ls", "execute", "in_progress", { rawInput: { command: "ls" } }),
+        u.done("tool-1"),
+        update,
+      ]);
+      const reply = items.findLast((item) => item.type === "assistant_message");
+      assert.equal(reply?.text.trim(), "Checking the branch.");
+      assert.equal(reply?.phase, undefined);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "reopens a named assistant message intact when an interleaved tool call runs mid-message",
     () =>
@@ -1912,6 +1929,7 @@ describe("AcpAdapter", () => {
         assert.equal(new Set(snaps.map((i) => i.ordinal)).size, 1);
         assert.equal(new Set(snaps.map((i) => DateTime.formatIso(i.startedAt!))).size, 1);
         assert.equal(snaps.at(-1)?.text, "First part. Second part.");
+        assert.equal(snaps.at(-1)?.phase, "final_answer");
         assert.equal(snaps.at(-1)?.status, "completed");
       }).pipe(Effect.provide(layerTest)),
   );

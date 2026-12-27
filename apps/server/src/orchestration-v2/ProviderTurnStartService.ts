@@ -2669,10 +2669,12 @@ export const layer: Layer.Layer<
           eligibleReply(original) &&
           (previousIsScheduled || isScheduledFreshRun(previous, turnItems))
         ) {
-          const isFinalAnswer = (item: OrchestrationV2TurnItem) =>
+          const isReply = (item: OrchestrationV2TurnItem) =>
             item.type === "assistant_message" &&
             item.status === "completed" &&
             !item.streaming &&
+            item.delivery !== "async" &&
+            item.text.trim() !== "" &&
             item.phase !== "commentary" &&
             item.phase !== "partial_answer";
           const answer = turnItems.findLast(
@@ -2681,12 +2683,40 @@ export const layer: Layer.Layer<
               item.runId === previous.id &&
               item.providerThreadId === previous.providerThreadId,
           );
-          if (
-            answer?.type === "assistant_message" &&
-            isFinalAnswer(answer) &&
-            !turnItems.some((item) => item.runId !== previous.id && isFinalAnswer(item))
-          ) {
-            scheduledContext = scheduledResponseContext(answer.text);
+          if (answer?.type === "assistant_message" && isReply(answer)) {
+            const commandAnswered = Effect.fnUntraced(function* () {
+              const unphased = new Map<RunId, number>();
+              for (const item of turnItems) {
+                if (
+                  item.type !== "assistant_message" ||
+                  item.runId === null ||
+                  item.providerThreadId !== providerThread.id ||
+                  !isReply(item)
+                )
+                  continue;
+                if (item.phase === "final_answer") return true;
+                unphased.set(item.runId, item.ordinal);
+              }
+              // ACP closes unphased narration before a tool starts. Only text after the last tool
+              // can stand in for a final answer. Read at most one tool payload per candidate run.
+              for (const [runId, ordinal] of unphased) {
+                const [tool] = yield* projectionStore.getTurnItemTail(threadId, {
+                  runIds: [runId],
+                  types: [
+                    "command_execution",
+                    "dynamic_tool",
+                    "file_change",
+                    "subagent",
+                    "web_search",
+                  ],
+                  limit: 1,
+                });
+                if (!tool || tool.ordinal < ordinal) return true;
+              }
+              return false;
+            });
+            if (!(yield* commandAnswered()))
+              scheduledContext = scheduledResponseContext(answer.text);
           }
         }
       }
