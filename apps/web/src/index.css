@@ -805,6 +805,20 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   will-change: var(--visible-animation-will-change, auto);
 }
 
+/* The arc around a task an agent is working on. Transform only, and only while it is on screen. */
+@utility work-turning {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: spin 2.4s steps(24) infinite;
+  animation-play-state: var(--visible-animation-state, paused);
+  will-change: var(--visible-animation-will-change, auto);
+
+  @media (prefers-reduced-motion: reduce), (forced-colors: active) {
+    animation: none;
+    will-change: auto;
+  }
+}
+
 @keyframes live-activity-focus {
   from {
     transform: translateX(0);

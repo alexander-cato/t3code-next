@@ -1697,10 +1697,25 @@ it.effect(
         expect((yield* service.projectTasks({ ...input, state: "working" })).items).toMatchObject([
           { threadId: ann, stage: "testing", userStarted: true },
         ]);
-        expect(yield* service.projectTasks({ ...input, group: "open" })).toMatchObject({
-          items: [{ threadId: ann, agents: ["claudeAgent", "codex", "devin"] }],
+        const since = "2026-01-01T00:00:00.000Z";
+        expect(
+          yield* service.projectTasks({ ...input, group: "open", shippedSince: since }),
+        ).toMatchObject({
+          items: [
+            {
+              threadId: ann,
+              agents: ["claudeAgent", "codex", "devin"],
+              since: "1970-01-01T00:00:00.000Z",
+            },
+          ],
           nextCursor: null,
+          // One batch of 120 rows bounds the count, and one of them never reported done.
+          shipped: 119,
         });
+        const overview = yield* service.workOverview({ shippedSince: "2099-01-01T00:00:00.000Z" });
+        expect(overview.projects).toMatchObject([
+          { projectId, items: [{ threadId: ann }], more: false, shipped: 0 },
+        ]);
         const closed = yield* service.projectTasks({ ...input, group: "finished" });
         expect(closed.items).toHaveLength(40);
         expect(closed.items.some((item) => item.threadId === ann)).toBe(false);

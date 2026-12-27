@@ -1,14 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
-  PROJECT_TASK_STATES,
-  projectTaskStateLabel,
   projectWorkPage,
-  type ProjectWorkRow,
+  projectWorkStateLabel,
 } from "@t3tools/client-runtime/orchestrator-presentation";
-import { projectWorkSections } from "@t3tools/client-runtime/project-work";
+import {
+  startOfToday,
+  workStanding,
+  type WorkNode,
+  workView,
+  type WorkView,
+  workViewNodes,
+} from "@t3tools/client-runtime/project-work";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type ProjectTaskCursor,
   type ProjectTaskGroup,
@@ -21,13 +27,15 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  ListFilterIcon,
+  InboxIcon,
   PauseIcon,
   SearchIcon,
   XIcon,
 } from "lucide-react";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
 
+import { useNowMinute } from "../../hooks/useNowMinute";
+import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { useProject } from "../../state/entities";
 import { useEnvironmentIdentities } from "../../state/environments";
@@ -43,18 +51,19 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentShellStatus } from "../../state/shell";
 import { Button } from "../ui/button";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
-import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { useManagedChatActions } from "./OrchestratorChats";
 import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
-import { AnswerBlock, WorkRow, type WorkRowContext, type WorkTone } from "./ProjectWorkRows";
+import { AnswerBlock, Prompt, WorkDetail, WorkRow, type WorkRowContext } from "./ProjectWorkRows";
 import { useUnarchiveTask } from "./TaskDetails";
 
 interface PanelProps {
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly children?: ReactNode;
-  readonly footer?: ReactNode;
+  /** The header's ⋯ menu, where the list belongs to an orchestrator. */
+  readonly menu?: ReactNode;
   readonly projectRef: ScopedProjectRef;
   readonly onNavigate?: (() => void) | undefined;
 }
@@ -77,16 +86,169 @@ export default function ProjectTasksPanel(props: PanelProps) {
     <ProjectTasks
       key={`${scopedProjectKey(props.projectRef)}:${destination?.revision ?? 0}`}
       {...props}
-      initialState={destination?.filter ?? "all"}
+      reveal={destination?.filter ?? "all"}
     />
+  );
+}
+
+/** Wide enough for the selected task to sit beside the list. */
+const TWO_PANE_WIDTH = 760;
+
+/** Whether the element has room for two panes. A panel is resized far more often than a window. */
+export function useTwoPanes() {
+  const [wide, setWide] = useState(false);
+  const measure = (element: HTMLElement | null) => {
+    if (!element) return;
+    return observeResize(element, ([entry]) => {
+      if (entry) setWide(entry.contentRect.width >= TWO_PANE_WIDTH);
+    });
+  };
+  return [wide, measure] as const;
+}
+
+/** Arrow keys walk the rows in the order they are drawn, through every group and chain. */
+export function moveWorkFocus(
+  event: KeyboardEvent<HTMLElement>,
+  select?: (threadId: ThreadId) => void,
+) {
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+  if (!(event.target instanceof HTMLElement) || !event.target.matches("[data-work-row]")) return;
+  const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-work-row]")];
+  const at = rows.indexOf(event.target);
+  const next =
+    event.key === "Home"
+      ? rows[0]
+      : event.key === "End"
+        ? rows.at(-1)
+        : rows[at + (event.key === "ArrowDown" ? 1 : -1)];
+  if (!next) return;
+  event.preventDefault();
+  next.focus();
+  const threadId = next.dataset.workRow;
+  if (threadId) select?.(threadId as ThreadId);
+}
+
+/** The title, the standing line, search and the menu. No tabs: the list is the whole view. */
+export function WorkHeader({
+  title,
+  need,
+  shipped,
+  onShipped,
+  search,
+  menu,
+}: {
+  readonly title: string;
+  readonly need: number;
+  readonly shipped: number | undefined;
+  readonly onShipped?: (() => void) | undefined;
+  readonly search?:
+    | { readonly value: string; readonly set: (value: string) => void; readonly label: string }
+    | undefined;
+  readonly menu?: ReactNode;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const searchId = useId();
+  const [searching, setSearching] = useState(false);
+  const standing = workStanding(need, shipped, m);
+  const closeSearch = () => {
+    search?.set("");
+    setSearching(false);
+    toggleRef.current?.focus();
+  };
+  const shown = search && (searching || search.value !== "");
+  return (
+    <div className="grid grid-cols-1 gap-1.5 border-b border-border/60 px-3 pt-2.5 pb-2">
+      <div className="flex items-start gap-1">
+        <div className="min-w-0 flex-1">
+          <h3 dir="auto" className="wrap-anywhere font-medium text-sm">
+            {title}
+          </h3>
+          <p className="text-muted-foreground text-xs">
+            <span className={cn(need > 0 && "font-medium text-warning-foreground")}>
+              {standing.need}
+            </span>
+            {standing.shipped ? (
+              <>
+                {" · "}
+                {onShipped ? (
+                  <button
+                    type="button"
+                    className="cursor-pointer rounded-sm underline decoration-muted-foreground/40 underline-offset-3 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    onClick={onShipped}
+                  >
+                    {standing.shipped}
+                  </button>
+                ) : (
+                  standing.shipped
+                )}
+              </>
+            ) : null}
+          </p>
+        </div>
+        {search ? (
+          <Button
+            ref={toggleRef}
+            size="icon-xs"
+            variant={shown ? "secondary" : "ghost-muted"}
+            aria-label={search.label}
+            aria-expanded={!!shown}
+            aria-controls={searchId}
+            onClick={() => (searching ? closeSearch() : setSearching(true))}
+          >
+            <SearchIcon aria-hidden />
+          </Button>
+        ) : null}
+        {menu}
+      </div>
+      {search && shown ? (
+        <InputGroup id={searchId}>
+          <InputGroupInput
+            ref={searchRef}
+            autoFocus
+            type="search"
+            size="sm"
+            aria-label={search.label}
+            placeholder={search.label}
+            maxLength={256}
+            value={search.value}
+            onChange={(event) => search.set(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.preventDefault();
+              event.stopPropagation();
+              closeSearch();
+            }}
+          />
+          {search.value ? (
+            <InputGroupAddon align="inline-end">
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={gt`Clear search`}
+                onClick={() => {
+                  search.set("");
+                  searchRef.current?.focus();
+                }}
+              >
+                <XIcon aria-hidden />
+              </Button>
+            </InputGroupAddon>
+          ) : null}
+        </InputGroup>
+      ) : null}
+    </div>
   );
 }
 
 function ProjectTasks({
   projectRef,
-  initialState,
+  reveal,
+  menu,
   ...rest
-}: PanelProps & { readonly initialState: ProjectTaskState | "all" }) {
+}: PanelProps & { readonly reveal: ProjectTaskState | "all" }) {
   const gt = useGT();
   const m = useMessages();
   const project = useProject(projectRef);
@@ -96,127 +258,293 @@ function ProjectTasks({
       ? environments.find(({ environmentId }) => environmentId === projectRef.environmentId)?.label
       : undefined;
   const title = [project?.title, environment].filter(Boolean).join(" · ") || gt`Project tasks`;
-  const searchRef = useRef<HTMLInputElement>(null);
-  const toggleRef = useRef<HTMLButtonElement>(null);
-  const searchId = useId();
-  const [searching, setSearching] = useState(false);
   const [search, setSearch] = useState("");
   const query = useDebouncedValue(search.trim(), 180);
-  const [state, setState] = useState(initialState);
-  const filter = state === "all" ? gt`All states` : projectTaskStateLabel(state, m);
-  const closeSearch = () => {
-    setSearch("");
-    setSearching(false);
-    toggleRef.current?.focus();
+  const [wide, measure] = useTwoPanes();
+  const [selected, setSelected] = useState<ThreadId | null>(null);
+  const [finishedOpen, setFinishedOpen] = useState(
+    reveal !== "all" && projectTaskGroup(reveal) === "finished",
+  );
+  const finishedRef = useRef<HTMLElement>(null);
+  const { environmentId, projectId } = projectRef;
+  const live = useEnvironmentShellStatus(environmentId) === "live";
+  const canWrite = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
+  const today = startOfToday(Date.parse(`${useNowMinute()}:00.000Z`));
+  const open = useWorkPage(projectRef, query, "open", today);
+  const closed = useWorkPage(projectRef, query, "finished");
+  const prompts = useAtomValue(projectPromptsAtom(projectRef, canWrite));
+  const lead = useOrchestratorArrangement().orchestrators.find(
+    (owner) => owner.environmentId === environmentId && owner.projectId === projectId,
+  );
+  const seen = new Set(open.rows.map((row) => row.threadId));
+  const view = workView(
+    [...open.rows, ...closed.rows.filter((row) => !seen.has(row.threadId))],
+    prompts,
+    query,
+    m,
+  );
+  const nodes = workViewNodes(view);
+  const current = wide
+    ? (nodes.find((node) => node.row.threadId === selected) ?? nodes[0] ?? null)
+    : null;
+  const context: WorkRowContext = {
+    environmentId,
+    threadRef: rest.threadRef,
+    leadRef: lead,
+    actions: useManagedChatActions(environmentId, live),
+    unarchive: useUnarchiveTask(environmentId, rest.onNavigate),
+    onNavigate: rest.onNavigate,
+    selection: wide ? { selected: current?.row.threadId ?? null, select: setSelected } : undefined,
   };
+  const searching = query !== "";
+  const waitingShown =
+    reveal !== "all" && projectTaskGroup(reveal) === "open" && reveal !== "needs-you";
+  const loading = open.loading || closed.loading;
+  const nothing = nodes.length === 0 && view.answers.length === 0;
+  const moreFinished = closed.next || closed.pages.length;
+
   return (
-    <section aria-label={gt`Project tasks`} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="grid grid-cols-1 gap-1.5 border-b border-border/60 p-2">
-        <div className="flex items-center gap-1 ps-1">
-          <h3 dir="auto" className="min-w-0 flex-1 wrap-anywhere text-sm font-medium">
-            {title}
-          </h3>
-          <Menu>
-            <MenuTrigger
-              aria-label={gt`Task status`}
-              aria-description={filter}
-              render={<Button size="xs" variant={state === "all" ? "ghost-muted" : "secondary"} />}
+    <section
+      ref={measure}
+      aria-label={gt`Project tasks`}
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+    >
+      <WorkHeader
+        title={title}
+        need={view.answerCount}
+        shipped={open.shipped}
+        onShipped={() => {
+          setFinishedOpen(true);
+          finishedRef.current?.scrollIntoView({ block: "nearest" });
+        }}
+        search={{ value: search, set: setSearch, label: gt`Search tasks` }}
+        menu={menu}
+      />
+      <div className="flex min-h-0 flex-1">
+        <div
+          className={cn(
+            "@container min-h-0 overflow-y-auto p-2",
+            wide ? "w-[25.75rem] shrink-0 border-border/60 border-e" : "min-w-0 flex-1",
+          )}
+          aria-busy={open.isPending}
+          onKeyDown={(event) => moveWorkFocus(event, context.selection?.select)}
+        >
+          {!live ? (
+            <p
+              role="status"
+              className="p-2 text-muted-foreground text-sm"
+            >{gt`Not connected. This is the last known state.`}</p>
+          ) : null}
+          <NeedsYou view={view} context={context} />
+          <OpenGroup label={gt`Blocked`} nodes={view.blocked} tone="blocked" context={context} />
+          <OpenGroup
+            label={gt`Working now`}
+            nodes={view.working}
+            tone="working"
+            context={context}
+          />
+          {open.error ? <LoadError error={open.error} retry={open.refresh} /> : null}
+          {view.waitingCount ? (
+            <FoldGroup
+              key={`waiting:${searching}`}
+              label={gt`Waiting`}
+              icon={<PauseIcon aria-hidden className="size-3" />}
+              count={`${view.waitingCount}${open.next || open.pages.length ? "+" : ""}`}
+              digest={view.waitingDigest}
+              defaultOpen={searching || waitingShown || view.waitingOpen}
             >
-              <ListFilterIcon aria-hidden />
-              {filter}
-            </MenuTrigger>
-            <MenuPopup align="end">
-              <MenuRadioGroup value={state} onValueChange={setState}>
-                <MenuRadioItem value="all" closeOnClick>{gt`All states`}</MenuRadioItem>
-                {PROJECT_TASK_STATES.map((value) => (
-                  <MenuRadioItem key={value} value={value} closeOnClick>
-                    {projectTaskStateLabel(value, m)}
-                  </MenuRadioItem>
+              <ul className="grid min-w-0">
+                {view.waiting.map((node) => (
+                  <WorkRow key={node.row.threadId} context={context} node={node} />
                 ))}
-              </MenuRadioGroup>
-            </MenuPopup>
-          </Menu>
-          <Button
-            ref={toggleRef}
-            size="icon-xs"
-            variant={searching || search ? "secondary" : "ghost-muted"}
-            aria-label={gt`Search tasks`}
-            aria-expanded={searching || search !== ""}
-            aria-controls={searchId}
-            onClick={() => (searching ? closeSearch() : setSearching(true))}
-          >
-            <SearchIcon aria-hidden />
-          </Button>
+              </ul>
+              <Pager page={open} />
+            </FoldGroup>
+          ) : open.next || open.pages.length ? (
+            <Pager page={open} />
+          ) : null}
+          {view.done.length || view.otherOutcomes.length || closed.error || moreFinished ? (
+            <FoldGroup
+              ref={finishedRef}
+              key={`finished:${searching}`}
+              label={gt`Finished`}
+              icon={<CheckIcon aria-hidden className="size-3" />}
+              finished
+              count={pageCount(closed, view.done.length + view.otherOutcomes.length)}
+              digest={
+                open.shipped
+                  ? gt({ context: "tasks shipped today" })`${{ count: open.shipped }} today`
+                  : ""
+              }
+              open={finishedOpen || searching}
+              onOpenChange={setFinishedOpen}
+            >
+              <ul className="grid min-w-0">
+                {view.done.map((node) => (
+                  <WorkRow key={node.row.threadId} context={context} node={node} tone="finished" />
+                ))}
+              </ul>
+              {view.otherOutcomes.length ? (
+                <>
+                  <h5 className="ps-9 pe-2 pt-2 pb-0.5 font-medium text-muted-foreground text-xs">
+                    {gt`Other outcomes`}
+                  </h5>
+                  <ul className="grid min-w-0">
+                    {view.otherOutcomes.map((node) => (
+                      <WorkRow key={node.row.threadId} context={context} node={node} />
+                    ))}
+                  </ul>
+                </>
+              ) : null}
+              {closed.error ? <LoadError error={closed.error} retry={closed.refresh} /> : null}
+              {moreFinished ? <Pager page={closed} /> : null}
+            </FoldGroup>
+          ) : null}
+          {loading && nothing ? (
+            <div className="grid justify-center p-4">
+              <Spinner />
+            </div>
+          ) : nothing && !open.error && !closed.error ? (
+            searching ? (
+              <p role="status" className="p-4 text-center text-muted-foreground text-sm">
+                {gt`No results found.`}
+              </p>
+            ) : (
+              <WorkEmpty />
+            )
+          ) : null}
+          {rest.children && !searching ? (
+            <div className="mt-3 border-t border-border/60 pt-2">{rest.children}</div>
+          ) : null}
         </div>
-        {searching || search ? (
-          <InputGroup id={searchId}>
-            <InputGroupInput
-              ref={searchRef}
-              autoFocus
-              type="search"
-              size="sm"
-              aria-label={gt`Search tasks`}
-              placeholder={gt`Search tasks`}
-              maxLength={256}
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "Escape") return;
-                event.preventDefault();
-                event.stopPropagation();
-                closeSearch();
-              }}
-            />
-            {search ? (
-              <InputGroupAddon align="inline-end">
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={gt`Clear search`}
-                  onClick={() => {
-                    setSearch("");
-                    searchRef.current?.focus();
-                  }}
-                >
-                  <XIcon aria-hidden />
-                </Button>
-              </InputGroupAddon>
-            ) : null}
-          </InputGroup>
-        ) : null}
+        {wide ? <WorkPane view={view} node={current} context={context} /> : null}
       </div>
-      <TaskResults projectRef={projectRef} query={query} state={state} {...rest} />
     </section>
+  );
+}
+
+export function WorkEmpty() {
+  const gt = useGT();
+  return (
+    <Empty role="status">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <InboxIcon aria-hidden />
+        </EmptyMedia>
+        <EmptyTitle>{gt`No tasks yet`}</EmptyTitle>
+        <EmptyDescription>
+          {gt`Ask the orchestrator for something. Each thing it takes on shows here, with the agents working on it.`}
+        </EmptyDescription>
+      </EmptyHeader>
+    </Empty>
+  );
+}
+
+export function NeedsYou({
+  view,
+  context,
+  contextFor,
+}: {
+  readonly view: Pick<WorkView, "answers" | "answerCount">;
+  readonly context: WorkRowContext;
+  /** Where the blocks come from several projects, each one's own context. */
+  readonly contextFor?: (answer: WorkView["answers"][number]) => WorkRowContext;
+}) {
+  const gt = useGT();
+  if (!view.answers.length) return null;
+  return (
+    <section
+      aria-label={gt`Needs you`}
+      className="mb-3 rounded-xl bg-warning-surface px-1 pt-2.5 pb-1"
+    >
+      <h4 className="mb-1 flex items-baseline gap-2 px-2 font-semibold text-sm text-warning-foreground">
+        {gt`Needs you`}
+        <span className="font-normal text-muted-foreground tabular-nums">{view.answerCount}</span>
+      </h4>
+      {view.answers.map((answer) => (
+        <AnswerBlock key={answer.key} context={contextFor?.(answer) ?? context} answer={answer} />
+      ))}
+    </section>
+  );
+}
+
+/** The selected task, beside a wide list. A task with a request shows the request first. */
+export function WorkPane({
+  view,
+  node,
+  context,
+}: {
+  readonly view: Pick<WorkView, "answers">;
+  readonly node: WorkNode | null;
+  readonly context: WorkRowContext;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  if (!node) return <div className="min-w-0 flex-1" />;
+  const { row } = node;
+  const at = view.answers.findIndex((answer) =>
+    answer.tasks.some((task) => task.threadId === row.threadId),
+  );
+  const answer = view.answers[at];
+  const tone = answer
+    ? "text-warning-foreground"
+    : row.state === "blocked"
+      ? "text-destructive-foreground"
+      : row.state === "working"
+        ? "text-info-foreground"
+        : "text-muted-foreground";
+  return (
+    <article
+      key={row.threadId}
+      aria-label={row.title}
+      className="grid min-w-0 flex-1 content-start gap-4 overflow-y-auto p-6"
+    >
+      <header className="grid gap-1">
+        <p className={cn("font-medium text-xs", tone)}>
+          {answer
+            ? view.answers.length > 1
+              ? gt`Needs you · ${{ index: at + 1 }} of ${{ total: view.answers.length }}`
+              : gt`Needs you`
+            : projectWorkStateLabel(row, m)}
+        </p>
+        <h3 dir="auto" className="wrap-anywhere font-semibold text-lg">
+          {row.title}
+        </h3>
+      </header>
+      {answer?.prompts.map((prompt) => (
+        <Prompt key={prompt.key} context={context} prompt={prompt} tasks={answer.tasks} pane />
+      ))}
+      <WorkDetail context={context} node={node} pane />
+    </article>
   );
 }
 
 function useWorkPage(
   projectRef: ScopedProjectRef,
   query: string,
-  state: ProjectTaskState | "all",
   group: ProjectTaskGroup,
+  shippedSince?: string,
 ) {
   const m = useMessages();
   const { environmentId, projectId } = projectRef;
-  const enabled = state === "all" || projectTaskGroup(state) === group;
   // Pages belong to one search. Keeping the list mounted keeps open rows and groups as they were.
-  const search = JSON.stringify([state, query]);
   const [position, setPosition] = useState<{
     readonly search: string;
     readonly pages: readonly ProjectTaskCursor[];
-  }>({ search, pages: [] });
-  const pages = position.search === search ? position.pages : [];
+  }>({ search: query, pages: [] });
+  const pages = position.search === query ? position.pages : [];
   const cursor = pages.at(-1);
   const live = useEnvironmentShellStatus(environmentId) === "live";
   const canWrite = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const input = {
     projectId,
     query,
-    ...(state === "all" ? { group } : { state }),
+    group,
     ...(cursor ? { cursor } : {}),
+    ...(shippedSince && !cursor ? { shippedSince } : {}),
   };
   const { data, isPending, error, refresh } = useEnvironmentQuery(
-    live && enabled ? orchestratorEnvironment.projectTasks({ environmentId, input }) : null,
+    live ? orchestratorEnvironment.projectTasks({ environmentId, input }) : null,
     m,
   );
   const page = projectWorkPage(
@@ -228,12 +556,12 @@ function useWorkPage(
     canWrite,
   );
   return {
-    enabled,
-    rows: enabled ? page.items : [],
-    next: enabled ? page.nextCursor : null,
+    rows: page.items,
+    next: page.nextCursor,
+    shipped: data?.shipped,
     pages,
-    setPages: (next: readonly ProjectTaskCursor[]) => setPosition({ search, pages: next }),
-    loading: live && enabled && !data && !error,
+    setPages: (next: readonly ProjectTaskCursor[]) => setPosition({ search: query, pages: next }),
+    loading: live && !data && !error,
     isPending,
     error,
     refresh,
@@ -246,154 +574,6 @@ type WorkPage = ReturnType<typeof useWorkPage>;
 const pageCount = (page: WorkPage, shown: number) =>
   `${page.pages.length * 40 + shown}${page.next ? "+" : ""}`;
 
-function TaskResults({
-  threadRef,
-  children,
-  footer,
-  projectRef,
-  onNavigate,
-  query,
-  state,
-}: PanelProps & { readonly query: string; readonly state: ProjectTaskState | "all" }) {
-  const gt = useGT();
-  const m = useMessages();
-  const { environmentId, projectId } = projectRef;
-  const live = useEnvironmentShellStatus(environmentId) === "live";
-  const canWrite = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
-  const open = useWorkPage(projectRef, query, state, "open");
-  const closed = useWorkPage(projectRef, query, state, "finished");
-  const prompts = useAtomValue(projectPromptsAtom(projectRef, canWrite));
-  const arrangement = useOrchestratorArrangement();
-  const lead = arrangement.orchestrators.find(
-    (owner) => owner.environmentId === environmentId && owner.projectId === projectId,
-  );
-  const context: WorkRowContext = {
-    environmentId,
-    threadRef,
-    leadRef: lead,
-    actions: useManagedChatActions(environmentId, live),
-    unarchive: useUnarchiveTask(environmentId, onNavigate),
-    onNavigate,
-  };
-  const seen = new Set(open.rows.map((row) => row.threadId));
-  const sections = projectWorkSections(
-    [...open.rows, ...closed.rows.filter((row) => !seen.has(row.threadId))],
-    prompts,
-    state,
-    query,
-    m,
-  );
-  const reveal = query !== "" || state !== "all";
-  const empty =
-    sections.answers.length +
-      sections.blocked.length +
-      sections.working.length +
-      sections.waitingCount +
-      sections.finished.length ===
-    0;
-  const loading = open.loading || closed.loading;
-
-  return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-2" aria-busy={open.isPending}>
-      {!live ? (
-        <p
-          role="status"
-          className="p-2 text-muted-foreground text-sm"
-        >{gt`Not connected. This is the last known state.`}</p>
-      ) : null}
-      {sections.answers.length ? (
-        <section
-          aria-label={gt`Needs your answer`}
-          className="mb-3 rounded-xl bg-warning-surface px-1 pt-2.5 pb-1"
-        >
-          <h4 className="mb-1 flex items-baseline gap-2 px-2 font-semibold text-sm text-warning-foreground">
-            {gt`Needs your answer`}
-            <span className="font-normal text-muted-foreground tabular-nums">
-              {sections.answerCount}
-            </span>
-          </h4>
-          {sections.answers.map((answer) => (
-            <AnswerBlock key={answer.key} context={context} answer={answer} />
-          ))}
-        </section>
-      ) : null}
-      <OpenGroup
-        label={gt`Blocked`}
-        rows={sections.blocked}
-        tone="blocked"
-        count={String(sections.blocked.length)}
-        context={context}
-        agentLine
-      />
-      <OpenGroup
-        label={gt`Working now`}
-        rows={sections.working}
-        tone="working"
-        count={String(sections.working.length)}
-        context={context}
-        agentLine
-      />
-      {open.error ? <LoadError error={open.error} retry={open.refresh} /> : null}
-      {sections.waitingCount ? (
-        <FoldGroup
-          label={gt`Waiting`}
-          icon={<PauseIcon aria-hidden className="size-3" />}
-          count={`${sections.waitingCount}${open.next || open.pages.length ? "+" : ""}`}
-          reveal={reveal}
-        >
-          {sections.waiting.map((group) => (
-            <div key={group.key}>
-              <h5 className="flex items-baseline gap-2 ps-10 pe-2 pt-2 pb-0.5 font-medium text-muted-foreground text-xs">
-                <span className="wrap-anywhere">{group.label}</span>
-                <span className="font-normal tabular-nums">{group.rows.length}</span>
-              </h5>
-              <ul className="grid min-w-0">
-                {group.rows.map((row) => (
-                  <WorkRow key={row.threadId} context={context} row={row} tone="waiting" />
-                ))}
-              </ul>
-            </div>
-          ))}
-          <Pager page={open} />
-        </FoldGroup>
-      ) : open.next || open.pages.length ? (
-        <Pager page={open} />
-      ) : null}
-      {closed.enabled &&
-      (sections.finished.length || closed.error || closed.next || closed.pages.length) ? (
-        <FoldGroup
-          label={gt`Finished`}
-          icon={<CheckIcon aria-hidden className="size-3" />}
-          finished
-          count={pageCount(closed, sections.finished.length)}
-          reveal={reveal}
-        >
-          <ul className="grid min-w-0">
-            {sections.finished.map((row) => (
-              <WorkRow key={row.threadId} context={context} row={row} tone="finished" />
-            ))}
-          </ul>
-          {closed.error ? <LoadError error={closed.error} retry={closed.refresh} /> : null}
-          <Pager page={closed} />
-        </FoldGroup>
-      ) : null}
-      {loading && empty ? (
-        <div className="grid justify-center p-4">
-          <Spinner />
-        </div>
-      ) : empty && !open.error && !closed.error ? (
-        <p role="status" className="p-4 text-center text-muted-foreground text-sm">
-          {query || state !== "all" ? gt`No results found.` : gt`No tasks yet.`}
-        </p>
-      ) : null}
-      {children && !query && state === "all" ? (
-        <div className="mt-3 border-t border-border/60 pt-2">{children}</div>
-      ) : null}
-      {live ? footer : null}
-    </div>
-  );
-}
-
 function LoadError({ error, retry }: { readonly error: string; readonly retry: () => void }) {
   const gt = useGT();
   return (
@@ -404,22 +584,18 @@ function LoadError({ error, retry }: { readonly error: string; readonly retry: (
   );
 }
 
-function OpenGroup({
+export function OpenGroup({
   label,
-  rows,
+  nodes,
   tone,
-  count,
   context,
-  agentLine = false,
 }: {
   readonly label: string;
-  readonly rows: ReadonlyArray<ProjectWorkRow>;
-  readonly tone: WorkTone;
-  readonly count: string;
+  readonly nodes: ReadonlyArray<WorkNode>;
+  readonly tone: "blocked" | "working";
   readonly context: WorkRowContext;
-  readonly agentLine?: boolean;
 }) {
-  if (!rows.length) return null;
+  if (!nodes.length) return null;
   return (
     <section aria-label={label} className="mb-3 px-1">
       <h4
@@ -429,52 +605,56 @@ function OpenGroup({
         )}
       >
         {label}
-        <span className="font-normal text-muted-foreground tabular-nums">{count}</span>
+        <span className="font-normal text-muted-foreground tabular-nums">{nodes.length}</span>
       </h4>
       <ul className="grid min-w-0">
-        {rows.map((row) => (
-          <WorkRow
-            key={row.threadId}
-            context={context}
-            row={row}
-            tone={tone}
-            agentLine={agentLine}
-          />
+        {nodes.map((node) => (
+          <WorkRow key={node.row.threadId} context={context} node={node} tone={tone} />
         ))}
       </ul>
     </section>
   );
 }
 
-/** Collapsed until opened. A search or a state filter shows its rows, then it collapses again. */
-function FoldGroup({
+/** A group that folds. Folded, it still says how many it holds and what they are about. */
+export function FoldGroup({
+  ref,
   label,
   icon,
   count,
-  reveal,
+  digest,
   finished = false,
+  defaultOpen = false,
+  open: controlled,
+  onOpenChange,
   children,
 }: {
+  readonly ref?: React.Ref<HTMLElement>;
   readonly label: string;
   readonly icon: ReactNode;
   readonly count: string;
-  readonly reveal: boolean;
+  readonly digest?: string;
   readonly finished?: boolean;
+  readonly defaultOpen?: boolean;
+  readonly open?: boolean;
+  readonly onOpenChange?: (open: boolean) => void;
   readonly children: ReactNode;
 }) {
   const id = useId();
-  const [expanded, setExpanded] = useState(false);
-  const [hidden, setHidden] = useState(false);
-  const open = reveal ? !hidden : expanded;
+  const [own, setOwn] = useState(defaultOpen);
+  const open = controlled ?? own;
   return (
-    <section aria-label={label} className="border-t border-border/60 px-1 py-1">
+    <section ref={ref} aria-label={label} className="border-t border-border/60 px-1 py-1">
       <h4>
         <button
           type="button"
           aria-expanded={open}
           aria-controls={id}
           className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-2 text-start font-medium text-muted-foreground text-sm hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:py-3"
-          onClick={() => (reveal ? setHidden(open) : setExpanded(!open))}
+          onClick={() => {
+            setOwn(!open);
+            onOpenChange?.(!open);
+          }}
         >
           <span
             className={cn(
@@ -484,8 +664,13 @@ function FoldGroup({
           >
             {icon}
           </span>
-          <span className="min-w-0">{label}</span>{" "}
-          <span className="font-normal tabular-nums">{count}</span>
+          <span className="shrink-0">{label}</span>
+          {count ? <span className="shrink-0 font-normal tabular-nums">{count}</span> : null}
+          {digest && (finished || !open) ? (
+            <span dir="auto" className="min-w-0 truncate font-normal text-xs">
+              {`· ${digest}`}
+            </span>
+          ) : null}
           <ChevronRightIcon
             aria-hidden
             className={cn("ms-auto size-3.5 shrink-0 rtl:rotate-180", open && "rotate-90")}

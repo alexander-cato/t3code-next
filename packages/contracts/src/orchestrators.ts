@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import {
   IsoDateTime,
   NonNegativeInt,
+  PositiveInt,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -63,6 +64,8 @@ export const OrchestratorTaskPlan = Schema.Struct({
     Schema.Literals(["external", "approval", "review", "release", "install"]),
   ),
   instructions: Schema.optionalKey(TaskDetail),
+  /** The tracked task this agent reviews or checks. Work lists show it as that task's agent. */
+  helps: Schema.optionalKey(ThreadId),
 });
 export type OrchestratorTaskPlan = typeof OrchestratorTaskPlan.Type;
 
@@ -205,6 +208,8 @@ export const ProjectTasksInput = Schema.Struct({
   /** Older servers ignore it and page every task, so clients still check each row. */
   group: Schema.optionalKey(ProjectTaskGroup),
   cursor: Schema.optionalKey(ProjectTaskCursor),
+  /** The start of the viewer's day. Asks the first page to count what shipped since. */
+  shippedSince: Schema.optionalKey(IsoDateTime),
 });
 export type ProjectTasksInput = typeof ProjectTasksInput.Type;
 
@@ -251,13 +256,47 @@ export const ProjectTask = Schema.Struct({
     ]),
   ),
   snoozedUntil: Schema.optionalKey(IsoDateTime),
+  /** When the turn it is working on began. */
+  since: Schema.optionalKey(IsoDateTime),
+  /** The pull request its state is about, with check progress while a watch reports it. */
+  pullRequest: Schema.optionalKey(
+    Schema.Struct({
+      number: PositiveInt,
+      checksDone: Schema.optionalKey(NonNegativeInt),
+      checksTotal: Schema.optionalKey(PositiveInt),
+    }),
+  ),
+  /** When the provider's usage limit lifts. */
+  resetAt: Schema.optionalKey(IsoDateTime),
+  /** The unfinished prerequisites in `task.dependsOn` that still exist, named for the row. */
+  waitsOn: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ threadId: ThreadId, title: Schema.String, projectId: ProjectId })),
+  ),
 });
 export type ProjectTask = typeof ProjectTask.Type;
 export const ProjectTaskPage = Schema.Struct({
   items: Schema.Array(ProjectTask),
   nextCursor: Schema.NullOr(ProjectTaskCursor),
+  /** Tasks that merged or went further since `shippedSince`. Absent unless asked, and on older servers. */
+  shipped: Schema.optionalKey(NonNegativeInt),
 });
 export type ProjectTaskPage = typeof ProjectTaskPage.Type;
+
+/** Open work in every project with an orchestrator, for the Global orchestrator's list. */
+export const WorkOverviewInput = Schema.Struct({ shippedSince: IsoDateTime });
+export type WorkOverviewInput = typeof WorkOverviewInput.Type;
+export const WorkOverview = Schema.Struct({
+  projects: Schema.Array(
+    Schema.Struct({
+      projectId: ProjectId,
+      /** Open tasks, newest first, up to one page. */
+      items: Schema.Array(ProjectTask),
+      more: Schema.Boolean,
+      shipped: NonNegativeInt,
+    }),
+  ),
+});
+export type WorkOverview = typeof WorkOverview.Type;
 
 export const OrchestratorWorkPage = Schema.Struct({
   items: Schema.Array(

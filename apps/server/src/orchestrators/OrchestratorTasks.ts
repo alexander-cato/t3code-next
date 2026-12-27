@@ -56,7 +56,10 @@ export function changeAssignment(
     const dependenciesChanged = !Equal.equals(plan.dependsOn ?? [], task?.dependsOn ?? []);
     const sameGoal = task && plan.outcome === task.outcome && plan.target === task.target;
     const sameWork =
-      sameGoal && plan.nextAction === task.nextAction && plan.instructions === task.instructions;
+      sameGoal &&
+      plan.nextAction === task.nextAction &&
+      plan.instructions === task.instructions &&
+      plan.helps === task.helps;
     const sameHold = task && task.waitFor === plan.waitFor && !dependenciesChanged;
     if (sameWork && sameHold) return task;
     if (sameWork && !plan.dependsOn?.some((id) => !task.dependsOn?.includes(id))) {
@@ -432,9 +435,28 @@ export function projectTask(
   );
   const stage = links.length || reported ? position?.stage : undefined;
   const delivery = evidence?.stage ?? (position?.merged ? "merged" : undefined);
+  const link =
+    links.find(({ snapshot }) => snapshot === null || snapshot.state === "open") ?? links[0];
+  const total = link?.watch?.totalCheckCount;
   return {
     ...base,
     state,
+    ...(state === "working" && shell.latestRunStartedAt
+      ? { since: DateTime.formatIso(shell.latestRunStartedAt) }
+      : {}),
+    ...(link
+      ? {
+          pullRequest: {
+            number: link.number,
+            ...(total
+              ? { checksDone: total - (link.watch?.pendingCheckCount ?? 0), checksTotal: total }
+              : {}),
+          },
+        }
+      : {}),
+    ...(status.reason === "usage-reset" && shell.limitRecovery
+      ? { resetAt: shell.limitRecovery.resetAt }
+      : {}),
     ...(shell.createdBy === "user" ? { userStarted: true } : {}),
     ...(stage ? { stage: stage.key, ...(stage.label ? { stageLabel: stage.label } : {}) } : {}),
     ...(delivery ? { delivery } : {}),

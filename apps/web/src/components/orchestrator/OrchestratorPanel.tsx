@@ -1,10 +1,9 @@
 import type { ReactNode } from "react";
 import ProjectTasksPanel from "./ProjectTasksPanel";
-import { useAtom } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { environmentThreadDetails } from "../../state/threads";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  ORCHESTRATOR_WORK_LABELS,
   orchestratorHubChats,
   projectStandingKey,
 } from "@t3tools/client-runtime/orchestrator-presentation";
@@ -12,14 +11,26 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import {
   isGlobalOrchestratorThreadId,
+  ORCHESTRATOR_MAX_AGENT_LIMIT,
   type OrchestratorAgent,
 } from "@t3tools/contracts/orchestrators";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Link } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT } from "gt-react";
+import {
+  ChevronLeftIcon,
+  EllipsisIcon,
+  FolderIcon,
+  HistoryIcon,
+  MinusIcon,
+  PlusIcon,
+} from "lucide-react";
+
+import { setOrchestratorAgentLimit } from "../../orchestratorActions";
 
 import { useQuietThreadShell } from "../../state/entities";
 import {
+  orchestratorEnvironment,
   useOrchestrator,
   useOrchestratorArrangement,
   useStandingHost,
@@ -30,7 +41,16 @@ import { useEnvironmentScope } from "../../state/session";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { OPEN_CHAT_STATES } from "../sidebar/SidebarOrchestrators.logic";
 import { Button } from "../ui/button";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuItemDetail,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
+import { GlobalWork } from "./GlobalWork";
 import { ManagedChat, openOrchestratorChatLink, useManagedChatActions } from "./OrchestratorChats";
 import { OrchestratorContext } from "./OrchestratorContext";
 import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
@@ -51,7 +71,6 @@ export function OrchestratorPanel({
   const hasWork = useOrchestratorArrangement().globalByEnvironmentId.has(threadRef.environmentId);
   const selected = useOrchestratorPanelStore((state) => state.viewByThreadKey[key]);
   const view = selected ?? "work";
-  const messages = useMessages();
   const orchestrator = useOrchestrator(threadRef);
   const shell = useQuietThreadShell(threadRef);
   const archived = shell?.archivedAt != null;
@@ -66,65 +85,151 @@ export function OrchestratorPanel({
       </p>
     );
   }
+  const projectRef = { environmentId: threadRef.environmentId, projectId: orchestrator.projectId };
+  const back = () => useOrchestratorPanelStore.getState().setView(threadRef, "work");
+  const menu = <WorkMenu threadRef={threadRef} history={hasWork} />;
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="border-border/60 border-b p-2">
-        <ToggleGroup
-          aria-label={gt`Orchestrator section`}
-          className="w-full flex-wrap *:flex-auto"
-          value={[view]}
-          onValueChange={([next]) => {
-            if (next === "work" || next === "history" || next === "context")
-              useOrchestratorPanelStore.getState().setView(threadRef, next);
-          }}
-        >
-          <Toggle value="work">{gt({ context: "current orchestrator tasks" })`Work`}</Toggle>
-          {hasWork ? (
-            <Toggle value="history">{messages(ORCHESTRATOR_WORK_LABELS.history)}</Toggle>
-          ) : null}
-          <Toggle value="context">
-            {gt({ context: "folder of files an orchestrator shares with its agents" })`Context`}
-          </Toggle>
-        </ToggleGroup>
-      </div>
       {view === "context" ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <OrchestratorContext key={key} threadRef={threadRef} />
-        </div>
-      ) : view === "history" || global ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {view === "work" ? children : null}
-          <OrchestratorWork key={key} threadRef={threadRef} history={view === "history"} />
-        </div>
+        <>
+          <BackHeader
+            title={gt({ context: "files an orchestrator shares with its agents" })`Shared files`}
+            onBack={back}
+          />
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <OrchestratorContext key={key} threadRef={threadRef} />
+          </div>
+        </>
+      ) : view === "history" && hasWork ? (
+        <>
+          <BackHeader title={gt`Finished work and history`} onBack={back} />
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <OrchestratorWork key={key} threadRef={threadRef} history />
+          </div>
+        </>
+      ) : hasWork && global ? (
+        <GlobalWork threadRef={threadRef} menu={menu}>
+          {children}
+        </GlobalWork>
       ) : hasWork ? (
-        <ProjectTasksPanel
-          threadRef={threadRef}
-          projectRef={{ environmentId: threadRef.environmentId, projectId: orchestrator.projectId }}
-          footer={<WorkSettings threadRef={threadRef} />}
-        >
+        <ProjectTasksPanel threadRef={threadRef} projectRef={projectRef} menu={menu}>
           {children}
         </ProjectTasksPanel>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {children}
-          <OrchestratorQueue threadRef={threadRef} />
-          <LegacyChats threadRef={threadRef} />
-        </div>
+        <>
+          <div className="flex items-center justify-end border-border/60 border-b p-2">{menu}</div>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {children}
+            <OrchestratorQueue threadRef={threadRef} />
+            <LegacyChats threadRef={threadRef} />
+          </div>
+        </>
       )}
     </div>
   );
 }
 
-function WorkSettings({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+/** History and the shared files are one step away from Work, and one step back. */
+function BackHeader({ title, onBack }: { readonly title: string; readonly onBack: () => void }) {
   const gt = useGT();
-  const [show, setShow] = useAtom(environmentThreadDetails.showOrchestratorActivityAtom(threadRef));
   return (
-    <>
-      <OrchestratorQueue threadRef={threadRef} limitOnly />
-      <Button variant="ghost-muted" size="sm" onClick={() => setShow(!show)}>
-        {show ? gt`Hide background activity` : gt`Show background activity`}
+    <div className="flex items-center gap-1 border-border/60 border-b p-2">
+      <Button
+        size="xs"
+        variant="ghost-muted"
+        aria-label={gt`Back to Work`}
+        onClick={onBack}
+        // The header replaces the one that held the menu, so focus continues from here.
+        autoFocus
+      >
+        <ChevronLeftIcon aria-hidden className="rtl:rotate-180" />
+        {gt({ context: "current orchestrator tasks" })`Work`}
       </Button>
-    </>
+      <h3 dir="auto" className="min-w-0 flex-1 truncate font-medium text-sm">
+        {title}
+      </h3>
+    </div>
+  );
+}
+
+/** What used to be tabs and a footer: the other two views, and how the orchestrator runs. */
+function WorkMenu({
+  threadRef,
+  history,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly history: boolean;
+}) {
+  const gt = useGT();
+  const { environmentId } = threadRef;
+  const [show, setShow] = useAtom(environmentThreadDetails.showOrchestratorActivityAtom(threadRef));
+  const limit = useOrchestrator(threadRef)?.agentLimit;
+  const live = useEnvironmentShellStatus(environmentId) === "live";
+  const canSetLimit =
+    useAtomValue(orchestratorEnvironment.setAgentLimit.permissionAtom(environmentId)) && live;
+  const setView = (view: "history" | "context") =>
+    useOrchestratorPanelStore.getState().setView(threadRef, view);
+  return (
+    <Menu>
+      <MenuTrigger
+        aria-label={gt`Work options`}
+        render={<Button size="icon-xs" variant="ghost-muted" />}
+      >
+        <EllipsisIcon aria-hidden />
+      </MenuTrigger>
+      <MenuPopup align="end" className="min-w-60">
+        {history ? (
+          <MenuItem onClick={() => setView("history")}>
+            <HistoryIcon aria-hidden />
+            {gt`Finished work and history`}
+          </MenuItem>
+        ) : null}
+        <MenuItem onClick={() => setView("context")}>
+          <FolderIcon aria-hidden />
+          {gt({ context: "files an orchestrator shares with its agents" })`Shared files`}
+          <MenuItemDetail>
+            {gt({ context: "folder of files an orchestrator shares with its agents" })`Context`}
+          </MenuItemDetail>
+        </MenuItem>
+        <MenuSeparator />
+        {limit === undefined ? null : (
+          <div
+            role="group"
+            aria-label={gt`Agents at once`}
+            className="flex items-center gap-1 ps-2"
+          >
+            <span className="min-w-0 flex-1 text-sm">{gt`Agents at once`}</span>
+            <MenuItem
+              aria-label={gt`Fewer agents at once`}
+              disabled={!canSetLimit || limit <= 1}
+              closeOnClick={false}
+              onClick={() => void setOrchestratorAgentLimit(threadRef, limit - 1)}
+            >
+              <MinusIcon aria-hidden />
+            </MenuItem>
+            <span aria-live="polite" className="min-w-5 text-center text-sm tabular-nums">
+              {limit}
+            </span>
+            <MenuItem
+              aria-label={gt`More agents at once`}
+              disabled={!canSetLimit || limit >= ORCHESTRATOR_MAX_AGENT_LIMIT}
+              closeOnClick={false}
+              onClick={() => void setOrchestratorAgentLimit(threadRef, limit + 1)}
+            >
+              <PlusIcon aria-hidden />
+            </MenuItem>
+          </div>
+        )}
+        <MenuCheckboxItem
+          variant="switch"
+          checked={show}
+          closeOnClick={false}
+          onCheckedChange={(next) => setShow(next)}
+        >
+          {gt`Show background activity`}
+        </MenuCheckboxItem>
+      </MenuPopup>
+    </Menu>
   );
 }
 

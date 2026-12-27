@@ -84,6 +84,8 @@ import {
   type ProjectTasksInput,
   projectTaskGroup,
   type ProjectTaskPage,
+  type WorkOverview,
+  type WorkOverviewInput,
   type ProjectTask,
   ORCHESTRATOR_RECOVERY_LIMIT,
   makeOrchestratorThreadId,
@@ -263,6 +265,11 @@ export class OrchestratorService extends Context.Service<
       input: ProjectTasksInput,
       canWriteSourceControl?: boolean,
     ) => Effect.Effect<ProjectTaskPage, OrchestratorError>;
+    /** Open tasks and what shipped today in every project that has an orchestrator. */
+    readonly workOverview: (
+      input: WorkOverviewInput,
+      canWriteSourceControl?: boolean,
+    ) => Effect.Effect<WorkOverview, OrchestratorError>;
     readonly history: (
       input: OrchestratorHistoryInput,
     ) => Effect.Effect<OrchestratorHistory, OrchestratorError>;
@@ -1942,9 +1949,49 @@ export const make = Effect.fnUntraced(function* ({
     return shells;
   });
 
-  const projectTasks = Effect.fn("OrchestratorService.projectTasks")(function* (
+  /** Rows name what they wait on, so no client needs the other chat loaded to say it. */
+  const namePrerequisites = Effect.fnUntraced(function* (items: ReadonlyArray<ProjectTask>) {
+    const known = new Map(items.map((item) => [item.threadId, item]));
+    const missing = new Set<ThreadId>();
+    for (const item of items)
+      for (const id of item.task?.dependsOn ?? []) if (!known.has(id)) missing.add(id);
+    const shells = yield* pageShells([...missing]);
+    return items.map((item) => {
+      const waitsOn = (item.task?.dependsOn ?? []).flatMap((threadId) => {
+        const other = known.get(threadId) ?? shells.get(threadId);
+        if (!other || ("deletedAt" in other && (other.deletedAt !== null || isFenced(other))))
+          return [];
+        return [{ threadId, title: other.title, projectId: other.projectId }];
+      });
+      return waitsOn.length ? { ...item, waitsOn } : item;
+    });
+  });
+
+  /** Counts tasks merged, released or reported done since the viewer's day began. One batch bounds the scan. */
+  const shippedSince = Effect.fnUntraced(function* (projectId: ProjectId, since: string) {
+    const stages = resolveTaskStages([]);
+    const rows = (yield* store.projectTaskRows(
+      { projectId, query: "", group: "finished" },
+      PAGE_SIZE * 3,
+    )).filter((row) => !row.queuedLaunch && row.updatedAt >= since);
+    const shells = yield* pageShells(rows.map((row) => row.threadId));
+    const now = yield* Clock.currentTimeMillis;
+    let shipped = 0;
+    for (const row of rows) {
+      const item = projectTask(row, shells.get(row.threadId), stages, now, false);
+      if (item?.state !== "complete" && item?.state !== "archived") continue;
+      const delivered =
+        item.delivery !== undefined &&
+        item.delivery !== "implemented" &&
+        item.delivery !== "verified";
+      if (delivered || item.stage === "done" || item.stage === "released") shipped += 1;
+    }
+    return shipped;
+  });
+
+  const projectTaskPage = Effect.fnUntraced(function* (
     input: ProjectTasksInput,
-    canWriteSourceControl = false,
+    canWriteSourceControl: boolean,
   ) {
     const project = yield* projects.getById(input.projectId);
     if (Option.isNone(project))
@@ -1982,7 +2029,46 @@ export const make = Effect.fnUntraced(function* ({
       if (!last || rows.length < limit) return { items, nextCursor: null };
       page = { ...input, cursor: { updatedAt: last.updatedAt, threadId: last.threadId } };
     }
+  });
+
+  const projectTasks = Effect.fn("OrchestratorService.projectTasks")(function* (
+    input: ProjectTasksInput,
+    canWriteSourceControl = false,
+  ) {
+    const page = yield* projectTaskPage(input, canWriteSourceControl);
+    const items = yield* namePrerequisites(page.items);
+    if (input.shippedSince === undefined || input.cursor) return { ...page, items };
+    return { ...page, items, shipped: yield* shippedSince(input.projectId, input.shippedSince) };
   }, publicError("Could not load project tasks."));
+
+  const workOverview = Effect.fn("OrchestratorService.workOverview")(function* (
+    input: WorkOverviewInput,
+    canWriteSourceControl = false,
+  ) {
+    const leads = yield* store.orchestrators;
+    const pages = yield* Effect.forEach(
+      leads,
+      ({ projectId }) =>
+        projectTaskPage({ projectId, query: "", group: "open" }, canWriteSourceControl).pipe(
+          Effect.zip(shippedSince(projectId, input.shippedSince)),
+          Effect.map(([page, shipped]) => ({ projectId, page, shipped })),
+          // A project removed since the list was read drops out of the overview.
+          Effect.catchTags({ OrchestratorError: () => Effect.succeed(null) }),
+        ),
+      { concurrency: 4 },
+    );
+    const found = pages.filter((entry) => entry !== null);
+    const items = yield* namePrerequisites(found.flatMap(({ page }) => page.items));
+    const named = new Map(items.map((item) => [item.threadId, item]));
+    return {
+      projects: found.map(({ projectId, page, shipped }) => ({
+        projectId,
+        items: page.items.map((item) => named.get(item.threadId) ?? item),
+        more: page.nextCursor !== null,
+        shipped,
+      })),
+    };
+  }, publicError("Could not load work."));
 
   const history = Effect.fn("OrchestratorService.history")(function* (
     input: OrchestratorHistoryInput,
@@ -2281,6 +2367,7 @@ export const make = Effect.fnUntraced(function* ({
     ),
     open,
     projectTasks,
+    workOverview,
     history,
     status,
     handoff,
