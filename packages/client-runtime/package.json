@@ -324,6 +324,7 @@
     "./state/question-inbox": "./src/state/questionInbox.ts",
     "./preview-web-mcp": "./src/previewWebMcp.ts",
     "./orchestrator-presentation": "./src/orchestratorPresentation.ts",
+    "./thread-state-copy": "./src/threadStateCopy.ts",
     "./project-work": "./src/projectWork.ts",
     "./state/virtual-machines": "./src/state/virtualMachines.ts",
     "./state/computer-use": "./src/state/computerUse.ts",

@@ -1020,7 +1020,7 @@ it("offers an access request to a session with its permissions, in words it know
     true,
   )!;
   expect(replaced.rows[0]?.label).toBe(
-    "Current value: Run in the thread's worktree when the thread settles",
+    "Current value: Run in the thread's worktree when the thread is finished",
   );
   // From a newer server. An inherited property is not a name this client knows.
   const unknown = accessRequestView(approval("constructor", "toString"), false)!;

@@ -37,6 +37,7 @@ import {
   commandlessCommandLabel,
   workEntryCommandDescription,
   genericCommandStatusLabel,
+  waitingCommandLabel,
   isCommandCompletion,
   liveActivityToolStatus,
   normalizeCompactToolLabel,
@@ -278,6 +279,7 @@ export function liveWorkEntryLabel(
   active: boolean,
   resolve: MessageResolver = mSource,
   windowsHost = false,
+  awaitingApproval = false,
 ) {
   const status = liveActivityToolStatus(entry.toolLifecycleStatus, active);
   if (entry.itemType === "reasoning") {
@@ -297,6 +299,7 @@ export function liveWorkEntryLabel(
   const command = entry.command?.trim();
   if (command) {
     const program = commandProgramName(command, windowsHost);
+    if (awaitingApproval && status === "inProgress") return waitingCommandLabel(program, resolve);
     if (program == null) {
       return genericCommandStatusLabel(status, resolve);
     }

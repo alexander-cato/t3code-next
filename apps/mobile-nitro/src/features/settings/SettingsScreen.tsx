@@ -481,7 +481,7 @@ function settingsSections(input: {
           title: m(msg("Threads")),
           disabled: noServer,
           terms: [
-            msg("Auto-settle"),
+            msg("Auto-finish"),
             msg("Usage limits"),
             msg({ context: "settings search keyword" })`new threads`,
             msg({ context: "settings search keyword" })`default workspace`,
@@ -492,7 +492,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`suggest next prompt`,
             msg({ context: "settings search keyword" })`tab complete`,
             msg({ context: "settings search keyword" })`autocomplete`,
-            msg({ context: "settings search keyword" })`auto-settle`,
+            msg({ context: "settings search keyword" })`auto-finish`,
           ],
           open: serverPage("threads"),
         },

@@ -222,7 +222,7 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
             title: thread.archivedAt
               ? mNow(msg`${{ title }} · Archived`)
               : thread.settled
-                ? mNow(msg`${{ title }} · Settled`)
+                ? mNow(msg`${{ title }} · Finished`)
                 : title,
           };
         }),

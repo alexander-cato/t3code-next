@@ -389,6 +389,15 @@ export function genericCommandStatusLabel(
   );
 }
 
+/** A command that is held for approval has not run, so it must not read "Running". */
+export function waitingCommandLabel(program: string | null | undefined, resolve: M = mSource) {
+  return resolve(
+    program === null || program === undefined
+      ? msg("Waiting to run command")
+      : msg`Waiting to run ${{ program }}`,
+  );
+}
+
 const GENERIC_COMMAND_TITLES = new Set(["Ran command", "Run command", "Command"]);
 
 export function commandlessCommandLabel(

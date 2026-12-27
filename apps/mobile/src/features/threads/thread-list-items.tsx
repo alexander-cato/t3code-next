@@ -54,7 +54,11 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
-import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
+import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
+import {
+  hasSeenCompletion,
+  shouldRecedeThreadListRow,
+} from "@t3tools/client-runtime/state/thread-status";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
@@ -225,7 +229,7 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListStatus, StatusLabel>> = {
     iconTintClassName: "accent-warning-foreground",
   },
   input: {
-    label: msg({ context: "thread status, waiting for user input" })`Input`,
+    label: msg({ context: "thread status, waiting for user input" })`Needs you`,
     icon: "questionmark.circle.fill",
     attention: true,
     className: "text-warning-foreground",
@@ -429,7 +433,7 @@ export function ThreadRowStatus(props: {
 type UnresolvedMenuAction = Omit<MenuAction, "title"> & { readonly title: string | Msg };
 
 const CARD_MENU_ACTIONS: UnresolvedMenuAction[] = [
-  { id: "settle", title: msg({ context: "verb, thread action" })`Settle`, image: "checkmark" },
+  { id: "settle", title: msg({ context: "verb, thread action" })`Finish`, image: "checkmark" },
   {
     id: "delete",
     title: msg({ context: "verb, thread action" })`Delete`,
@@ -441,7 +445,7 @@ const CARD_MENU_ACTIONS: UnresolvedMenuAction[] = [
 const SLIM_MENU_ACTIONS: UnresolvedMenuAction[] = [
   {
     id: "unsettle",
-    title: msg({ context: "verb, thread action" })`Un-settle`,
+    title: msg({ context: "verb, thread action" })`Reopen`,
     image: "arrow.uturn.backward",
   },
   {
@@ -544,17 +548,17 @@ const SHELF_COPY = {
     expand: msg("Expands the snoozed threads."),
   },
   settled: {
-    label: msg({ context: "thread list section" })`Settled`,
+    label: msg({ context: "thread list section" })`Finished`,
     count: ({ count }: { count: number }) =>
       msg`${plural(
         { count },
         {
-          one: part`${{ count }} settled thread`,
-          other: part`${{ count }} settled threads`,
+          one: part`${{ count }} finished thread`,
+          other: part`${{ count }} finished threads`,
         },
       )}`,
-    collapse: msg("Collapses the settled threads."),
-    expand: msg("Expands the settled threads."),
+    collapse: msg("Collapses the finished threads."),
+    expand: msg("Expands the finished threads."),
   },
 } as const;
 
@@ -787,7 +791,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
       : []),
     {
       id: GROUP_MENU_ACTION_IDS.settle,
-      title: settled ? gt`Reopen group` : gt`Settle group`,
+      title: settled ? gt`Reopen group` : gt`Finish group`,
       image: settled ? "arrow.uturn.backward" : "checkmark",
       attributes: { disabled: !props.canSettle },
     },
@@ -1507,6 +1511,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     // A completion read from rows that are still checking in can be old news.
     unread: isUnread && !syncing,
   });
+  const readDone =
+    statusEntry === undefined && status === "ready" && !showsWoke && hasSeenCompletion(thread);
   const statusLabel = statusEntry && {
     ...statusEntry,
     label: statusEntry.label === null ? null : m(statusEntry.label),
@@ -1553,7 +1559,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       title: thread.title,
       variant,
       woke: !pendingSync && showsWoke,
-      statusLabel: pendingSync ? undefined : (statusLabel?.label ?? undefined),
+      statusLabel: pendingSync
+        ? undefined
+        : (statusLabel?.label ?? (readDone ? m(DONE_STATUS_LABEL.label ?? "") : undefined)),
       timeLabel,
       snoozeWakeLabel: snoozedRow && !pendingSync ? snoozeWakeLabelText : undefined,
       providerNameLabel,
@@ -1768,7 +1776,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         ? [
             {
               id: "auto-settle",
-              title: gt`Auto-settle behavior`,
+              title: gt`Auto-finish behavior`,
               image: "timer",
               subactions: [
                 {
@@ -1778,7 +1786,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
                 },
                 {
                   id: "auto-settle:disabled",
-                  title: gt({ context: "never auto-settle this thread" })`Never`,
+                  title: gt({ context: "never auto-finish this thread" })`Never`,
                   state: thread.autoSettleDisabledAt == null ? "off" : "on",
                 },
               ],
@@ -2173,15 +2181,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     }
     return swipeActions.primary === "unsettle"
       ? {
-          accessibilityLabel: gt`Un-settle ${{ title: thread.title }}`,
+          accessibilityLabel: gt`Reopen ${{ title: thread.title }}`,
           icon: "arrow.uturn.backward" as const,
-          label: gt({ context: "verb, thread action" })`Un-settle`,
+          label: gt({ context: "verb, thread action" })`Reopen`,
           onPress: handleUnsettle,
         }
       : {
-          accessibilityLabel: gt`Settle ${{ title: thread.title }}`,
+          accessibilityLabel: gt`Finish ${{ title: thread.title }}`,
           icon: "checkmark" as const,
-          label: gt({ context: "verb, thread action" })`Settle`,
+          label: gt({ context: "verb, thread action" })`Finish`,
           onPress: handleSettle,
         };
   }, [
@@ -2279,7 +2287,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       isRegeneratingTitle && "opacity-55",
     ),
     project: props.project,
-    projectDisplayName: props.projectDisplayName,
+    // A chat has no project to name, and "No project" under every chat is only noise.
+    projectDisplayName:
+      props.project != null && scratchProjectDefaultLabel(props.project, m) !== null
+        ? null
+        : props.projectDisplayName,
     projectIconFallbacks,
     branch: thread.branch,
     isWorktree: !props.project?.isScratch && Boolean(thread.worktreePath?.trim()),
@@ -2346,6 +2358,19 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               : null,
       }}
     />
+  ) : readDone ? (
+    // A finished run the user has read keeps a quiet check beside the time.
+    <View className="flex-row items-center gap-1">
+      <SymbolView
+        name="checkmark.circle"
+        size={STATUS_ICON_SIZE}
+        tintColorClassName={
+          selected ? selectedThreadRowColors.iconTintClassName : "accent-foreground-muted"
+        }
+        type="monochrome"
+      />
+      <Text className={cn("text-xs", rowItemContent.tone.time)}>{timeLabel}</Text>
+    </View>
   ) : undefined;
   const replacesProjectIcon =
     selectionMode &&

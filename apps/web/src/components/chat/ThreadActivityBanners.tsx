@@ -380,7 +380,7 @@ function backgroundWorkNowItem(
       <CircleDashedIcon />
     ),
     title: forUser ? (
-      <T>Waiting on you</T>
+      <T>Needs you</T>
     ) : watching?.startedAt ? (
       <>
         <span className="text-info-foreground">{resolve(msg("Watching"))}</span>{" "}

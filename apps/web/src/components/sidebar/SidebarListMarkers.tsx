@@ -18,6 +18,7 @@ function SortableSidebarMarker(props: {
   children?: ReactNode;
   revealOverflow?: boolean;
   "data-testid"?: string;
+  "aria-hidden"?: true | undefined;
 }) {
   const { node, setNodeRef, transform, transition } = useSortable({
     id: sidebarMarkerId(props.marker, props.category),
@@ -35,6 +36,7 @@ function SortableSidebarMarker(props: {
       ref={setNodeRef}
       data-thread-selection-safe
       data-testid={props["data-testid"]}
+      aria-hidden={props["aria-hidden"]}
       data-sidebar-category={props.category}
       className={cn("list-none", props.className)}
       style={{
@@ -152,6 +154,8 @@ export function SidebarSectionHeader(props: {
   /** A muted trailing count. */
   count: number;
   className?: string;
+  /** Drawn only once a drag needs it as a target; its room in the list is kept. */
+  hidden?: boolean;
   dragging?: boolean;
   isDropTarget?: boolean;
   toggle: { expanded: boolean; onToggle: () => void };
@@ -166,7 +170,8 @@ export function SidebarSectionHeader(props: {
     <SortableSidebarMarker
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
-      className={cn("relative mx-0.5 h-8", props.className)}
+      className={cn("relative mx-0.5 h-8", props.hidden && "invisible", props.className)}
+      aria-hidden={props.hidden || undefined}
     >
       <CollapsibleSectionHeader
         data-sidebar-row={props.count > 0 ? `shelf:${shelf}` : undefined}

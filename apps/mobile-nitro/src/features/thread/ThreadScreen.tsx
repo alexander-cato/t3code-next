@@ -77,6 +77,7 @@ import {
   messageFoldRunId,
   feedReplyIsInProgress,
   terminalAnswerIds,
+  type ThreadFeedAwaitingUser,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
   type WorkRowCopyCoordinator,
@@ -1717,6 +1718,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           latestRun={latestRun}
           runlessWorkStartedAt={runlessWorkStartedAt}
           activeWorkStartedAt={activeWorkStartedAt}
+          awaitingUser={
+            approval !== null
+              ? "approval"
+              : (requests?.userInputs.length ?? 0) > 0
+                ? "input"
+                : undefined
+          }
           hasSubagents={hasSubagents}
           cwd={cwd}
           canQuoteBase={hasComposer && canOperate}
@@ -1821,6 +1829,8 @@ interface ThreadTimelinePaneProps {
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly runlessWorkStartedAt: string | null;
   readonly activeWorkStartedAt: string | null;
+  /** A question or an approval is pending, so the live turn says Needs you and stops its timer. */
+  readonly awaitingUser: ThreadFeedAwaitingUser | undefined;
   readonly hasSubagents: boolean;
   readonly cwd: string | null;
   readonly canQuoteBase: boolean;
@@ -1850,6 +1860,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     latestRun,
     runlessWorkStartedAt,
     activeWorkStartedAt,
+    awaitingUser,
     hasSubagents,
     cwd,
     canQuoteBase,
@@ -2278,6 +2289,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           hasSubagents,
           environmentId,
           childThreadInputs,
+          awaitingUser,
         },
         m,
         locale,
@@ -2638,6 +2650,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     };
   }, [
     activeWorkStartedAt,
+    awaitingUser,
     stalledQueueRunId,
     embedWidth,
     environmentId,

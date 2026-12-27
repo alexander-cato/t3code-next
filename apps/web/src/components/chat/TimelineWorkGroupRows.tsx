@@ -20,6 +20,10 @@ import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { T, useGT, useMessages, plural, part } from "gt-react";
+import {
+  NEEDS_YOU_LABEL,
+  WAITING_FOR_APPROVAL_LABEL,
+} from "@t3tools/client-runtime/thread-state-copy";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
@@ -410,14 +414,20 @@ export function WorkDisclosure({
 
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
   const { onToggleWorkGroup } = use(TimelineRowCtx);
-  const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
+  const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup, awaitingUser } =
     use(TimelineRowActivityCtx);
+  const m = useMessages();
   const compacting = row.compacting === true || isCompacting;
   const shimmer = isPreparingWorktree || compacting;
   const label = isPreparingWorktree ? (
     <T>Setting up worktree…</T>
   ) : compacting ? (
     <CompactingLabel createdAt={row.createdAt} />
+  ) : awaitingUser === "approval" ? (
+    // Nothing runs while the agent waits on the user. A timer would call that work.
+    m(WAITING_FOR_APPROVAL_LABEL)
+  ) : awaitingUser === "input" ? (
+    m(NEEDS_YOU_LABEL)
   ) : row.createdAt ? (
     <T>
       Working for <WorkingTimer createdAt={row.createdAt} />
@@ -523,10 +533,11 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     liveAnswerPreview,
     providerStartingLabel,
     providerStarting,
+    awaitingUser,
   } = use(TimelineRowActivityCtx);
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
-  // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
-  const live = ctx.pendingApprovals.size === 0;
+  // Nothing is thinking while an approval or a question waits on the user.
+  const live = ctx.pendingApprovals.size === 0 && awaitingUser === null;
   const label =
     (providerStartingLabel === null ? null : m(providerStartingLabel)) ??
     row.label ??
@@ -710,7 +721,17 @@ export function LiveWorkEntryTimelineRow({
     ctx.activeThreadEnvironmentId,
     ctx.threadRef !== null,
   );
-  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
+  const { awaitingUser } = use(TimelineRowActivityCtx);
+  // Nothing runs while the turn waits on the user, so the row neither moves nor says "Running".
+  const active = row.active && awaitingUser === null;
+  const label = liveWorkEntryLabel(
+    row.entry,
+    ctx.workspaceRoot,
+    row.active,
+    m,
+    ctx.windowsHost,
+    awaitingUser === "approval",
+  );
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
 
   const item = row.entry.projectedItem?.item;
@@ -800,7 +821,7 @@ export function LiveWorkEntryTimelineRow({
         iconName={workEntryIconName(row.entry)}
         toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
         failed={failed}
-        active={row.active}
+        active={active}
       />
     </button>
   );

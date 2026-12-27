@@ -939,7 +939,7 @@ function SurfaceIcon({
 
 const SIDE_CHAT_STATE_LABELS = {
   "needs approval": msg("needs approval"),
-  "needs input": msg("needs input"),
+  "needs you": msg("needs you"),
   running: msg({ context: "side chat status" })`running`,
 } as const;
 
@@ -950,7 +950,7 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
     return "needs approval";
   }
   if (shell.hasPendingUserInput || shell.pendingSubagentRequest === "user_input") {
-    return "needs input";
+    return "needs you";
   }
   return threadRuntimeIsActive(shell.runtime) ? "running" : null;
 }
@@ -1310,7 +1310,7 @@ function RightPanelTab(
       : props.subagentsStatus === "approval"
         ? "needs approval"
         : props.subagentsStatus === "user_input"
-          ? "needs input"
+          ? "needs you"
           : "running";
   const tabActivityState = sideChatState ?? subagentsTabState;
   const content = (

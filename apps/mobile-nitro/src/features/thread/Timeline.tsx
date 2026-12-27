@@ -1269,25 +1269,29 @@ const RunFold = memo(function RunFold(props: {
           );
   const workingSince = entry.workingSince;
   const working = workingSince !== undefined;
-  const nowMs = useSecondClock(working);
+  // A turn that waits on the user says so and stops counting: waiting is not working.
+  const awaitingUser = entry.awaitingUser !== undefined;
+  const nowMs = useSecondClock(working && !awaitingUser);
   const hasDeferredWork = (entry.deferredWorkItemIds?.length ?? 0) > 0;
   const error =
     !working && hasDeferredWork && props.foldLoadFailed === true
       ? m(msg("Couldn't load work. Tap to retry."))
       : null;
   const loading = !working && entry.expanded && hasDeferredWork && error === null;
-  const label = working
-    ? m(
-        msg`Working for ${{
-          duration: formatWholeSecondsDuration(
-            toServerClock(threadRef.environmentId, nowMs) - Date.parse(workingSince),
-            m,
-          ),
-        }}`,
-      )
-    : error === null
-      ? entry.label
-      : `${entry.label} · ${error}`;
+  const label = awaitingUser
+    ? entry.label
+    : working
+      ? m(
+          msg`Working for ${{
+            duration: formatWholeSecondsDuration(
+              toServerClock(threadRef.environmentId, nowMs) - Date.parse(workingSince),
+              m,
+            ),
+          }}`,
+        )
+      : error === null
+        ? entry.label
+        : `${entry.label} · ${error}`;
   return (
     <View layout={RUN_FOLD_OUTER}>
       <View layout={RUN_FOLD_ROW}>
