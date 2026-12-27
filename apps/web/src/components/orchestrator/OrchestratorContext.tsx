@@ -54,11 +54,15 @@ const unsentLabel = (
   gt: ReturnType<typeof useGT>,
   file: Pick<OrchestratorContextFile, "unsent" | "unsentLines"> | undefined,
 ) =>
-  file?.unsent
-    ? gt`Agents get none of this file: it is too large or is not plain text`
-    : file?.unsentLines
-      ? gt`${plural({ count: file.unsentLines }, { one: "Agents do not get the last line", other: part`Agents do not get the last ${{ count: file.unsentLines }} lines` })}`
-      : null;
+  file?.unsent === "tooLarge"
+    ? gt`Agents get none of this file: it is too large`
+    : file?.unsent === "notText"
+      ? gt`Agents get none of this file: it is not plain text`
+      : file?.unsent === "unreadable"
+        ? gt`Agents get none of this file: it could not be read`
+        : file?.unsentLines
+          ? gt`${plural({ count: file.unsentLines }, { one: "Agents do not get the last line", other: part`Agents do not get the last ${{ count: file.unsentLines }} lines` })}`
+          : null;
 
 /** The plain files an orchestrator and its agents share. */
 export function OrchestratorContext({ threadRef }: { readonly threadRef: ScopedThreadRef }) {

@@ -43,11 +43,15 @@ export const fitPreferences = (text: string, limit = ORCHESTRATOR_PREFERENCES_MA
 const orNull = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.orElseSucceed(() => null));
 
-const UNREADABLE = { text: "", unsentLines: 0, unreadable: true } as const;
+const unsent = (reason: NonNullable<OrchestratorContextFile["unsent"]>) => ({
+  text: "",
+  unsentLines: 0,
+  unsent: reason,
+});
 
 /**
  * What a turn gets of the folder's preferences.md, or null when there is none. A file that is too
- * large, not text or not a plain file is reported, never treated as absent.
+ * large, not text or cannot be read is reported with its reason, never treated as absent.
  */
 export const readPreferences = Effect.fn("OrchestratorContext.readPreferences")(function* (
   root: string,
@@ -60,10 +64,12 @@ export const readPreferences = Effect.fn("OrchestratorContext.readPreferences")(
     Effect.orElseSucceed(() => undefined),
   );
   if (info === null) return null;
-  if (info?.type !== "File" || Number(info.size) > MAX_FILE_BYTES) return UNREADABLE;
+  if (info?.type !== "File") return unsent("unreadable");
+  if (Number(info.size) > MAX_FILE_BYTES) return unsent("tooLarge");
   const text = yield* orNull(fs.readFileString(file));
-  if (text === null || text.includes("\0")) return UNREADABLE;
-  return { ...fitPreferences(text), unreadable: false };
+  if (text === null) return unsent("unreadable");
+  if (text.includes("\0")) return unsent("notText");
+  return { ...fitPreferences(text), unsent: null };
 });
 
 /** Agents write here freely, so links are skipped: they could point anywhere on the machine. */
@@ -85,7 +91,7 @@ export const listFiles = Effect.fn("OrchestratorContext.listFiles")(function* (r
       files.push({
         path: relative,
         size: Number(info.size),
-        ...(sent?.unreadable ? { unsent: true as const } : {}),
+        ...(sent?.unsent ? { unsent: sent.unsent } : {}),
         ...(sent && sent.unsentLines > 0 ? { unsentLines: sent.unsentLines } : {}),
         updatedAt: DateTime.formatIso(
           Option.match(info.mtime, {

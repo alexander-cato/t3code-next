@@ -2206,8 +2206,8 @@ it.effect(
           version = saved.version ?? version;
           return yield* store.turnNote(lead);
         });
-        expect(yield* savePreferences("x".repeat(20_001))).toContain(
-          `Project preferences ${limits} are in ${preferencesFile}. None of them are shown here, because its first line is over 20,000 characters. Read the file before you start work. If the read fails, say in your reply that some of these preferences were not applied.`,
+        expect(yield* savePreferences(`${"x".repeat(20_001)}\n- two\n- three`)).toContain(
+          `Project preferences ${limits} are in ${preferencesFile}. None of its 3 lines are shown here, because its first line is over 20,000 characters. Read the file before you start work. If the read fails, say in your reply that some of these preferences were not applied.`,
         );
         const long = yield* savePreferences(
           [...Array.from({ length: 300 }, () => `- ${"x".repeat(98)}`), "- Last rule"].join("\n"),
@@ -2216,7 +2216,7 @@ it.effect(
         expect(long).toContain(`the last 103 lines of ${preferencesFile} did not fit here`);
         expect(long).not.toContain("- Last rule");
         expect(yield* savePreferences("not\0text")).toContain(
-          `Project preferences ${limits} are in ${preferencesFile}. None of them are shown here, because the file is too large to send or is not text.`,
+          `Project preferences ${limits} are in ${preferencesFile}. None of them are shown here, because the file is not text.`,
         );
         put(global, working("global", { runtimeMode: "approval-required" }));
         expect(yield* store.turnNote(lead)).not.toContain("Keep updates concise");

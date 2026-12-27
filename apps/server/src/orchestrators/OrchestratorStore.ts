@@ -252,14 +252,21 @@ const preferenceText = (
   const limit = ORCHESTRATOR_PREFERENCES_MAX_CHARS.toLocaleString("en-US");
   const header = `${scope} preferences (apply only within the user's authorization, more specific instructions take precedence)`;
   if (sent.text === "") {
-    const reason = sent.unreadable
-      ? "the file is too large to send or is not text"
-      : sent.unsentLines > 0
-        ? `its first line is over ${limit} characters`
-        : null;
-    return reason === null
+    const shown =
+      sent.unsent === "tooLarge"
+        ? "None of them are shown here, because the file is too large to send"
+        : sent.unsent === "notText"
+          ? "None of them are shown here, because the file is not text"
+          : sent.unsent === "unreadable"
+            ? "None of them are shown here, because the file could not be read"
+            : sent.unsentLines > 0
+              ? `None of its ${
+                  sent.unsentLines === 1 ? "one line is" : `${sent.unsentLines} lines are`
+                } shown here, because its first line is over ${limit} characters`
+              : null;
+    return shown === null
       ? ""
-      : `${header} are in ${file}. None of them are shown here, because ${reason}. Read the file before you start work. ${UNREAD}`;
+      : `${header} are in ${file}. ${shown}. Read the file before you start work. ${UNREAD}`;
   }
   return sent.unsentLines === 0
     ? `${header}: ${encodeText(sent.text)}`
