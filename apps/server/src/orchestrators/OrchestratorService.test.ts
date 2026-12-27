@@ -2207,7 +2207,7 @@ it.effect(
           return yield* store.turnNote(lead);
         });
         expect(yield* savePreferences("x".repeat(20_001))).toContain(
-          `Project preferences ${limits} are in ${preferencesFile}. None of them are shown here, because its first line is over 20,000 characters.`,
+          `Project preferences ${limits} are in ${preferencesFile}. None of them are shown here, because its first line is over 20,000 characters. Read the file before you start work. If the read fails, say in your reply that some of these preferences were not applied.`,
         );
         const long = yield* savePreferences(
           [...Array.from({ length: 300 }, () => `- ${"x".repeat(98)}`), "- Last rule"].join("\n"),

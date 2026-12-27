@@ -236,6 +236,10 @@ export interface ProjectTaskRow extends OrchestratorHistoryItem {
 }
 const encodeText = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
+// A project chat is not given the environment's folder, so the file may be out of its reach.
+const UNREAD =
+  "If the read fails, say in your reply that some of these preferences were not applied.";
+
 /**
  * Says what was left out and where it is, so a long or unreadable file never loses rules without
  * the agent knowing. Every form carries the limits on how far preferences apply.
@@ -255,13 +259,13 @@ const preferenceText = (
         : null;
     return reason === null
       ? ""
-      : `${header} are in ${file}. None of them are shown here, because ${reason}. Read the file before you start work.`;
+      : `${header} are in ${file}. None of them are shown here, because ${reason}. Read the file before you start work. ${UNREAD}`;
   }
   return sent.unsentLines === 0
     ? `${header}: ${encodeText(sent.text)}`
     : `${header}: ${encodeText(sent.text)}\nThese are not all of the ${scope} preferences: the last ${
         sent.unsentLines === 1 ? "line" : `${sent.unsentLines} lines`
-      } of ${file} did not fit here, because the file is over ${limit} characters. Read the file before you start work. The lines left out apply too, within the same limits.`;
+      } of ${file} did not fit here, because the file is over ${limit} characters. Read the file before you start work. The lines left out apply too, within the same limits. ${UNREAD}`;
 };
 const taskJson = Schema.fromJsonString(OrchestratorTask);
 const decodeTask = Schema.decodeUnknownOption(taskJson);
