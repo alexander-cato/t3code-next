@@ -171,7 +171,7 @@ Queued messages appear at the end of the thread (web/desktop) or above the compo
 
 On web and desktop, a steer marked **Waiting to be read** has already been sent to the provider. Click the message or choose **Draft correction** to revise the text in place. Choose **Add to chat** to append the correction to your draft, then send when ready. Escape cancels the edit. The original stays in the conversation.
 
-If you stop the agent or the server restarts, queued messages pause in order. Click **Resume** in an empty composer (or send a new message) to continue. When the provider supports native continuation, **Resume** continues without sending a new prompt.
+If you stop the agent, the server restarts, or you use **Edit from here** on a turn that hit a usage limit, queued messages pause in order. Click **Resume** in an empty composer (or send a new message) to continue. When the provider supports native continuation, **Resume** continues without sending a new prompt.
 
 If automatic recovery was cancelled before a turn started, choose **Retry queue** to send your waiting messages in order. This won’t restart the cancelled turn. If the connection dropped and **Retry queue** is missing, reopen the thread after reconnecting.
 

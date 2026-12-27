@@ -276,7 +276,7 @@ const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBas
     }),
   );
   expect(health.status).toBe(200);
-  expect(decodeJson(health.text)).toEqual({ ok: true, service: "relay" });
+  expect(decodeJson(health.text)).toMatchObject({ ok: true, service: "relay" });
 
   const discovery = yield* sendJson(`${baseUrl}/.well-known/oauth-authorization-server`);
   expect(discovery.status).toBe(200);

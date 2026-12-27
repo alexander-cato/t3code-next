@@ -36,6 +36,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import {
+  AGENT_ACTIVITY_CONFIRMED_BLOCKS_SECRET,
   AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
@@ -125,6 +126,9 @@ const PublishPayload = Schema.Struct({
   state: Schema.NullOr(RelayAgentActivityState),
   alert: Schema.optional(RelayRunAlert),
 });
+const decodePendingRemovals = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Array(ThreadId)),
+);
 const decodePublishPayload = Schema.decodeUnknownSync(Schema.fromJsonString(PublishPayload));
 
 describe("startup agent activity", () => {
@@ -177,6 +181,8 @@ const makeTestRelay = Effect.fnUntraced(function* (
     /** Shared between relays like the database they stand for. */
     readonly runAlerts?: Array<ScheduledRunAlerts.ScheduledRunAlert>;
     readonly linked?: boolean;
+    readonly supportsBlockedRuns?: boolean;
+    readonly health?: () => Promise<Response>;
     readonly readShell?: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -247,6 +253,17 @@ const makeTestRelay = Effect.fnUntraced(function* (
       input: Parameters<typeof globalThis.fetch>[0],
       init?: Parameters<typeof globalThis.fetch>[1],
     ) => {
+      if (String(input).endsWith("/health")) {
+        assert.isNull(new Headers(init?.headers).get("authorization"));
+        if (options.health) return options.health();
+        return Promise.resolve(
+          Response.json({
+            ok: true,
+            service: "relay",
+            ...(options.supportsBlockedRuns === false ? {} : { supportsBlockedRuns: true }),
+          }),
+        );
+      }
       const body = init?.body;
       if (typeof body !== "string" && !(body instanceof Uint8Array)) {
         return Promise.reject(new Error("Expected a serialized activity publish payload"));
@@ -363,6 +380,74 @@ describe("AgentAwarenessRelay", () => {
         yield* relay.publishThread(THREAD_ID);
         assert.equal(publications.length, 2);
         assert.equal(publications[1]?.state?.updatedAt, "2026-09-04T12:01:00.000Z");
+      }),
+  );
+
+  it.effect.each([
+    { kind: "command", lostAck: false },
+    { kind: "command", lostAck: true },
+    { kind: "user_input", lostAck: true },
+  ] as const)(
+    "keeps a renamed $kind wait's alert time across restart (lost acknowledgment $lostAck)",
+    ({ kind, lostAck }) =>
+      Effect.gen(function* () {
+        const { secrets } = yield* makeTestRelay();
+        const createdAt = DateTime.makeUnsafe(NOW);
+        const first = shell({
+          pendingRuntimeRequest: { id: RuntimeRequestId.make("first"), kind, createdAt },
+          updatedAt: DateTime.add(createdAt, { seconds: 1 }),
+        });
+        const renamed = {
+          ...first,
+          title: "Renamed",
+          updatedAt: DateTime.add(createdAt, { seconds: 2 }),
+        };
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const before = yield* makeTestRelay({
+              sharedSecrets: secrets,
+              respond: () => {
+                if (lostAck) throw new Error("Lost acknowledgment");
+                return Response.json({ ok: true, deliveries: [] });
+              },
+            });
+            yield* Ref.set(before.currentShell, first);
+            yield* before.relay.publishThread(THREAD_ID);
+            yield* Ref.set(before.currentShell, renamed);
+            if (!lostAck) yield* before.relay.publishThread(THREAD_ID);
+            assert.deepEqual(
+              before.publications.map(({ state }) => state?.updatedAt),
+              lostAck ? [NOW] : [NOW, NOW],
+            );
+          }),
+        );
+
+        const { relay, currentShell, publications } = yield* makeTestRelay({
+          sharedSecrets: secrets,
+          catchUpThreads: [renamed],
+        });
+        yield* Ref.set(currentShell, renamed);
+        yield* relay.start();
+        yield* TestClock.adjust("1 second");
+        yield* relay.drain;
+        assert.equal(publications.length, 1);
+        assert.include(publications[0]?.state, {
+          phase: kind === "command" ? "waiting_for_approval" : "waiting_for_input",
+          threadTitle: "Renamed",
+          updatedAt: NOW,
+        });
+        assert.isUndefined(publications[0]?.state?.suppressAlert);
+
+        const next = DateTime.add(createdAt, { seconds: 3 });
+        yield* Ref.set(currentShell, {
+          ...renamed,
+          pendingRuntimeRequest: { id: RuntimeRequestId.make("next"), kind, createdAt: next },
+          updatedAt: DateTime.add(next, { seconds: 1 }),
+        });
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications.length, 2);
+        assert.equal(publications[1]?.state?.updatedAt, DateTime.formatIso(next));
+        assert.isUndefined(publications[1]?.state?.suppressAlert);
       }),
   );
 
@@ -739,6 +824,47 @@ describe("AgentAwarenessRelay", () => {
       }),
   );
 
+  it.effect.each(["completed", "failed"] as const)(
+    "keeps the %s run's original alert time across a thread rename until a later result",
+    (status) =>
+      Effect.gen(function* () {
+        const { relay, currentShell, publications } = yield* makeTestRelay();
+        yield* relay.publishThread(THREAD_ID);
+        const publish = Effect.fnUntraced(function* (
+          id: string,
+          completedAt: DateTime.Utc,
+          title: string,
+        ) {
+          yield* Ref.set(
+            currentShell,
+            shell({
+              status,
+              latestRunId: RunId.make(id),
+              latestRunCompletedAt: completedAt,
+              title,
+              updatedAt: yield* DateTime.now,
+            }),
+          );
+          yield* relay.publishThread(THREAD_ID);
+          yield* TestClock.adjust("5 seconds");
+          yield* relay.drain;
+        });
+        const first = yield* DateTime.now;
+        yield* publish("first", first, "Original");
+        yield* publish("first", first, "Renamed");
+        const next = yield* DateTime.now;
+        yield* publish("second", next, "Renamed");
+        assert.deepEqual(
+          publications.slice(1).map(({ state }) => [state?.threadTitle, state?.updatedAt]),
+          [
+            ["Original", DateTime.formatIso(first)],
+            ["Renamed", DateTime.formatIso(first)],
+            ["Renamed", DateTime.formatIso(next)],
+          ],
+        );
+      }),
+  );
+
   it.effect(
     "re-reads a waiting thread without repeating its alert, so renames still reach it",
     () =>
@@ -775,6 +901,18 @@ describe("AgentAwarenessRelay", () => {
         assert.equal(publications.length, before + 1);
         assert.equal(publications[before]?.state?.projectTitle, "Renamed project");
         assert.equal(publications[before]?.state?.updatedAt, publications[0]?.state?.updatedAt);
+        yield* Ref.update(currentShell, (thread) =>
+          thread === null
+            ? null
+            : {
+                ...thread,
+                title: "Renamed thread",
+                updatedAt: DateTime.makeUnsafe("2026-09-04T12:17:00.000Z"),
+              },
+        );
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications[before + 1]?.state?.threadTitle, "Renamed thread");
+        assert.equal(publications[before + 1]?.state?.updatedAt, publications[0]?.state?.updatedAt);
       }),
   );
 
@@ -1227,7 +1365,10 @@ it.effect.each([429, 503] as const)(
     }),
 );
 
-const runTerminalRestartCase = (phase: "completed" | "failed") =>
+const runTerminalRestartCase = (
+  phase: "completed" | "failed" | "waiting_for_input",
+  restart: "confirmed" | "holding" | "child" = "confirmed",
+) =>
   Effect.gen(function* () {
     let relayReachable = true;
     const respond = () =>
@@ -1261,23 +1402,40 @@ const runTerminalRestartCase = (phase: "completed" | "failed") =>
       new TextEncoder().encode("credential-1"),
     );
     const completedAt = yield* DateTime.now;
+    const denied = phase === "waiting_for_input";
     const terminalShell = shell({
-      status: phase,
+      status: phase === "waiting_for_input" ? "completed" : phase,
+      latestRunPermissionDenied: denied,
       latestRunId: RunId.make("run-1"),
       latestRunCompletedAt: completedAt,
       updatedAt: completedAt,
     });
+    const parent = yield* Ref.make(shell());
+    const child = yield* Ref.make(waitingChild());
+    const readShell = (id: ThreadId) => Ref.get(id === CHILD_THREAD_ID ? child : parent);
     yield* Effect.scoped(
       Effect.gen(function* () {
-        const before = yield* makeTestRelay({ respond, sharedSecrets });
+        const before = yield* makeTestRelay({ respond, sharedSecrets, readShell });
         yield* before.relay.publishThread(THREAD_ID);
-        relayReachable = false;
-        yield* Ref.set(before.currentShell, terminalShell);
+        relayReachable = denied;
+        yield* Ref.set(parent, terminalShell);
         yield* before.relay.publishThread(THREAD_ID);
+        if (restart === "holding") {
+          assert.deepEqual(
+            before.publications.map((p) => p.state?.phase),
+            ["running"],
+          );
+          return;
+        }
         yield* TestClock.adjust("5 seconds");
         yield* before.relay.drain;
         assert.equal(before.publications[0]?.state?.phase, "running");
         assert.equal(before.publications.at(-1)?.state?.phase, phase);
+        if (restart === "child") {
+          assert.isUndefined(before.publications.at(-1)?.state?.suppressAlert);
+          yield* before.relay.publishThread(CHILD_THREAD_ID);
+          assert.equal(before.publications.at(-1)?.state?.phase, "waiting_for_approval");
+        }
       }),
     );
 
@@ -1285,18 +1443,67 @@ const runTerminalRestartCase = (phase: "completed" | "failed") =>
     // cannot rely on terminalWorkSinceStart and must reconcile from persisted state.
     yield* TestClock.adjust("1 second");
     relayReachable = true;
-    const after = yield* makeTestRelay({ respond, sharedSecrets });
-    yield* Ref.set(after.currentShell, terminalShell);
+    const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+    const pulls = yield* Queue.unbounded<void>();
+    const after = yield* makeTestRelay({
+      respond,
+      sharedSecrets,
+      readShell,
+      catchUpThreads: restart === "child" ? [waitingChild()] : [],
+      domainEvents: Stream.fromEffectRepeat(
+        Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
+      ),
+    });
+
     yield* after.relay.start();
     yield* TestClock.adjust("1 second");
     yield* after.relay.drain;
     yield* TestClock.adjust("5 seconds");
     yield* after.relay.drain;
+    if (restart === "child") {
+      assert.deepEqual(
+        after.publications.map((p) => p.state?.phase),
+        ["waiting_for_approval"],
+      );
+      yield* Ref.set(child, waitingChild({ pendingRuntimeRequest: null, activityRunStatus: null }));
+      yield* after.relay.publishThread(CHILD_THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* after.relay.drain;
+    }
     assert.deepEqual(
       after.publications.map((publication) => publication.state?.phase ?? null),
-      [phase],
+      restart === "child" ? ["waiting_for_approval", phase] : [phase],
     );
 
+    if (denied) {
+      assert.equal(
+        after.publications.at(-1)?.state?.suppressAlert,
+        restart === "holding" ? undefined : true,
+      );
+      assert.equal(after.publications.at(-1)?.state?.blockedRunId, terminalShell.latestRunId);
+      yield* after.relay.publishThread(THREAD_ID);
+      yield* Ref.set(parent, { ...terminalShell, lastVisitedAt: completedAt });
+      yield* Queue.take(pulls);
+      yield* Queue.offer(events, {
+        id: EventId.make("event:visit-blocked"),
+        type: "thread.visit-recorded",
+        threadId: THREAD_ID,
+        occurredAt: completedAt,
+        payload: { lastVisitedAt: completedAt },
+      });
+      yield* Queue.take(pulls);
+      yield* after.relay.drain;
+      yield* TestClock.adjust("5 seconds");
+      yield* after.relay.drain;
+      assert.isNull(after.publications.at(-1)?.state);
+      assert.isTrue(
+        Option.isNone(yield* sharedSecrets.get(AGENT_ACTIVITY_CONFIRMED_BLOCKS_SECRET)),
+      );
+      assert.equal(
+        after.publications.filter((p) => p.state?.blockedRunId && !p.state.suppressAlert).length,
+        restart === "holding" ? 1 : 0,
+      );
+    }
     const again = yield* makeTestRelay({ respond, sharedSecrets });
     yield* Ref.set(again.currentShell, terminalShell);
     yield* again.relay.start();
@@ -1304,6 +1511,18 @@ const runTerminalRestartCase = (phase: "completed" | "failed") =>
     yield* again.relay.drain;
     assert.equal(again.publications.length, 0);
   });
+
+it.effect("delivers a denial once after restarting during the confirmation hold", () =>
+  runTerminalRestartCase("waiting_for_input", "holding"),
+);
+
+it.effect("keeps a confirmed denial quiet across a restart during child approval", () =>
+  runTerminalRestartCase("waiting_for_input", "child"),
+);
+
+it.effect("restores a blocked row quietly across restart and clears it on visit", () =>
+  runTerminalRestartCase("waiting_for_input"),
+);
 
 it.effect("sends an unconfirmed completed update after a restart", () =>
   runTerminalRestartCase("completed"),
@@ -1431,6 +1650,188 @@ describe("scheduled run alerts", () => {
         alerts.map((alert) => [alert.runId, alert.title]),
         [["run-1", options.title]],
       );
+    }),
+  );
+
+  it.effect.each([true, false])(
+    "keeps legacy denial routing with run alert support %s",
+    (takesAlerts) =>
+      Effect.gen(function* () {
+        const runAlerts: Array<ScheduledRunAlerts.ScheduledRunAlert> = [];
+        const { relay, currentShell, publications } = yield* makeTestRelay({
+          supportsBlockedRuns: false,
+          ...(takesAlerts ? { respond: acceptsAlerts } : {}),
+          runAlerts,
+        });
+        yield* relay.publishThread(THREAD_ID);
+        const now = yield* DateTime.now;
+        runAlerts.push({ ...runAlert("denied", "notify", now), permissionDenied: true });
+        yield* Ref.set(currentShell, ended("denied", now, { latestRunPermissionDenied: true }));
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+        assert.deepEqual(
+          sent(publications),
+          takesAlerts
+            ? ["running", "notify denied", "completed quietly"]
+            : ["running", "notify denied"],
+        );
+        assert.isUndefined(publications[1]?.alert?.permissionDenied);
+        for (const { state } of publications.slice(1)) {
+          assert.equal(state?.phase, "completed");
+          assert.isUndefined(state?.blockedRunId);
+        }
+        yield* Ref.set(
+          currentShell,
+          ended("owned", yield* DateTime.now, {
+            latestRunPermissionDenied: true,
+            quietCompletion: true,
+          }),
+        );
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+        assert.equal(sent(publications).at(-1), "completed quietly");
+      }),
+  );
+
+  it.effect("keeps pending clears readable on rollback while a denial is confirmed", () =>
+    Effect.gen(function* () {
+      const { secrets } = yield* makeTestRelay();
+      yield* secrets.set(
+        AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
+        new TextEncoder().encode(JSON.stringify([SECOND_THREAD_ID])),
+      );
+      const { relay, currentShell } = yield* makeTestRelay({ sharedSecrets: secrets });
+      yield* relay.publishThread(THREAD_ID);
+      const now = yield* DateTime.now;
+      const denied = ended("blocked", now, { latestRunPermissionDenied: true });
+      yield* Ref.set(currentShell, denied);
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      const pending = Effect.gen(function* () {
+        const bytes = Option.getOrThrow(yield* secrets.get(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET));
+        return decodePendingRemovals(new TextDecoder().decode(bytes));
+      });
+      assert.deepEqual(yield* pending, [SECOND_THREAD_ID, THREAD_ID]);
+      assert.isTrue(Option.isSome(yield* secrets.get(AGENT_ACTIVITY_CONFIRMED_BLOCKS_SECRET)));
+      yield* Ref.set(currentShell, { ...denied, lastVisitedAt: now });
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.deepEqual(yield* pending, [SECOND_THREAD_ID]);
+      assert.isTrue(Option.isNone(yield* secrets.get(AGENT_ACTIVITY_CONFIRMED_BLOCKS_SECRET)));
+    }),
+  );
+
+  it.effect(
+    "retries uncertain capability without consuming a scheduled denial or blocking other threads",
+    () =>
+      Effect.gen(function* () {
+        const runAlerts: Array<ScheduledRunAlerts.ScheduledRunAlert> = [];
+        const parent = yield* Ref.make(shell());
+        let answer = (_response: Response) => {};
+        let reached = () => {};
+        const held = new Promise<void>((resolve) => {
+          reached = resolve;
+        });
+        let probes = 0;
+        const { relay, publications } = yield* makeTestRelay({
+          respond: acceptsAlerts,
+          runAlerts,
+          readShell: (id) => (id === THREAD_ID ? Ref.get(parent) : Effect.succeed(shell({ id }))),
+          health: () => {
+            if (++probes > 1)
+              return Promise.resolve(
+                Response.json({ ok: true, service: "relay", supportsBlockedRuns: true }),
+              );
+            reached();
+            return new Promise<Response>((resolve) => {
+              answer = resolve;
+            });
+          },
+        });
+        yield* relay.publishThread(THREAD_ID);
+        const now = yield* DateTime.now;
+        runAlerts.push({ ...runAlert("denied", "notify", now), permissionDenied: true });
+        yield* Ref.set(parent, ended("denied", now, { latestRunPermissionDenied: true }));
+        const publishing = yield* Effect.forkChild(relay.publishThread(THREAD_ID));
+        yield* Effect.promise(() => held);
+        yield* relay.publishThread(SECOND_THREAD_ID);
+        assert.equal(publications.at(-1)?.state?.threadId, SECOND_THREAD_ID);
+        answer(new Response("unavailable", { status: 503 }));
+        yield* Fiber.join(publishing);
+        assert.isNull(runAlerts[0]?.acceptedAt);
+        assert.deepEqual(sent(publications), ["running", "running"]);
+        yield* TestClock.adjust("1 second");
+        yield* relay.drain;
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+        assert.equal(probes, 2);
+        assert.isTrue(publications[2]?.alert?.permissionDenied);
+        assert.deepEqual(sent(publications), [
+          "running",
+          "running",
+          "notify denied",
+          "waiting_for_input quietly",
+        ]);
+      }),
+  );
+
+  it.effect("routes a scheduled denial through its run alert only", () =>
+    Effect.gen(function* () {
+      const runAlerts: Array<ScheduledRunAlerts.ScheduledRunAlert> = [];
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        respond: acceptsAlerts,
+        runAlerts,
+      });
+      yield* relay.publishThread(THREAD_ID);
+      const now = yield* DateTime.now;
+      runAlerts.push({ ...runAlert("blocked", "notify", now), permissionDenied: true });
+      yield* Ref.set(currentShell, ended("blocked", now, { latestRunPermissionDenied: true }));
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      yield* relay.publishThread(THREAD_ID);
+      assert.isTrue(publications[1]?.alert?.permissionDenied);
+      assert.deepEqual(sent(publications), [
+        "running",
+        "notify blocked",
+        "waiting_for_input quietly",
+      ]);
+    }),
+  );
+
+  it.effect("confirms a blocked managed run once on the input channel until visited", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      yield* relay.publishThread(THREAD_ID);
+      const now = yield* DateTime.now;
+      const blocked = ended("blocked", now, {
+        quietCompletion: true,
+        latestRunPermissionDenied: true,
+        pendingBackgroundTasks: [{ taskId: "build", kind: "command", awaited: true }],
+      });
+      const publish = Effect.fnUntraced(function* (value: OrchestrationV2ThreadShell) {
+        yield* Ref.set(currentShell, value);
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+      });
+      yield* publish(blocked);
+      yield* publish({ ...blocked, updatedAt: yield* DateTime.now });
+      const visited = { ...blocked, lastVisitedAt: now };
+      yield* publish(visited);
+      yield* publish({ ...visited, pendingBackgroundTasks: [] });
+      yield* publish(ended("routine", yield* DateTime.now, { quietCompletion: true }));
+      assert.deepEqual(sent(publications), [
+        "running",
+        "waiting_for_input",
+        "running",
+        "removed",
+        "completed quietly",
+      ]);
     }),
   );
 

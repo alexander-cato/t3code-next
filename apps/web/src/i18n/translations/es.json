@@ -14403,5 +14403,8 @@
   "7568af2e7300a7ab": "Envía la actividad a las notificaciones móviles y Actividades en Vivo. Funciona sin CCloud.",
   "2351b67380ede54a": "No se pudo comprobar CCloud",
   "8f05b7fe8e552f80": ["En ", ["environments"], " pueden volver a iniciar sesión con CCloud, porque la aprobación está desactivada."],
-  "3ab951221d6d1105": "El proveedor requiere iniciar sesión."
+  "3ab951221d6d1105": "El proveedor requiere iniciar sesión.",
+  "8d657deca274c0d6": "Contrae las actualizaciones breves de subagentes y pull requests cuando una respuesta más reciente las reemplaza. Expande el tiempo de trabajo para volver a verlas.",
+  "344b046f45cf423f": "Contraer actualizaciones en segundo plano",
+  "d5bb83c5a9dc2b6a": "beta contraer ocultar subagente revisión pull request seguimiento estado respuestas chat"
 }

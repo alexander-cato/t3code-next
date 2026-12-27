@@ -533,6 +533,7 @@ export interface ThreadFeedProps {
   readonly readWindow?: MessageReadWindow;
   readonly canMarkMessageUnread?: boolean;
   readonly toolCallVisibility?: ToolCallVisibility;
+  readonly foldBackgroundUpdates?: boolean;
   readonly windowsHost?: boolean;
   readonly cutOffRun?: ThreadFeedDisplay["cutOffRun"];
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
@@ -3693,6 +3694,7 @@ function useThreadFeedPresentation(
         environmentId: props.environmentId,
         childThreadInputs: props.childThreadInputs,
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
+        foldBackgroundUpdates: props.foldBackgroundUpdates ?? false,
         revealedMessageId,
         windowsHost: props.windowsHost ?? false,
         cutOffRun: props.cutOffRun,
@@ -4845,7 +4847,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const jumpRunId =
     revealTarget !== null &&
     !presentedFeed.some((entry) => threadFeedEntryMatchesSource(entry, revealTarget))
-      ? messageFoldRunId(props.feed, revealTarget, presentedFeed, props.latestRun)
+      ? messageFoldRunId(props.feed, revealTarget, presentedFeed, props.latestRun, {
+          toolCallVisibility: props.toolCallVisibility ?? "showAll",
+          foldBackgroundUpdates: props.foldBackgroundUpdates ?? false,
+          hasSubagents: props.onOpenAgents !== undefined,
+        })
       : null;
   if (jumpRunId && !expandedTurnIds.has(jumpRunId)) {
     setInteractionState((current) => ({

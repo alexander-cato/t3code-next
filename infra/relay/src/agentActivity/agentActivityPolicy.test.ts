@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import { makeAggregateState } from "./agentActivityAggregate.ts";
 import * as AgentActivityAlerts from "./agentActivityAlerts.ts";
@@ -34,6 +34,49 @@ const aggregate = (states: RelayAgentActivityState[]) =>
   makeAggregateState({ activeStates: states, terminalState: null, nowMs: 0 })!;
 
 describe("shared agent activity policy", () => {
+  it("alerts for a child request after a denial but not for repeated snapshots", () => {
+    const blocked = {
+      ...state,
+      phase: "waiting_for_input" as const,
+      blockedRunId: RunId.make("denied"),
+    };
+    const previousAggregate = aggregate([blocked]);
+    for (const phase of ["waiting_for_input", "waiting_for_approval"] as const) {
+      const nextAggregate = aggregate([{ ...state, phase }]);
+      expect(
+        attentionTransitionRows({ previousAggregate, nextAggregate, preferences }),
+      ).toHaveLength(1);
+      expect(
+        attentionTransitionRows({ previousAggregate: nextAggregate, nextAggregate, preferences }),
+      ).toEqual([]);
+    }
+    expect(
+      attentionTransitionRows({
+        previousAggregate,
+        nextAggregate: aggregate([{ ...blocked, threadTitle: "Renamed" }]),
+        preferences,
+      }),
+    ).toEqual([]);
+  });
+
+  it("uses input preferences for a blocked scheduled result", () => {
+    const alert = {
+      result: "notify" as const,
+      completedAt: state.updatedAt,
+      permissionDenied: true as const,
+    };
+    const input = { alert, preferences: { ...preferences, notifyOnCompletion: false }, nowMs: 0 };
+    expect(AgentActivityAlerts.shouldRingForRun(input)).toBe(true);
+    expect(
+      AgentActivityAlerts.shouldRingForRun({
+        ...input,
+        preferences: { ...preferences, notifyOnInput: false },
+      }),
+    ).toBe(false);
+    expect(
+      AgentActivityAlerts.shouldRingForRun({ ...input, alert: { ...alert, result: "silent" } }),
+    ).toBe(false);
+  });
   it.each(["waiting_for_approval"] as const)(
     "keeps an older %s ahead of five running rows",
     (phase) => {

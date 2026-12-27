@@ -23,6 +23,7 @@ export interface BackgroundThreadSnapshot {
   readonly requestId: string | null;
   readonly runId: RunId | null;
   readonly runStatus: OrchestrationV2RunStatus | null;
+  readonly blocked?: boolean;
   readonly quietCompletion?: OrchestrationV2ThreadShell["quietCompletion"];
   /** The run doing work now, which can be older than a queued run cancelled while it ran. */
   readonly activeRunId: RunId | null;
@@ -48,24 +49,28 @@ export function resolveBackgroundThreadRequest(
 }
 
 /** Suppresses Done announcements for stopped or quiet runs, awaited background work, and monitor wakes. */
-export function resolveBackgroundThreadRunStatus(thread: {
-  readonly latestRun: { readonly status: OrchestrationV2RunStatus } | null;
-  readonly pendingBackgroundTasks: SidebarThreadSummary["pendingBackgroundTasks"];
-  readonly source: Pick<
-    SidebarThreadSummary["source"],
-    | "latestRunBackgroundWake"
-    | "latestRunQuiet"
-    | "latestRunStopRequested"
-    | "pendingBackgroundTasks"
-  >;
-}): OrchestrationV2RunStatus | null {
+export function resolveBackgroundThreadRunStatus(
+  thread: {
+    readonly latestRun: { readonly status: OrchestrationV2RunStatus } | null;
+    readonly pendingBackgroundTasks: SidebarThreadSummary["pendingBackgroundTasks"];
+    readonly source: Pick<
+      SidebarThreadSummary["source"],
+      | "latestRunBackgroundWake"
+      | "latestRunQuiet"
+      | "latestRunStopRequested"
+      | "pendingBackgroundTasks"
+    >;
+  },
+  blocked = false,
+): OrchestrationV2RunStatus | null {
   const status = thread.latestRun?.status ?? null;
   if (
     status === "completed" &&
     (thread.source.latestRunStopRequested === true ||
       thread.source.latestRunQuiet === true ||
-      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks) ||
-      monitorHoldsWakeCompletion(thread.source))
+      (!blocked &&
+        (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks) ||
+          monitorHoldsWakeCompletion(thread.source))))
   ) {
     return null;
   }
@@ -95,7 +100,10 @@ export function nextBackgroundThreadAnnouncement(
   const announcements: string[] = [];
   for (const thread of threads) {
     const before = previous.get(thread.key);
-    const outcome = runOutcomeText(thread.runStatus, resolve);
+    const blocked = thread.runStatus === "completed" && thread.blocked === true;
+    const outcome = blocked
+      ? resolve(THREAD_STATUS_TEXT.input)
+      : runOutcomeText(thread.runStatus, resolve);
     const settled = outcome !== null || thread.runStatus === "rolled_back";
     memory.set(thread.key, {
       request: thread.request,
@@ -119,7 +127,9 @@ export function nextBackgroundThreadAnnouncement(
     const anotherRunWorking = thread.activeRunId !== null && thread.activeRunId !== thread.runId;
     if (
       outcome !== null &&
-      (thread.runStatus !== "completed" || !thread.quietCompletion) &&
+      (blocked
+        ? thread.request === null
+        : thread.runStatus !== "completed" || !thread.quietCompletion) &&
       thread.runId !== before.settledRunId &&
       !anotherRunWorking
     ) {

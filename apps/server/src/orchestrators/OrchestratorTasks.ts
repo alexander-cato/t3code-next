@@ -10,6 +10,7 @@ import {
   hasCurrentWorkflowApproval,
   hasUnresolvedPullRequestChecks,
 } from "@t3tools/shared/threadPullRequests";
+import { hasUnseenBlockedRun } from "@t3tools/shared/agentAwareness";
 import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import { isSnoozed } from "../orchestration-v2/ProjectionStore.ts";
@@ -186,6 +187,11 @@ export function taskStatus(
     return { state: "waiting", reason: "agents", nextAction: "Wait for the other chat." };
   if ((shell.activityRunStatus ?? shell.status) === "waiting" || request)
     return { state: "waiting", nextAction: action ?? "Wait for the active turn." };
+  if (shell.activeRunId === null && hasUnseenBlockedRun(shell))
+    return {
+      state: "needs-you",
+      nextAction: "Open the chat to review the blocked action.",
+    };
   if (isAgentBusy(shell))
     return { state: "working", nextAction: action ?? "Wait for the active turn." };
   if (facts?.complete)

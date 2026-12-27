@@ -267,6 +267,7 @@ const Preferences = Schema.Struct({
   issueSavedViews: Schema.Array(IssueSavedView),
   sidebarThreadGroupTint: Schema.Boolean,
   workingShelfEnabled: Schema.Boolean,
+  foldBackgroundUpdates: Schema.Boolean,
   /** Set once the Labs page's experimental-features notice is dismissed. */
   labsWarningAccepted: Schema.Boolean,
   useLastProjectForNewThreads: Schema.Boolean,
@@ -343,6 +344,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   issueSavedViews: [],
   sidebarThreadGroupTint: false,
   workingShelfEnabled: true,
+  foldBackgroundUpdates: false,
   labsWarningAccepted: false,
   useLastProjectForNewThreads: true,
   lastThreadProject: null,
@@ -526,6 +528,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
     workingShelfEnabled: boolOr(
       record.workingShelfEnabled,
       DEFAULT_PREFERENCES.workingShelfEnabled,
+    ),
+    foldBackgroundUpdates: boolOr(
+      record.foldBackgroundUpdates,
+      DEFAULT_PREFERENCES.foldBackgroundUpdates,
     ),
     labsWarningAccepted: boolOr(
       record.labsWarningAccepted,

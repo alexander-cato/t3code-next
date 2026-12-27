@@ -495,6 +495,7 @@ export const make = Effect.fnUntraced(function* ({
 
   // Agents to look at on the next sweep: all of them after a start, then only ones with events.
   const watched = new Set<ThreadId>();
+  const waitingForVisit = new Set<ThreadId>();
   const changedLeads = new Set<ThreadId>();
   let queueWakeAt = Infinity;
   const notice = (id: ThreadId) =>
@@ -965,7 +966,15 @@ export const make = Effect.fnUntraced(function* ({
     for (const candidate of rows) {
       // Consume the notice before reading. An event during the read must survive this sweep.
       watched.delete(candidate.threadId);
+      if (candidate.task) waitingForVisit.add(candidate.threadId);
       const shell = yield* liveShell(candidate.threadId);
+      if (
+        !candidate.task ||
+        !shell?.latestRunPermissionDenied ||
+        shell.archivedAt !== null ||
+        isFenced(shell)
+      )
+        waitingForVisit.delete(candidate.threadId);
       if (shell === null || isFenced(shell)) continue;
       const busy = isAgentBusy(shell);
       siblingWorking ||= busy;
@@ -1032,6 +1041,7 @@ export const make = Effect.fnUntraced(function* ({
       if (row.task && !busy) {
         const task = row.task;
         const status = taskStatus(shell, task);
+        if (status.state !== "needs-you") waitingForVisit.delete(shell.id);
         const key = progressKey(shell, task, row.assignmentId);
         const event = news?.key ?? `idle:${shell.id}`;
         if (
@@ -1206,7 +1216,11 @@ export const make = Effect.fnUntraced(function* ({
 
   yield* forkParked(
     Stream.runForEach(threads.streamDomainEvents, (event) =>
-      !WATCHED_EVENTS.has(event.type)
+      !WATCHED_EVENTS.has(event.type) &&
+      !(
+        (event.type === "thread.visited" || event.type === "thread.visit-recorded") &&
+        waitingForVisit.has(event.threadId)
+      )
         ? Effect.void
         : isOrchestratorThreadId(event.threadId)
           ? Effect.sync(() => changedLeads.add(event.threadId)).pipe(

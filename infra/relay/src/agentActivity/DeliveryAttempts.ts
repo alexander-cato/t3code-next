@@ -44,6 +44,8 @@ export interface DeliveryAttemptInput {
 }
 
 export interface DeliveryAttemptCompletionInput {
+  readonly attemptId: string;
+  readonly releaseUnsent?: boolean;
   readonly sourceJobId: string;
   readonly apnsStatus?: number;
   readonly apnsReason?: string;
@@ -51,7 +53,10 @@ export interface DeliveryAttemptCompletionInput {
   readonly transportError?: string;
 }
 
-export type DeliverySourceJobClaimResult = "claimed" | "completed" | "in_flight";
+export type DeliverySourceJobClaimResult =
+  | { readonly attemptId: string }
+  | "completed"
+  | "in_flight";
 
 export class DeliveryAttempts extends Context.Service<
   DeliveryAttempts,
@@ -130,7 +135,7 @@ const make = Effect.gen(function* () {
           .onConflictDoNothing({ target: relayDeliveryAttempts.sourceJobId })
           .returning({ id: relayDeliveryAttempts.id });
         if (inserted.length > 0) {
-          return "claimed";
+          return { attemptId: id };
         }
 
         const existing = yield* db
@@ -163,6 +168,7 @@ const make = Effect.gen(function* () {
         const reclaimed = yield* db
           .update(relayDeliveryAttempts)
           .set({
+            id,
             createdAt,
           })
           .where(
@@ -176,7 +182,7 @@ const make = Effect.gen(function* () {
             ),
           )
           .returning({ id: relayDeliveryAttempts.id });
-        return reclaimed.length > 0 ? "claimed" : "in_flight";
+        return reclaimed.length > 0 ? { attemptId: id } : "in_flight";
       }).pipe(
         Effect.mapError(
           (cause) =>
@@ -195,16 +201,23 @@ const make = Effect.gen(function* () {
     }),
     completeSourceJob: Effect.fn("relay.delivery_attempts.complete_source_job")(function* (input) {
       yield* Effect.annotateCurrentSpan({ "relay.delivery.job_id": input.sourceJobId });
-      // Only unindexed columns change, so with the table's fillfactor headroom this stays a HOT update.
+      // Keep the skipped attempt for diagnostics, but free its stable key if no send
+      // was attempted. A worker whose lease expired cannot release a successor's key.
       yield* db
         .update(relayDeliveryAttempts)
         .set({
+          ...(input.releaseUnsent ? { sourceJobId: null } : {}),
           apnsStatus: input.apnsStatus ?? null,
           apnsReason: input.apnsReason ?? null,
           apnsId: input.apnsId ?? null,
           transportError: input.transportError ?? null,
         })
-        .where(eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId))
+        .where(
+          and(
+            eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId),
+            eq(relayDeliveryAttempts.id, input.attemptId),
+          ),
+        )
         .pipe(
           Effect.mapError(
             (cause) =>
