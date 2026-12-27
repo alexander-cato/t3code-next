@@ -658,7 +658,7 @@ const upload = Effect.fn("nativeClient.upload")(function* (
   const uploadUrl = `${remote.url}/${key}/uploads/${encodeURIComponent(created.uploadId)}`;
   yield* Console.error(`Uploading native client ${key} to the shared cache...`);
   yield* Effect.gen(function* () {
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-native-upload-" });
+    const directory = yield* buildScratch("t3-native-upload-");
     const file =
       platform === "ios"
         ? path.join(directory, "client.tgz")
@@ -768,6 +768,54 @@ const simulatorBuild = [
   "generic/platform=iOS Simulator",
 ];
 
+// Lease cleanup checks open handles and survives interruption. Outside a lease the script owns cleanup.
+const buildScratch = Effect.fn("nativeClient.buildScratch")(function* (prefix: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const directory = (yield* HostProcess.Environment).CCODE_BUILD_OUTPUT;
+  return yield* directory
+    ? fs.makeTempDirectory({ directory, prefix })
+    : fs.makeTempDirectoryScoped({ prefix });
+});
+
+const androidBuild = Effect.fn("nativeClient.androidBuild")(function* (
+  android: string,
+  args: string[],
+) {
+  const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
+  const leased = (yield* HostProcess.Environment).CCODE_BUILD_OUTPUT;
+  let output = path.join(android, "app/build");
+  if (leased) {
+    const scratch = yield* buildScratch("gradle-");
+    const init = path.join(scratch, "output.gradle");
+    yield* fs.writeFileString(
+      init,
+      `gradle.beforeProject { project ->
+  if (project.path == ':app') {
+    project.layout.buildDirectory.set(new File(System.getProperty('ccode.output')))
+  }
+}
+`,
+    );
+    output = path.join(scratch, "app");
+    args = [
+      ...args,
+      "--init-script",
+      init,
+      "-Dccode.output=" + output,
+      "--project-cache-dir",
+      path.join(scratch, "cache"),
+    ];
+  }
+  yield* command(
+    path.join(android, (yield* HostProcess.Platform) === "win32" ? "gradlew.bat" : "gradlew"),
+    args,
+    true,
+    android,
+  );
+  return output;
+});
+
 const buildExpo = Effect.fn("nativeClient.buildExpo")(function* (
   platform: NativePlatform,
   abi: string | null,
@@ -791,19 +839,17 @@ const buildExpo = Effect.fn("nativeClient.buildExpo")(function* (
   if (platform === "android") {
     yield* prebuildAndroid(app, prebuild);
     const android = path.join(app, "android");
-    yield* command(
-      path.join(android, (yield* HostProcess.Platform) === "win32" ? "gradlew.bat" : "gradlew"),
-      ["app:assembleDebug", `-PreactNativeArchitectures=${abi}`],
-      true,
-      android,
-    );
+    const output = yield* androidBuild(android, [
+      "app:assembleDebug",
+      `-PreactNativeArchitectures=${abi}`,
+    ]);
     return yield* fs.copyFile(
-      path.join(android, "app/build/outputs/apk/debug", artifactNames.android),
+      path.join(output, "outputs/apk/debug", artifactNames.android),
       path.join(staging, artifactNames.android),
     );
   }
   yield* prebuild;
-  const output = yield* fs.makeTempDirectoryScoped({ prefix: "t3-native-client-" });
+  const output = yield* buildScratch("t3-native-client-");
   yield* command("pod", ["install"], true, path.join(app, "ios"));
   // One device-independent arm64 simulator build installs on every iPhone and iPad simulator.
   yield* command(
@@ -846,19 +892,17 @@ const buildNitro = Effect.fn("nativeClient.buildNitro")(function* (
   yield* command("vp", ["run", "prepare:native"], true);
   if (platform === "android") {
     const android = path.join(app, "android");
-    yield* command(
-      path.join(android, (yield* HostProcess.Platform) === "win32" ? "gradlew.bat" : "gradlew"),
-      [":app:assembleDebug", `-PnitroUIAbis=${abi}`],
-      true,
-      android,
-    );
+    const output = yield* androidBuild(android, [":app:assembleDebug", `-PnitroUIAbis=${abi}`]);
     return yield* fs.copyFile(
-      path.join(android, "app/build/outputs/apk/debug", artifactNames.android),
+      path.join(output, "outputs/apk/debug", artifactNames.android),
       path.join(staging, artifactNames.android),
     );
   }
   // The CLI's own DerivedData, so a rebuild after a native edit is incremental.
-  const output = path.join(app, ".nitro/build");
+  const output = path.join(
+    (yield* HostProcess.Environment).CCODE_BUILD_OUTPUT ?? app,
+    ".nitro/build",
+  );
   yield* command(
     "xcrun",
     [
@@ -1153,7 +1197,12 @@ export const resolveArtifact = Effect.fn("nativeClient.resolveArtifact")(functio
   const path = yield* Path.Path;
   const app = yield* ClientApp;
   const key = clientKey(app, platform, abi, fingerprint);
-  const directory = path.join(home, ".cache/t3code/native-clients/artifacts", key);
+  const leased = (yield* HostProcess.Environment).CCODE_BUILD_OUTPUT;
+  const shared = path.join(home, ".cache/t3code/native-clients/artifacts", key);
+  const directory =
+    leased && !(yield* fs.exists(path.join(shared, app.artifactNames[platform])))
+      ? path.join(leased, "native-clients/artifacts", key)
+      : shared;
   const artifact = { directory, file: path.join(directory, app.artifactNames[platform]) };
   if (yield* fs.exists(artifact.file)) {
     yield* Console.error(`Using cached client ${key}.`);

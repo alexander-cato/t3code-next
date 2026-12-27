@@ -11,10 +11,26 @@ export const OrchestratorResourceInput = Schema.Struct({
   hostId: Schema.optional(DeviceHostId),
   targets: Schema.optional(Schema.Array(DeviceId).check(Schema.isBetweenLength(1, 32))),
   leaseId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
+  minFreeGiB: Schema.optional(Schema.Finite.check(Schema.isGreaterThan(0))),
+  stopFreeGiB: Schema.optional(Schema.Finite.check(Schema.isGreaterThan(0))),
+  keepOutput: Schema.optional(Schema.Boolean),
   cleanup: Schema.optional(Schema.Boolean),
 });
 export type OrchestratorResourceInput = typeof OrchestratorResourceInput.Type;
 
+const Disk = {
+  minFreeGiB: Schema.Number,
+  stopFreeGiB: Schema.Number,
+  freeGiB: Schema.NullOr(Schema.Number),
+};
+const Waiting = Schema.Struct({
+  leaseId: Schema.String,
+  threadId: ThreadId,
+  projectId: ProjectId,
+  position: Schema.Number,
+  reason: Schema.String,
+  ...Disk,
+});
 const Lease = Schema.Struct({
   leaseId: Schema.String,
   threadId: ThreadId,
@@ -22,12 +38,20 @@ const Lease = Schema.Struct({
   kind: Kind,
   hostId: Schema.optionalKey(DeviceHostId),
   target: Schema.optionalKey(DeviceId),
+  outputDir: Schema.optionalKey(Schema.String),
+  keepOutput: Schema.optionalKey(Schema.Boolean),
+  disk: Schema.optionalKey(Schema.Struct(Disk)),
   expiresAt: IsoDateTime,
 });
 export type OrchestratorResourceLease = typeof Lease.Type;
 
 export const OrchestratorResourceResult = Schema.Union([
-  Schema.Struct({ status: Schema.Literal("listed"), leases: Schema.Array(Lease) }),
+  Schema.Struct({
+    status: Schema.Literal("listed"),
+    leases: Schema.Array(Lease),
+    queue: Schema.optionalKey(Schema.Array(Waiting)),
+  }),
+  Schema.Struct({ status: Schema.Literal("queued"), ...Waiting.fields }),
   Schema.Struct({ status: Schema.Literal("reserved"), ...Lease.fields }),
   Schema.Struct({ status: Schema.Literal("busy"), owners: Schema.Array(ThreadId) }),
   Schema.Struct({ status: Schema.Literal("released") }),

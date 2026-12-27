@@ -1,3 +1,5 @@
+import * as FileSystem from "effect/FileSystem";
+import { BuildDisk, makeBuildQueue } from "../orchestrators/BuildQueue.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -442,13 +444,13 @@ it.effect(
       const leases = results.map((result) => decodeResource(result.structuredContent));
       const winner = leases.find((result) => result.status === "reserved")!;
       const loser = winner.threadId === other ? threadId : other;
-      expect(leases).toContainEqual({ status: "busy", owners: [winner.threadId] });
+      expect(leases).toContainEqual(expect.objectContaining({ status: "queued", position: 1 }));
       expect((yield* call(winner.threadId, build)).structuredContent).toMatchObject({
         leaseId: winner.leaseId,
       });
       const release = { action: "release", leaseId: winner.leaseId };
       expect((yield* call(loser, release)).isError).toBe(true);
-      expect((yield* call(loser, build)).structuredContent).toMatchObject({ status: "busy" });
+      expect((yield* call(loser, build)).structuredContent).toMatchObject({ status: "queued" });
       yield* TestClock.adjust("61 minutes");
       expect((yield* call(loser, build)).structuredContent).toMatchObject({ status: "reserved" });
       expect((yield* call(winner.threadId, release)).isError).toBe(true);
@@ -481,7 +483,10 @@ it.effect(
       stopping.add(threadId);
       expect((yield* call(threadId, display)).isError).toBe(true);
       expect((yield* call(other, display)).structuredContent).toMatchObject({ status: "reserved" });
-    }).pipe(Effect.provide(layerResourceTest(stopping)));
+    }).pipe(
+      Effect.provide(layerResourceTest(stopping)),
+      Effect.provideService(BuildDisk, async () => 30),
+    );
   },
 );
 
@@ -1114,3 +1119,134 @@ describe("device targeting across hosts", () => {
     ),
   );
 });
+
+it.effect("recovers the build line and cleans only closed, lease-owned output", () =>
+  Effect.gen(function* () {
+    const real = yield* ThreadManagementService.ThreadManagementService;
+    const fs = yield* FileSystem.FileSystem;
+    const next = ThreadId.make("queued-builder");
+    const wakes: string[] = [];
+    let free = 11;
+    let stopped = false;
+    const start = makeBuildQueue().pipe(
+      Effect.provideService(BuildDisk, async () => free),
+      Effect.provideService(ThreadManagementService.ThreadManagementService, {
+        ...real,
+        getThreadShell: (id) =>
+          Effect.succeed({
+            ...McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null }),
+            latestRunStopRequested: stopped && id === threadId,
+          }),
+        dispatch: (command) =>
+          Effect.sync(() => {
+            if (command.type === "message.dispatch") wakes.push(command.threadId);
+            return { sequence: 1, storedEvents: [] };
+          }),
+      }),
+    );
+    const reserve = (id: ThreadId) => ({
+      owner: McpToolAccessTestkit.liveThreadShell(id),
+      input: { action: "reserve" as const, kind: "build" as const, minFreeGiB: 19 },
+    });
+    const output = Effect.fnUntraced(function* (queue: Effect.Success<typeof start>, id: ThreadId) {
+      const result = yield* queue(reserve(id));
+      if (result.status !== "reserved" || !result.outputDir)
+        throw new Error("Expected build output");
+      yield* fs.writeFileString(result.outputDir + "/artifact", "compiled");
+      return { ...result, outputDir: result.outputDir };
+    });
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const queue = yield* start;
+        expect(yield* queue(reserve(threadId))).toMatchObject({
+          status: "queued",
+          position: 1,
+          freeGiB: 11,
+          minFreeGiB: 19,
+        });
+        expect(yield* queue(reserve(next))).toMatchObject({ status: "queued", position: 2 });
+        expect(wakes).toEqual([]);
+      }),
+    );
+    free = 20;
+    const first = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const queue = yield* start;
+        yield* queue(undefined);
+        yield* queue(undefined);
+        expect(wakes).toEqual([threadId]);
+        return yield* output(queue, threadId);
+      }),
+    );
+    const queue = yield* start;
+    expect(yield* queue(undefined)).toMatchObject({
+      leases: [{ leaseId: first.leaseId }],
+      queue: [{ threadId: next }],
+    });
+    free = 12;
+    yield* queue(undefined);
+    yield* queue(undefined);
+    expect(wakes).toEqual([threadId, threadId]);
+    stopped = true;
+    yield* queue(undefined);
+    expect(wakes).toEqual([threadId, threadId]);
+    free = 20;
+    yield* queue(undefined);
+    expect(wakes).toEqual([threadId, threadId, next]);
+    const second = yield* output(queue, next);
+    const release = (leaseId: string) =>
+      queue({ owner: reserve(next).owner, input: { action: "release", leaseId } });
+    if ((yield* HostProcess.Platform) === "darwin") {
+      expect(yield* fs.exists(first.outputDir)).toBe(false);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* fs.open(second.outputDir + "/artifact");
+          yield* release(second.leaseId);
+          expect(yield* fs.exists(second.outputDir)).toBe(true);
+        }),
+      );
+      yield* queue(undefined);
+      expect(yield* fs.exists(second.outputDir)).toBe(false);
+      const third = yield* output(queue, next);
+      const outside = yield* fs.makeTempDirectoryScoped();
+      yield* fs.writeFileString(outside + "/sentinel", "safe");
+      yield* fs.symlink(outside, third.outputDir + "/reports");
+      yield* release(third.leaseId);
+      expect(yield* fs.readFileString(outside + "/sentinel")).toBe("safe");
+      const fourth = yield* output(queue, next);
+      yield* fs.rename(fourth.outputDir, fourth.outputDir + "-moved");
+      yield* fs.symlink(outside, fourth.outputDir);
+      yield* release(fourth.leaseId);
+      expect(yield* fs.readFileString(outside + "/sentinel")).toBe("safe");
+      for (const name of [
+        ".git",
+        "worktrees",
+        "library",
+        "reports",
+        "userdata",
+        "CleanShot",
+        "backups",
+        "snapshots",
+        "VMs",
+        "CoreSimulator",
+        "Devices",
+        "guest.utm",
+      ]) {
+        const guarded = yield* output(queue, next);
+        yield* fs.makeDirectory(guarded.outputDir + "/" + name);
+        yield* release(guarded.leaseId);
+        expect(yield* fs.exists(guarded.outputDir + "/" + name)).toBe(true);
+      }
+      const kept = yield* output(queue, next);
+      yield* queue({
+        owner: reserve(next).owner,
+        input: { action: "release", leaseId: kept.leaseId, keepOutput: true },
+      });
+      expect(yield* fs.exists(kept.outputDir)).toBe(true);
+      const fifth = yield* output(queue, next);
+      yield* TestClock.adjust("61 minutes");
+      yield* queue(undefined);
+      expect(yield* fs.exists(fifth.outputDir)).toBe(false);
+    }
+  }).pipe(Effect.provide(layerSupport)),
+);
