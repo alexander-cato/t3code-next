@@ -1816,6 +1816,14 @@ export default function ChatView(props: ChatViewProps) {
     composerRef,
     setThreadError,
   });
+  // The transcript waits on any open question the run waits on, not only the one the composer
+  // shows: an older question the agent did not wait on can sit in front of it.
+  const blockingUserInput = pendingUserInputs.find(userInputBlocksRun);
+  const shellRequest = activeThreadShell?.source?.pendingRuntimeRequest;
+  const shellOnlyBlockingInput =
+    activeThreadShell?.hasPendingUserInput === true &&
+    shellRequest?.blocking !== false &&
+    !pendingUserInputs.some((request) => request.requestId === shellRequest?.id);
   const [heldApprovalRequestIds, setHeldApprovalRequestIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -4753,17 +4761,17 @@ export default function ChatView(props: ChatViewProps) {
                   awaitingUser={
                     activePendingApproval !== null
                       ? "approval"
-                      : (
-                            activePendingUserInput !== null
-                              ? userInputBlocksRun(activePendingUserInput)
-                              : // A secret request has no runtime request; the shell carries it.
-                                activeThreadShell?.hasPendingUserInput === true
-                          )
+                      : blockingUserInput !== undefined ||
+                          // A secret request has no runtime request; the shell carries it.
+                          shellOnlyBlockingInput
                         ? "input"
                         : null
                   }
                   awaitingRequestId={
-                    activePendingApproval?.requestId ?? activePendingUserInput?.requestId ?? null
+                    activePendingApproval?.requestId ??
+                    blockingUserInput?.requestId ??
+                    activePendingUserInput?.requestId ??
+                    null
                   }
                   activeTurnStartedAt={hideLiveProgress ? null : activeWorkStartedAt}
                   providerStartingLabel={
