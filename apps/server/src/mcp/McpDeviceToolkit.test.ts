@@ -1182,7 +1182,13 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
           Effect.sync(() => {
             if (command.type === "message.dispatch") {
               wakes.push(command.threadId);
-              modes.push(command.dispatchMode.type);
+              expect(command.dispatchMode.type).toBe("queue_after_active");
+              modes.push(
+                command.notification?.source.kind === "command" &&
+                  command.notification.source.buildDiskWarning
+                  ? "warning"
+                  : "ready",
+              );
             }
             return { sequence: 1, storedEvents: [] };
           }),
@@ -1225,6 +1231,17 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
         const first = yield* output(queue, threadId);
         free = 15;
         expect(yield* queue(reserve(threadId))).toMatchObject({ leaseId: first.leaseId });
+        const request = reserve(threadId);
+        expect(
+          yield* Effect.isFailure(
+            queue({ ...request, input: { ...request.input, minFreeGiB: 25 } }),
+          ),
+        ).toBe(true);
+        expect(yield* queue(undefined)).toMatchObject({ leases: [{ disk: { minFreeGiB: 19 } }] });
+        free = 26;
+        expect(
+          yield* queue({ ...request, input: { ...request.input, minFreeGiB: 25 } }),
+        ).toMatchObject({ disk: { minFreeGiB: 25 } });
         return first;
       }),
     );
@@ -1237,7 +1254,7 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
     yield* queue(undefined);
     yield* queue(undefined);
     expect(wakes).toEqual([threadId, threadId]);
-    expect(modes).toEqual(["queue_after_active", "steer_active"]);
+    expect(modes).toEqual(["ready", "warning"]);
     stopped = true;
     yield* queue(undefined);
     expect(wakes).toEqual([threadId, threadId]);

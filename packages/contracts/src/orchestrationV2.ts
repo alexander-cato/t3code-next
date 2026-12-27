@@ -1865,6 +1865,7 @@ const SubagentNotificationSource = Schema.Struct({
   childThreadId: Schema.optional(ThreadId),
 });
 const CommandNotificationSource = Schema.Struct({
+  buildDiskWarning: Schema.optional(Schema.Literal(true)),
   kind: Schema.Literal("command"),
   commandCount: Schema.optional(PositiveInt),
 });

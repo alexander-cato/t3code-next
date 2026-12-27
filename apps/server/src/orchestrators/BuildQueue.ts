@@ -283,7 +283,8 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
         };
         if (state.held?.threadId === id && state.held) {
           const available = yield* readDisk;
-          const required = state.held.confirmed ? stopFreeGiB : minFreeGiB;
+          const required =
+            state.held.confirmed && minFreeGiB <= state.held.minFreeGiB ? stopFreeGiB : minFreeGiB;
           if (available === null || available < required)
             return yield* invalid(
               `Cannot renew. ${available ?? "Unknown"} GiB free, need ${required} GiB. Existing lease is unchanged.`,
@@ -339,18 +340,12 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
           const text = active.wake
             ? "CCode admitted your queued build. Recheck t3_resource reserve for the current lease and outputDir before building."
             : `CCode build disk warning. ${freeGiB ?? "Unknown"} GiB free, floor ${active.stopFreeGiB} GiB. Pause your build safely and release the lease.`;
-          const targetRunId = active.wake
-            ? null
-            : yield* threads.getThreadShell(active.threadId).pipe(
-                Effect.map((s) => s?.activeRunId),
-                Effect.orElseSucceed(() => null),
-              );
-          const deliver = (steer: RunId | null | undefined) => {
-            const deliveryId = steer ? CommandId.make(key + "-steer") : commandId;
-            return Effect.isSuccess(
+          const sent =
+            (yield* threads.hasAcceptedReceipt(commandId)) ||
+            (yield* Effect.isSuccess(
               threads.dispatch({
                 type: "message.dispatch",
-                commandId: deliveryId,
+                commandId,
                 threadId: active.threadId,
                 messageId: MessageId.make("message:" + key),
                 text,
@@ -358,25 +353,17 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
                 ...(!active.wake
                   ? {
                       notification: {
-                        source: { kind: "command" as const },
+                        source: { kind: "command" as const, buildDiskWarning: true as const },
                         outcome: "updated" as const,
                         summary: text,
                       },
                     }
                   : {}),
-                dispatchMode: steer
-                  ? { type: "steer_active", targetRunId: steer }
-                  : { type: "queue_after_active" },
+                dispatchMode: { type: "queue_after_active" },
                 createdBy: "agent",
                 creationSource: "server",
               }),
-            );
-          };
-          const sent =
-            (yield* threads.hasAcceptedReceipt(commandId)) ||
-            (yield* threads.hasAcceptedReceipt(CommandId.make(key + "-steer"))) ||
-            (targetRunId && (yield* deliver(targetRunId))) ||
-            (yield* deliver(null));
+            ));
           if (sent)
             state = yield* save({
               ...state,
