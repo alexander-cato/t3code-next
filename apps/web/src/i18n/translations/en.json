@@ -13864,5 +13864,15 @@
   "0408f69f10dfe816": "This machine could not look up the latest version. A newer one may be out.",
   "7e11663d5385e332": "Shared threads",
   "7281db75fc850ed0": "guest link stop sharing revoke end access",
-  "b69a52f49e86a2bd": ["Could not check for provider updates: ", ["machines"]]
+  "b69a52f49e86a2bd": ["Could not check for provider updates: ", ["machines"]],
+  "18958565a9e6b6f4": "Goal paused by a restart",
+  "26c33012cdda4821": "Goal paused at its turn limit",
+  "ea783d897bf94afd": "Goal paused because a turn failed",
+  "909b73b942460484": "Goal paused in Plan mode",
+  "bf2e493c5d6df04d": "Goal paused with its chat",
+  "5260d2928d5a9560": "Goal paused while queued messages are on hold",
+  "b1a508fb843dfe45": "Goal paused because another provider has its own goal here",
+  "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " automatic turn"], "other": [["count"], " automatic turns"] }]],
+  "f7e9eef3990643cb": "Failed to pause goal.",
+  "06792c13c56b04bf": "Pause"
 }

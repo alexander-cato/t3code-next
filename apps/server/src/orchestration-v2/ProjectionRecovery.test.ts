@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
+  CheckpointId,
+  CheckpointScopeId,
   CommandId,
   ContextTransferId,
   EventId,
@@ -15,10 +17,11 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2Run,
+import {
+  GOAL_CONTINUATION_MESSAGE_PREFIX,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
@@ -49,6 +52,7 @@ import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
+import * as Quiescence from "@t3tools/shared/Quiescence";
 import { restartContinuationRun } from "./RestartContinuation.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as Context from "effect/Context";
@@ -1972,6 +1976,69 @@ const delegate = Effect.fnUntraced(function* (parentThreadId: ThreadId) {
   return (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!.childThreadId!;
 });
 
+const finished = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const now = yield* DateTime.now;
+  const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+  const finish = { status: "completed", startedAt: now, completedAt: now } as const;
+  const common = { threadId, runId: run.id, occurredAt: now };
+  return [
+    {
+      ...common,
+      id: EventId.make(`${threadId}:run`),
+      type: "run.updated",
+      payload: { ...run, ...finish },
+    },
+    {
+      ...common,
+      id: EventId.make(`${threadId}:turn`),
+      type: "provider-turn.updated",
+      payload: {
+        id: ProviderTurnId.make(`${threadId}:turn`),
+        providerThreadId: run.providerThreadId!,
+        nodeId: run.rootNodeId!,
+        runAttemptId: run.activeAttemptId,
+        nativeTurnRef: null,
+        ordinal: 1,
+        ...finish,
+      },
+    },
+  ] satisfies OrchestrationV2DomainEvent[];
+});
+
+const runningHelper = (run: OrchestrationV2Run, now: DateTime.Utc) => {
+  const helper = NodeId.make("native-helper");
+  return {
+    id: EventId.make("helper"),
+    type: "subagent.updated",
+    threadId: run.threadId,
+    runId: run.id,
+    nodeId: helper,
+    occurredAt: now,
+    payload: {
+      id: helper,
+      threadId: run.threadId,
+      runId: run.id,
+      parentNodeId: run.rootNodeId!,
+      origin: "provider_native",
+      createdBy: "agent",
+      driver,
+      providerInstanceId,
+      providerThreadId: null,
+      childThreadId: null,
+      nativeTaskRef: null,
+      prompt: "Look something up",
+      title: null,
+      model: null,
+      status: "running",
+      result: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+    },
+  } satisfies OrchestrationV2DomainEvent;
+};
+
 // What the lost process leaves: a finished parent, and a finished child whose helper still runs.
 const seedLostProcess = Effect.fnUntraced(function* (parentThreadId: ThreadId) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1979,69 +2046,13 @@ const seedLostProcess = Effect.fnUntraced(function* (parentThreadId: ThreadId) {
   yield* startThread(parentThreadId);
   const childThreadId = yield* delegate(parentThreadId);
   yield* startThread(lastThreadId);
-  const finished = Effect.fnUntraced(function* (threadId: ThreadId) {
-    const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
-    const finish = { status: "completed", startedAt: now, completedAt: now } as const;
-    const common = { threadId, runId: run.id, occurredAt: now };
-    return [
-      {
-        ...common,
-        id: EventId.make(`${threadId}:run`),
-        type: "run.updated",
-        payload: { ...run, ...finish },
-      },
-      {
-        ...common,
-        id: EventId.make(`${threadId}:turn`),
-        type: "provider-turn.updated",
-        payload: {
-          id: ProviderTurnId.make(`${threadId}:turn`),
-          providerThreadId: run.providerThreadId!,
-          nodeId: run.rootNodeId!,
-          runAttemptId: run.activeAttemptId,
-          nativeTurnRef: null,
-          ordinal: 1,
-          ...finish,
-        },
-      },
-    ] satisfies OrchestrationV2DomainEvent[];
-  });
   const child = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
-  const helper = NodeId.make("native-helper");
   yield* (yield* EventSink.EventSinkV2).write({
     events: [
       ...(yield* finished(parentThreadId)),
       ...(yield* finished(childThreadId)),
       // The child owes its result until this helper ends, and recovering the child ends it.
-      {
-        id: EventId.make("helper"),
-        type: "subagent.updated",
-        threadId: childThreadId,
-        runId: child.id,
-        nodeId: helper,
-        occurredAt: now,
-        payload: {
-          id: helper,
-          threadId: childThreadId,
-          runId: child.id,
-          parentNodeId: child.rootNodeId!,
-          origin: "provider_native",
-          createdBy: "agent",
-          driver,
-          providerInstanceId,
-          providerThreadId: null,
-          childThreadId: null,
-          nativeTaskRef: null,
-          prompt: "Look something up",
-          title: null,
-          model: null,
-          status: "running",
-          result: null,
-          startedAt: now,
-          completedAt: null,
-          updatedAt: now,
-        },
-      },
+      runningHelper(child, now),
     ],
   });
 });
@@ -2209,3 +2220,190 @@ it.effect("a parent resumes its cut turn before it gets a delegated result after
     ),
   );
 });
+
+it.effect.each([
+  { waitsFor: "helper", continues: true },
+  { waitsFor: "helper", continues: false },
+  // The watch outlasts recovery and ends just before activation, so only its own reaction is left.
+  { waitsFor: "watch", continues: true },
+  { waitsFor: "checkpoint", continues: true },
+  { waitsFor: "checkpoint", continues: false },
+  { waitsFor: "failed checkpoint", continues: true },
+] as const)(
+  "a restart while a goal waits for its $waitsFor starts one turn or pauses it (continue: $continues)",
+  ({ waitsFor, continues }) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("goal");
+      const pullRequest = { host: "github.com", repository: "owner/repository", number: 1 };
+      const watch = (watching: boolean) =>
+        Orchestrator.OrchestratorV2.use((orchestrator) =>
+          orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`watch:${watching}`),
+            threadId,
+            ...pullRequest,
+            watching,
+            link: { url: "https://github.com/owner/repository/pull/1", source: "manual" },
+          }),
+        );
+      const layer = (activation?: Effect.Effect<void>, tracker?: Quiescence.QuiescenceTracker) =>
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "restart-goal" },
+          ProviderAdapterRegistry.layerFromAdapters([adapter]),
+          {
+            runEffectWorker: false,
+            databaseLayer: Layer.succeed(SqlClient.SqlClient, sql),
+            continueThreadsAfterServerUpdate: continues,
+          },
+        ).pipe(
+          Layer.provide(Layer.succeed(ServerActivation, activation)),
+          Layer.provide(
+            Layer.succeed(Quiescence.Quiescence, tracker ?? Quiescence.makeController().tracker),
+          ),
+        );
+
+      const failed = waitsFor === "failed checkpoint";
+      const checkpoint = waitsFor === "checkpoint" || failed;
+      const resumes = continues && !failed;
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* startThread(threadId);
+        if (waitsFor === "watch") yield* watch(true);
+        const { thread, runs } = yield* orchestrator.getThreadProjection(threadId);
+        const now = yield* DateTime.now;
+        if (checkpoint)
+          yield* (yield* EffectOutbox.EffectOutboxV2).enqueue([
+            {
+              id: `effect:checkpoint.capture:${runs[0]!.id}`,
+              commandId: CommandId.make("capture"),
+              threadId,
+              request: {
+                type: "checkpoint.capture",
+                runId: runs[0]!.id,
+                scopeId: CheckpointScopeId.make("scope"),
+              },
+            },
+          ]);
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              id: EventId.make("goal"),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...thread,
+                goal: { objective: "Ship", status: "active", appOwned: true, goalId: "one" },
+              },
+            },
+            ...(waitsFor === "helper" ? [runningHelper(runs[0]!, now)] : []),
+            ...(yield* finished(threadId)),
+          ],
+        });
+      }).pipe(Effect.provide(layer()));
+
+      const activated = yield* Deferred.make<void>();
+      // The goal's reaction to the helper either starts a turn or waits for activation.
+      const reacted = yield* Deferred.make<void>();
+      const started = yield* Deferred.make<void>();
+      const activation = Effect.currentSpan.pipe(
+        Effect.option,
+        // Services parked at startup wait for activation too.
+        Effect.flatMap((span) =>
+          Option.getOrUndefined(span)?.name === "Orchestrator.settleAppGoal"
+            ? Deferred.succeed(reacted, undefined)
+            : Effect.void,
+        ),
+        Effect.andThen(Deferred.await(activated)),
+      );
+      const quiescence = Quiescence.makeController();
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        yield* orchestrator.streamDomainEventsFrom(0).pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "message.updated" &&
+              event.payload.id.startsWith(GOAL_CONTINUATION_MESSAGE_PREFIX),
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.andThen(Deferred.succeed(reacted, undefined)),
+          Effect.andThen(Deferred.succeed(started, undefined)),
+          Effect.forkScoped,
+        );
+        const drain = outbox.reconcileAfterProcessLoss;
+        // Only the helper ends during recovery with nothing else to wait for.
+        if (waitsFor === "helper")
+          Object.assign(outbox, {
+            reconcileAfterProcessLoss: Deferred.await(reacted).pipe(Effect.andThen(drain)),
+          });
+
+        // Startup as the server runs it: recover, settle goals and delegated tasks, then activate.
+        yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).recover;
+        yield* orchestrator.recoverDelegatedTasks;
+        if (waitsFor === "watch") yield* watch(false);
+        yield* Deferred.succeed(activated, undefined);
+        yield* quiescence.awaitIdle;
+        if (checkpoint) {
+          const before = yield* orchestrator.getThreadProjection(threadId);
+          assert.strictEqual(before.runs.length, 1);
+          assert.strictEqual(before.thread.goal?.status, continues ? "active" : "paused");
+          const run = before.runs[0]!;
+          const worker = { workerId: "worker" };
+          const first = Option.getOrThrow(yield* outbox.claimNext(worker));
+          assert.strictEqual(first.request.type, "checkpoint.capture");
+          assert.isTrue(
+            yield* outbox.retry({ ...worker, effectId: first.id, error: "temporary", delayMs: 0 }),
+          );
+          const capture = Option.getOrThrow(yield* outbox.claimNext(worker));
+          assert.strictEqual(capture.id, first.id);
+          if (failed) {
+            assert.isTrue(
+              yield* outbox.fail({ ...worker, effectId: capture.id, error: "permanent" }),
+            );
+            yield* orchestrator.streamDomainEventsFrom(0).pipe(
+              Stream.filter(
+                (event) =>
+                  event.threadId === threadId &&
+                  event.type === "thread.metadata-updated" &&
+                  event.payload.goal?.status === "paused",
+              ),
+              Stream.take(1),
+              Stream.runDrain,
+            );
+          } else {
+            yield* outbox.succeed({ effectId: capture.id, workerId: "worker" });
+            yield* (yield* EventSink.EventSinkV2).write({
+              events: [
+                {
+                  id: EventId.make("captured"),
+                  type: "run.updated",
+                  threadId,
+                  runId: run.id,
+                  occurredAt: yield* DateTime.now,
+                  payload: { ...run, checkpointId: CheckpointId.make("checkpoint") },
+                },
+              ],
+            });
+            if (continues) yield* Deferred.await(started);
+          }
+          yield* quiescence.awaitIdle;
+        }
+
+        const { thread, runs } = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          runs.map((run) => run.status),
+          resumes ? ["completed", "starting"] : ["completed"],
+        );
+        assert.strictEqual(thread.goal?.status, resumes ? "active" : "paused");
+        assert.strictEqual(thread.goal?.pauseReason, resumes ? undefined : "restart");
+        const claimed = Option.getOrUndefined(yield* outbox.claimNext({ workerId: "worker" }));
+        assert.deepEqual(
+          claimed?.request,
+          resumes ? { type: "provider-turn.start", runId: runs.at(-1)!.id } : undefined,
+        );
+      }).pipe(Effect.provide(layer(activation, quiescence.tracker)));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

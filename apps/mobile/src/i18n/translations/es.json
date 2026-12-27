@@ -8798,5 +8798,15 @@
   "3ef224a6d1edb064": "No se pudo buscar actualizaciones",
   "0408f69f10dfe816": "Esta máquina no pudo consultar la última versión. Puede que haya una más reciente.",
   "b69a52f49e86a2bd": ["No se pudieron comprobar las actualizaciones de proveedores: ", ["machines"]],
-  "7281db75fc850ed0": "enlace de invitado dejar de compartir revocar quitar acceso"
+  "7281db75fc850ed0": "enlace de invitado dejar de compartir revocar quitar acceso",
+  "18958565a9e6b6f4": "Objetivo en pausa tras un reinicio",
+  "26c33012cdda4821": "Objetivo en pausa al alcanzar el límite de turnos",
+  "ea783d897bf94afd": "Objetivo en pausa porque falló un turno",
+  "909b73b942460484": "Objetivo en pausa en modo Plan",
+  "bf2e493c5d6df04d": "Objetivo en pausa junto con su chat",
+  "5260d2928d5a9560": "Objetivo en pausa mientras los mensajes en cola están retenidos",
+  "b1a508fb843dfe45": "Objetivo en pausa porque otro proveedor tiene su propio objetivo aquí",
+  "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " turno automático"], "other": [["count"], " turnos automáticos"] }]],
+  "fbaf54bd2e9604ee": "Pausar objetivo",
+  "5b7b15cba30c0188": "Informe del agente"
 }

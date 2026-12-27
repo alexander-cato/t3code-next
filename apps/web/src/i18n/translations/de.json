@@ -14685,5 +14685,15 @@
   "0408f69f10dfe816": "Dieser Rechner konnte die neueste Version nicht abfragen. Möglicherweise gibt es eine neuere.",
   "7e11663d5385e332": "Geteilte Threads",
   "7281db75fc850ed0": "Gastlink Freigabe beenden widerrufen Zugriff entziehen",
-  "b69a52f49e86a2bd": ["Anbieter-Updates konnten nicht geprüft werden: ", ["machines"]]
+  "b69a52f49e86a2bd": ["Anbieter-Updates konnten nicht geprüft werden: ", ["machines"]],
+  "18958565a9e6b6f4": "Ziel nach einem Neustart pausiert",
+  "26c33012cdda4821": "Ziel am Rundenlimit pausiert",
+  "ea783d897bf94afd": "Ziel wegen einer fehlgeschlagenen Runde pausiert",
+  "909b73b942460484": "Ziel im Planmodus pausiert",
+  "bf2e493c5d6df04d": "Ziel mit seinem Chat pausiert",
+  "5260d2928d5a9560": "Ziel pausiert, solange Nachrichten in der Warteschlange angehalten sind",
+  "b1a508fb843dfe45": "Ziel pausiert, weil ein anderer Anbieter hier ein eigenes Ziel hat",
+  "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " automatische Runde"], "other": [["count"], " automatische Runden"] }]],
+  "f7e9eef3990643cb": "Ziel konnte nicht pausiert werden.",
+  "06792c13c56b04bf": "Pausieren"
 }

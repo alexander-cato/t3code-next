@@ -26,6 +26,7 @@ import {
   type OrchestrationV2ForceStopThreadResult,
   type OrchestrationV2Actor,
   type OrchestrationV2Command,
+  type OrchestrationV2ProviderGoal,
   type OrchestrationV2GetTurnItemResult,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ConversationMessage,
@@ -654,6 +655,14 @@ export interface ThreadManagementServiceShape {
     readonly commandId: CommandId;
     readonly json: string;
   }) => Effect.Effect<{ readonly runId: RunId }, ThreadManagementFailure>;
+  /** Records that the running turn achieved, or is blocked on, the goal CCode keeps. */
+  readonly reportGoal: (input: {
+    readonly threadId: ThreadId;
+    readonly commandId: CommandId;
+    readonly goalId: string;
+    readonly outcome: "achieved" | "blocked";
+    readonly note: string;
+  }) => Effect.Effect<OrchestrationV2ProviderGoal | null, ThreadManagementFailure>;
   readonly assertProviderInstanceEnabled: (input: {
     readonly projectId: ProjectId;
     readonly commandId: CommandId;
@@ -1441,6 +1450,35 @@ const make = Effect.gen(function* () {
     );
   }, Effect.scoped);
 
+  const reportGoal: ThreadManagementServiceShape["reportGoal"] = Effect.fn(
+    "ThreadManagementService.reportGoal",
+  )(function* (input) {
+    const records = yield* orchestrator.getThreadRecords(input.threadId, ["runs"], {
+      runStatuses: ["preparing", "starting", "running", "waiting"],
+      includeLatestRun: true,
+    });
+    const run = latestActiveRun(records) ?? latestRun(records);
+    if (run === undefined) {
+      return yield* new Orchestrator.OrchestratorDispatchError({
+        commandId: input.commandId,
+        commandType: "thread.goal.update",
+        cause: "This thread has no turn to report the goal from.",
+      });
+    }
+    yield* dispatch({
+      type: "thread.goal.update",
+      commandId: input.commandId,
+      threadId: input.threadId,
+      change: {
+        type: input.outcome === "achieved" ? "achieve" : "block",
+        runId: run.id,
+        goalId: input.goalId,
+        note: input.note,
+      },
+    });
+    return (yield* orchestrator.getThreadRecords(input.threadId, [])).thread.goal ?? null;
+  });
+
   const waitForThread: ThreadManagementServiceShape["waitForThread"] = Effect.fn(
     "ThreadManagementService.waitForThread",
   )(function* (input) {
@@ -1899,10 +1937,14 @@ const make = Effect.gen(function* () {
               ? []
               : (["runtime-request.updated"] as const)),
             ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
-            // What delegated work reads besides runs: tasks and their
-            // deliveries, and a provider thread's background tasks.
+            // What delegated work reads besides runs: tasks and their deliveries, a provider
+            // thread's background tasks, and a goal that can pause between turns.
             ...(untilDelegatedWorkSettled
-              ? (["subagent.updated", "provider-thread.updated"] as const)
+              ? ([
+                  "subagent.updated",
+                  "provider-thread.updated",
+                  "thread.metadata-updated",
+                ] as const)
               : []),
           ] as const
         ).map((eventType) =>
@@ -3078,6 +3120,7 @@ const make = Effect.gen(function* () {
     sendToThread,
     steerQueuedRun,
     submitRunOutput,
+    reportGoal,
     assertProviderInstanceEnabled,
     isProviderInstanceEnabledForProject,
     hasReceipt,

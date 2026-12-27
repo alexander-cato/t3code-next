@@ -14467,5 +14467,15 @@
   "0408f69f10dfe816": "Cette machine n’a pas pu rechercher la dernière version. Une version plus récente existe peut-être.",
   "7e11663d5385e332": "Fils partagés",
   "7281db75fc850ed0": "lien invité arrêter le partage révoquer retirer l'accès",
-  "b69a52f49e86a2bd": ["Impossible de vérifier les mises à jour des fournisseurs : ", ["machines"]]
+  "b69a52f49e86a2bd": ["Impossible de vérifier les mises à jour des fournisseurs : ", ["machines"]],
+  "18958565a9e6b6f4": "Objectif suspendu après un redémarrage",
+  "26c33012cdda4821": "Objectif suspendu à la limite de tours",
+  "ea783d897bf94afd": "Objectif suspendu après l’échec d’un tour",
+  "909b73b942460484": "Objectif suspendu en mode Plan",
+  "bf2e493c5d6df04d": "Objectif suspendu avec sa conversation",
+  "5260d2928d5a9560": "Objectif suspendu tant que les messages en file sont en attente",
+  "b1a508fb843dfe45": "Objectif suspendu car un autre fournisseur a son propre objectif ici",
+  "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " tour automatique"], "other": [["count"], " tours automatiques"] }]],
+  "f7e9eef3990643cb": "Impossible de mettre l'objectif en pause.",
+  "06792c13c56b04bf": "Mettre en pause"
 }

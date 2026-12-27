@@ -133,6 +133,7 @@ import type {
   ThreadStructure,
   ThreadStructureVisibleTurnItem,
 } from "@t3tools/client-runtime/state/models";
+import { lateGoalStopTarget } from "@t3tools/client-runtime/state/thread-execution";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
@@ -1456,8 +1457,27 @@ function ThreadRouteContent(
           composer.interruptibleRunId ?? worktreeSetup?.startedAt,
         ])
       : null;
-  const stopConfirmedRun = useStableCallback(async (target: string) => {
-    if (!selectedThread || target !== stopTarget) return;
+  const stopGoal = selectedThread?.goal;
+  const stopConfirmedRun = useStableCallback(async (target: string, goal: typeof stopGoal) => {
+    if (!selectedThread) return;
+    if (target !== stopTarget) {
+      const late = lateGoalStopTarget({
+        requestedGoal: goal,
+        goal: selectedThread.goal,
+        liveRunId: composer.interruptibleRunId,
+        runs: selectedThreadDetail?.runs,
+      });
+      if (
+        late !== null &&
+        readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope)
+      ) {
+        void interruptThreadTurn({
+          environmentId: selectedThread.environmentId,
+          input: { threadId: selectedThread.id, ...late },
+        });
+      }
+      return;
+    }
     confirmedStopTargetsRef.current.add(target);
     if (awaitingBootstrapTurn) {
       const result = await handleCancelWorktreeSetup();
@@ -1471,7 +1491,7 @@ function ThreadRouteContent(
   const handleRequestStopThread = () => {
     if (!selectedThread || stopTarget === null) return;
     if (confirmedStopTargetsRef.current.has(stopTarget)) {
-      void stopConfirmedRun(stopTarget);
+      void stopConfirmedRun(stopTarget, stopGoal);
       return;
     }
     Dialog.confirm({
@@ -1479,7 +1499,7 @@ function ThreadRouteContent(
       message: gt`Stop ${{ label: selectedThread.title }}?`,
       confirmText: gt({ context: "verb, confirm button" })`Stop`,
       destructive: true,
-      onConfirm: () => void stopConfirmedRun(stopTarget),
+      onConfirm: () => void stopConfirmedRun(stopTarget, stopGoal),
     });
   };
   const startLocalThread = useAtomCommand(threadEnvironment.startTurn, "work locally");

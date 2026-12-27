@@ -15276,5 +15276,15 @@
   "0408f69f10dfe816": "Ta maszyna nie mogła sprawdzić najnowszej wersji. Może być dostępna nowsza.",
   "7e11663d5385e332": "Udostępnione wątki",
   "7281db75fc850ed0": "link gościa przestań udostępniać cofnij zakończ dostęp",
-  "b69a52f49e86a2bd": ["Nie udało się sprawdzić aktualizacji dostawców: ", ["machines"]]
+  "b69a52f49e86a2bd": ["Nie udało się sprawdzić aktualizacji dostawców: ", ["machines"]],
+  "18958565a9e6b6f4": "Cel wstrzymany po ponownym uruchomieniu",
+  "26c33012cdda4821": "Cel wstrzymany po osiągnięciu limitu tur",
+  "ea783d897bf94afd": "Cel wstrzymany z powodu nieudanej tury",
+  "909b73b942460484": "Cel wstrzymany w trybie Plan",
+  "bf2e493c5d6df04d": "Cel wstrzymany wraz z czatem",
+  "5260d2928d5a9560": "Cel wstrzymany, gdy wiadomości w kolejce są zatrzymane",
+  "b1a508fb843dfe45": "Cel wstrzymany, ponieważ inny dostawca ma tu własny cel",
+  "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " automatyczna tura"], "few": [["count"], " automatyczne tury"], "many": [["count"], " automatycznych tur"], "other": [["count"], " automatycznej tury"] }]],
+  "f7e9eef3990643cb": "Nie udało się wstrzymać celu.",
+  "06792c13c56b04bf": "Wstrzymaj"
 }

@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  OrchestrationV2ProviderGoalStatus,
   OrchestrationV2ThreadForkSourcePoint,
   OrchestrationV2ContextTransfer,
   OrchestrationV2DispatchCommandResult,
@@ -331,6 +332,22 @@ const ScheduledTaskMemoryTool = Tool.make("t3_scheduled_task_memory", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const GoalTool = Tool.make("t3_goal", {
+  ...commandTool,
+  description:
+    "Report on the thread goal a message gave you, not on your own native goal. `achieved`: done and verified. `blocked`: an external blocker you cannot resolve stops all progress; not difficulty or unfinished work. `note`: the result or the blocker.",
+  parameters: Schema.Struct({
+    goalId: TrimmedNonEmptyString,
+    status: Schema.Literals(["achieved", "blocked"]),
+    note: TrimmedNonEmptyString.check(Schema.isMaxLength(4000)),
+  }),
+  success: Schema.Struct({ goalStatus: Schema.NullOr(OrchestrationV2ProviderGoalStatus) }),
+})
+  // It writes only the caller's own thread goal, so a read-only or plan-mode agent can report.
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,
   ThreadSearchTool,
@@ -343,4 +360,5 @@ export const ThreadToolkit = Toolkit.make(
   SubmitOutputTool,
   ScheduledTaskReportTool,
   ScheduledTaskMemoryTool,
+  GoalTool,
 );

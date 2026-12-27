@@ -676,6 +676,49 @@ it.effect(
   },
 );
 
+it.effect("waitForThread settles when a goal pauses between turns", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const goal = { objective: "Ship", status: "active", appOwned: true, goalId: "one" } as const;
+    const thread = { ...makeThread(ThreadId.make("thread:goal-wait"), now), goal };
+    const done = makeRun(thread.id, RunId.make("goal-turn"), now, {
+      status: "completed",
+      completedAt: now,
+    });
+    yield* sink.write({
+      events: [threadCreatedEvent("goal-thread", thread), runEvent("goal", "run.created", done)],
+    });
+    const waiter = yield* threads
+      .waitForThread({
+        threadId: thread.id,
+        projectId: thread.projectId,
+        runId: done.id,
+        untilDelegatedWorkSettled: true,
+        timeoutMs: 15_000,
+      })
+      .pipe(Effect.forkChild);
+    yield* TestClock.adjust("50 millis");
+    expect(waiter.pollUnsafe()).toBeUndefined();
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("goal-paused"),
+          type: "thread.metadata-updated",
+          threadId: thread.id,
+          occurredAt: now,
+          payload: { ...thread, goal: { ...goal, status: "paused" } },
+        },
+      ],
+    });
+    expect(yield* Fiber.join(waiter)).toMatchObject({
+      timedOut: false,
+      resultRun: { id: done.id },
+    });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
 /** A queued message that Send now moved into the running turn, and named waits on it. */
 const promotedMessage = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
