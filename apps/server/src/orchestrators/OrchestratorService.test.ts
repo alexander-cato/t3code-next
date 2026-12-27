@@ -2192,6 +2192,21 @@ it.effect(
         });
         expect(yield* store.turnNote(global)).not.toContain("Run all integration tests");
         expect(yield* store.turnNote(ann)).toContain("Run all integration tests");
+        const { version } = yield* service.readFile(lead, "preferences.md");
+        yield* service.writeFile({
+          orchestratorThreadId: lead,
+          path: "preferences.md",
+          expectedVersion: version,
+          text: [...Array.from({ length: 300 }, () => `- ${"x".repeat(98)}`), "- Last rule"].join(
+            "\n",
+          ),
+        });
+        const long = yield* store.turnNote(lead);
+        expect(long).toContain(`- ${"x".repeat(98)}\\n- ${"x".repeat(98)}"`);
+        expect(long).toContain(
+          `the last 103 lines of ${store.directory(projectId)}/preferences.md did not fit here`,
+        );
+        expect(long).not.toContain("- Last rule");
         put(global, working("global", { runtimeMode: "approval-required" }));
         expect(yield* store.turnNote(lead)).not.toContain("Keep updates concise");
         const restricted = yield* Effect.flip(

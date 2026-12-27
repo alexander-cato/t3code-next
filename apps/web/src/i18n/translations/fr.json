@@ -13258,6 +13258,8 @@
   "c52c3c43d7e96c31": ["Supprimer ", ["path"]],
   "0eb23bc972038faf": "Ce fichier a changé depuis que vous avez commencé à le modifier. Rechargez pour le voir, vos modifications seront perdues.",
   "de94a8ba841e3a69": "Recharger",
+  "8bf1ce1e3a02051d": ["Ce fichier dépasse ", ["limit"], " caractères, et les agents ne reçoivent que les lignes entières qui tiennent. Raccourcissez-le pour que chaque préférence s’applique."],
+  "9e9c853cba9a6f64": [["count", "plural", { "one": "Les agents ne reçoivent pas la dernière ligne", "other": ["Les agents ne reçoivent pas les ", ["count"], " dernières lignes"] }]],
   "486adb324c7c5bf8": "L’orchestrateur et ses agents lisent et modifient ces fichiers.",
   "190008a0db0e2963": "Aucun fichier pour l’instant. Ajoutez des notes, des specs ou des décisions que chaque agent doit connaître.",
   "e09a36ef3ffd9115": "Unsaved",

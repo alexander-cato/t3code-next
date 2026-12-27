@@ -3,10 +3,11 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   isGlobalOrchestratorThreadId,
   ORCHESTRATOR_CONTEXT_FILE_MAX_CHARS,
+  ORCHESTRATOR_PREFERENCES_MAX_CHARS,
   type OrchestratorContextFile,
 } from "@t3tools/contracts/orchestrators";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useLocale, useMessages } from "gt-react";
 import {
   BookOpenIcon,
   CheckIcon,
@@ -48,6 +49,9 @@ import {
 } from "./orchestratorWorkspace.logic";
 
 import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
+
+const unsentLinesLabel = (gt: ReturnType<typeof useGT>, count: number) =>
+  gt`${plural({ count }, { one: "Agents do not get the last line", other: part`Agents do not get the last ${{ count }} lines` })}`;
 
 /** The plain files an orchestrator and its agents share. */
 export function OrchestratorContext({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
@@ -108,6 +112,7 @@ export function OrchestratorContext({ threadRef }: { readonly threadRef: ScopedT
         threadRef={threadRef}
         path={openPath}
         updatedAt={files.find((file) => file.path === openPath)?.updatedAt ?? null}
+        unsentLines={files.find((file) => file.path === openPath)?.unsentLines ?? 0}
         onBack={() => useOrchestratorPanelStore.getState().setOpenFile(threadRef, null)}
       />
     );
@@ -346,7 +351,11 @@ function ContextFileGroup({
                   <span className="flex min-w-0 font-mono text-xs text-foreground">
                     <MiddleTruncate value={displayPath} />
                   </span>
-                  {subtitle ? (
+                  {file.unsentLines ? (
+                    <span className="truncate text-warning-foreground text-xs">
+                      {unsentLinesLabel(gt, file.unsentLines)}
+                    </span>
+                  ) : subtitle ? (
                     <span className="truncate text-muted-foreground text-xs">{subtitle}</span>
                   ) : null}
                 </span>
@@ -443,16 +452,20 @@ function ContextFileEditor({
   threadRef,
   path,
   updatedAt,
+  unsentLines,
   onBack,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly path: string;
   /** Null once the file is gone from the folder. */
   readonly updatedAt: string | null;
+  /** As of the last save: what the file list reports. */
+  readonly unsentLines: number;
   readonly onBack: () => void;
 }) {
   const { environmentId, threadId } = threadRef;
   const gt = useGT();
+  const locale = useLocale();
   const messages = useMessages();
   const canWrite = useAtomValue(orchestratorEnvironment.writeFile.permissionAtom(environmentId));
   const write = useAtomCommand(orchestratorEnvironment.writeFile, { reportFailure: false });
@@ -659,6 +672,15 @@ function ContextFileEditor({
           >
             {query.error ? gt`Retry` : gt({ context: "reload a file from disk" })`Reload`}
           </Button>
+        </div>
+      ) : null}
+
+      {unsentLines > 0 ? (
+        <div role="status" className="grid gap-0.5 text-xs">
+          <p className="font-medium text-warning-foreground">{unsentLinesLabel(gt, unsentLines)}</p>
+          <p className="text-muted-foreground">
+            {gt`This file is over ${{ limit: ORCHESTRATOR_PREFERENCES_MAX_CHARS.toLocaleString(locale) }} characters, and agents get only the whole lines that fit. Shorten it so every preference applies.`}
+          </p>
         </div>
       ) : null}
 

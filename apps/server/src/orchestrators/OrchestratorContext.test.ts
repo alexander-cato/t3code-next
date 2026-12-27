@@ -62,3 +62,41 @@ it.effect("nothing outside the folder can be listed, read or written", () =>
     expect(yield* fs.readFileString(path.join(outside, "secret.md"))).toBe("secret");
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("a long preferences.md keeps whole lines and reports the ones left out", () =>
+  Effect.gen(function* () {
+    const { fs, path, root } = yield* folders;
+    expect(OrchestratorContext.fitPreferences("- one\n- two\n", 11)).toEqual({
+      text: "- one\n- two",
+      unsentLines: 0,
+    });
+    expect(OrchestratorContext.fitPreferences("- one\n- two\n\n- three\n- four", 12)).toEqual({
+      text: "- one\n- two",
+      unsentLines: 2,
+    });
+    expect(OrchestratorContext.fitPreferences("- one\n- two", 10)).toEqual({
+      text: "- one",
+      unsentLines: 1,
+    });
+    expect(OrchestratorContext.fitPreferences("a line longer than the limit", 10)).toEqual({
+      text: "",
+      unsentLines: 1,
+    });
+
+    const rule = `- ${"x".repeat(98)}`;
+    yield* fs.makeDirectory(path.join(root, "library"), { recursive: true });
+    yield* fs.writeFileString(
+      path.join(root, "preferences.md"),
+      Array.from({ length: 203 }, () => rule).join("\n"),
+    );
+    yield* fs.writeFileString(path.join(root, "library", "preferences.md"), rule.repeat(300));
+    yield* fs.writeFileString(path.join(root, "notes.md"), rule.repeat(300));
+    expect(
+      (yield* OrchestratorContext.listFiles(root)).map((file) => [file.path, file.unsentLines]),
+    ).toEqual([
+      ["notes.md", undefined],
+      ["preferences.md", 5],
+      ["library/preferences.md", undefined],
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

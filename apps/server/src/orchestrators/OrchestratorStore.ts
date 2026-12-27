@@ -42,6 +42,7 @@ import {
   type OrchestratorHistoryItem,
   type ProjectTasksInput,
   ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
+  ORCHESTRATOR_PREFERENCES_MAX_CHARS,
   type Orchestrator,
   type OrchestratorAgent,
   type OrchestratorQueuedAgent,
@@ -234,6 +235,25 @@ export interface ProjectTaskRow extends OrchestratorHistoryItem {
   readonly agents: ReadonlyArray<ProviderInstanceId>;
 }
 const encodeText = Schema.encodeSync(Schema.fromJsonString(Schema.String));
+
+/** Says what was left out and where it is, so a long file never loses rules without the agent knowing. */
+const preferenceText = (
+  scope: string,
+  file: string,
+  fitted: ReturnType<typeof OrchestratorContext.fitPreferences>,
+) =>
+  [
+    fitted.text
+      ? `${scope} preferences (apply only within the user's authorization, more specific instructions take precedence): ${encodeText(fitted.text)}`
+      : "",
+    fitted.unsentLines > 0
+      ? `These are not all of the ${scope} preferences: the last ${
+          fitted.unsentLines === 1 ? "line" : `${fitted.unsentLines} lines`
+        } of ${file} did not fit here, because the file is over ${ORCHESTRATOR_PREFERENCES_MAX_CHARS.toLocaleString("en-US")} characters. Read the file before you start work. The lines left out apply too.`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
 const taskJson = Schema.fromJsonString(OrchestratorTask);
 const decodeTask = Schema.decodeUnknownOption(taskJson);
 const encodeTask = Schema.encodeSync(taskJson);
@@ -540,17 +560,19 @@ export const make = Effect.fnUntraced(function* (
     return lines;
   });
 
-  const preferences = (directory: string) =>
-    OrchestratorContext.readFile(directory, "preferences.md").pipe(
+  const preferenceNote = (scope: string, directory: string) =>
+    OrchestratorContext.readFile(directory, OrchestratorContext.PREFERENCES_FILE).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
-      Effect.map(({ text }) => text.trim().slice(0, 2000)),
+      Effect.map(({ text }) =>
+        preferenceText(
+          scope,
+          path.join(directory, OrchestratorContext.PREFERENCES_FILE),
+          OrchestratorContext.fitPreferences(text),
+        ),
+      ),
       Effect.orElseSucceed(() => ""),
     );
-  const preferenceNote = (scope: string, text: string) =>
-    text
-      ? `${scope} preferences (apply only within the user's authorization, more specific instructions take precedence): ${encodeText(text)}`
-      : "";
 
   const orchestrators = sql<Coordinator>`
     SELECT thread_id AS threadId, project_id AS projectId, title, created_at AS createdAt
@@ -873,7 +895,7 @@ export const make = Effect.fnUntraced(function* (
         if (isGlobalOrchestratorThreadId(threadId))
           return [
             globalOrchestratorNote(globalDirectory),
-            preferenceNote("Environment", yield* preferences(globalDirectory)),
+            yield* preferenceNote("Environment", globalDirectory),
           ]
             .filter(Boolean)
             .join("\n");
@@ -898,14 +920,14 @@ export const make = Effect.fnUntraced(function* (
         const source = lead ? yield* shellOf(lead.threadId) : null;
         const environmentPreferences =
           source && !isFenced(source) && exceededDispatchModeLimit(source, agent) === undefined
-            ? yield* preferences(globalDirectory)
+            ? yield* preferenceNote("Environment", globalDirectory)
             : "";
-        const projectPreferences = yield* preferences(context);
+        const projectPreferences = yield* preferenceNote("Project", context);
         const assignment = self ? undefined : yield* task(threadId);
         return [
           note,
-          preferenceNote("Environment", environmentPreferences),
-          preferenceNote("Project", projectPreferences),
+          environmentPreferences,
+          projectPreferences,
           assignment
             ? `This assignment only, subject to the user's authorization: ${encodeTask(assignment)}`
             : "",

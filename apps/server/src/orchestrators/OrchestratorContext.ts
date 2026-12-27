@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import {
   ORCHESTRATOR_CONTEXT_FILE_MAX_CHARS,
+  ORCHESTRATOR_PREFERENCES_MAX_CHARS,
   OrchestratorError,
   type OrchestratorContextFile,
   type OrchestratorFileContent,
@@ -17,6 +18,27 @@ const MAX_FILES = 500;
 const MAX_FILE_BYTES = ORCHESTRATOR_CONTEXT_FILE_MAX_CHARS * 4;
 
 export const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
+
+export const PREFERENCES_FILE = "preferences.md";
+
+/**
+ * What a turn gets of preferences.md: whole lines from the top, so a rule is never cut in half and
+ * the user can tell which lines are missing. Blank lines are not counted as left out.
+ */
+export const fitPreferences = (text: string, limit = ORCHESTRATOR_PREFERENCES_MAX_CHARS) => {
+  const lines = text.trim().split("\n");
+  let kept = 0;
+  let length = -1;
+  for (const line of lines) {
+    length += line.length + 1;
+    if (length > limit) break;
+    kept++;
+  }
+  return {
+    text: lines.slice(0, kept).join("\n").trimEnd(),
+    unsentLines: lines.slice(kept).filter((line) => line.trim() !== "").length,
+  };
+};
 
 const orNull = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.orElseSucceed(() => null));
@@ -36,9 +58,19 @@ export const listFiles = Effect.fn("OrchestratorContext.listFiles")(function* (r
       const info = yield* orNull(fs.lstat(path.join(root, relative)));
       if (info?.type === "Directory") folders.push(relative);
       if (info?.type !== "File") continue;
+      const size = Number(info.size);
+      // A file has at least as many bytes as characters, so a smaller one is never read here.
+      const unsentLines =
+        relative === PREFERENCES_FILE &&
+        size > ORCHESTRATOR_PREFERENCES_MAX_CHARS &&
+        size <= MAX_FILE_BYTES
+          ? fitPreferences((yield* orNull(fs.readFileString(path.join(root, relative)))) ?? "")
+              .unsentLines
+          : 0;
       files.push({
         path: relative,
-        size: Number(info.size),
+        size,
+        ...(unsentLines > 0 ? { unsentLines } : {}),
         updatedAt: DateTime.formatIso(
           Option.match(info.mtime, {
             onNone: () => DateTime.makeUnsafe(0),

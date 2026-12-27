@@ -13167,6 +13167,8 @@
   "c52c3c43d7e96c31": ["Excluir ", ["path"]],
   "0eb23bc972038faf": "Este arquivo mudou desde que você começou a editar. Recarregue para vê-lo e perder suas edições.",
   "de94a8ba841e3a69": "Recarregar",
+  "8bf1ce1e3a02051d": ["Este arquivo tem mais de ", ["limit"], " caracteres, e os agentes recebem apenas as linhas inteiras que cabem. Encurte-o para que todas as preferências sejam aplicadas."],
+  "9e9c853cba9a6f64": [["count", "plural", { "one": "Os agentes não recebem a última linha", "other": ["Os agentes não recebem as últimas ", ["count"], " linhas"] }]],
   "486adb324c7c5bf8": "O orquestrador e seus agentes leem e escrevem estes arquivos.",
   "190008a0db0e2963": "Nenhum arquivo ainda. Adicione notas, especificações ou decisões que todo agente deve conhecer.",
   "e09a36ef3ffd9115": "Unsaved",

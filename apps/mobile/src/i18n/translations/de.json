@@ -6203,6 +6203,8 @@
   "94085cbbb38a0351": "Bereich verbreitern",
   "d80ba0b64baf79e6": "Bereich verschmälern",
   "8451b629b604f32b": [["width"], " Punkte breit"],
+  "8bf1ce1e3a02051d": ["Diese Datei hat mehr als ", ["limit"], " Zeichen, und Agenten erhalten nur die ganzen Zeilen, die hineinpassen. Kürze sie, damit jede Einstellung gilt."],
+  "9e9c853cba9a6f64": [["count", "plural", { "one": "Agenten erhalten die letzte Zeile nicht", "other": ["Agenten erhalten die letzten ", ["count"], " Zeilen nicht"] }]],
   "f5e7433b460e2114": "Projekt nicht hinzugefügt",
   "3b89afbe41e33667": "Ordnerpfad",
   "d9d9a3d7a0cf8739": ["PR #", ["number"]],
