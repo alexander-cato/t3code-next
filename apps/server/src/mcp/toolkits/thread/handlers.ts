@@ -584,7 +584,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                 ),
               );
               const result = yield* threads
-                .dispatch(command)
+                .dispatch({ ...command, keepContextLinks: true })
                 .pipe(Effect.mapError(dispatchFailure));
               return { sequence: result.sequence };
             }
