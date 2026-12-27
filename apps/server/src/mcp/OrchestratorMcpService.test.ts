@@ -3939,6 +3939,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       saved: ScheduledTask = tasks[0]!,
       /** Stores each keyed create under the id its key derives, as the real service does. */
       created?: Ref.Ref<ReadonlyArray<ScheduledTask>>,
+      inputs?: Ref.Ref<ReadonlyArray<ScheduledTaskUpsertInput>>,
     ) =>
       layerOrchestratorMcp({
         wrapGit: (real) =>
@@ -3978,6 +3979,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 ? Effect.void
                 : Ref.update(upserted, (count) => count + 1)
               ).pipe(
+                Effect.andThen(
+                  inputs === undefined ? Effect.void : Ref.update(inputs, (all) => [...all, input]),
+                ),
                 Effect.andThen(
                   created === undefined || input.commandId === undefined
                     ? Effect.void
@@ -4117,6 +4121,47 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           gated,
         );
         assert.equal(yield* Ref.get(upserted), 2);
+      }),
+    );
+
+    it.effect("a keyed replay saves, keeps or clears the gate script as given", () =>
+      Effect.gen(function* () {
+        const inputs = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
+        const timer = task({
+          schedule: { type: "interval", everyMs: 600_000 },
+          webhook: undefined,
+          gateScript: "test -f ready",
+        });
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(service([timer], null, undefined, timer, undefined, inputs)),
+        );
+        const fullAccess = {
+          ...supervisedClient,
+          client: { ...supervisedClient.client!, access: "full-access" as const },
+        };
+        const keyed = {
+          projectId,
+          prompt: timer.prompt,
+          schedule: timer.schedule,
+          clientRequestId: "gate-replay",
+        };
+        yield* mcp.scheduleTask(fullAccess, { ...keyed, gateScript: "test -f ready" });
+        yield* mcp.scheduleTask(fullAccess, keyed);
+        yield* mcp.scheduleTask(fullAccess, { ...keyed, gateScript: null });
+        const saved = yield* Ref.get(inputs);
+        assert.deepEqual(
+          saved.map((input) => ("gateScript" in input ? input.gateScript : "omitted")),
+          ["test -f ready", "omitted", null],
+        );
+        assert.equal(new Set(saved.map((input) => input.commandId)).size, 1);
+        // The whole list leaves scripts out, as it does prompts. A named task keeps both.
+        const listed = yield* mcp.listScheduledTasks(fullAccess, { projectId });
+        assert.notProperty(listed.tasks[0], "gateScript");
+        const named = yield* mcp.listScheduledTasks(fullAccess, {
+          projectId,
+          scheduledTaskId: timer.id,
+        });
+        assert.equal(named.tasks[0]?.gateScript, "test -f ready");
       }),
     );
 

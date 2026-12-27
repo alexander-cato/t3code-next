@@ -234,7 +234,9 @@ export const ScheduledTaskUpsertSchedule = Schema.Union([
     type: Schema.Literal("interval"),
     everyMs: ScheduledTaskIntervalMs.check(
       Schema.isGreaterThanOrEqualTo(MIN_SCHEDULED_TASK_INTERVAL_MS),
-    ),
+    ).annotate({
+      description: "Min 60000.",
+    }),
   }),
   ScheduledTaskFixedTimeSchedule,
   ScheduledTaskOnceSchedule,

@@ -2553,6 +2553,9 @@ it.effect(
 
         const plan = { outcome: "verified", nextAction: "Run the integration checks" } as const;
         yield* orchestrators.updateTask(lead, bob, { plan: { ...plan, waitFor: "approval" } });
+        expect(yield* store.turnNote(lead)).toContain(
+          `"Fix thread:bob" ${bob}: queued, no chat yet, held for approval`,
+        );
         yield* change(ann, finished("run:1"));
         yield* TestClock.adjust("1 minute");
         expect(yield* Queue.size(started)).toBe(0);
