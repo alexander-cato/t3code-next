@@ -3471,6 +3471,7 @@ it.effect("saves one alert for each scheduled run that ends with a result for th
       readonly name: string;
       readonly status: "completed" | "failed" | "interrupted";
       readonly decision: "notify" | "silent" | null;
+      readonly permissionDenied?: true;
       readonly thread?: ThreadId;
       readonly joined?: boolean;
       readonly stopped?: boolean;
@@ -3530,6 +3531,7 @@ it.effect("saves one alert for each scheduled run that ends with a result for th
           rootNodeId: null,
           activeAttemptId: null,
           status: input.status,
+          ...(input.permissionDenied ? { permissionDenied: true as const } : {}),
           requestedAt: recordsAt(index),
           startedAt: recordsAt(index),
           completedAt: recordsAt(index),
@@ -3542,7 +3544,12 @@ it.effect("saves one alert for each scheduled run that ends with a result for th
       yield* sql`DELETE FROM scheduled_task_runs WHERE message_id = ${messageId}`;
       yield* write;
     });
-    yield* endRun({ name: "notify", status: "completed", decision: "notify" });
+    yield* endRun({
+      name: "notify",
+      status: "completed",
+      decision: "notify",
+      permissionDenied: true,
+    });
     yield* endRun({ name: "silent", status: "completed", decision: "silent" });
     yield* endRun({ name: "failed", status: "failed", decision: "silent" });
     yield* endRun({ name: "unreported", status: "completed", decision: null });
@@ -3564,6 +3571,8 @@ it.effect("saves one alert for each scheduled run that ends with a result for th
     yield* TestClock.setTime(recordsAt(10).epochMilliseconds);
     assert.deepEqual(yield* alerts.pendingThreadIds, [threadId]);
     const [notify, , failed] = yield* alerts.forThread(threadId);
+    assert.isTrue(notify?.permissionDenied);
+    assert.isFalse(failed?.permissionDenied);
     yield* alerts.markAccepted(notify!);
     yield* TestClock.adjust("16 minutes");
     assert.deepEqual(yield* alerts.pendingThreadIds, []);

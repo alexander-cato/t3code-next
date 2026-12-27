@@ -14456,5 +14456,8 @@
   "7568af2e7300a7ab": "Envoie l’activité aux notifications mobiles et aux activités en direct. Fonctionne sans CCloud.",
   "2351b67380ede54a": "CCloud non vérifié",
   "8f05b7fe8e552f80": ["Sur ", ["environments"], ", ils peuvent se reconnecter via CCloud, car l’approbation est désactivée."],
-  "3ab951221d6d1105": "Le fournisseur exige une connexion."
+  "3ab951221d6d1105": "Le fournisseur exige une connexion.",
+  "8d657deca274c0d6": "Replie les courtes mises à jour des sous-agents et des pull requests dès qu’une réponse plus récente les remplace. Déplie la durée de travail pour les revoir.",
+  "344b046f45cf423f": "Replier les mises à jour en arrière-plan",
+  "d5bb83c5a9dc2b6a": "bêta replier masquer sous-agent revue pull request suivi statut réponses chat"
 }

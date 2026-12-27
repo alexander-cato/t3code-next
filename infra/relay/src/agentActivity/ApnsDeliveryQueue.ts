@@ -23,6 +23,7 @@ import {
   makeApnsDeliveryJobPayload,
   signApnsDeliveryJob,
   type ApnsDeliveryJobPayload,
+  type ApnsNotificationPayload,
   type SignedApnsDeliveryJob,
 } from "./apnsDeliveryJobs.ts";
 import { type RunAlertDelivery, runAlertId } from "./runAlerts.ts";
@@ -55,6 +56,11 @@ export class ApnsDeliveryQueueSender extends Context.Service<
   }
 >()("t3code-relay/agentActivity/ApnsDeliveryQueue/ApnsDeliveryQueueSender") {}
 
+type StateAlertIdentity = Pick<
+  ApnsNotificationPayload,
+  "environmentId" | "threadId" | "blockedRunId" | "phase" | "updatedAt"
+>;
+
 export class ApnsDeliveryQueue extends Context.Service<
   ApnsDeliveryQueue,
   {
@@ -68,6 +74,7 @@ export class ApnsDeliveryQueue extends Context.Service<
       readonly aggregate: ApnsDeliveryJobPayload["aggregate"];
       readonly alert?: ApnsDeliveryJobPayload["alert"];
       readonly runAlert?: RunAlertDelivery;
+      readonly stateAlert?: ApnsDeliveryJobPayload["stateAlert"];
     }) => Effect.Effect<RelayDeliveryResult, ApnsDeliveryQueueError>;
     readonly enqueuePushNotification: (input: {
       readonly userId: string;
@@ -93,18 +100,26 @@ const make = Effect.gen(function* () {
     readonly userId: string;
     readonly deviceId: string;
     readonly runAlert?: RunAlertDelivery;
-  }) =>
-    (input.runAlert
-      ? // The stored id holds 64 characters, which a SHA-256 in hex fills exactly.
-        digest
-          .digest(
-            Digest.sha256,
-            new TextEncoder().encode(
-              JSON.stringify([input.userId, input.deviceId, runAlertId(input.runAlert)]),
-            ),
-          )
-          .pipe(Effect.map(Hex.encode))
-      : random.uuidV4()
+    readonly stateAlert?: StateAlertIdentity | undefined;
+  }) => {
+    const row = input.stateAlert;
+    const identity = input.runAlert
+      ? runAlertId(input.runAlert)
+      : row?.blockedRunId
+        ? JSON.stringify(["blocked", row.environmentId, row.threadId, row.blockedRunId])
+        : row
+          ? JSON.stringify(["state", row.environmentId, row.threadId, row.phase, row.updatedAt])
+          : undefined;
+    return (
+      identity
+        ? // The stored id holds 64 characters, which a SHA-256 in hex fills exactly.
+          digest
+            .digest(
+              Digest.sha256,
+              new TextEncoder().encode(JSON.stringify([input.userId, input.deviceId, identity])),
+            )
+            .pipe(Effect.map(Hex.encode))
+        : random.uuidV4()
     ).pipe(
       Effect.mapError(
         (cause) =>
@@ -118,6 +133,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+  };
 
   return ApnsDeliveryQueue.of({
     enqueueLiveActivity: Effect.fn("relay.apns_delivery_queue.enqueue_live_activity")(
@@ -174,7 +190,14 @@ const make = Effect.gen(function* () {
           "relay.thread_id": input.notification.threadId,
         });
         const now = yield* DateTime.now;
-        const jobId = yield* makeJobId({ ...input, kind: "push_notification" });
+        const jobId = yield* makeJobId({
+          ...input,
+          kind: "push_notification",
+          stateAlert:
+            input.notification.phase && input.notification.updatedAt
+              ? input.notification
+              : undefined,
+        });
         yield* Effect.annotateCurrentSpan({ "relay.delivery.job_id": jobId });
         const payload = makeApnsDeliveryJobPayload({
           kind: "push_notification",

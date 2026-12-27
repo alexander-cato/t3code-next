@@ -705,6 +705,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
   }
 
   const preferredToolCallVisibility = useClientSettings((settings) => settings.toolCallVisibility);
+  // Find shows Zen as `hideAll`, but Zen ignores this toggle either way.
+  const foldBackgroundUpdates = useClientSettings(
+    (settings) => settings.foldBackgroundUpdates && settings.toolCallVisibility !== "zen",
+  );
   const screenReaderAnnouncements = useClientSettings(
     (settings) => settings.screenReaderAnnouncements,
   );
@@ -722,22 +726,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
     citationRequest?.citation.messageId ??
     null;
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
-  const findFoldRunIds = findActive
-    ? timelineTurnFoldRunIdsByEntryId(
-        {
-          timelineEntries,
-          latestRun,
-          runningRunId,
-          isWorking,
-          runlessWorkActive,
-          toolCallVisibility,
-          revealedMessageId,
-        },
-        m,
-      )
-    : null;
+  const foldInput = {
+    timelineEntries,
+    latestRun,
+    runningRunId,
+    isWorking,
+    runlessWorkActive,
+    toolCallVisibility,
+    foldBackgroundUpdates,
+    revealedMessageId,
+  };
+  const foldRunIds =
+    findActive || readBoundaryEntry ? timelineTurnFoldRunIdsByEntryId(foldInput, m) : null;
   const activeFindRunId =
-    findActive && activeFindMatch ? findFoldRunIds?.get(activeFindMatch.entryId) : undefined;
+    findActive && activeFindMatch ? foldRunIds?.get(activeFindMatch.entryId) : undefined;
   const [expandedFindRunId, setExpandedFindRunId] = useState<RunId | undefined>();
   if (expandedFindRunId !== activeFindRunId) {
     setExpandedFindRunId(activeFindRunId);
@@ -775,21 +777,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
       : undefined;
   const entryToExpand = requestedEntry ?? citedEntry;
   if (entryToExpand) {
-    const runToExpand = (
-      findFoldRunIds ??
-      timelineTurnFoldRunIdsByEntryId(
-        {
-          timelineEntries,
-          latestRun,
-          runningRunId,
-          isWorking,
-          runlessWorkActive,
-          toolCallVisibility,
-          revealedMessageId,
-        },
-        m,
-      )
-    ).get(entryToExpand.id);
+    const runToExpand = (foldRunIds ?? timelineTurnFoldRunIdsByEntryId(foldInput, m)).get(
+      entryToExpand.id,
+    );
     if (requestedEntry) setRequestExpandedFor(requestTimelineJump);
     else if (citationRequest) setCitationExpandedFor(citationRequest.key);
     if (runToExpand) {
@@ -805,23 +795,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const { expandedRunIds: findExpandedRunIds } = activeFindRunId
     ? expandRunFold(paintedRunFolds, activeFindRunId)
     : paintedRunFolds;
-  const readBoundaryRunId = readBoundaryEntry
-    ? (
-        findFoldRunIds ??
-        timelineTurnFoldRunIdsByEntryId(
-          {
-            timelineEntries,
-            latestRun,
-            runningRunId,
-            isWorking,
-            runlessWorkActive,
-            toolCallVisibility,
-            revealedMessageId,
-          },
-          m,
-        )
-      ).get(readBoundaryEntry.id)
-    : undefined;
+  const readBoundaryRunId = readBoundaryEntry ? foldRunIds?.get(readBoundaryEntry.id) : undefined;
   const expandedRunIds =
     readBoundaryRunId !== undefined && !findExpandedRunIds.has(readBoundaryRunId)
       ? new Set(findExpandedRunIds).add(readBoundaryRunId)
@@ -883,6 +857,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     availableRevertTurnCounts,
     worktreeSetup,
     toolCallVisibility,
+    foldBackgroundUpdates,
     revealedMessageId,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
@@ -1868,13 +1843,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
     threadKey: listIdentityKey,
     navigate: navigateTimeline,
     timelineViewportElement,
-    findFoldRunIds,
+    findFoldRunIds: foldRunIds,
     timelineEntries,
     latestRun,
     runningRunId,
     isWorking,
     runlessWorkActive,
     toolCallVisibility,
+    foldBackgroundUpdates,
     rows,
     contentInsetEndAdjustment,
   });

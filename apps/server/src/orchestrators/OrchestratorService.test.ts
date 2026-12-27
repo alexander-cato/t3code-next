@@ -181,7 +181,7 @@ const setup = Effect.gen(function* () {
   const change = (
     id: ThreadId,
     shell: Shell,
-    type: "run.updated" | "run.background-work-cancelled" = "run.updated",
+    type: "run.updated" | "run.background-work-cancelled" | "thread.visit-recorded" = "run.updated",
   ) =>
     Effect.sync(() => put(id, shell)).pipe(
       Effect.andThen(Queue.offer(events, { type, threadId: id } as OrchestrationV2DomainEvent)),
@@ -1029,6 +1029,56 @@ it.effect.each(["reassign", "transfer", "transfer with report", "archived lead"]
         ),
       ),
     ),
+);
+
+it.effect("holds recovery for a blocked completion until the user visits", () =>
+  Effect.gen(function* () {
+    const { layer, put, change, reports } = yield* setup;
+    yield* Effect.gen(function* () {
+      const service = yield* Orchestrators.OrchestratorService;
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      const projectId = liveThreadShell(lead).projectId;
+      yield* insertThread(lead, { projectId });
+      yield* insertThread(ann, { projectId });
+      const needsYou = service.projectTasks({ projectId, query: "", state: "needs-you" });
+      put(ann, working("run:blocked"));
+      yield* launched(ann);
+      yield* service.updateTask(lead, ann, {
+        plan: { outcome: "verified", nextAction: "Verify the fix" },
+      });
+      const blocked = {
+        ...liveThreadShell(ann),
+        ...finished("run:blocked", {
+          latestRunPermissionDenied: true,
+          latestRunCompletedAt: at(0),
+        }),
+      };
+      const task = yield* store.task(ann);
+      for (const assignment of [undefined, task ?? undefined]) {
+        expect(taskStatus(blocked, assignment).state).toBe("needs-you");
+        expect(taskStatus({ ...blocked, pendingDecisionCount: 1 }, assignment).reason).toBe(
+          "question",
+        );
+        expect(taskStatus({ ...blocked, latestRunStopRequested: true }, assignment).state).toBe(
+          "stopped",
+        );
+        expect(taskStatus({ ...blocked, settledOverride: "settled" }, assignment).state).not.toBe(
+          "needs-you",
+        );
+        expect(taskStatus({ ...blocked, lastVisitedAt: at(0) }, assignment).state).not.toBe(
+          "needs-you",
+        );
+      }
+      yield* change(ann, blocked);
+      expect((yield* needsYou).items.map((item) => item.threadId)).toEqual([ann]);
+      yield* TestClock.adjust("6 minutes");
+      expect((yield* store.task(ann))?.attempts).toBe(0);
+      expect(yield* Queue.size(reports)).toBe(0);
+      yield* change(ann, { ...blocked, lastVisitedAt: at(1) }, "thread.visit-recorded");
+      expect((yield* needsYou).items).toEqual([]);
+      expect((yield* Queue.take(reports)).text).toContain("Recovery check 1 of 2");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
 );
 
 it.effect("recovers unfinished work a bounded number of times and respects explicit stops", () =>

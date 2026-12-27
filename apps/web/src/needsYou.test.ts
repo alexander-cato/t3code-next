@@ -1,3 +1,4 @@
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { CHATGPT_WORKSPACE_USAGE_LIMIT_CODE } from "@t3tools/shared/usageLimits";
@@ -110,6 +111,36 @@ describe("rankNeedsYou", () => {
       updatedAt: NOW,
     };
     const failed = thread("setup", { latestRun, runtime, lastVisitedAt: null });
+    const blocked = thread("managed", {
+      latestRun: { ...latestRun, status: "completed" },
+      source: { latestRunPermissionDenied: true, pendingRuntimeRequest: null },
+      lastVisitedAt: null,
+    });
+    expect(rank([blocked])).toEqual(["managed:blocked"]);
+    const key = threadKey({ environmentId, threadId: blocked.id });
+    const held = {
+      approvals: new Set<string>(),
+      questions: new Set<string>(),
+      chatOnly: new Set<string>(),
+      relayed: new Set<string>(),
+    };
+    for (const [open, card] of [
+      [{ ...blocked, hasPendingUserInput: true }, "questions"],
+      [{ ...blocked, pendingSubagentRequest: "approval" }, "relayed"],
+    ] as const) {
+      expect(
+        rankNeedsYou([open], {
+          now: NOW,
+          delegatedUnderParent: new Set(),
+          held: { ...held, [card]: new Set([key]) },
+        }),
+      ).toEqual([]);
+    }
+    expect(rank([{ ...blocked, runtime: { ...permissionFailure, status: "running" } }])).toEqual(
+      [],
+    );
+    expect(rank([{ ...blocked, hasPendingApprovals: true }])).toEqual(["managed:approval"]);
+    expect(rank([{ ...blocked, lastVisitedAt: NOW }])).toEqual([]);
     const entries = rankNeedsYou(
       [
         thread("absent", { latestRun, lastVisitedAt: null }),

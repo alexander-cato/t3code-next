@@ -17,6 +17,7 @@ const ScheduledRunAlert = Schema.Struct({
   title: Schema.NullOr(Schema.String),
   completedAt: Schema.String,
   acceptedAt: Schema.NullOr(Schema.String),
+  permissionDenied: Schema.optional(Schema.BooleanFromBit),
 });
 export type ScheduledRunAlert = typeof ScheduledRunAlert.Type;
 
@@ -100,9 +101,12 @@ const make = Effect.gen(function* () {
     Request: ThreadId,
     Result: ScheduledRunAlert,
     execute: (threadId) => sql`
-      SELECT run_id AS "runId", thread_id AS "threadId", result, title,
-        completed_at AS "completedAt", accepted_at AS "acceptedAt"
-      FROM scheduled_run_alerts WHERE thread_id = ${threadId} ORDER BY completed_at, rowid
+      SELECT a.run_id AS "runId", a.thread_id AS "threadId", a.result, a.title,
+        a.completed_at AS "completedAt", a.accepted_at AS "acceptedAt",
+        (json_extract(r.payload_json, '$.permissionDenied') IS 1) AS "permissionDenied"
+      FROM scheduled_run_alerts a
+      LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = a.run_id
+      WHERE a.thread_id = ${threadId} ORDER BY a.completed_at, a.rowid
     `,
   });
   const readPending = SqlSchema.findAll({

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { describe, expect, it, vi } from "@effect/vitest";
+import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
 import { eq } from "drizzle-orm";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -15,6 +15,178 @@ const decodeJson = (text: string) => JSON.parse(text) as Record<string, unknown>
 
 describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
   const story = Story.make({ name: "agent-activity-and-push" });
+
+  it.effect.each(["same token", "rotated token"] as const)(
+    "delivers once when a fresh blocked copy reaches an in-flight claim with %s",
+    (mode) => {
+      const alice = Story.User.ref("user_claim");
+      const box = Story.Host.ref("env-claim");
+      const phone = (pushToken: string) =>
+        Story.Device.ios("claim-phone", {
+          pushToken,
+          preferences: { liveActivitiesEnabled: false },
+        });
+      const blocked = () =>
+        Story.Host.publishActivity(box, "parent", {
+          phase: "waiting_for_input",
+          blockedRunId: RunId.make("first"),
+        });
+      return story(
+        Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+        Story.User.registerDevice(alice, phone("old-token")),
+        Story.ok(),
+        blocked(),
+        Story.ok(),
+        Story.advance("1 second"),
+        Story.do(
+          "publish and process a retry after the first job claims, before it checks freshness",
+          (state) =>
+            Effect.gen(function* () {
+              const { ctx } = state;
+              const attempts = yield* ctx.run(DeliveryAttempts.DeliveryAttempts);
+              const deliveries = yield* ctx.run(ApnsDeliveries.ApnsDeliveries);
+              const claim = attempts.claimSourceJob;
+              const first = ctx.queues.apnsJobs.shift();
+              const spy = vi.spyOn(attempts, "claimSourceJob").mockImplementationOnce((input) =>
+                claim(input).pipe(
+                  Effect.tap(() =>
+                    Effect.gen(function* () {
+                      if (mode === "rotated token") {
+                        yield* Story.User.registerDevice(alice, phone("new-token")).run(state);
+                        yield* Story.ok().run(state);
+                      }
+                      yield* blocked().run(state);
+                      yield* Story.ok().run(state);
+                      expect(ctx.queues.apnsJobs).toHaveLength(1);
+                      const busy = yield* Effect.flip(
+                        deliveries.processSignedJob(ctx.queues.apnsJobs[0]),
+                      );
+                      expect(busy).toBeInstanceOf(ApnsDeliveries.ApnsDeliveryJobClaimInFlight);
+                    }).pipe(Effect.orDie),
+                  ),
+                ),
+              );
+              try {
+                yield* deliveries.processSignedJob(first);
+                expect(spy).toHaveBeenCalledTimes(2);
+                expect(ctx.http.apnsRequests).toHaveLength(mode === "rotated token" ? 0 : 1);
+              } finally {
+                spy.mockRestore();
+              }
+            }),
+        ),
+        Story.drainApns(),
+        Story.expect("one alert reaches only the current token", ({ ctx }) => {
+          expect(ctx.http.apnsRequests).toHaveLength(1);
+          expect(ctx.http.apnsRequests[0]?.url).toContain(
+            mode === "rotated token" ? "/device/new-token" : "/device/old-token",
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect.each(["visit", "successor", "permission", "unlink"] as const)(
+    "cancels a queued denial after quiet restart and %s",
+    (reason) => {
+      const alice = Story.User.ref("user_cancel");
+      const box = Story.Host.ref("env-cancel");
+      const phone = (notifyOnInput: boolean) =>
+        Story.Device.ios("cancel-phone", {
+          preferences: { liveActivitiesEnabled: false, notifyOnInput },
+        });
+      const blocked = { phase: "waiting_for_input" as const, blockedRunId: RunId.make("blocked") };
+      const cancel = {
+        visit: Story.Host.publishActivity(box, "parent", { removed: true }),
+        successor: Story.Host.publishActivity(box, "parent", {
+          ...blocked,
+          blockedRunId: RunId.make("next"),
+          suppressAlert: true,
+        }),
+        permission: Story.User.registerDevice(alice, phone(false)),
+        unlink: Story.User.unlink(alice, box),
+      };
+      return story(
+        Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+        Story.User.registerDevice(alice, phone(true)),
+        Story.ok(),
+        Story.Host.publishActivity(box, "parent", blocked),
+        Story.ok(),
+        Story.Host.publishActivity(box, "parent", { ...blocked, suppressAlert: true }),
+        Story.ok(),
+        Story.expect("only the original has a queued alert", ({ ctx }) => {
+          expect(ctx.queues.apnsJobs).toHaveLength(1);
+        }),
+        cancel[reason],
+        Story.ok(),
+        Story.drainApns(),
+        Story.expect("no stale alert sent", ({ ctx }) => {
+          expect(ctx.http.apnsRequests).toHaveLength(0);
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "deduplicates independently signed blocked retries per device without silencing a child or the next run",
+    () => {
+      const alice = Story.User.ref("user_blocked");
+      const box = Story.Host.ref("env-blocked");
+      const phone = (id: string) =>
+        Story.Device.ios(id, {
+          label: id,
+          pushToken: id,
+          preferences: { liveActivitiesEnabled: false },
+        });
+      const blocked = (id: string) =>
+        Story.Host.publishActivity(box, "parent", {
+          phase: "waiting_for_input",
+          blockedRunId: RunId.make(id),
+        });
+      const sends = (count: number) =>
+        Story.expect(`each phone received ${count} alerts`, ({ ctx }) => {
+          for (const token of ["phone-one", "phone-two"]) {
+            expect(
+              ctx.http.apnsRequests.filter((req) => req.url.endsWith("/device/" + token)),
+            ).toHaveLength(count);
+          }
+        });
+      return story(
+        Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+        Story.User.registerDevice(alice, phone("phone-one")),
+        Story.ok(),
+        Story.User.registerDevice(alice, phone("phone-two")),
+        Story.ok(),
+        blocked("first"),
+        Story.ok(),
+        Story.drainApns(),
+        sends(1),
+        Story.advance("5 seconds"),
+        blocked("first"),
+        Story.ok(),
+        Story.expect("the retry queued a job for each phone", ({ ctx }) => {
+          expect(ctx.queues.apnsJobs).toHaveLength(2);
+        }),
+        Story.drainApns(),
+        sends(1),
+        Story.Host.publishActivity(box, "parent", { phase: "waiting_for_approval" }),
+        Story.ok(),
+        Story.drainApns(),
+        sends(2),
+        blocked("first"),
+        Story.ok(),
+        Story.drainApns(),
+        sends(2),
+        blocked("second"),
+        Story.ok(),
+        Story.advance("1 second"),
+        blocked("second"),
+        Story.ok(),
+        Story.drainApns(),
+        sends(3),
+      );
+    },
+  );
 
   it.effect(
     "keeps v1 devices iOS-only while v2 lists all platforms, rejects pruned Live Activity devices, and avoids spurious remote-starts",
@@ -255,7 +427,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
                 a.claimSourceJob(claimInput),
               ),
             );
-            expect(first).toBe("claimed");
+            expect(first).toMatchObject({ attemptId: expect.any(String) });
             expect(second).toBe("in_flight");
           }),
         ),
@@ -277,7 +449,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
             )
             .pipe(
               Effect.map((reclaimed) => {
-                expect(reclaimed).toBe("claimed");
+                expect(reclaimed).toMatchObject({ attemptId: expect.any(String) });
               }),
             ),
         ),

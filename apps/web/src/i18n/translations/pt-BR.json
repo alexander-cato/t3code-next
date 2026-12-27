@@ -14369,5 +14369,8 @@
   "7568af2e7300a7ab": "Envia a atividade para notificações móveis e Atividades ao Vivo. Funciona sem o CCloud.",
   "2351b67380ede54a": "Não foi possível verificar o CCloud",
   "8f05b7fe8e552f80": ["Em ", ["environments"], ", eles podem entrar de novo pelo CCloud, porque a aprovação está desativada."],
-  "3ab951221d6d1105": "O provedor exige login."
+  "3ab951221d6d1105": "O provedor exige login.",
+  "8d657deca274c0d6": "Recolhe atualizações curtas de subagentes e pull requests quando uma resposta mais recente as substitui. Expanda o tempo de trabalho para vê-las de novo.",
+  "344b046f45cf423f": "Recolher atualizações em segundo plano",
+  "d5bb83c5a9dc2b6a": "beta recolher ocultar subagente revisão pull request acompanhar status respostas chat"
 }

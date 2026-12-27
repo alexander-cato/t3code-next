@@ -14128,5 +14128,8 @@
   "7568af2e7300a7ab": "Skickar aktivitet till mobilnotiser och liveaktiviteter. Fungerar utan CCloud.",
   "2351b67380ede54a": "Kunde inte kontrollera CCloud",
   "8f05b7fe8e552f80": ["På ", ["environments"], " kan de logga in igen via CCloud, eftersom godkännande är avstängt."],
-  "3ab951221d6d1105": "Leverantören kräver inloggning."
+  "3ab951221d6d1105": "Leverantören kräver inloggning.",
+  "8d657deca274c0d6": "Fäller ihop korta uppdateringar från subagenter och pull requests när ett nyare svar ersätter dem. Fäll ut arbetstiden för att se dem igen.",
+  "344b046f45cf423f": "Fäll ihop bakgrundsuppdateringar",
+  "d5bb83c5a9dc2b6a": "beta fäll ihop dölj subagent granskning pull request bevaka status svar chatt"
 }

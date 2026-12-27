@@ -1,5 +1,6 @@
 import {
   RelayAgentActivityAggregateState,
+  RelayAgentActivityState,
   RelayAgentAwarenessPhase,
 } from "@t3tools/contracts/relay";
 import { RunAlertDelivery } from "./runAlerts.ts";
@@ -37,6 +38,7 @@ export const ApnsNotificationPayload = Schema.Struct({
   threadId: Schema.String,
   deepLink: Schema.String,
   phase: Schema.optional(RelayAgentAwarenessPhase),
+  blockedRunId: RelayAgentActivityState.fields.blockedRunId,
   updatedAt: Schema.optional(Schema.String),
 });
 export type ApnsNotificationPayload = typeof ApnsNotificationPayload.Type;
@@ -46,6 +48,14 @@ export const ApnsLiveActivityAlert = Schema.Struct({
   body: Schema.String,
 });
 export type ApnsLiveActivityAlert = typeof ApnsLiveActivityAlert.Type;
+
+const StateAlert = Schema.Struct({
+  environmentId: Schema.String,
+  threadId: Schema.String,
+  phase: RelayAgentAwarenessPhase,
+  updatedAt: Schema.String,
+  blockedRunId: RelayAgentActivityState.fields.blockedRunId,
+});
 
 export const ApnsDeliveryJobPayload = Schema.Struct({
   version: Schema.Literal(1),
@@ -61,6 +71,7 @@ export const ApnsDeliveryJobPayload = Schema.Struct({
   aggregate: Schema.NullOr(RelayAgentActivityAggregateState),
   notification: Schema.NullOr(ApnsNotificationPayload),
   alert: Schema.optional(Schema.NullOr(ApnsLiveActivityAlert)),
+  stateAlert: Schema.optional(StateAlert),
   /** Set when the job delivers a finished run's alert instead of a state change. */
   runAlert: Schema.optional(RunAlertDelivery),
   createdAt: Schema.String,
@@ -238,6 +249,7 @@ export function makeApnsDeliveryJobPayload(input: {
   readonly aggregate: ApnsDeliveryJobPayload["aggregate"];
   readonly notification?: ApnsNotificationPayload | null;
   readonly alert?: ApnsLiveActivityAlert | null | undefined;
+  readonly stateAlert?: typeof StateAlert.Type | undefined;
   readonly runAlert?: RunAlertDelivery | undefined;
   readonly createdAt: string;
   readonly expiresAt: string;
@@ -258,6 +270,7 @@ export function makeApnsDeliveryJobPayload(input: {
     notification: input.notification ?? null,
     // Omit absent fields to preserve signatures from older relay builds.
     ...(input.alert ? { alert: input.alert } : {}),
+    ...(input.stateAlert ? { stateAlert: input.stateAlert } : {}),
     ...(input.runAlert ? { runAlert: input.runAlert } : {}),
     createdAt: input.createdAt,
     expiresAt: input.expiresAt,
