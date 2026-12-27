@@ -17,6 +17,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`connect`,
   ],
   SettingsEnvironments: [
+    msg("Shared threads"),
+    msg("guest link stop sharing revoke end access"),
     msg({ context: "settings search keyword" })`servers`,
     msg({ context: "settings search keyword" })`connections`,
     msg({ context: "settings search keyword" })`pair`,
@@ -169,6 +171,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`delete project`,
     msg({ context: "settings search keyword" })`pin`,
     msg({ context: "settings search keyword" })`pinned projects`,
+    msg("Archive project"),
   ],
   SettingsOrganization: [
     msg({ context: "settings search keyword" })`language`,
@@ -237,6 +240,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg("Compact idle threads"),
     msg({ context: "settings field, the program a provider runs" })`Command`,
     msg("Display name"),
+    msg("Config folder"),
+    msg("Account folder"),
     msg("Name"),
     msg({ context: "settings search keyword" })`provider accounts`,
     "codex",

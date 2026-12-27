@@ -8964,5 +8964,13 @@
   "55e70d8f878f898c": "Der Zugriff auf CCloud konnte nicht aktualisiert werden.",
   "53265dbd61806484": "Neue Geräte warten",
   "0106597be38c458b": "Warte, bis die aktuellen CCloud-Einstellungen gelesen werden können.",
-  "8f05b7fe8e552f80": ["Auf ", ["environments"], " können sie sich über CCloud wieder anmelden, weil die Genehmigung deaktiviert ist."]
+  "8f05b7fe8e552f80": ["Auf ", ["environments"], " können sie sich über CCloud wieder anmelden, weil die Genehmigung deaktiviert ist."],
+  "7e11663d5385e332": "Geteilte Threads",
+  "f8f6f073d678ce29": "Checkpoint übersprungen: über 256 MB neue Daten in einem Projektordner. Seine Änderungen aus diesem Turn können nicht als Diff angezeigt werden, und beim Zurückspulen wird er möglicherweise nicht wiederhergestellt. Füge große Build- oder Cache-Ordner zu .gitignore hinzu, damit wieder Checkpoints gespeichert werden.",
+  "5c77c39ac18de9b7": [["count", "plural", { "one": ["Versucht, ", ["count"], " Datei zu ändern"], "other": ["Versucht, ", ["count"], " Dateien zu ändern"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "one": ["Versucht, ", ["count"], " Befehl auszuführen"], "other": ["Versucht, ", ["count"], " Befehle auszuführen"] }]],
+  "3ef224a6d1edb064": "Es konnte nicht nach Updates gesucht werden",
+  "0408f69f10dfe816": "Dieser Rechner konnte die neueste Version nicht abfragen. Möglicherweise gibt es eine neuere.",
+  "b69a52f49e86a2bd": ["Anbieter-Updates konnten nicht geprüft werden: ", ["machines"]],
+  "7281db75fc850ed0": "Gastlink Freigabe beenden widerrufen Zugriff entziehen"
 }

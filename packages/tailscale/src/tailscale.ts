@@ -557,6 +557,7 @@ const TailscaleServeConfigJson = Schema.Struct({
       }),
     ),
   ),
+  AllowFunnel: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
 });
 const TailscaleServeStatusJson = Schema.Struct({
   ...TailscaleServeConfigJson.fields,
@@ -707,17 +708,37 @@ export const parseTailscaleServeRootHolders = (
   rawServeStatusJson: string,
   servePort: number,
   target: { readonly host: string; readonly port: number },
+  options?: { readonly requireWebHandler: boolean },
 ): ReadonlyArray<TailscaleServeRootHolder> | undefined => {
   const status = decodeTailscaleServeStatusJson(rawServeStatusJson);
   if (Option.isNone(status)) return undefined;
   const config = status.value ?? undefined;
+  const onPort = (hostPort: string) => hostPort.endsWith(`:${String(servePort)}`);
+  // A 404 alone cannot distinguish Serve from an unrelated listener.
+  if (options?.requireWebHandler && !Object.keys(config?.Web ?? {}).some(onPort)) {
+    return [{ ours: false }];
+  }
+  // Publishing changes Funnel for the whole port. A more specific handler can receive
+  // the pairing token even when the root already serves the right environment.
+  for (const scope of [config, ...Object.values(config?.Foreground ?? {})]) {
+    if (Object.entries(scope?.AllowFunnel ?? {}).some(([key, allowed]) => allowed && onPort(key))) {
+      return [{ ours: false }];
+    }
+    if (scope !== config && scope?.TCP?.[String(servePort)] !== undefined) return [{ ours: false }];
+    for (const [key, site] of Object.entries(scope?.Web ?? {})) {
+      if (!onPort(key)) continue;
+      const handlers = site.Handlers;
+      if (handlers?.["/pair"] || handlers?.["/pair/"] || (scope !== config && handlers?.["/"])) {
+        return [{ ours: false }];
+      }
+    }
+  }
   const tcp: ReadonlyArray<TailscaleServeRootHolder> =
     config?.TCP?.[String(servePort)]?.TCPForward === undefined ? [] : [{ ours: false }];
   const web = Object.entries(config?.Web ?? {}).flatMap(
     ([hostPort, site]): ReadonlyArray<TailscaleServeRootHolder> => {
       const root = site.Handlers?.["/"];
-      if (Number(hostPort.slice(hostPort.lastIndexOf(":") + 1)) !== servePort || root === undefined)
-        return [];
+      if (!onPort(hostPort) || root === undefined) return [];
       if (root.Proxy === undefined) return [{ ours: false }];
       const url = expandProxy(root.Proxy);
       if (reachesTarget(url, target) !== undefined) return [{ ours: true }];
@@ -735,35 +756,37 @@ export const parseTailscaleServeRootHolders = (
   return [...tcp, ...web];
 };
 
-const readTailscaleServeRootHolders = (
-  servePort: number,
-  target: { readonly host: string; readonly port: number },
-) =>
-  readTailscaleOutput("serve", ["serve", "status", "--json"], TAILSCALE_SERVE_TIMEOUT).pipe(
-    Effect.flatMap((status) => {
-      const holders = parseTailscaleServeRootHolders(status, servePort, target);
-      return holders === undefined
-        ? Effect.fail(new TailscaleStatusParseError({ cause: "unreadable serve status" }))
-        : Effect.succeed(holders);
-    }),
-  );
-
 /**
  * Who holds the root of `servePort`: nobody, the server at `target`, only dead loopback ports (an
  * unclean exit leaves one), or another live server or app, whose route must be left alone.
  */
 export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleServeRootHolder")(
-  function* (servePort: number, target: { readonly host: string; readonly port: number }) {
+  function* (
+    servePort: number,
+    target: { readonly host: string; readonly port: number },
+    options?: { readonly requireWebHandler: boolean },
+  ) {
     const net = yield* NetService.NetService;
-    const holders = yield* readTailscaleServeRootHolders(servePort, target);
-    if (holders.length === 0) return "none" as const;
-    if (holders.some((holder) => holder.ours)) return "ours" as const;
-    const live = yield* Effect.forEach(holders, (holder) =>
-      holder.ours || holder.loopback === undefined
-        ? Effect.succeed(true)
-        : net.hasListenerOnHost(holder.loopback.port, holder.loopback.host),
+    const status = yield* readTailscaleOutput(
+      "serve",
+      ["serve", "status", "--json"],
+      TAILSCALE_SERVE_TIMEOUT,
     );
-    return live.includes(true) ? ("other" as const) : ("dead" as const);
+    const holders = parseTailscaleServeRootHolders(status, servePort, target, options);
+    if (holders === undefined) {
+      return yield* new TailscaleStatusParseError({ cause: "unreadable serve status" });
+    }
+    if (holders.length === 0) return "none" as const;
+    for (const holder of holders) {
+      if (holder.ours) continue;
+      if (
+        !holder.loopback ||
+        (yield* net.hasListenerOnHost(holder.loopback.port, holder.loopback.host))
+      ) {
+        return "other" as const;
+      }
+    }
+    return holders.some((holder) => holder.ours) ? ("ours" as const) : ("dead" as const);
   },
 );
 

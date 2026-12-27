@@ -8790,5 +8790,13 @@
   "55e70d8f878f898c": "No se pudo actualizar el acceso a CCloud.",
   "53265dbd61806484": "Los dispositivos nuevos esperan",
   "0106597be38c458b": "Espera hasta que se puedan leer los ajustes actuales de CCloud.",
-  "8f05b7fe8e552f80": ["En ", ["environments"], " pueden volver a iniciar sesión con CCloud, porque la aprobación está desactivada."]
+  "8f05b7fe8e552f80": ["En ", ["environments"], " pueden volver a iniciar sesión con CCloud, porque la aprobación está desactivada."],
+  "7e11663d5385e332": "Hilos compartidos",
+  "f8f6f073d678ce29": "Punto de control omitido: más de 256 MB de datos nuevos en una carpeta del proyecto. Sus cambios de este turno no se pueden mostrar como diff y es posible que no se restaure al volver atrás. Para volver a guardar puntos de control, añade a .gitignore las carpetas grandes de compilación o caché.",
+  "5c77c39ac18de9b7": [["count", "plural", { "one": ["Se intentó cambiar ", ["count"], " archivo"], "other": ["Se intentó cambiar ", ["count"], " archivos"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "one": ["Se intentó ejecutar ", ["count"], " comando"], "other": ["Se intentó ejecutar ", ["count"], " comandos"] }]],
+  "3ef224a6d1edb064": "No se pudo buscar actualizaciones",
+  "0408f69f10dfe816": "Esta máquina no pudo consultar la última versión. Puede que haya una más reciente.",
+  "b69a52f49e86a2bd": ["No se pudieron comprobar las actualizaciones de proveedores: ", ["machines"]],
+  "7281db75fc850ed0": "enlace de invitado dejar de compartir revocar quitar acceso"
 }

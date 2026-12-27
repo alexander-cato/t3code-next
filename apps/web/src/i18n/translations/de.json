@@ -14677,5 +14677,13 @@
   "3ab951221d6d1105": "Der Anbieter erfordert eine Anmeldung.",
   "8d657deca274c0d6": "Klappt kurze Updates von Subagenten und zu Pull Requests ein, sobald eine neuere Antwort sie ersetzt. Klappe die Arbeitszeit auf, um sie wieder zu sehen.",
   "344b046f45cf423f": "Hintergrund-Updates einklappen",
-  "d5bb83c5a9dc2b6a": "beta einklappen ausblenden Subagent Review Pull Request beobachten Status Antworten Chat"
+  "d5bb83c5a9dc2b6a": "beta einklappen ausblenden Subagent Review Pull Request beobachten Status Antworten Chat",
+  "f8f6f073d678ce29": "Checkpoint übersprungen: über 256 MB neue Daten in einem Projektordner. Seine Änderungen aus diesem Turn können nicht als Diff angezeigt werden, und beim Zurückspulen wird er möglicherweise nicht wiederhergestellt. Füge große Build- oder Cache-Ordner zu .gitignore hinzu, damit wieder Checkpoints gespeichert werden.",
+  "850ba6fd38377f70": "Freigabe konnte nicht beendet werden",
+  "5c77c39ac18de9b7": [["count", "plural", { "one": ["Versucht, ", ["count"], " Datei zu ändern"], "other": ["Versucht, ", ["count"], " Dateien zu ändern"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "one": ["Versucht, ", ["count"], " Befehl auszuführen"], "other": ["Versucht, ", ["count"], " Befehle auszuführen"] }]],
+  "0408f69f10dfe816": "Dieser Rechner konnte die neueste Version nicht abfragen. Möglicherweise gibt es eine neuere.",
+  "7e11663d5385e332": "Geteilte Threads",
+  "7281db75fc850ed0": "Gastlink Freigabe beenden widerrufen Zugriff entziehen",
+  "b69a52f49e86a2bd": ["Anbieter-Updates konnten nicht geprüft werden: ", ["machines"]]
 }

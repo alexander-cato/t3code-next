@@ -71,6 +71,7 @@ vi.mock("./useUpdateEverything", async () => {
             serverConfig: null,
           })),
         restarts: [],
+        uncheckedProvidersNote: null,
       };
     },
   };
