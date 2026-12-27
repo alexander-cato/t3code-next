@@ -2,14 +2,28 @@ import AppKit
 @preconcurrency import ApplicationServices
 import Carbon.HIToolbox
 import ScreenCaptureKit
+import os
 
-private struct Target: Codable {
+struct Target: Codable, Equatable {
     let pid: pid_t
     let windowId: CGWindowID
     let name: String
     let bundleId: String
     let title: String
     let launchedAt: Double
+}
+
+private struct ListedTarget: Encodable {
+    let target: Target
+    let icon: String?
+
+    private enum CodingKeys: String, CodingKey { case icon }
+
+    func encode(to encoder: Encoder) throws {
+        try target.encode(to: encoder)
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(icon, forKey: .icon)
+    }
 }
 
 private struct Request: Decodable {
@@ -23,8 +37,23 @@ private struct Request: Decodable {
         let modifiers: [String]?
         let dx: Int32?
         let dy: Int32?
+        let points: [[Double]]?
+        let sourceSize: [Double]?
+        let frame: Region?
+        let button: String?
+        let count: Int?
+        let durationMs: Int?
     }
 
+    struct Region: Decodable {
+        let x, y, width, height: Double
+
+        var fits: Bool {
+            x >= 0 && y >= 0 && width > 0 && height > 0 && x + width <= 1 && y + height <= 1
+        }
+    }
+
+    let region: Region?
     let target: Target?
     let action: Action?
     let focus: Bool?
@@ -44,25 +73,35 @@ private struct Preview: Encodable {
     let dataUrl: String
     let width: Int
     let height: Int
+    let windowSize: [CGFloat]
+    let inFront: Bool
 }
 
-private struct Failure: LocalizedError {
+struct Failure: LocalizedError {
     let errorDescription: String?
+    /// Reported apart from other failures, because CCode ends the session on it.
+    let missingPermission: Bool
 
-    init(_ description: String) {
+    init(_ description: String, missingPermission: Bool = false) {
         errorDescription = description
+        self.missingPermission = missingPermission
     }
 }
 
 @MainActor
 @main
-private struct HostComputerUse {
+struct HostComputerUse {
     static func main() async {
         do {
             guard let command = CommandLine.arguments.dropFirst().first else {
                 throw Failure("Missing host computer use command.")
             }
             let parentPid = try desktopParent()
+            if command == "elements" {
+                // Stays open for the session, so like `watch` it must not touch ScreenCaptureKit.
+                try WindowElements.serve(parentPid: parentPid)
+                return
+            }
             let request = try JSONDecoder().decode(
                 Request.self, from: FileHandle.standardInput.readDataToEndOfFile()
             )
@@ -80,7 +119,7 @@ private struct HostComputerUse {
                 }
             case "list":
                 let windows = try await availableWindows(parentPid: parentPid)
-                try write(windows.compactMap { target(for: $0) })
+                try write(listed(windows))
             case "watch":
                 // This helper stays open for the session. It must not touch ScreenCaptureKit:
                 // macOS can withhold capture completions from a second process at this path.
@@ -90,21 +129,22 @@ private struct HostComputerUse {
             case "preview", "act":
                 guard let approved = request.target else { throw Failure("Missing approved window.") }
                 let windows = try await availableWindows(parentPid: parentPid)
+                _ = try onScreen(approved)
                 guard let window = windows.first(where: {
                     $0.windowID == approved.windowId && $0.owningApplication?.processID == approved.pid
                 }),
                     let current = target(for: window),
                     current.launchedAt == approved.launchedAt,
                     current.bundleId == approved.bundleId
-                else {
-                    throw Failure("The approved app window is no longer available.")
-                }
+                else { throw windowGone }
                 if command == "preview" {
-                    try write(try await preview(window))
+                    let image = try await preview(window, region: request.region)
+                    _ = try onScreen(approved)
+                    try write(image)
                 } else if let action = request.action {
                     try await perform(
-                        action, target: current, frame: window.frame,
-                        focusFrom: request.focus == true ? parentPid : nil
+                        action, target: current, frame: window.frame, parentPid: parentPid,
+                        focus: request.focus == true
                     )
                     try write(true)
                 } else {
@@ -115,7 +155,7 @@ private struct HostComputerUse {
             }
         } catch {
             FileHandle.standardError.write(Data(error.localizedDescription.utf8))
-            exit(1)
+            exit((error as? Failure)?.missingPermission == true ? 3 : 1)
         }
     }
 
@@ -165,9 +205,7 @@ private struct HostComputerUse {
 
     private static func availableWindows(parentPid: pid_t) async throws -> [SCWindow] {
         let permissions = Permissions.current
-        guard permissions.accessibility && permissions.screenRecording else {
-            throw Failure("Allow Accessibility and Screen Recording in System Settings.")
-        }
+        guard permissions.accessibility && permissions.screenRecording else { throw permissionMissing }
         return try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
             .windows.filter {
                 $0.windowLayer == 0 && $0.isOnScreen && $0.owningApplication?.processID != parentPid
@@ -175,8 +213,12 @@ private struct HostComputerUse {
             }
     }
 
-    private static func launchedAt(_ pid: pid_t, app: NSRunningApplication?) -> TimeInterval? {
-        if let date = app?.launchDate { return date.timeIntervalSince1970 }
+    static func launchedAt(_ pid: pid_t, app: NSRunningApplication?) -> TimeInterval? {
+        app?.launchDate?.timeIntervalSince1970 ?? startedAt(pid)
+    }
+
+    /// When the kernel started the process, which a reused process id cannot repeat.
+    static func startedAt(_ pid: pid_t) -> TimeInterval? {
         var info = proc_bsdinfo()
         let size = MemoryLayout<proc_bsdinfo>.size
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(size)) == size else { return nil }
@@ -200,7 +242,45 @@ private struct HostComputerUse {
         )
     }
 
-    private static func preview(_ window: SCWindow) async throws -> Preview {
+    /// Front to back. The first window of each app carries the app's icon.
+    private static func listed(_ windows: [SCWindow]) -> [ListedTarget] {
+        let onScreen = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
+            as? [[CFString: Any]] ?? []
+        let order = onScreen.enumerated().reduce(into: [CGWindowID: Int]()) { order, entry in
+            guard let id = entry.element[kCGWindowNumber] as? CGWindowID else { return }
+            order[id] = entry.offset
+        }
+        var seen = Set<pid_t>()
+        return windows
+            .sorted { (order[$0.windowID] ?? .max) < (order[$1.windowID] ?? .max) }
+            .compactMap { target(for: $0) }
+            .map { ListedTarget(target: $0, icon: seen.insert($0.pid).inserted ? icon($0.pid) : nil) }
+    }
+
+    private static func icon(_ pid: pid_t) -> String? {
+        let size = 32
+        guard let image = NSRunningApplication(processIdentifier: pid)?.icon,
+            let bitmap = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8,
+                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: 0, bitsPerPixel: 0
+            )
+        else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        image.draw(in: NSRect(x: 0, y: 0, width: size, height: size))
+        guard let png = bitmap.representation(using: .png, properties: [:]), png.count <= 16_384
+        else { return nil }
+        return "data:image/png;base64," + png.base64EncodedString()
+    }
+
+    /// Screenshot pixels per point, so both helpers give an agent the same coordinates.
+    static func previewScale(_ size: CGSize) -> CGFloat {
+        min(1, 1280 / max(size.width, size.height))
+    }
+
+    private static func preview(_ window: SCWindow, region: Request.Region?) async throws -> Preview {
         // The standalone helper needs an AppKit WindowServer connection before creating a filter.
         let application = NSApplication.shared
         guard application.activationPolicy() == .prohibited || application.setActivationPolicy(.prohibited)
@@ -208,7 +288,15 @@ private struct HostComputerUse {
 
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let configuration = SCStreamConfiguration()
-        let scale = min(1, 1280 / max(window.frame.width, window.frame.height))
+        let size = window.frame.size
+        var scale = previewScale(size)
+        if let region {
+            guard region.fits else { throw Failure("Invalid zoom region.") }
+            // Crop the same isolated window, with more pixels for small controls. Bound both
+            // the intermediate surface and the portion that goes back to the agent.
+            scale = min(CGFloat(filter.pointPixelScale), 4096 / max(size.width, size.height),
+                        1280 / max(size.width * region.width, size.height * region.height))
+        }
         configuration.width = max(1, Int(window.frame.width * scale))
         configuration.height = max(1, Int(window.frame.height * scale))
         configuration.showsCursor = false
@@ -217,16 +305,39 @@ private struct HostComputerUse {
         let image = try await SCScreenshotManager.captureImage(
             contentFilter: filter, configuration: configuration
         )
-        let bitmap = NSBitmapImageRep(cgImage: image)
+        let result: CGImage
+        if let region {
+            let crop = CGRect(
+                x: region.x * Double(image.width), y: region.y * Double(image.height),
+                width: region.width * Double(image.width), height: region.height * Double(image.height)
+            )
+            guard crop.width >= 1, crop.height >= 1, let detail = image.cropping(to: crop) else {
+                throw Failure("The requested region is too small.")
+            }
+            result = detail
+        } else {
+            result = image
+        }
+        let bitmap = NSBitmapImageRep(cgImage: result)
         guard let bytes = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.72])
         else { throw Failure("Could not encode the approved window.") }
+        let active = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        var inFront = false
+        if let active, window.owningApplication?.processID == active {
+            let app = AXUIElementCreateApplication(active)
+            AXUIElementSetMessagingTimeout(app, 0.1)
+            if let focused = element(attribute(app, kAXFocusedWindowAttribute)) {
+                inFront = windowId(focused) == window.windowID
+            }
+        }
         return Preview(
             dataUrl: "data:image/jpeg;base64," + bytes.base64EncodedString(),
-            width: image.width, height: image.height
+            width: result.width, height: result.height, windowSize: [size.width, size.height],
+            inFront: inFront
         )
     }
 
-    private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {
             return nil
@@ -312,12 +423,12 @@ private struct HostComputerUse {
             || [identifier, title].contains { $0?.lowercased().contains("paste") == true }
     }
 
-    private static func element(_ value: CFTypeRef?) -> AXUIElement? {
+    static func element(_ value: CFTypeRef?) -> AXUIElement? {
         guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return unsafeDowncast(value, to: AXUIElement.self)
     }
 
-    private static func bounds(_ window: AXUIElement) -> CGRect? {
+    static func bounds(_ window: AXUIElement) -> CGRect? {
         guard let rawPosition = attribute(window, kAXPositionAttribute),
             let rawSize = attribute(window, kAXSizeAttribute),
             CFGetTypeID(rawPosition) == AXValueGetTypeID(),
@@ -331,26 +442,72 @@ private struct HostComputerUse {
         return CGRect(origin: position, size: size)
     }
 
+    private typealias WindowIdFunction = @convention(c) (
+        AXUIElement, UnsafeMutablePointer<CGWindowID>
+    ) -> AXError
+
+    /// Private API, checked on macOS 27.2. No public call links an Accessibility window to the
+    /// window id the user approved, and another window can have the same frame and title. If macOS
+    /// drops it, no window can be confirmed, so nothing is acted on and a share ends as it starts.
+    private static let windowIdFunction: WindowIdFunction? = {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow")
+        else { return nil }
+        return unsafeBitCast(symbol, to: WindowIdFunction.self)
+    }()
+
+    static func windowId(_ window: AXUIElement) -> CGWindowID? {
+        var id = CGWindowID(0)
+        guard let windowIdFunction, windowIdFunction(window, &id) == .success, id != 0 else { return nil }
+        return id
+    }
+
+    /// This can wait for the app, so read what else depends on the app after it, and then call
+    /// `verifyApproved`.
+    static func confirmWindow(
+        _ window: AXUIElement, target: Target, parentPid: pid_t, startedAt: TimeInterval
+    ) throws {
+        guard windowId(window) == target.windowId else {
+            // A lock or a missing permission also hides the id, and is the better reason.
+            try verifyApproved(target, parentPid: parentPid, startedAt: startedAt)
+            throw windowGone
+        }
+    }
+
+    /// What can change while an app is slow to answer. It never waits for the app, so call it last,
+    /// right before the action.
+    static func verifyApproved(
+        _ target: Target, parentPid: pid_t, startedAt: TimeInterval
+    ) throws {
+        let permissions = Permissions.current
+        guard permissions.accessibility && permissions.screenRecording else { throw permissionMissing }
+        guard getppid() == parentPid else { throw Failure("CCode is no longer running.") }
+        let entry = try onScreen(target)
+        guard self.startedAt(target.pid) == startedAt,
+            entry[kCGWindowLayer as String] as? Int == 0
+        else { throw windowGone }
+    }
+
     private static func matches(_ window: AXUIElement, target: Target, frame: CGRect) -> Bool {
         guard let bounds = bounds(window),
             abs(bounds.minX - frame.minX) <= 1, abs(bounds.minY - frame.minY) <= 1,
             abs(bounds.width - frame.width) <= 1, abs(bounds.height - frame.height) <= 1
         else { return false }
-        let title = (attribute(window, kAXTitleAttribute) as? String ?? "")
-        return target.title.isEmpty || title == target.title || title == target.title + " - " + target.name
+        // Custom windows can expose a different title to Accessibility and ScreenCaptureKit.
+        return windowId(window) == target.windowId
     }
 
     private static func verifyFocus(
-        _ app: AXUIElement, window: AXUIElement, target: Target
+        _ app: AXUIElement, window: AXUIElement, target: Target, parentPid: pid_t,
+        startedAt: TimeInterval
     ) throws {
-        let permissions = Permissions.current
-        guard permissions.accessibility && permissions.screenRecording,
+        try confirmWindow(window, target: target, parentPid: parentPid, startedAt: startedAt)
+        guard let focused = element(attribute(app, kAXFocusedWindowAttribute)),
+            CFEqual(focused, window),
             NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
             launchedAt(target.pid, app: NSRunningApplication(processIdentifier: target.pid))
-                == target.launchedAt,
-            let focused = element(attribute(app, kAXFocusedWindowAttribute)),
-            CFEqual(focused, window)
+                == target.launchedAt
         else { throw Failure("Bring the approved app window to the front and try again.") }
+        try verifyApproved(target, parentPid: parentPid, startedAt: startedAt)
     }
 
     private final class ClosedFlag {
@@ -381,11 +538,15 @@ private struct HostComputerUse {
             CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode
         )
 
+        // Every window's handle is invalid while the screen is locked and valid again afterwards,
+        // and the lock is not reported at the same instant. Closing sets the flag either way.
+        var invalidChecks = 0
         while !flag.closed, getppid() == parentPid, AXIsProcessTrusted(),
             launchedAt(target.pid, app: NSRunningApplication(processIdentifier: target.pid))
                 == target.launchedAt,
-            isOpen(window, app: app, target: target)
+            existing(target) != nil, invalidChecks < 4
         {
+            invalidChecks = isInvalid(window) && !screenIsLocked() ? invalidChecks + 1 : 0
             try await Task.sleep(for: .milliseconds(250))
         }
         withExtendedLifetime((observer, flag)) {}
@@ -413,13 +574,40 @@ private struct HostComputerUse {
         (CGWindowListCopyWindowInfo([.optionIncludingWindow], windowId) as? [[String: Any]])?.first
     }
 
-    private static func isOpen(_ window: AXUIElement, app: AXUIElement, target: Target) -> Bool {
-        guard let entry = windowInfo(target.windowId),
+    static let permissionMissing = Failure(
+        "Allow Accessibility and Screen Recording in System Settings.", missingPermission: true
+    )
+    static let windowGone = Failure("The approved app window is no longer available.")
+
+    /// The approved window's entry while it can be used, or a throw saying why it cannot be.
+    static func onScreen(_ target: Target) throws -> [String: Any] {
+        guard !screenIsLocked() else { throw Failure("The Mac's screen is locked.") }
+        guard let entry = existing(target) else { throw windowGone }
+        guard entry[kCGWindowIsOnscreen as String] as? Bool == true else {
+            throw Failure("The window is minimized, hidden or on another Space.")
+        }
+        return entry
+    }
+
+    /// Unlike `windowInfo`, this still finds the window while it is minimized or its app is hidden.
+    private static func existing(_ target: Target) -> [String: Any]? {
+        var id = UnsafeRawPointer(bitPattern: UInt(target.windowId))
+        let ids = CFArrayCreate(nil, &id, 1, nil)
+        guard let entry = (CGWindowListCreateDescriptionFromArray(ids) as? [[String: Any]])?.first,
             entry[kCGWindowOwnerPID as String] as? pid_t == target.pid
-        else { return false }
+        else { return nil }
+        return entry
+    }
+
+    private static func isInvalid(_ window: AXUIElement) -> Bool {
         var role: CFTypeRef?
         return AXUIElementCopyAttributeValue(window, kAXRoleAttribute as CFString, &role)
-            != .invalidUIElement
+            == .invalidUIElement
+    }
+
+    private static func screenIsLocked() -> Bool {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        return session?["CGSSessionScreenIsLocked"] as? Bool ?? false
     }
 
     // US-ANSI virtual key codes from Carbon's Events.h.
@@ -428,6 +616,12 @@ private struct HostComputerUse {
             "return": 36, "tab": 48, "space": 49, "delete": 51, "escape": 53,
             "forwardDelete": 117, "home": 115, "end": 119, "pageUp": 116, "pageDown": 121,
             "left": 123, "right": 124, "down": 125, "up": 126,
+            "=": 24, "-": 27, "]": 30, "[": 33, "'": 39, ";": 41, "\\": 42, ",": 43,
+            "/": 44, ".": 47, "`": 50,
+            "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97,
+            "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
+            "f13": 105, "f14": 107, "f15": 113, "f16": 106, "f17": 64, "f18": 79,
+            "f19": 80, "f20": 90,
         ]
         let letters: [(String, CGKeyCode)] = [
             ("a", 0), ("s", 1), ("d", 2), ("f", 3), ("h", 4), ("g", 5), ("z", 6), ("x", 7),
@@ -460,9 +654,9 @@ private struct HostComputerUse {
 
     /// A point inside the approved window that no other window covers.
     private static func visiblePoint(
-        _ action: Request.Action, target: Target, frame: CGRect
+        x: Double?, y: Double?, target: Target, frame: CGRect
     ) throws -> CGPoint {
-        guard let x = action.x, let y = action.y, (0...1).contains(x), (0...1).contains(y) else {
+        guard let x, let y, (0...1).contains(x), (0...1).contains(y) else {
             throw Failure("Coordinates must be between 0 and 1.")
         }
         let point = CGPoint(
@@ -478,78 +672,252 @@ private struct HostComputerUse {
             else { return false }
             return rectangle.contains(point)
         }
-        guard topWindow?[kCGWindowNumber as String] as? CGWindowID == target.windowId else {
+        guard let topWindow, topWindow[kCGWindowNumber as String] as? CGWindowID == target.windowId,
+            let bounds = topWindow[kCGWindowBounds as String] as? NSDictionary,
+            let current = CGRect(dictionaryRepresentation: bounds), current == frame
+        else {
             throw Failure("The point is covered by a different window.")
         }
         return point
     }
 
-    private static func perform(
-        _ action: Request.Action, target: Target, frame: CGRect, focusFrom: pid_t?
+    private static func address(_ event: CGEvent, to target: Target, point: CGPoint, frame: CGRect) {
+        event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(target.pid))
+        for raw in [91, 92, 51] as [UInt32] {
+            if let field = CGEventField(rawValue: raw) {
+                event.setIntegerValueField(field, value: Int64(target.windowId))
+            }
+        }
+        if let field = CGEventField(rawValue: 58) { event.setIntegerValueField(field, value: 1) }
+        setWindowLocation?(event, CGPoint(x: point.x - frame.minX, y: point.y - frame.minY))
+    }
+
+    // One operation per process. Stop must unwind the matching up event even during a long drag.
+    private nonisolated static let stopped = OSAllocatedUnfairLock(initialState: false)
+
+    private static func cancellationSource() -> any DispatchSourceSignal {
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+        source.setEventHandler { @Sendable in stopped.withLock { $0 = true } }
+        source.resume()
+        signal(SIGTERM, SIG_IGN)
+        return source
+    }
+
+    private static func checkCancellation() throws {
+        if stopped.withLock({ $0 }) { throw Failure("The action was interrupted.") }
+    }
+
+    private static func hold(_ milliseconds: Int, verify: () throws -> Void) async throws {
+        let clock = ContinuousClock()
+        let end = clock.now + .milliseconds(milliseconds)
+        while clock.now < end {
+            try await clock.sleep(until: min(end, clock.now + .milliseconds(30)))
+            try checkCancellation()
+            try verify()
+        }
+    }
+
+    private static func pointer(
+        _ action: Request.Action, target: Target, frame: CGRect, startedAt: TimeInterval,
+        flags: CGEventFlags, duration: Int, verify: () throws -> Void
     ) async throws {
+        let button: CGMouseButton
+        let down, dragged, up: CGEventType
+        switch action.button ?? "left" {
+        case "left": (button, down, dragged, up) = (.left, .leftMouseDown, .leftMouseDragged, .leftMouseUp)
+        case "right": (button, down, dragged, up) = (.right, .rightMouseDown, .rightMouseDragged, .rightMouseUp)
+        case "middle": (button, down, dragged, up) = (.center, .otherMouseDown, .otherMouseDragged, .otherMouseUp)
+        default: throw Failure("Unknown mouse button.")
+        }
+        let count = action.count ?? 1
+        guard (1...3).contains(count), count == 1 || action.durationMs == nil else {
+            throw Failure("Only a single click can be held.")
+        }
+        let path = action.points ?? []
+        guard action.kind != "drag" || ((1...64).contains(path.count) &&
+            path.allSatisfy({ $0.count == 2 && $0.allSatisfy { (0...1).contains($0) } }))
+        else { throw Failure("Provide a path inside the shared window.") }
+        let source = CGEventSource(stateID: .privateState)
+        func event(_ type: CGEventType, _ point: CGPoint, _ clicks: Int) throws -> CGEvent {
+            guard let event = CGEvent(mouseEventSource: source, mouseType: type,
+                                      mouseCursorPosition: point, mouseButton: button)
+            else { throw Failure("Could not create the pointer event.") }
+            address(event, to: target, point: point, frame: frame)
+            event.flags = flags
+            event.setIntegerValueField(.mouseEventClickState, value: Int64(clicks))
+            event.setDoubleValueField(.mouseEventPressure, value: type == down || type == dragged ? 1 : 0)
+            return event
+        }
+
+        let cancellation = cancellationSource()
+        defer { cancellation.cancel() }
+        func checkedPoint(_ x: Double?, _ y: Double?) throws -> CGPoint {
+            try checkCancellation()
+            try verify()
+            let point = try visiblePoint(x: x, y: y, target: target, frame: frame)
+            try checkCancellation()
+            return point
+        }
+        guard let x = action.x, let y = action.y else { throw Failure("Missing pointer position.") }
+        if action.kind == "move" {
+            try event(.mouseMoved, checkedPoint(x, y), 0).postToPid(target.pid)
+            return
+        }
+        for click in 1...count {
+            if click > 1 { try await Task.sleep(for: .milliseconds(40)) }
+            let start = try checkedPoint(x, y)
+            var release = try event(up, start, click)
+            let press = try event(down, start, click)
+            try checkCancellation()
+            press.postToPid(target.pid)
+            defer {
+                if self.startedAt(target.pid) == startedAt { release.postToPid(target.pid) }
+            }
+            if action.kind == "click" {
+                try await hold(duration, verify: verify)
+                continue
+            }
+            // AX checks take time. Schedule against the original press rather than extending
+            // a held button by one round trip to the target for every sample.
+            let clock = ContinuousClock()
+            let began = clock.now
+            let steps = max(1, duration / (16 * path.count))
+            var previous = [x, y]
+            for (index, destination) in path.enumerated() {
+                for step in 1...steps {
+                    let time = began + .milliseconds(duration * (index * steps + step) / (path.count * steps))
+                    if step < steps && time < clock.now { continue }
+                    try await clock.sleep(until: time)
+                    let t = Double(step) / Double(steps)
+                    let point = try checkedPoint(
+                        previous[0] + (destination[0] - previous[0]) * t,
+                        previous[1] + (destination[1] - previous[1]) * t
+                    )
+                    let motion = try event(dragged, point, click)
+                    let nextRelease = try event(up, point, click)
+                    try checkCancellation()
+                    motion.postToPid(target.pid)
+                    release = nextRelease
+                }
+                previous = destination
+            }
+        }
+    }
+
+    private static func setFrame(
+        _ region: Request.Region?, window: AXUIElement, current: CGRect, verify: () throws -> Void
+    ) throws {
+        try verify()
+        let screens = NSScreen.screens
+        guard let region, region.fits, let top = screens.first?.frame.maxY,
+            let screen = screens.first(where: {
+                $0.frame.contains(CGPoint(x: current.midX, y: top - current.midY))
+            }), attribute(window, "AXFullScreen") as? Bool != true
+        else { throw Failure("Choose a frame within the window’s current display, outside full screen.") }
+
+        // AX uses global top-left coordinates. Only expose fractions of this display's work area.
+        let area = screen.visibleFrame
+        var origin = CGPoint(
+            x: (area.minX + region.x * area.width).rounded(),
+            y: (top - area.maxY + region.y * area.height).rounded()
+        )
+        var size = CGSize(
+            width: (region.width * area.width).rounded(.down),
+            height: (region.height * area.height).rounded(.down)
+        )
+        let position = kAXPositionAttribute as CFString
+        let extent = kAXSizeAttribute as CFString
+        func writable(_ key: CFString) -> Bool {
+            var value = DarwinBoolean(false)
+            return AXUIElementIsAttributeSettable(window, key, &value) == .success && value.boolValue
+        }
+        guard size.width >= 100, size.height >= 80,
+            let move = AXValueCreate(.cgPoint, &origin), let resize = AXValueCreate(.cgSize, &size),
+            (current.size == size || writable(extent)), (current.origin == origin || writable(position))
+        else { throw Failure("The window cannot be moved or resized to that frame.") }
+        let partial = Failure("The app did not confirm that frame. Check the window before trying again.")
+        func moveWindow() throws {
+            try verify()
+            guard AXUIElementSetAttributeValue(window, position, move) == .success else { throw partial }
+        }
+        // macOS clips a growing window at the Dock. Move away from the edge first, then correct
+        // any position constraint that only goes away once the other dimension has shrunk.
+        if current.origin != origin && (size.width > current.width || size.height > current.height) {
+            try moveWindow()
+        }
+        if size != current.size {
+            try verify()
+            guard AXUIElementSetAttributeValue(window, extent, resize) == .success,
+                let resized = bounds(window), resized.size == size
+            else { throw partial }
+        }
+        if bounds(window)?.origin != origin { try moveWindow() }
+        try verify()
+        guard bounds(window) == CGRect(origin: origin, size: size) else { throw partial }
+    }
+
+    private static func perform(
+        _ action: Request.Action, target: Target, frame: CGRect, parentPid: pid_t, focus: Bool
+    ) async throws {
+        guard let startedAt = startedAt(target.pid) else { throw windowGone }
         let app = AXUIElementCreateApplication(target.pid)
         AXUIElementSetMessagingTimeout(app, 0.5)
         _ = attribute(app, kAXRoleAttribute)
         let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
         let matchingWindows = windows.filter { matches($0, target: target, frame: frame) }
         guard matchingWindows.count == 1, let window = matchingWindows.first else {
+            try verifyApproved(target, parentPid: parentPid, startedAt: startedAt)
             throw Failure("Could not identify the approved Accessibility window.")
         }
 
-        if let focusFrom, NSWorkspace.shared.frontmostApplication?.processIdentifier == focusFrom,
+        func verify() throws {
+            try verifyFocus(
+                app, window: window, target: target, parentPid: parentPid, startedAt: startedAt
+            )
+        }
+
+        if focus, NSWorkspace.shared.frontmostApplication?.processIdentifier == parentPid,
             let running = NSRunningApplication(processIdentifier: target.pid),
             launchedAt(target.pid, app: running) == target.launchedAt
         {
+            try confirmWindow(window, target: target, parentPid: parentPid, startedAt: startedAt)
+            try verifyApproved(target, parentPid: parentPid, startedAt: startedAt)
             _ = running.activate()
             AXUIElementPerformAction(window, kAXRaiseAction as CFString)
             for _ in 0..<8 {
-                if (try? verifyFocus(app, window: window, target: target)) != nil { break }
+                do {
+                    try verify()
+                    break
+                } catch let failure as Failure where failure.missingPermission { throw failure } catch {}
                 try await Task.sleep(for: .milliseconds(40))
             }
         }
 
+        var flags = CGEventFlags()
+        for modifier in action.modifiers ?? [] {
+            guard let flag = modifierFlags[modifier] else { throw Failure("Unknown modifier.") }
+            flags.insert(flag)
+        }
+        let duration = action.durationMs ?? (action.kind == "drag" ? 360 : 20)
+        guard (1...3000).contains(duration) else { throw Failure("Invalid duration.") }
+        if let sourceSize = action.sourceSize, sourceSize != [frame.width, frame.height] {
+            throw Failure("The window was resized. Take a new screenshot before acting.")
+        }
         switch action.kind {
-        case "click":
-            try verifyFocus(app, window: window, target: target)
-            let point = try visiblePoint(action, target: target, frame: frame)
-            let source = CGEventSource(stateID: .combinedSessionState)
-            guard let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
-                                     mouseCursorPosition: point, mouseButton: .left),
-                let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp,
-                                 mouseCursorPosition: point, mouseButton: .left)
-            else { throw Failure("Could not create the click.") }
-            for event in [down, up] {
-                event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(target.pid))
-                event.setIntegerValueField(
-                    CGEventField(rawValue: 91)!, value: Int64(target.windowId)
-                )
-                event.setIntegerValueField(
-                    CGEventField(rawValue: 92)!, value: Int64(target.windowId)
-                )
-                if let field = CGEventField(rawValue: 51) {
-                    event.setIntegerValueField(field, value: Int64(target.windowId))
-                }
-                if let field = CGEventField(rawValue: 58) {
-                    event.setIntegerValueField(field, value: 1)
-                }
-            }
-            let windowLocalPoint = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
-            if let setWindowLocation {
-                setWindowLocation(down, windowLocalPoint)
-                setWindowLocation(up, windowLocalPoint)
-            }
-            down.setIntegerValueField(.mouseEventClickState, value: 1)
-            down.setDoubleValueField(.mouseEventPressure, value: 1)
-            up.setIntegerValueField(.mouseEventClickState, value: 1)
-            up.setDoubleValueField(.mouseEventPressure, value: 0)
-            try verifyFocus(app, window: window, target: target)
-            down.postToPid(target.pid)
-            try await Task.sleep(for: .milliseconds(20))
-            up.postToPid(target.pid)
+        case "focus":
+            guard focus else { throw Failure("Bringing the window forward needs approval.") }
+            try verify()
+
+        case "frame":
+            try setFrame(action.frame, window: window, current: frame, verify: verify)
+
+        case "move", "click", "drag":
+            try await pointer(action, target: target, frame: frame, startedAt: startedAt,
+                              flags: flags, duration: duration, verify: verify)
 
         case "scroll":
-            try verifyFocus(app, window: window, target: target)
-            let point = try visiblePoint(action, target: target, frame: frame)
+            try verify()
+            let point = try visiblePoint(x: action.x, y: action.y, target: target, frame: frame)
             let dx = action.dx ?? 0
             let dy = action.dy ?? 0
             guard (-50...50).contains(dx), (-50...50).contains(dy),
@@ -557,18 +925,15 @@ private struct HostComputerUse {
                                      wheel1: -dy, wheel2: -dx, wheel3: 0)
             else { throw Failure("Scroll by at most 50 lines each way.") }
             scroll.location = point
-            try verifyFocus(app, window: window, target: target)
+            scroll.flags = flags
+            address(scroll, to: target, point: point, frame: frame)
+            try verify()
             scroll.postToPid(target.pid)
 
         case "key":
-            try verifyFocus(app, window: window, target: target)
+            try verify()
             guard let name = action.key, let code = keyCodes[name] else {
                 throw Failure("Unknown key.")
-            }
-            var flags = CGEventFlags()
-            for modifier in action.modifiers ?? [] {
-                guard let flag = modifierFlags[modifier] else { throw Failure("Unknown modifier.") }
-                flags.insert(flag)
             }
             guard !(name == "v" && flags.contains(.maskCommand)) else { throw clipboardFailure }
             _ = try focusedField(app, window: window)
@@ -577,13 +942,24 @@ private struct HostComputerUse {
             else { throw Failure("Could not create the key press.") }
             down.flags = flags
             up.flags = flags
-            try verifyFocus(app, window: window, target: target)
+            let cancellation = cancellationSource()
+            defer { cancellation.cancel() }
+            try verify()
             try refuseSecureInput()
+            try checkCancellation()
             down.postToPid(target.pid)
-            up.postToPid(target.pid)
+            defer {
+                if self.startedAt(target.pid) == startedAt { up.postToPid(target.pid) }
+            }
+            if action.durationMs != nil {
+                try await hold(duration) {
+                    try verify()
+                    try refuseSecureInput()
+                }
+            }
 
         case "type", "paste":
-            try verifyFocus(app, window: window, target: target)
+            try verify()
             guard let text = action.text, !text.isEmpty, text.utf16.count <= 4096,
                 let field = try await focusedEditableField(app, window: window)
             else { throw Failure("Focus an editable field in the approved window.") }
@@ -611,6 +987,10 @@ private struct HostComputerUse {
                 let next = currentValue.replacingCharacters(
                     in: NSRange(location: range.location, length: range.length), with: text
                 )
+                guard let latest = try focusedField(app, window: window), CFEqual(field, latest),
+                    attribute(field, kAXValueAttribute) as? String == current
+                else { throw Failure("The text field changed. Look again.") }
+                try verify()
                 try refuseSecureInput()
                 guard AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString,
                                                    next as CFString) == .success
@@ -625,9 +1005,7 @@ private struct HostComputerUse {
                 }
             } else {
                 for character in text {
-                    try verifyFocus(app, window: window, target: target)
-                    try refuseSecureInput()
-                    guard let currentField = element(attribute(app, kAXFocusedUIElementAttribute)),
+                    guard let currentField = try focusedField(app, window: window),
                         CFEqual(currentField, field),
                         let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
                         let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false)
@@ -635,13 +1013,15 @@ private struct HostComputerUse {
                     let units = Array(String(character).utf16)
                     down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
                     up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+                    try verify()
+                    try refuseSecureInput()
                     down.postToPid(target.pid)
                     up.postToPid(target.pid)
                 }
             }
 
         case "menu":
-            try verifyFocus(app, window: window, target: target)
+            try verify()
             guard let path = action.path, (2...6).contains(path.count),
                 var menu = element(attribute(app, kAXMenuBarAttribute))
             else { throw Failure("Provide a menu and an item in the approved app.") }
@@ -660,8 +1040,9 @@ private struct HostComputerUse {
                 guard !(try pastes(item)) else { throw clipboardFailure }
                 menu = item
             }
-            try verifyFocus(app, window: window, target: target)
             _ = try focusedField(app, window: window)
+            try verify()
+            try refuseSecureInput()
             guard AXUIElementPerformAction(menu, kAXPressAction as CFString) == .success else {
                 throw Failure("Could not select the approved app's menu item.")
             }

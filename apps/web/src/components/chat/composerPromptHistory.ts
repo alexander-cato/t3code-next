@@ -1,6 +1,7 @@
 import "../../composer-markdown-math";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
+  WindowContextRecord,
   EnvironmentContextRecord,
   ThreadContextRecord,
   type OrchestrationMessageContext,
@@ -25,19 +26,25 @@ const LEGACY_CONTEXT_TAGS = ["terminal_context", "element_context", "preview_ann
 
 const isThreadContextRecord = Schema.is(ThreadContextRecord);
 const isEnvironmentContextRecord = Schema.is(EnvironmentContextRecord);
+const isWindowContextRecord = Schema.is(WindowContextRecord);
 
 type ComposerPromptHistoryMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {
   readonly id: string;
   readonly context?: OrchestrationMessageContext | undefined;
 };
 
-/** Thread and machine mentions; the draft holds these records, so recall can restore their chips. */
+/** Thread, machine and window mentions; the draft holds these records, so recall can restore their chips. */
 export interface ComposerPromptHistoryMentions {
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly windowContexts: ReadonlyArray<WindowContextRecord>;
 }
 
-const NO_MENTIONS: ComposerPromptHistoryMentions = { threadContexts: [], environmentContexts: [] };
+const NO_MENTIONS: ComposerPromptHistoryMentions = {
+  threadContexts: [],
+  environmentContexts: [],
+  windowContexts: [],
+};
 
 interface ComposerPromptHistoryEntry {
   readonly id: string;
@@ -179,6 +186,7 @@ export function recallComposerMessage(
   const records = message.context?.records ?? [];
   const threadRecords = records.filter(isThreadContextRecord);
   const environmentRecords = records.filter(isEnvironmentContextRecord);
+  const windowRecords = records.filter(isWindowContextRecord);
   const prompt = restoreTrailingTokenSpace(
     replaceComposerContextReferences(
       recallableComposerPrompt(
@@ -186,7 +194,9 @@ export function recallComposerMessage(
           ? ""
           : message.text,
         new Set([
-          ...[...threadRecords, ...environmentRecords].map((record) => record.contextId),
+          ...[...threadRecords, ...environmentRecords, ...windowRecords].map(
+            (record) => record.contextId,
+          ),
           ...attachmentChips.keys(),
         ]),
       ),
@@ -203,6 +213,7 @@ export function recallComposerMessage(
     mentions: {
       threadContexts: threadRecords.filter((record) => referenced.has(record.contextId)),
       environmentContexts: environmentRecords.filter((record) => referenced.has(record.contextId)),
+      windowContexts: windowRecords.filter((record) => referenced.has(record.contextId)),
     },
   };
 }

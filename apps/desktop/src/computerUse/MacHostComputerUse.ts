@@ -1,9 +1,11 @@
 import {
   HOST_COMPUTER_USE_GRANT_PATH,
+  HOST_COMPUTER_USE_UNSHARED_MINUTES,
   HostComputerUseAuditEntry,
   HostComputerUsePermissions,
   HostComputerUsePreview,
   HostComputerUseTarget,
+  type HostComputerUseRegion,
 } from "@t3tools/contracts/hostComputerUse";
 
 // oxlint-disable effecttsgo/node-builtin-import -- Bounded native subprocess output and fsync on a no-follow audit descriptor.
@@ -18,20 +20,37 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopBackendConfiguration from "../backend/DesktopBackendConfiguration.ts";
+import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { m } from "../i18n/messages.ts";
+import { HOST_COMPUTER_USE_SESSION_CHANNEL } from "../ipc/channels.ts";
 import { MAC_PERMISSION_SETTINGS_URLS } from "../permissions/MacPermission.ts";
 import { openAgentSocket } from "./HostComputerUseAgent.ts";
-import { createHostComputerUse } from "./HostComputerUse.ts";
+import {
+  createHostComputerUse,
+  MissingPermissionError,
+  type FrontAction,
+  type NativeTarget,
+} from "./HostComputerUse.ts";
+import { openWindowElements } from "./WindowElementsHelper.ts";
+import { askWhileOpen, onPageGone, windowToAskIn } from "./HostComputerUsePage.ts";
 
+/** Matches the exit code in HostComputerUse.swift. */
+const MISSING_PERMISSION_EXIT = 3;
 const STOP_SHORTCUT = "Command+Shift+Escape";
 const Targets = Schema.Array(
   HostComputerUseTarget.mapFields((fields) => ({
     ...fields,
     launchedAt: Schema.Finite,
+    icon: Schema.optionalKey(
+      Schema.String.check(Schema.isPattern(/^data:image\/png;base64,/), Schema.isMaxLength(32_768)),
+    ),
   })),
 );
 const decodeAuditEntry = Schema.decodeUnknownOption(
@@ -67,12 +86,16 @@ const decodePermissions = Schema.decodeSync(Schema.fromJsonString(HostComputerUs
 const decodeTargets = Schema.decodeSync(Schema.fromJsonString(Targets));
 const decodePreview = Schema.decodeSync(Schema.fromJsonString(HostComputerUsePreview));
 
-const safeLabel = (value: string) => value.replace(/[\p{Cc}\p{Cf}]/gu, " ");
+// App names, window titles and thread titles can hold line breaks that would fake dialog text.
+const safeLabel = (value: string) => value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
 
 export const make = Effect.fn("desktop.hostComputerUse.make")(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const window = yield* ElectronWindow.ElectronWindow;
   const backend = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+  const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
+  const app = yield* ElectronApp.ElectronApp;
+  const { primaryBackendStopped } = yield* DesktopState.DesktopState;
   const context = yield* Effect.context<never>();
   const runPromise = Effect.runPromiseWith(context);
   const runFork = Effect.runForkWith(context);
@@ -106,35 +129,94 @@ export const make = Effect.fn("desktop.hostComputerUse.make")(function* () {
         () => false,
       ),
     ));
-  let approvalOwner: Electron.BrowserWindow | null = null;
+  const followedPages = new WeakSet<Electron.WebContents>();
+  let hasSession = false;
+
+  let locked = false;
+  const lockListeners = new Set<() => void>();
+  yield* powerMonitor.onSimpleEvent("lock-screen", () => {
+    locked = true;
+    for (const listener of lockListeners) listener();
+  });
+  yield* powerMonitor.onSimpleEvent("unlock-screen", () => {
+    locked = false;
+  });
+
+  /** Where a question is in front of the user, the main window or a chat it popped out, else null. */
+  const askingWindow = async (signal: AbortSignal) => {
+    const main = Option.getOrNull(await runPromise(window.main));
+    if (signal.aborted || !main || main.isDestroyed()) return null;
+    return windowToAskIn(main, Electron.BrowserWindow.getFocusedWindow(), (frame) =>
+      Electron.webContents.fromFrame(frame),
+    );
+  };
+  const answerTo = async (owner: Electron.BrowserWindow, options: Electron.MessageBoxOptions) =>
+    (await askWhileOpen(owner, () => Electron.dialog.showMessageBox(owner, options)))?.response;
+  const windowLines = (target: HostComputerUseTarget) => [
+    safeLabel(target.name) + " (" + safeLabel(target.bundleId) + ")",
+    safeLabel(target.title),
+  ];
+  const chatShareTerms = () =>
+    m(
+      msg(
+        "Anyone in this chat can ask the agent to view, control, move or resize this window and use app menus. It can press buttons, adjust sliders and submit forms in the background. Finish the chat, click Stop or press Command+Shift+Escape to end sharing.",
+      ),
+    );
 
   const invoke = (
     command: "permissions" | "request-permission" | "list" | "act" | "preview" | "watch",
-    request: object,
+    request: {
+      permission?: keyof HostComputerUsePermissions;
+      action?: FrontAction;
+      target?: NativeTarget;
+      focus?: boolean;
+      region?: HostComputerUseRegion | undefined;
+    },
     signal?: AbortSignal,
   ) =>
     new Promise<string>((resolve, reject) => {
+      signal?.throwIfAborted();
+      // Let a held key or mouse button unwind its matching release. A hung helper still
+      // has a hard deadline, and the queue waits for the process to actually exit.
+      const kind = request.action?.kind;
+      const canHold = kind === "click" || kind === "drag" || kind === "key";
       const child = NodeChildProcess.execFile(
         helper,
         [command],
         {
-          signal,
-          timeout: command === "watch" ? 0 : 10_000,
+          signal: canHold ? undefined : signal,
+          timeout: command === "watch" ? 0 : canHold ? 11_000 : 10_000,
           maxBuffer: 4 * 1024 * 1024,
           killSignal: "SIGKILL",
         },
         (error, stdout, stderr) => {
           if (error) {
+            const reason =
+              stderr.trim().slice(0, 512) ||
+              (command === "act" && error.killed
+                ? "The action did not finish in time, so part of it may have happened. Look before you try again."
+                : "The macOS computer use helper could not run.");
             reject(
-              new Error(
-                stderr.trim().slice(0, 512) || "The macOS computer use helper could not run.",
-              ),
+              error.code === MISSING_PERMISSION_EXIT
+                ? new MissingPermissionError({ message: reason })
+                : new Error(reason),
             );
           } else {
             resolve(stdout);
           }
         },
       );
+      if (canHold) {
+        const cancel = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(10_000)]);
+        const interrupt = () => {
+          child.kill("SIGTERM");
+          // oxlint-disable-next-line effecttsgo/global-timers -- The synchronous AX call can hang during cancellation.
+          const force = setTimeout(() => child.kill("SIGKILL"), 1000);
+          child.once("close", () => clearTimeout(force));
+        };
+        cancel.addEventListener("abort", interrupt, { once: true });
+        child.once("close", () => cancel.removeEventListener("abort", interrupt));
+      }
       child.stdin?.on("error", () => undefined);
       child.stdin?.end(JSON.stringify(request));
     });
@@ -154,56 +236,116 @@ export const make = Effect.fn("desktop.hostComputerUse.make")(function* () {
     async listTargets() {
       return decodeTargets(await invoke("list", {}));
     },
+    async approveFocus(target, signal) {
+      const owner = await askingWindow(signal);
+      if (!owner) return false;
+      const response = await answerTo(owner, {
+        type: "question",
+        buttons: [m(msg("Cancel")), m(msg("Bring to front"))],
+        defaultId: 0,
+        cancelId: 0,
+        signal,
+        message: m(msg`Bring ${{ app: safeLabel(target.name) }} to the front?`),
+        detail: [
+          ...windowLines(target),
+          m(
+            msg(
+              "The agent needs the shared window in front for this action. Your keyboard input will go to that window.",
+            ),
+          ),
+        ].join("\n"),
+      });
+      return response === 1 && !signal.aborted;
+    },
     async approve(target, signal) {
-      const owner = Option.getOrNull(await runPromise(window.main));
-      if (!owner || !owner.isFocused() || !owner.isVisible() || signal.aborted) return false;
-      const { response } = await Electron.dialog.showMessageBox(owner, {
+      const owner = await askingWindow(signal);
+      if (!owner) return false;
+      const response = await answerTo(owner, {
         type: "warning",
-        buttons: [m(msg("Cancel")), m(msg("Allow for 5 minutes"))],
+        buttons: [m(msg("Cancel")), m(msg("Allow"))],
         defaultId: 0,
         cancelId: 0,
         signal,
         message: m(msg("Allow host computer use?")),
         detail: [
-          safeLabel(target.name) + " (" + safeLabel(target.bundleId) + ")",
-          safeLabel(target.title),
+          ...windowLines(target),
           m(
-            msg(
-              "CCode can see and interact with this app window and use the app’s menus for 5 minutes. Press Command+Shift+Escape at any time to stop.",
-            ),
+            msg`CCode can view, control, move or resize this window, use app menus and submit forms in the background. Access ends after ${{ minutes: HOST_COMPUTER_USE_UNSHARED_MINUTES }} minutes unless you share it with a chat. Stop anytime with Command+Shift+Escape.`,
           ),
         ].join("\n"),
       });
-      approvalOwner = response === 1 && !owner.isDestroyed() ? owner : null;
-      return approvalOwner !== null;
+      return response === 1;
+    },
+    async approveMention({ target, threadTitle, replaces }, signal) {
+      const owner = await askingWindow(signal);
+      if (!owner) return "not-asked";
+      const response = await answerTo(owner, {
+        type: "warning",
+        buttons: [m(msg("Cancel")), m(msg("Share window"))],
+        defaultId: 0,
+        cancelId: 0,
+        signal,
+        message: m(msg`Share this window with “${{ title: safeLabel(threadTitle) }}”?`),
+        detail: [
+          ...windowLines(target),
+          chatShareTerms(),
+          ...(replaces === null
+            ? []
+            : [
+                replaces.threadTitle === null
+                  ? m(msg`This ends the current session with ${{ app: safeLabel(replaces.name) }}.`)
+                  : m(
+                      msg`This stops sharing ${{ app: safeLabel(replaces.name) }} with “${{ title: safeLabel(replaces.threadTitle) }}”.`,
+                    ),
+              ]),
+        ].join("\n"),
+      });
+      return response === 1 ? "approved" : "declined";
+    },
+    mentionId: () => `window_${NodeCrypto.randomUUID()}`,
+    // The main window's page draws every pop-out, so it is the only page to follow.
+    followPage(gone) {
+      const main = Option.getOrNull(runSync(window.main));
+      if (!main || main.isDestroyed() || followedPages.has(main.webContents)) return;
+      followedPages.add(main.webContents);
+      onPageGone(main.webContents, gone);
+    },
+    sessionChanged(session) {
+      hasSession = session !== null;
+      runFork(
+        Effect.map(window.main, (main) => {
+          if (Option.isSome(main) && !main.value.isDestroyed()) {
+            main.value.webContents.send(HOST_COMPUTER_USE_SESSION_CHANNEL, session);
+          }
+        }),
+      );
+    },
+    screenLocked: () => locked || runSync(powerMonitor.getSystemIdleState(1)) === "locked",
+    onScreenLock(listener) {
+      lockListeners.add(listener);
+      return () => void lockListeners.delete(listener);
     },
     registerStop(stop) {
-      const owner = approvalOwner;
-      approvalOwner = null;
-      if (!owner || owner.isDestroyed() || !Electron.globalShortcut.register(STOP_SHORTCUT, stop)) {
-        return null;
-      }
-      const contents = owner.webContents;
-      contents.once("render-process-gone", stop);
-      contents.once("destroyed", stop);
-      contents.once("will-navigate", stop);
-      return () => {
-        Electron.globalShortcut.unregister(STOP_SHORTCUT);
-        contents.removeListener("render-process-gone", stop);
-        contents.removeListener("destroyed", stop);
-        contents.removeListener("will-navigate", stop);
-      };
+      return Electron.globalShortcut.register(STOP_SHORTCUT, stop)
+        ? () => Electron.globalShortcut.unregister(STOP_SHORTCUT)
+        : null;
     },
     async act(target, action, signal, focus) {
       await invoke("act", { target, action, focus }, signal);
     },
-    async preview(target, signal) {
-      return decodePreview(await invoke("preview", { target }, signal));
+    openElements: (target, lifetime) =>
+      openWindowElements(
+        () => NodeChildProcess.spawn(helper, ["elements"], { stdio: "pipe" }),
+        target,
+        lifetime,
+      ),
+    async preview(target, signal, region) {
+      return decodePreview(await invoke("preview", { target, region }, signal));
     },
     async approveAgent(target, audience, signal) {
-      const owner = Option.getOrNull(await runPromise(window.main));
-      if (!owner || !owner.isFocused() || !owner.isVisible() || signal.aborted) return false;
-      const { response } = await Electron.dialog.showMessageBox(owner, {
+      const owner = await askingWindow(signal);
+      if (!owner) return false;
+      const response = await answerTo(owner, {
         type: "warning",
         buttons: [m(msg("Cancel")), m(msg("Allow agent access"))],
         defaultId: 0,
@@ -211,22 +353,14 @@ export const make = Effect.fn("desktop.hostComputerUse.make")(function* () {
         signal,
         message:
           audience.kind === "thread"
-            ? m(
-                msg`Share this session with the agent in “${{ title: safeLabel(audience.title) }}”?`,
-              )
+            ? m(msg`Share this window with “${{ title: safeLabel(audience.title) }}”?`)
             : m(msg("Share this session with an agent?")),
         detail: [
-          safeLabel(target.name) + " (" + safeLabel(target.bundleId) + ")",
+          ...windowLines(target),
           audience.kind === "thread"
-            ? m(
-                msg(
-                  "The agent in this thread can see this app window and click, type and use its menus until this session ends.",
-                ),
-              )
+            ? chatShareTerms()
             : m(
-                msg(
-                  "Anyone running on this Mac with the copied instructions can control this app window until this session ends.",
-                ),
+                msg`Anyone running on this Mac with the copied instructions can control this app window for up to ${{ minutes: HOST_COMPUTER_USE_UNSHARED_MINUTES }} minutes.`,
               ),
         ].join("\n"),
       });
@@ -286,8 +420,18 @@ export const make = Effect.fn("desktop.hostComputerUse.make")(function* () {
       return () => timer.interruptUnsafe();
     },
   });
+  // A permission can be removed in System Settings while the agent is idle. Reading the state ends
+  // the session then, so restoring the permission later does not bring the share back.
+  yield* app.on("browser-window-focus", () => {
+    if (hasSession) void service.getState().catch(() => undefined);
+  });
   // A grant left by a crash names a socket that no longer exists; clear it before any session.
   yield* Effect.promise(() => clearGrant().catch(() => undefined));
+  // Only that server knows when the chat is finished, so no share outlives it.
+  yield* Stream.fromPubSub(primaryBackendStopped).pipe(
+    Stream.runForEach(() => Effect.promise(() => service.stop().catch(() => undefined))),
+    Effect.forkScoped,
+  );
   yield* Effect.addFinalizer(() => Effect.promise(() => service.stop().catch(() => undefined)));
   return service;
 });

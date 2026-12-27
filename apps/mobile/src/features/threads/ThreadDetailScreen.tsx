@@ -284,6 +284,7 @@ import { useThreadHasSubagents, useThreadTurnSubagents } from "./ThreadAgentsShe
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { QueueEditButton, useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
+import { ThreadSharedWindowBar } from "./ThreadSharedWindowBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import { useOrchestratorsSupported } from "../../state/orchestrators";
@@ -2355,6 +2356,9 @@ function ThreadDetailBody(
                         maxHeight={pendingUserInputMaxHeight}
                       />
                     )}
+                    {props.selectedThreadDetailRef ? (
+                      <ThreadSharedWindowBar threadRef={props.selectedThreadDetailRef} />
+                    ) : null}
                     <ThreadGuestShareBar
                       threadRef={props.selectedThreadDetailRef}
                       canOperateThread={props.canOperateThread}

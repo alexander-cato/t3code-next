@@ -1132,12 +1132,7 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   Layer.unwrap(
     Effect.map(HostProcess.Platform, (platform) =>
-      platform === "darwin"
-        ? HostComputerUse.layerRevocation.pipe(
-            Layer.provide(HostComputerUse.layer),
-            Layer.provide(ProjectionStoreV2.layer),
-          )
-        : Layer.empty,
+      platform === "darwin" ? HostComputerUse.layerRevocation : Layer.empty,
     ),
   ),
   // Follows delegated tasks running in linked environments, including after a restart.
@@ -1154,13 +1149,15 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
   ),
-  // delegate_task to a linked environment, from /mcp and the follower above, and what
-  // t3_thread_launch owes its caller when the launch ends.
   Layer.provide(
-    Layer.merge(
-      RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+    Layer.mergeAll(
+      // delegate_task to a linked environment, from /mcp and the follower above.
+      RemoteDelegation.layer,
+      // What t3_thread_launch owes its caller when the launch ends.
       LaunchNotices.layer,
-    ),
+      // Windows shared from the desktop app, for WebSocket clients and /mcp.
+      HostComputerUse.layer,
+    ).pipe(Layer.provide(ProjectionStoreV2.layer)),
   ),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
   Layer.provide(PeerLinkRequests.layer),

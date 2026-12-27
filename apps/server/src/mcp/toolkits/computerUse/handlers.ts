@@ -12,10 +12,10 @@ const callerThreadId = McpInvocationContext.McpInvocationContext.pipe(
 
 export const layerScreenshot = McpToolAccess.toLayer(ComputerScreenshotToolkit, {
   // Not `readsAsCaller`: seeing the window also needs a live run in an unarchived thread.
-  computer_screenshot: McpToolAccess.actsAsCaller(() =>
+  computer_screenshot: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const computer = yield* HostComputerUse.HostComputerUse;
-      return yield* computer.screenshot(yield* callerThreadId);
+      return yield* computer.screenshot(yield* callerThreadId, input);
     }),
   ),
 });

@@ -146,6 +146,33 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         operation: "stopSharing",
         sessionId,
       }),
+    listMentionApps: () =>
+      ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, { operation: "listMentionApps" }),
+    shareMentions: (input) =>
+      ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, {
+        operation: "shareMentions",
+        ...input,
+      }),
+    cancelMentions: (mentionIds) =>
+      ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, {
+        operation: "cancelMentions",
+        mentionIds,
+      }),
+    dropMentions: (mentionIds) =>
+      ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, {
+        operation: "dropMentions",
+        mentionIds,
+      }),
+    onSessionChange: (listener) => {
+      const wrappedListener = (
+        _event: Electron.IpcRendererEvent,
+        session: Parameters<typeof listener>[0],
+      ) => listener(session);
+      ipcRenderer.on(IpcChannels.HOST_COMPUTER_USE_SESSION_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(IpcChannels.HOST_COMPUTER_USE_SESSION_CHANNEL, wrappedListener);
+      };
+    },
     openPermissions: (permission) =>
       ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, {
         operation: "openPermissions",

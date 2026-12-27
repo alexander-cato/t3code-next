@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isListedThreadLineage, linkOriginIsFenced } from "@t3tools/contracts/orchestrationV2";
@@ -15,6 +16,12 @@ const SHAREABLE_THREADS_SHOWN = 8;
 
 export function getHostComputerUseBridge(): HostComputerUseBridge | undefined {
   return typeof window === "undefined" ? undefined : window.desktopBridge?.hostComputerUse;
+}
+
+export function computerUseErrorText(error: unknown, resolve: MessageResolver): string {
+  return (
+    thrownErrorMessage(error, resolve) ?? (error instanceof Error ? error.message : String(error))
+  );
 }
 
 export function computerUseUnavailableMessage(
@@ -55,9 +62,19 @@ export function computerUseOperationLabel(
 ): string {
   switch (operation) {
     case "start":
-      return resolve(msg({ context: "computer use activity" })`Session started`);
+      return resolve(msg({ context: "computer use activity" })`Session request`);
     case "stop":
       return resolve(msg({ context: "computer use activity" })`Session stopped`);
+    case "focus":
+      return resolve(msg({ context: "computer use activity" })`Bring to front`);
+    case "frame":
+      return resolve(msg({ context: "computer use activity" })`Move or resize window`);
+    case "adjust":
+      return resolve(msg({ context: "computer use activity" })`Adjusted slider`);
+    case "move":
+      return resolve(msg({ context: "computer use activity" })`Moved pointer`);
+    case "drag":
+      return resolve(msg({ context: "computer use activity" })`Dragged pointer`);
     case "click":
       return resolve(msg({ context: "computer use activity, a mouse click" })`Click`);
     case "type":
@@ -70,10 +87,22 @@ export function computerUseOperationLabel(
       return resolve(msg({ context: "computer use activity, a keyboard key press" })`Key press`);
     case "scroll":
       return resolve(msg({ context: "computer use activity" })`Scroll`);
+    case "press":
+      return resolve(
+        msg({
+          context: "computer use activity, a button pressed in the background",
+        })`Pressed control`,
+      );
+    case "set":
+      return resolve(msg({ context: "computer use activity" })`Filled in field`);
+    case "submit":
+      return resolve(msg({ context: "computer use activity" })`Submitted field`);
+    case "look":
+      return resolve(msg({ context: "computer use activity" })`Read controls`);
     case "preview":
       return resolve(msg({ context: "computer use activity" })`Screen preview`);
     case "agent-access":
-      return resolve(msg({ context: "computer use activity" })`Agent given access`);
+      return resolve(msg({ context: "computer use activity" })`Agent access request`);
   }
 }
 
@@ -121,6 +150,7 @@ export function liveComputerUseSession(
 ): HostComputerUseState["session"] {
   const session = state?.session ?? null;
   if (!session) return null;
+  if (session.expiresAt === undefined) return session;
   const expiresAt = Date.parse(session.expiresAt);
   return Number.isFinite(expiresAt) && expiresAt <= nowMs ? null : session;
 }
@@ -128,7 +158,7 @@ export function liveComputerUseSession(
 /**
  * Threads on the server this app launched, newest first. No other server can use a share, so
  * threads in remote environments, or in a background service the app only connects to, are never
- * offered.
+ * offered. A settled thread cannot use a share, and nothing sent here reopens it.
  */
 export function shareableComputerUseThreads(
   threads: ReadonlyArray<EnvironmentThreadShell>,
@@ -141,6 +171,7 @@ export function shareableComputerUseThreads(
         thread.environmentId === launchedEnvironmentId &&
         thread.archivedAt === null &&
         thread.deletedAt === null &&
+        thread.settledOverride !== "settled" &&
         !(thread.linkOrigin && linkOriginIsFenced(thread.linkOrigin)) &&
         isListedThreadLineage(thread.lineage),
     )

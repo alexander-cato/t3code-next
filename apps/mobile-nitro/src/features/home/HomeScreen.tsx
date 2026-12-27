@@ -130,6 +130,7 @@ import {
   workspaceStateAtom,
 } from "../../state/threadList.ts";
 import { launchingChatsAtom, withLaunchingThreads } from "../../state/threadOutbox.ts";
+import { computerUseEnvironment } from "../../state/computerUse.ts";
 import { orchestratorEnvironmentIdsAtom } from "../../state/orchestrators.ts";
 import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import {
@@ -926,6 +927,7 @@ function ChatsContent() {
       ),
     [countUnloadedSettled, threads, olderSettledScopes],
   );
+  const keptThreadKeys = useAtomValue(computerUseEnvironment.sharedThreadKeysAtom);
   const layout = useMemo(
     () =>
       buildThreadListItems({
@@ -948,6 +950,7 @@ function ChatsContent() {
         snoozedShelfExpanded,
         settledShelfExpanded,
         selectedThreadKey,
+        keptThreadKeys,
         toggledGroupKeys,
         isListedSettled,
         unloadedSettledCount,
@@ -962,6 +965,7 @@ function ChatsContent() {
       searchProjectTitleByKey,
       searchEnvironmentLabelById,
       selectedThreadKey,
+      keptThreadKeys,
       settledVisibleCount,
       layoutTime,
       workingShelfEnabled,
