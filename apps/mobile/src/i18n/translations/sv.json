@@ -8547,5 +8547,22 @@
   "3ef224a6d1edb064": "Kunde inte söka efter uppdateringar",
   "0408f69f10dfe816": "Den här datorn kunde inte slå upp den senaste versionen. Det kan finnas en nyare.",
   "b69a52f49e86a2bd": ["Kunde inte söka efter leverantörsuppdateringar: ", ["machines"]],
-  "7281db75fc850ed0": "gästlänk sluta dela återkalla avsluta åtkomst"
+  "7281db75fc850ed0": "gästlänk sluta dela återkalla avsluta åtkomst",
+  "a4b94cda3ab14f73": ["Sluta dela ", ["app"]],
+  "ce287e076801ae46": "Stoppa",
+  "b99d0f4c8458d40f": "Fönster",
+  "5edf8f1b46396e61": ["Delar ", ["app"]],
+  "d0006e898ba3da14": "App",
+  "d24d2fe54aa27801": ["Delar ", ["app"], ": ", ["title"]],
+  "4e6aec640a3c9363": "Det gick inte att sluta dela fönstret",
+  "18958565a9e6b6f4": "Målet pausades efter en omstart",
+  "26c33012cdda4821": "Målet pausades vid turgränsen",
+  "ea783d897bf94afd": "Målet pausades eftersom en tur misslyckades",
+  "909b73b942460484": "Målet pausades i planläge",
+  "bf2e493c5d6df04d": "Målet pausades med sin chatt",
+  "5260d2928d5a9560": "Målet pausades medan köade meddelanden hålls kvar",
+  "b1a508fb843dfe45": "Målet pausades eftersom en annan leverantör har ett eget mål här",
+  "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " automatisk tur"], "other": [["count"], " automatiska turer"] }]],
+  "fbaf54bd2e9604ee": "Pausa mål",
+  "5b7b15cba30c0188": "Agentens rapport"
 }

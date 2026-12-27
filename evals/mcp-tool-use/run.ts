@@ -57,6 +57,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { SourceControlRateLimitPausedError } from "../../packages/source-control-core/src/server/SourceControlRateLimit.ts";
+import { goalContinuationPrompt } from "../../apps/server/src/orchestration-v2/AppGoal.ts";
 import { remoteQuestionNotice } from "../../apps/server/src/peer/remoteQuestion.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
@@ -163,6 +164,7 @@ import {
 /** Agent models by id, with the display name a harness gives them. */
 const MODELS = {
   "claude-sonnet-5-5": "Sonnet 5.5",
+  "claude-opus-5-6": "Opus 5.6",
   "claude-opus-5-5": "Opus 5.5",
   "claude-haiku-5-5": "Haiku 5.5",
   "gpt-6.1-sol": "GPT-6.1 Sol",
@@ -181,6 +183,7 @@ export const PRICES = {
   "claude-sonnet-5-5": { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.2 },
   "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 },
   "claude-opus-5-5": { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
+  "claude-opus-5-6": { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
 };
 type PricedModel = keyof typeof PRICES;
 /** GPT models that can play the shell through CLIProxyAPI, when no Anthropic key is at hand. */
@@ -394,6 +397,8 @@ const McpToolUseWorld = Schema.StructWithRest(
      * session. With them, T3's own t3_background_wait handler answers from this world.
      */
     backgroundTasks: Schema.optional(Schema.Array(Schema.String)),
+    /** The Claude session is too busy to answer this many first t3_background_wait calls. */
+    backgroundWaitStalls: Schema.optional(Schema.Number),
     /** The world's `prs`, bottom first, form one native stack with this number. */
     stack: Schema.optional(Schema.Number),
     /**
@@ -456,6 +461,8 @@ export const McpToolUseCase = Schema.Struct({
       }),
     ),
     precedingScheduledResponse: Schema.optional(Schema.String),
+    /** The turn T3 starts for a goal it keeps. It replaces `prompt`, which holds the objective. */
+    goalTurn: Schema.optional(Schema.Literals(["start", "continue"])),
     remoteQuestion: Schema.optional(
       Schema.Struct({
         taskId: Schema.String,
@@ -1299,7 +1306,10 @@ export const withBackgroundWait = Effect.fn("evaluateMcpToolUse.withBackgroundWa
 ) {
   const running = sample.testCase.setup.world?.backgroundTasks;
   if (running === undefined) return;
-  const backgroundWait = yield* makeBackgroundWait(running);
+  const backgroundWait = yield* makeBackgroundWait(
+    running,
+    sample.testCase.setup.world?.backgroundWaitStalls,
+  );
   sample.backgroundWait = backgroundWait;
   for (const call of (sample.testCase.setup.priorTurns ?? []).flatMap((t) => t.toolCalls ?? [])) {
     if (call.result !== "default" || call.tool !== "t3_background_wait") continue;
@@ -1508,10 +1518,16 @@ export const buildMessages = (sample: Sample) => {
     }
     if (turn.text) push(turn.role, text(turn.text));
   }
+  const goalTurn = testCase.setup.goalTurn;
   const userText =
-    testCase.promptContext === undefined
-      ? testCase.prompt
-      : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
+    goalTurn !== undefined
+      ? goalContinuationPrompt(
+          { objective: testCase.prompt, setAt: "2026-01-01T09:00:00.000Z" },
+          goalTurn === "start" ? "start" : undefined,
+        )
+      : testCase.promptContext === undefined
+        ? testCase.prompt
+        : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
   const scheduled = testCase.setup.precedingScheduledResponse;
   const prompt = withInlineContext(
     sideChatContext ?? (scheduled === undefined ? "" : scheduledResponseContext(scheduled)),

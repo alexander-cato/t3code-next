@@ -18,6 +18,7 @@ import {
   type ChatFileAttachment,
 } from "@t3tools/contracts/chatAttachment";
 import type {
+  WindowContextRecord,
   OrchestrationMessageContext,
   ThreadContextRecord,
   EnvironmentContextRecord,
@@ -1391,6 +1392,7 @@ export interface ComposerSendContents {
   readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly windowContexts: ReadonlyArray<WindowContextRecord>;
   /** The response the message replies to. `prompt` already leads with its reference. */
   readonly replyTo: ResponseContextRecord | null;
 }
@@ -1422,6 +1424,7 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
     reviewComments: [...contents.reviewComments],
     threadContexts: [...contents.threadContexts],
     environmentContexts: [...contents.environmentContexts],
+    windowContexts: [...contents.windowContexts],
     replyTo: contents.replyTo,
     messageText,
     /** What a failed send puts back in the composer: the reply returns above it, not in the text. */
@@ -1573,7 +1576,13 @@ export function deriveComposerSendTitle(
   resolve: MessageResolver = mSource,
 ) {
   const terminalLabels = terminalContextDisplayLabels(snapshot.terminalContexts, resolve);
+  const windowApps = new Map<string, string>(
+    snapshot.windowContexts.map((record) => [record.contextId, record.app]),
+  );
   const text = replaceComposerContextReferences(snapshot.messageText, (reference) => {
+    // A window's title can be private, and a thread's title is seen in more places than its text.
+    const app = reference.kind === "window" ? windowApps.get(reference.contextId) : undefined;
+    if (app !== undefined) return formatInlineContextReference({ ...reference, label: app });
     const label = terminalLabels.get(reference.contextId);
     return reference.kind === "terminal" && label !== undefined
       ? formatInlineContextReference({ ...reference, label })

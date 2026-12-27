@@ -522,6 +522,28 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       return { scheduledTaskId: run.taskId, memory: input.memory };
     }),
   ),
+  t3_goal: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const { scope, threads } = yield* readCaller();
+      if (scope.thread === undefined) return yield* unavailable();
+      const goal = yield* threads
+        .reportGoal({
+          threadId: scope.thread.threadId,
+          commandId: yield* newCommandId(),
+          goalId: input.goalId,
+          outcome: input.status,
+          note: input.note,
+        })
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "OrchestratorDispatchError" && typeof error.cause === "string"
+              ? new OrchestratorMcpFailure({ code: "invalid_request", message: error.cause })
+              : unavailable(),
+          ),
+        );
+      return { goalStatus: goal?.status ?? null };
+    }),
+  ),
   t3_queue: McpToolAccess.either(
     (input) => input.action === "list" || input.action === "read",
     McpToolAccess.reads((input) =>
@@ -584,7 +606,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                 ),
               );
               const result = yield* threads
-                .dispatch(command)
+                .dispatch({ ...command, keepContextLinks: true })
                 .pipe(Effect.mapError(dispatchFailure));
               return { sequence: result.sequence };
             }

@@ -667,7 +667,7 @@ export function threadGroupHeadingsEqual(a: ThreadListGroupHeading, b: ThreadLis
 
 /**
  * Headings for the groups in one section's rows, and the rows left once collapsed groups hide
- * theirs. A collapsed group still lists the selected thread. `loaded` is every loaded thread of
+ * theirs. A collapsed group still lists the selected and kept threads. `loaded` is every loaded thread of
  * the shelf when `threads` shows part of it.
  */
 function layoutThreadGroupSection(input: {
@@ -679,8 +679,13 @@ function layoutThreadGroupSection(input: {
   readonly startIndex: number;
   readonly toggledGroupKeys: ReadonlySet<string> | undefined;
   readonly selectedThreadKey: string | null;
+  readonly keptThreadKeys?: ReadonlySet<string> | undefined;
 }) {
   const { threads, section } = input;
+  const isKept = (thread: EnvironmentThreadShell) => {
+    const key = `${thread.environmentId}:${thread.id}`;
+    return key === input.selectedThreadKey || input.keptThreadKeys?.has(key) === true;
+  };
   const groups = threadGroups(threads);
   const headings: ThreadListGroupHeadingPlacement[] = [];
   const ends = new Set<EnvironmentThreadShell>();
@@ -692,7 +697,6 @@ function layoutThreadGroupSection(input: {
   const shown: EnvironmentThreadShell[] = [];
   const collapsedIds = new Set<string>();
   for (const thread of threads) {
-    const key = `${thread.environmentId}:${thread.id}`;
     const group = thread.group;
     if (!group) {
       shown.push(thread);
@@ -707,7 +711,7 @@ function layoutThreadGroupSection(input: {
       const selected = members.find(
         (member) => `${member.environmentId}:${member.id}` === input.selectedThreadKey,
       );
-      const last = collapsed ? selected : members.at(-1);
+      const last = collapsed ? members.findLast(isKept) : members.at(-1);
       if (last) ends.add(last);
       if (selected) activeIds.add(group.id);
       const icon = input.groupIcons.get(group.id);
@@ -732,7 +736,7 @@ function layoutThreadGroupSection(input: {
         },
       });
     }
-    if (!collapsedIds.has(group.id) || key === input.selectedThreadKey) shown.push(thread);
+    if (!collapsedIds.has(group.id) || isKept(thread)) shown.push(thread);
   }
   return { threads: shown, outlines, headings, ends, activeIds };
 }
@@ -1145,6 +1149,8 @@ export function buildThreadListItems(input: {
   readonly snoozedShelfExpanded?: boolean;
   readonly settledShelfExpanded?: boolean;
   readonly selectedThreadKey?: string | null;
+  /** Threads that closed shelves and collapsed groups still list, as they do the open thread. */
+  readonly keptThreadKeys?: ReadonlySet<string> | undefined;
   readonly queuedThreadKeys?: ReadonlySet<string>;
   /** Whether the shelf may list a settled row yet; older settled rows load in pages. */
   readonly isListedSettled?: (thread: EnvironmentThreadShell) => boolean;
@@ -1262,6 +1268,7 @@ export function buildThreadListItems(input: {
     settledShelfExpanded: input.settledShelfExpanded !== false,
     workingRouteThreadKey: selectedThreadKey,
     parkedRouteThreadKey: selectedThreadKey,
+    keptThreadKeys: input.keptThreadKeys,
     settledLimit: input.settledLimit ?? Number.POSITIVE_INFINITY,
     isListedSettled: input.isListedSettled,
     unloadedSettledCount: input.unloadedSettledCount,
@@ -1276,7 +1283,7 @@ export function buildThreadListItems(input: {
     shape: Pick<ThreadListItem, "variant" | "snoozed" | "pinned">,
     loaded: ReadonlyArray<EnvironmentThreadShell> | null = listed,
   ) => {
-    // A closed shelf keeps only the open thread. Its group cannot expand until the shelf opens.
+    // A closed shelf keeps only the open and kept threads. Their group cannot expand until the shelf opens.
     const grouped =
       loaded === null
         ? { threads: listed, outlines: null, headings: [], ends: null, activeIds: null }
@@ -1288,6 +1295,7 @@ export function buildThreadListItems(input: {
             startIndex: items.length,
             toggledGroupKeys: input.toggledGroupKeys,
             selectedThreadKey,
+            keptThreadKeys: input.keptThreadKeys,
           });
     groupHeadings.push(...grouped.headings);
     for (const thread of grouped.threads) {

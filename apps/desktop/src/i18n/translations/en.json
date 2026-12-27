@@ -25,6 +25,10 @@
   "98f22d2462790e6b": "Turn off local environment?",
   "e65d5f3cc928b924": "The background service is already running, so CCode can't start its own server. The service keeps running, and you can connect to it in Settings → Environments.",
   "ef38662af2745542": "Turn off and open",
+  "94fbef1f6143eba3": "Anyone in this chat can ask the agent to view, control, move or resize this window and use app menus. It can press buttons, adjust sliders and submit forms in the background. Finish the chat, click Stop or press Command+Shift+Escape to end sharing.",
+  "3245da189cec751a": "Bring to front",
+  "2ba55a0c50fa7369": ["Bring ", ["app"], " to the front?"],
+  "19576b3713fcfccf": "The agent needs the shared window in front for this action. Your keyboard input will go to that window.",
   "8d0e24a49eef1cd1": "Check the dev server, then try again.",
   "84da4a267b180590": "Build the web app into this folder. The window reloads when index.html appears.",
   "248cca9d2ff58753": "Custom frontend unavailable",
@@ -171,12 +175,10 @@
     ["port"],
     "). If a CCode app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen CCode. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
-  "ef720924d04203f1": "Allow for 5 minutes",
   "14fd7f5ceffb4f83": "Allow host computer use?",
-  "a330085fd5890513": "CCode can see and interact with this app window and use the app’s menus for 5 minutes. Press Command+Shift+Escape at any time to stop.",
+  "6c17c8cd49d0398e": ["CCode can view, control, move or resize this window, use app menus and submit forms in the background. Access ends after ", ["minutes"], " minutes unless you share it with a chat. Stop anytime with Command+Shift+Escape."],
   "e27a3b6ca0b79abb": "Allow agent access",
   "7db727c318684e80": "Share this session with an agent?",
-  "d21e9f671abdbfb2": "Anyone running on this Mac with the copied instructions can control this app window until this session ends.",
   "58ad63f57b8df7c7": "↑ Drag CCode into the list above",
   "fe96c20661ca5f68": "Drag CCode to System Settings, or click to reveal in Finder",
   "e6f991e3b83eac36": "macOS blocked CCode from using your camera and microphone",
@@ -201,6 +203,10 @@
   ],
   "e04ea1c325c18d2a": ["The CCode background service is using this CCode home (PID ", ["pid"], ", port ", ["port"], ", version ", ["version"], "). Stop it with `", ["command"], "` and reopen CCode. You can also set a separate T3CODE_HOME and pair with the running server."],
   "9abd0fa4346de844": ["The CCode background service is using this CCode home (PID ", ["pid"], ", port ", ["port"], "). Stop it with `", ["command"], "` and reopen CCode. You can also set a separate T3CODE_HOME and pair with the running server."],
-  "a47fd3d683ef960f": ["Share this session with the agent in “", ["title"], "”?"],
-  "6711f8217e3a1037": "The agent in this thread can see this app window and click, type and use its menus until this session ends."
+  "5f136b98e8613f12": ["Anyone running on this Mac with the copied instructions can control this app window for up to ", ["minutes"], " minutes."],
+  "9765e66859505221": ["This ends the current session with ", ["app"], "."],
+  "0e60bbdfafce1e99": ["Share this window with “", ["title"], "”?"],
+  "a4620bf76d66be52": "Allow",
+  "508f1bedf37dbccf": ["This stops sharing ", ["app"], " with “", ["title"], "”."],
+  "babd8173b3b0095b": "Share window"
 }

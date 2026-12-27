@@ -9471,5 +9471,22 @@
   "3ef224a6d1edb064": "Nie udało się sprawdzić aktualizacji",
   "0408f69f10dfe816": "Ta maszyna nie mogła sprawdzić najnowszej wersji. Może być dostępna nowsza.",
   "b69a52f49e86a2bd": ["Nie udało się sprawdzić aktualizacji dostawców: ", ["machines"]],
-  "7281db75fc850ed0": "link gościa przestań udostępniać cofnij zakończ dostęp"
+  "7281db75fc850ed0": "link gościa przestań udostępniać cofnij zakończ dostęp",
+  "a4b94cda3ab14f73": ["Przestań udostępniać ", ["app"]],
+  "ce287e076801ae46": "Zatrzymaj",
+  "b99d0f4c8458d40f": "Okno",
+  "5edf8f1b46396e61": ["Udostępnianie: ", ["app"]],
+  "d0006e898ba3da14": "Aplikacja",
+  "d24d2fe54aa27801": ["Udostępnianie: ", ["app"], ": ", ["title"]],
+  "4e6aec640a3c9363": "Nie udało się zakończyć udostępniania okna",
+  "18958565a9e6b6f4": "Cel wstrzymany po ponownym uruchomieniu",
+  "26c33012cdda4821": "Cel wstrzymany po osiągnięciu limitu tur",
+  "ea783d897bf94afd": "Cel wstrzymany z powodu nieudanej tury",
+  "909b73b942460484": "Cel wstrzymany w trybie Plan",
+  "bf2e493c5d6df04d": "Cel wstrzymany wraz z czatem",
+  "5260d2928d5a9560": "Cel wstrzymany, gdy wiadomości w kolejce są zatrzymane",
+  "b1a508fb843dfe45": "Cel wstrzymany, ponieważ inny dostawca ma tu własny cel",
+  "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " automatyczna tura"], "few": [["count"], " automatyczne tury"], "many": [["count"], " automatycznych tur"], "other": [["count"], " automatycznej tury"] }]],
+  "fbaf54bd2e9604ee": "Wstrzymaj cel",
+  "5b7b15cba30c0188": "Raport agenta"
 }

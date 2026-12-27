@@ -118,6 +118,13 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
     label: "vps",
     environmentId: "environment-vps",
   },
+  window: {
+    ...base,
+    kind: "window",
+    label: "Notes · Plan",
+    app: "Notes",
+    title: "Plan",
+  },
   response: {
     ...base,
     kind: "response",

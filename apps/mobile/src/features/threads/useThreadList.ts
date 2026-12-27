@@ -183,11 +183,12 @@ export function useThreadList(input: {
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
+  readonly keptThreadKeys?: ReadonlySet<string> | undefined;
   readonly orchestrators?: OrchestratorListInput;
 }) {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
   const messages = useMessages();
-  const { threads, workingShelfEnabled } = input;
+  const { threads, workingShelfEnabled, keptThreadKeys } = input;
   const arrangement = input.orchestrators?.arrangement;
   const nestedThreadKeys = useMemo(
     () =>
@@ -324,6 +325,7 @@ export function useThreadList(input: {
         snoozedShelfExpanded: input.snoozedShelfExpanded,
         settledShelfExpanded: input.settledShelfExpanded,
         selectedThreadKey: input.selectedThreadKey,
+        keptThreadKeys,
         toggledGroupKeys: input.toggledGroupKeys,
         isListedSettled: isListed,
         nestedThreadKeys,
@@ -358,6 +360,7 @@ export function useThreadList(input: {
       input.snoozedShelfExpanded,
       input.settledShelfExpanded,
       input.selectedThreadKey,
+      keptThreadKeys,
       input.toggledGroupKeys,
       isListed,
       nestedThreadKeys,
@@ -447,6 +450,7 @@ export function useThreadList(input: {
               environmentId: input.environmentId,
               projectRefs: input.projectRefs,
               selectedThreadKey: input.selectedThreadKey,
+              keptThreadKeys,
               now: layoutTime,
               agentRows: (agents) =>
                 buildThreadListRowItems({
@@ -467,6 +471,7 @@ export function useThreadList(input: {
       input.environmentId,
       input.projectRefs,
       input.selectedThreadKey,
+      keptThreadKeys,
       layoutTime,
       input.now,
       input.queuedThreadKeys,

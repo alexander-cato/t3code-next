@@ -284,6 +284,7 @@ import { useThreadHasSubagents, useThreadTurnSubagents } from "./ThreadAgentsShe
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { QueueEditButton, useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
+import { ThreadSharedWindowBar } from "./ThreadSharedWindowBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import { useOrchestratorsSupported } from "../../state/orchestrators";
@@ -1101,6 +1102,7 @@ function ThreadDetailBody(
   const goalActionsDisabled = !props.canOperateThread || goalCommandPending;
   const canClearGoal = goalControls?.canClear ?? false;
   const canResumeGoal = goalControls?.canResume ?? false;
+  const canPauseGoal = goalControls?.canPause ?? false;
   if (
     goalSheetThreadKey !== null &&
     (goalPresentation === null || goalSheetThreadKey !== selectedThreadKey)
@@ -1220,6 +1222,7 @@ function ThreadDetailBody(
       });
       const goalActions = [
         ...(canResumeGoal ? [goalAction(gt`Resume`, gt`Resume goal`, "/goal resume")] : []),
+        ...(canPauseGoal ? [goalAction(gt`Pause`, gt`Pause goal`, "/goal pause")] : []),
         ...(canClearGoal ? [goalAction(gt`Clear`, gt`Clear goal`, "/goal clear")] : []),
       ];
       return {
@@ -2355,6 +2358,9 @@ function ThreadDetailBody(
                         maxHeight={pendingUserInputMaxHeight}
                       />
                     )}
+                    {props.selectedThreadDetailRef ? (
+                      <ThreadSharedWindowBar threadRef={props.selectedThreadDetailRef} />
+                    ) : null}
                     <ThreadGuestShareBar
                       threadRef={props.selectedThreadDetailRef}
                       canOperateThread={props.canOperateThread}
@@ -2696,6 +2702,7 @@ function ThreadDetailBody(
           actionsDisabled={goalActionsDisabled}
           onClose={() => setGoalSheetThreadKey(null)}
           {...(canResumeGoal ? { onResume: () => void runGoalCommand("/goal resume") } : {})}
+          {...(canPauseGoal ? { onPause: () => void runGoalCommand("/goal pause") } : {})}
           {...(canClearGoal ? { onClear: () => void runGoalCommand("/goal clear") } : {})}
         />
       ) : null}
