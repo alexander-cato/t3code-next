@@ -10,6 +10,7 @@ import {
   RuntimeRequestId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  GOAL_CONTINUATION_MESSAGE_PREFIX,
   WORKSPACE_MISSING_ERROR_CODE,
   type OrchestrationV2RunStatus,
   type OrchestrationV2RuntimeRequest,
@@ -24,6 +25,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 import {
+  lateGoalStopTarget,
   canResumeThread,
   deriveLatestThreadRun,
   deriveResumableRunId,
@@ -496,6 +498,22 @@ describe("formatSelectedEffort", () => {
     expect(formatSelectedEffort(selection("effort", "legacy"), descriptors)).toBe("legacy");
     expect(formatSelectedEffort(selection("thinking", "high"))).toBe("high");
   });
+});
+
+it("keeps a late Stop for the goal's own next turn, never for the user's", () => {
+  const goal = { objective: "Ship", status: "active", appOwned: true, goalId: "one" } as const;
+  const own = {
+    ...run("own", 2, "running"),
+    userMessageId: MessageId.make(`${GOAL_CONTINUATION_MESSAGE_PREFIX}next`),
+  };
+  const users = run("users", 3, "running");
+  const base = { requestedGoal: goal, goal, liveRunId: own.id, runs: [own, users] };
+  expect(lateGoalStopTarget(base)).toEqual({ runId: own.id });
+  expect(lateGoalStopTarget({ ...base, liveRunId: users.id })).toBeNull();
+  expect(lateGoalStopTarget({ ...base, liveRunId: null })).toEqual({});
+  expect(lateGoalStopTarget({ ...base, goal: { ...goal, goalId: "two" } })).toBeNull();
+  expect(lateGoalStopTarget({ ...base, goal: { ...goal, status: "complete" } })).toBeNull();
+  expect(lateGoalStopTarget({ ...base, requestedGoal: null })).toBeNull();
 });
 
 describe("presentRunStop", () => {

@@ -140,6 +140,14 @@ export function monitorHoldsWakeCompletion(
   );
 }
 
+/**
+ * A goal CCode keeps ends a run after each of its turns. It stays active until it ends, pauses or
+ * waits on the user, so only that run is the thread finishing.
+ */
+export function goalHoldsCompletion(thread: Pick<OrchestrationV2ThreadShell, "goal">): boolean {
+  return thread.goal?.appOwned === true && thread.goal.status === "active";
+}
+
 type PendingBackgroundWorkRun = Pick<OrchestrationV2Run, "id" | "ordinal" | "status">;
 
 type PendingBackgroundWorkPullRequest = Pick<

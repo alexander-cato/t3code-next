@@ -136,6 +136,13 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
         ],
         // Finished, but startup recovery would deliver its unread steer and start a turn.
         ["steer-thread", "project-kept", "completed", "{}", "2026-08-09"],
+        [
+          "goal-thread",
+          "project-kept",
+          "completed",
+          '{"goal":{"objective":"Finish","status":"active","appOwned":true,"goalId":"one"}}',
+          "2026-08-10",
+        ],
       ] as const;
       for (const [threadId, projectId, runStatus, payload, updatedAt] of threads) {
         yield* sql`INSERT INTO orchestration_v2_projection_threads
@@ -311,7 +318,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
           return Number(row?.n ?? 0);
         }),
       );
-      assert.equal(threads, 14, "the shared database is untouched");
+      assert.equal(threads, 15, "the shared database is untouched");
     }),
   );
 

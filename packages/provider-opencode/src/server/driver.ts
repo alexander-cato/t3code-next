@@ -176,6 +176,7 @@ function workspaceModelsFor(
 
 // Hot reads use the last successful probe; session opens await it to select the correct protocol.
 function selectOpenCodeRuntimeAdapter(input: {
+  readonly external: boolean;
   readonly probe: OpenCodeRuntimeProbe;
   readonly resolve: Effect.Effect<ProbedOpenCode, OpenCodeRuntime.OpenCodeRuntimeError>;
   readonly v1: ProviderAdapter.ProviderAdapter["Service"];
@@ -200,6 +201,7 @@ function selectOpenCodeRuntimeAdapter(input: {
         ...capabilities,
         turns: {
           ...capabilities.turns,
+          supportsGoalReports: !input.external,
           supportsNativeGoals:
             capabilities.turns.supportsNativeGoals ??
             (probed?.generation === "v2" && compareSemverVersions(probed.version, "2.2.5") >= 0),
@@ -452,6 +454,7 @@ export const OpenCodeDriver: ProviderDriver<
         ),
     });
     const orchestrationAdapter = selectOpenCodeRuntimeAdapter({
+      external: effectiveConfig.serverUrl.trim().length > 0,
       probe: runtimeProbe,
       resolve: resolveRuntime,
       v1: openCodeV1Adapter,

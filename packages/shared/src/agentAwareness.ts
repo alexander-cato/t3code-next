@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
+  goalHoldsCompletion,
   monitorHoldsWakeCompletion,
 } from "./orchestrationV2PendingBackgroundWork.ts";
 
@@ -139,6 +140,7 @@ export interface ProjectThreadAwarenessV2Input {
     OrchestrationV2ThreadShell,
     | "activityRunStatus"
     | "delegatedFrom"
+    | "goal"
     | "id"
     | "lineage"
     | "latestRunBackgroundWake"
@@ -281,7 +283,8 @@ function resolveThreadAwarenessPhaseV2(
     case "completed":
       if (hasUnseenBlockedRun(thread)) return "completed";
       return backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) ||
-        monitorHoldsWakeCompletion(thread)
+        monitorHoldsWakeCompletion(thread) ||
+        goalHoldsCompletion(thread)
         ? "running"
         : "completed";
     case "failed":

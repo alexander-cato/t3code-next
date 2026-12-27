@@ -8299,5 +8299,15 @@
   "5edf8f1b46396e61": ["Sharing ", ["app"]],
   "d0006e898ba3da14": "App",
   "d24d2fe54aa27801": ["Sharing ", ["app"], ": ", ["title"]],
-  "4e6aec640a3c9363": "Couldn't stop sharing the window"
+  "4e6aec640a3c9363": "Couldn't stop sharing the window",
+  "18958565a9e6b6f4": "Goal paused by a restart",
+  "26c33012cdda4821": "Goal paused at its turn limit",
+  "ea783d897bf94afd": "Goal paused because a turn failed",
+  "909b73b942460484": "Goal paused in Plan mode",
+  "bf2e493c5d6df04d": "Goal paused with its chat",
+  "5260d2928d5a9560": "Goal paused while queued messages are on hold",
+  "b1a508fb843dfe45": "Goal paused because another provider has its own goal here",
+  "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " automatic turn"], "other": [["count"], " automatic turns"] }]],
+  "fbaf54bd2e9604ee": "Pause goal",
+  "5b7b15cba30c0188": "Agent's report"
 }
