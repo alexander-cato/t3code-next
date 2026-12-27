@@ -24,6 +24,7 @@ export function composerDraftContentChanged(
     before.reviewComments !== after.reviewComments ||
     before.threadContexts !== after.threadContexts ||
     before.environmentContexts !== after.environmentContexts ||
+    before.windowContexts !== after.windowContexts ||
     before.replyTo !== after.replyTo
   );
 }

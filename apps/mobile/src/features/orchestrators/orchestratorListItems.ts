@@ -64,12 +64,16 @@ export function buildOrchestratorListItems(input: {
   readonly environmentId: EnvironmentId | null;
   readonly projectRefs?: ReadonlyArray<ScopedProjectRef> | null;
   readonly selectedThreadKey: string | null;
+  /** Threads listed even where their row would be folded away, as the open one is. */
+  readonly keptThreadKeys?: ReadonlySet<string> | undefined;
   readonly now: string;
   readonly agentRows: (items: ReadonlyArray<ThreadListItem>) => ReadonlyArray<ThreadListRowItem>;
 }): ReadonlyArray<ThreadListRowItem> {
   const { arrangement, scopes, collapsed, showsAll, expandedKeys, sourceControlWriters } =
     input.orchestrators;
   const { threads, selectedThreadKey } = input;
+  const isKept = (key: string) =>
+    key === selectedThreadKey || input.keptThreadKeys?.has(key) === true;
   const scopedKeys =
     input.projectRefs == null ? null : new Set(input.projectRefs.map(projectStandingKey));
   const projects = input.orchestrators.projects.filter(
@@ -133,8 +137,8 @@ export function buildOrchestratorListItems(input: {
     );
     if (shelf === "projects") quietCount++;
     const agents = openAgentThreads(orchestrator, shells);
-    const isSelected = (thread: EnvironmentThreadShell) =>
-      scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey;
+    const isKeptAgent = (thread: EnvironmentThreadShell) =>
+      isKept(scopedThreadKey(thread.environmentId, thread.id));
     const expanded = expandedKeys.includes(key);
     const row: OrchestratorListItem = {
       type: "list-orchestrator",
@@ -151,13 +155,13 @@ export function buildOrchestratorListItems(input: {
       row,
       shelf,
       // A collapsed row still lists the open agent, as a collapsed shelf does.
-      agents: expanded ? agents : agents.filter(isSelected),
+      agents: expanded ? agents : agents.filter(isKeptAgent),
       listed:
         showsAll ||
         quietCount <= ORCHESTRATOR_ROW_LIMIT ||
         shelf !== "projects" ||
-        (chatKey !== null && chatKey === selectedThreadKey) ||
-        agents.some(isSelected),
+        (chatKey !== null && isKept(chatKey)) ||
+        agents.some(isKeptAgent),
     };
   });
 

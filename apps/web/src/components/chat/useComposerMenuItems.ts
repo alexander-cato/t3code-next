@@ -1,5 +1,11 @@
+import type { HostComputerUseMentionApp } from "@t3tools/contracts/hostComputerUse";
+import {
+  type ComposerWindowItem,
+  matchComposerWindowItems,
+} from "@t3tools/client-runtime/composerWindowItems";
+import type { HostWindowSetupStep } from "./useHostWindows";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages, type Msg } from "gt-react";
 import {
   legacyThreadPullRequestKey,
   threadPullRequestKeyOf,
@@ -69,6 +75,24 @@ const SIDE_COMMAND_DESCRIPTION = msg("Ask a side question in a new side chat");
 const BTW_COMMAND_DESCRIPTION = msg("Same as /side");
 const FORK_COMMAND_DESCRIPTION = msg("Fork from the last response");
 const CLEAR_COMMAND_DESCRIPTION = msg("Start a fresh session; earlier messages stay visible");
+const ONE_WINDOW = msg("One window per message");
+const WINDOW_SETUP: Record<
+  HostWindowSetupStep,
+  { readonly label: string | Msg; readonly description: string | Msg }
+> = {
+  enable: {
+    label: msg("Turn on computer use"),
+    description: msg("Mention an open window to share it with this chat"),
+  },
+  accessibility: {
+    label: msg("Allow Accessibility"),
+    description: msg("Needed to click, type and open menus."),
+  },
+  screenRecording: {
+    label: msg("Allow Screen Recording"),
+    description: msg("Needed to show you and the agent what the window looks like."),
+  },
+};
 const WRAPPED_COMMAND_DESCRIPTION = msg("Open your CCode Wrapped 2026");
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
@@ -98,6 +122,7 @@ export function useComposerMenuItems({
   workspaceSkillsScanning,
   questionAttachmentTarget,
   modelMentions,
+  hostWindows,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
   readonly environmentId: EnvironmentId;
@@ -121,6 +146,13 @@ export function useComposerMenuItems({
   readonly showSkillsInSlashMenu: boolean;
   readonly workspaceSkillsScanning: boolean;
   readonly questionAttachmentTarget: DraftId | null;
+  /** Null where this app cannot share its Mac's windows with the thread. */
+  readonly hostWindows: {
+    readonly apps: ReadonlyArray<HostComputerUseMentionApp>;
+    readonly setupStep: HostWindowSetupStep | null;
+    /** The draft already mentions a window, and a share holds one. */
+    readonly mentioned: boolean;
+  } | null;
   readonly modelMentions: {
     readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
     readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
@@ -233,7 +265,15 @@ export function useComposerMenuItems({
   const results = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
+      const windows = matchComposerWindowItems(hostWindows?.apps ?? [], composerTrigger.query);
+      const windowItem = (item: ComposerWindowItem) => ({
+        ...item,
+        unavailable: hostWindows?.mentioned === true,
+        ...(hostWindows?.mentioned ? { description: messages(ONE_WINDOW) } : {}),
+      });
+      const setupStep = hostWindows?.setupStep ?? null;
       return [
+        ...windows.named.map(windowItem),
         ...matchComposerThreadItems(
           {
             shells: environmentThreadShells,
@@ -283,6 +323,18 @@ export function useComposerMenuItems({
             .slice(0, Math.max(0, entry.path.lastIndexOf("/")))
             .normalize("NFC"),
         })),
+        ...windows.titled.map(windowItem),
+        ...(setupStep === null
+          ? []
+          : [
+              {
+                id: `window-setup:${setupStep}`,
+                type: "window-setup" as const,
+                step: setupStep,
+                label: messages(WINDOW_SETUP[setupStep].label),
+                description: messages(WINDOW_SETUP[setupStep].description),
+              },
+            ]),
       ];
     }
     if (composerTrigger.kind === "slash-command") {

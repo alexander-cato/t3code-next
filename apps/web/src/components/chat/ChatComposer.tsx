@@ -53,6 +53,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts/chatAttachment";
 import type {
+  WindowContextRecord,
   ComposerContextId,
   ResponseContextRecord,
   ThreadContextRecord,
@@ -225,6 +226,7 @@ import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybin
 import type { TerminalContextDraft, TerminalContextSelection } from "../../lib/terminalContext";
 import {
   environmentContextRecord,
+  windowContextRecord,
   formatComposerContextReference,
   threadContextRecord,
   toKindScopedComposerContextId,
@@ -244,6 +246,7 @@ import {
 } from "../composerContextPresentation";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import {
+  removeInlineContextReference,
   collectInlineContextIds,
   type ComposerContextReference,
   ensureInlineContextReferences,
@@ -264,6 +267,7 @@ import {
   terminalContextRecord,
   threadContextReference,
   environmentContextReference,
+  windowContextReference,
 } from "~/lib/composerContextRecords";
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
@@ -409,6 +413,14 @@ import {
   useSubmitAfterPreparingImages,
 } from "./preparingComposerImages";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
+import {
+  SHARED_WINDOW_BANNER_ID,
+  useSharedWindowBanner,
+  useWindowShareNoticeBanner,
+} from "./ComposerWindowShareBanners";
+import { sendNextWithoutSharing, type WindowShareNotice } from "./composerWindowShare";
+import { useHostWindows } from "./useHostWindows";
+import { useSharesHostWindows } from "../../state/computerUse";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
@@ -504,6 +516,7 @@ export interface ChatComposerHandle {
     reviewComments: ReviewCommentContext[];
     threadContexts: ThreadContextRecord[];
     environmentContexts: EnvironmentContextRecord[];
+    windowContexts: WindowContextRecord[];
     selectedPromptEffort: string | null;
     selectedModelSelection: ModelSelection;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
@@ -995,6 +1008,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerReviewComments = composerDraft.reviewComments;
   const composerThreadContexts = attachmentDraft.threadContexts;
   const composerEnvironmentContexts = composerDraft.environmentContexts;
+  const composerWindowContexts = composerDraft.windowContexts;
   const {
     pendingSnapShotAnimations,
     pendingSnapShotIds,
@@ -1104,6 +1118,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     previewAnnotations: composerPreviewAnnotations,
     threadContexts: composerThreadContexts,
     environmentContexts: composerEnvironmentContexts,
+    windowContexts: composerWindowContexts,
     images: composerImages,
     files: composerFiles,
     existingAttachments: activeEditingQueuedAttachments ?? undefined,
@@ -1566,7 +1581,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerPreviewAnnotations.length +
       composerReviewComments.length +
       composerThreadContexts.length +
-      composerEnvironmentContexts.length,
+      composerEnvironmentContexts.length +
+      composerWindowContexts.length,
   });
   const composerTriggerKind = composerTrigger?.kind ?? null;
   const slashCommandAtPromptStart =
@@ -1585,12 +1601,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerPreviewAnnotations.length === 0 &&
     composerReviewComments.length === 0;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
+  // An answer to an agent's question starts no turn, so it cannot share a window.
+  const offersHostWindows =
+    useSharesHostWindows(environmentId) && questionAttachmentTarget === null;
+  const hostWindows = useHostWindows(offersHostWindows && composerTriggerKind === "path");
   const {
     items: composerMenuItems,
     settledTrigger: settledComposerTrigger,
     isLoading: isComposerMenuLoading,
     emptyState: composerMenuEmptyState,
   } = useComposerMenuItems({
+    hostWindows: offersHostWindows
+      ? {
+          apps: hostWindows.apps,
+          setupStep: hostWindows.setupStep,
+          mentioned: composerWindowContexts.length > 0,
+        }
+      : null,
     composerTrigger,
     environmentId,
     linkedEnvironments,
@@ -1787,6 +1814,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const setComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.setEnvironmentContexts,
   );
+  const addComposerDraftWindowContexts = useComposerDraftStore((store) => store.addWindowContexts);
+  const setComposerDraftWindowContexts = useComposerDraftStore((store) => store.setWindowContexts);
   const buildContextClipboardFragment = (contextIds: ReadonlyArray<string>): string | null => {
     const wanted = new Set(contextIds);
     const copiedFiles = new Map<string, File>();
@@ -1804,6 +1833,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         .map(terminalContextRecord),
       ...composerThreadContexts.filter((record) => wanted.has(record.contextId)),
       ...composerEnvironmentContexts.filter((record) => wanted.has(record.contextId)),
+      ...composerWindowContexts.filter((record) => wanted.has(record.contextId)),
       ...composerReviewComments
         .filter((c) => wanted.has(reviewCommentContextId(c.id)))
         .map(reviewCommentContextRecord),
@@ -2224,6 +2254,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       restoredEnvironments.length > 0
     ) {
       setComposerDraftEnvironmentContexts(composerDraftTarget, nextEnvironments);
+    }
+
+    const liveWindowIds = new Set<string>(composerWindowContexts.map((record) => record.contextId));
+    const restoredWindows = [...referenced].flatMap((contextId) => {
+      const record = liveWindowIds.has(contextId) ? undefined : retained.windows.get(contextId);
+      return record ? [record] : [];
+    });
+    const nextWindows = [
+      ...composerWindowContexts.filter((record) => referenced.has(record.contextId)),
+      ...restoredWindows,
+    ];
+    for (const record of composerWindowContexts) {
+      if (!referenced.has(record.contextId)) retained.windows.set(record.contextId, record);
+    }
+    if (nextWindows.length !== composerWindowContexts.length || restoredWindows.length > 0) {
+      setComposerDraftWindowContexts(composerDraftTarget, nextWindows);
     }
 
     for (const comment of composerReviewComments) {
@@ -2967,6 +3013,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       return;
     }
+    if (item.type === "window-setup") {
+      hostWindows.setUp(item.step);
+      return;
+    }
+    if (item.type === "window") {
+      if (trigger.kind !== "path" || item.unavailable) return;
+      const record = windowContextRecord(item.mentionId, item.app, item.title);
+      const replacement = `${formatInlineContextReference(windowContextReference(record))} `;
+      const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      const applied = applyPromptReplacement(trigger.rangeStart, replacementRangeEnd, replacement, {
+        expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
+      });
+      if (applied) {
+        addComposerDraftWindowContexts(composerDraftTarget, [record], { appendReference: false });
+        setComposerHighlightedItemId(null);
+      }
+      return;
+    }
   };
   const onSelectComposerItemStable = useStableCallback(onSelectComposerItem);
 
@@ -3125,6 +3193,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       reviewComments: latestDraft.reviewComments,
                       threadContexts: latestDraft.threadContexts,
                       environmentContexts: latestDraft.environmentContexts,
+                      windowContexts: latestDraft.windowContexts,
                     }
                   : {}),
                 prompt: transcribedText,
@@ -3417,6 +3486,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerDraftPrompt,
       setComposerDraftThreadContexts,
       setComposerDraftEnvironmentContexts,
+      setComposerDraftWindowContexts,
       setComposerCursor,
       setComposerTrigger,
       setComposerHighlightedItemId,
@@ -3592,7 +3662,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerPreviewAnnotations.length === 0 &&
     composerReviewComments.length === 0 &&
     composerThreadContexts.length === 0 &&
-    composerEnvironmentContexts.length === 0;
+    composerEnvironmentContexts.length === 0 &&
+    composerWindowContexts.length === 0;
   const codexFeedbackOffered = selectedProvider === "codex" && multipleModelSelections === null;
   const commandRunsLocally = composerRunsDraftLocally({
     text: prompt,
@@ -3646,11 +3717,41 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         },
       ]
     : [];
+  const sharedWindowBanner = useSharedWindowBanner(environmentId, activeThreadId);
+  const resendMentionedWindow = (notice: WindowShareNotice) =>
+    submitComposer(undefined, notice.dispatchMode, notice.submissionIntent);
+  const windowShareNoticeBanner = useWindowShareNoticeBanner({
+    target: composerDraftTarget,
+    prompt,
+    onShareAndSend: resendMentionedWindow,
+    onSendWithoutSharing: (notice) => {
+      sendNextWithoutSharing(composerDraftTarget, notice.prompt);
+      resendMentionedWindow(notice);
+    },
+    onChooseWindow: (notice) => {
+      const { prompt: rest, cursor } = removeInlineContextReference(
+        promptRef.current,
+        notice.contextId,
+      );
+      const before = rest.slice(0, cursor);
+      const mention = /(?:^|\s)$/u.test(before) ? "@" : " @";
+      applyPromptReplacement(
+        0,
+        promptRef.current.length,
+        `${before}${mention}${rest.slice(cursor)}`,
+        { expandedCursorAfterReplace: cursor + mention.length },
+      );
+    },
+  });
+  const windowBannerItems = [sharedWindowBanner, windowShareNoticeBanner].filter(
+    (item) => item !== null,
+  );
   const bannerItems: readonly ComposerBannerStackItem[] =
     runtimeModeCeilingDenial === undefined || activePendingProgress
-      ? [...props.bannerItems, ...replyBannerItems]
+      ? [...props.bannerItems, ...windowBannerItems, ...replyBannerItems]
       : [
           ...props.bannerItems,
+          ...windowBannerItems,
           ...replyBannerItems,
           {
             id: "managed-runtime-mode",
@@ -3679,6 +3780,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ? bannerItems.filter(
         (item) =>
           item.id === HELD_COMPOSER_SEND_BANNER_ID ||
+          item.id === SHARED_WINDOW_BANNER_ID ||
           (item.group === "environment" &&
             (item.variant === "error" || item.variant === "warning")),
       )
@@ -4924,6 +5026,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         reviewComments: composerReviewComments,
         threadContexts: composerThreadContexts,
         environmentContexts: composerEnvironmentContexts,
+        windowContexts: composerWindowContexts,
         selectedPromptEffort,
         selectedModelSelection,
         multipleModelSelections:
@@ -5003,6 +5106,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerReviewComments,
       composerThreadContexts,
       composerEnvironmentContexts,
+      composerWindowContexts,
       focusComposer,
       environmentId,
       primaryEnvironmentId,

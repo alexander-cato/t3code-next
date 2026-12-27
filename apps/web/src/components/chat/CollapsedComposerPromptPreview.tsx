@@ -7,6 +7,7 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { msg, useMessages } from "gt-react";
 import { fileDisplayName } from "@t3tools/shared/path";
 import {
+  AppWindowIcon,
   CircleDashedIcon,
   ImageIcon,
   MessageCircleIcon,
@@ -44,6 +45,7 @@ const CONTEXT_REFERENCE_ICONS: Record<
   "review-comment": () => <MessageCircleIcon />,
   thread: () => <MessagesSquareIcon />,
   environment: () => <MonitorIcon />,
+  window: () => <AppWindowIcon />,
 };
 
 // Mirrors the editor's chip: only a draft record of the same kind resolves a reference.

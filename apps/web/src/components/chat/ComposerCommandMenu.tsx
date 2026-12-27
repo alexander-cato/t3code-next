@@ -11,6 +11,7 @@ import type { ProjectEntry } from "@t3tools/contracts/project";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/contracts/server";
 import {
+  AppWindowIcon,
   BlocksIcon,
   FolderIcon,
   MessagesSquareIcon,
@@ -40,6 +41,8 @@ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ComposerBanner } from "./ComposerBanner";
+import type { ComposerWindowItem } from "@t3tools/client-runtime/composerWindowItems";
+import type { HostWindowSetupStep } from "./useHostWindows";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 
 export type ComposerCommandItem =
@@ -109,6 +112,17 @@ export type ComposerCommandItem =
       label: string;
       description: string;
       modelSearchText: string;
+    }
+  | (ComposerWindowItem & {
+      /** The message already mentions a window. */
+      unavailable: boolean;
+    })
+  | {
+      id: string;
+      type: "window-setup";
+      step: HostWindowSetupStep;
+      label: string;
+      description: string;
     };
 
 const HIDDEN_BY_MODAL = '[aria-hidden="true"], [inert]';
@@ -343,6 +357,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     <CommandItem
       render={<div id={props.optionId} />}
       aria-selected={props.isActive}
+      aria-disabled={props.item.type === "window" && props.item.unavailable ? true : undefined}
       value={props.item.id}
       data-composer-item-id={props.item.id}
       active={props.isActive}
@@ -389,6 +404,11 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           iconClassName="size-4"
         />
       ) : null}
+      {props.item.type === "window" && props.item.icon ? (
+        <img src={props.item.icon} alt="" className="size-4 shrink-0" />
+      ) : props.item.type === "window" || props.item.type === "window-setup" ? (
+        <AppWindowIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+      ) : null}
       {pullRequestPresentation ? (
         <pullRequestPresentation.Icon
           role="img"
@@ -397,7 +417,12 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         />
       ) : null}
       <span className="flex min-w-0 flex-1 items-center gap-2">
-        <span className="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium">
+        <span
+          className={cn(
+            "min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium",
+            props.item.type === "window" && props.item.unavailable && "text-muted-foreground",
+          )}
+        >
           {isSlashSkill ? (
             <>
               <span className="text-secondary-label">/skill:</span>

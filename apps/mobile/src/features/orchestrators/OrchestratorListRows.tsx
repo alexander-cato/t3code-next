@@ -1,4 +1,6 @@
 import type { OpenThread } from "../home/HostPressurePill";
+import { useThreadSharedApp } from "../../state/computerUse";
+import { ThreadSharedWindowIcon } from "../threads/ThreadSharedWindowIcon";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -199,6 +201,7 @@ function OrchestratorRow(
   const { environmentId } = project;
   const title = item.global ? gt`Global orchestrator` : project.title;
   const projectRef = { environmentId, projectId: project.id };
+  const sharedApp = useThreadSharedApp(environmentId, threadId);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOpen = useAtomValue(orchestratorEnvironment.open.permissionAtom(environmentId));
   const connected = useAtomValue(connectedEnvironmentIdsAtom, (ids) => ids.includes(environmentId));
@@ -328,6 +331,15 @@ function OrchestratorRow(
           )}
         </View>
       </View>
+      {sharedApp === null ? null : (
+        <ThreadSharedWindowIcon
+          tintColorClassName={
+            selected
+              ? selectedThreadRowColors.mutedIconTintClassName
+              : appearance.mutedIconTintClassName
+          }
+        />
+      )}
       {status !== null ? (
         statusControl
       ) : item.lastActiveAt !== null ? (
@@ -359,7 +371,12 @@ function OrchestratorRow(
       ) : null}
     </View>
   );
-  const accessibilityLabel = [title, environmentLabel, exactWait ?? status]
+  const accessibilityLabel = [
+    title,
+    environmentLabel,
+    sharedApp === null ? null : gt`Sharing ${{ app: sharedApp }}`,
+    exactWait ?? status,
+  ]
     .filter(Boolean)
     .join(", ");
   const row = (

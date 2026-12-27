@@ -141,6 +141,7 @@ internal val PIERRE_SYMBOLS: Map<String, String> = mapOf(
   "lock.open" to "ic_pierre_unlock",
   "macmini" to "ic_pierre_server",
   "macstudio" to "ic_pierre_desktop",
+  "macwindow" to "ic_pierre_desktop",
   "magnifyingglass" to "ic_pierre_magnifying_glass",
   "mic" to "ic_pierre_mic",
   "mic.slash" to "ic_pierre_mic_slash",

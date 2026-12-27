@@ -178,4 +178,5 @@ export const IS_CUSTOM_FRONTEND_CHANNEL = "desktop:is-custom-frontend";
 export const RESTORE_BUNDLED_FRONTEND_CHANNEL = "desktop:restore-bundled-frontend";
 
 export const HOST_COMPUTER_USE_CHANNEL = "desktop:host-computer-use";
+export const HOST_COMPUTER_USE_SESSION_CHANNEL = "desktop:host-computer-use-session";
 export const CHOOSE_CUSTOM_FRONTEND_CHANNEL = "desktop:choose-custom-frontend";
