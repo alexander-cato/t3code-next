@@ -496,7 +496,7 @@ import {
   ProviderConsumeResetCreditInput,
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
-import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
+import { TurnAccounting, TurnAccountingInput, UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
 import { WrappedHistory, WrappedReadError } from "./wrapped.ts";
 import {
   StorageCleanupReport,
@@ -858,6 +858,7 @@ export const WS_METHODS = {
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
+  serverGetTurnAccounting: "server.getTurnAccounting",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
   serverGetWrappedHistory: "server.getWrappedHistory",
@@ -1550,6 +1551,12 @@ const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
   payload: ServerPrepareTriageInput,
   success: ServerPrepareTriageResult,
   error: Schema.Union([ServerPrepareTriageError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetTurnAccountingRpc = Rpc.make(WS_METHODS.serverGetTurnAccounting, {
+  payload: TurnAccountingInput,
+  success: TurnAccounting,
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
 });
 
 const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
@@ -3451,6 +3458,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerReportClientErrorRpc,
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
+  WsServerGetTurnAccountingRpc,
   WsServerGetUsageSummaryRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerGetWrappedHistoryRpc,

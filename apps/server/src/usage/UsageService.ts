@@ -11,6 +11,9 @@ import {
   type ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts/settings";
 import {
+  type TurnAccounting,
+  type TurnAccountingBy,
+  type TurnAccountingGroup,
   type UsageAccessRequest,
   type UsageProviderKind,
   type UsageSource,
@@ -349,9 +352,33 @@ const decodeCachedSources = Schema.decodeUnknownOption(
   }),
 );
 
+const TURN_ACCOUNTING_GROUPS = 100;
+const TURN_ACCOUNTING_COLUMNS = {
+  thread: { key: "thread_id", label: "thread" },
+  project: { key: "project_id", label: "project" },
+  model: { key: "model", label: "model" },
+  role: { key: "role", label: "NULL" },
+  attempt: { key: "attempt", label: "NULL" },
+} satisfies Record<TurnAccountingBy, { readonly key: string; readonly label: string }>;
+
+type TurnAccountingRow = Omit<TurnAccountingGroup, "input" | "uncached" | "cached" | "output"> & {
+  readonly latestAt: string;
+  readonly input: number | null;
+  readonly inputTurns: number;
+  readonly uncached: number | null;
+  readonly uncachedTurns: number;
+  readonly cached: number | null;
+  readonly cachedTurns: number;
+  readonly output: number | null;
+  readonly outputTurns: number;
+};
+
 export class UsageService extends Context.Service<
   UsageService,
   {
+    readonly readTurnAccounting: (
+      by: TurnAccountingBy,
+    ) => Effect.Effect<TurnAccounting, UsageReadError>;
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
     readonly readRates: Effect.Effect<RateTable | null>;
@@ -2775,7 +2802,107 @@ export const make = Effect.gen(function* () {
     return summary;
   });
 
-  return { readSummary, refreshRates, readRates, awaitPersisted } as const;
+  const readTurnAccounting = Effect.fn("UsageService.readTurnAccounting")(function* (
+    by: TurnAccountingBy,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const since = new Date(now - 24 * 3_600_000).toISOString();
+    const until = new Date(now).toISOString();
+    // Every turn event also moves its thread's updated_at, so older threads hold no recent turns.
+    // The spare hour covers a completion stamped slightly after its event.
+    const threadsSince = new Date(now - 25 * 3_600_000).toISOString();
+    const { key, label } = TURN_ACCOUNTING_COLUMNS[by];
+    const rows = yield* sql<TurnAccountingRow>`
+      WITH recent AS MATERIALIZED (
+        SELECT t.thread_id, t.title AS thread, t.project_id, p.title AS project,
+          r.completed_at, r.status,
+          CASE WHEN json_array_length(r.payload_json, '$.turnTokenUsage.models') > 1 THEN NULL
+            ELSE coalesce(json_extract(r.payload_json, '$.turnTokenUsage.models[0]'),
+                          json_extract(r.payload_json, '$.model')) END AS model,
+          CASE WHEN t.thread_id GLOB 'orchestrator:*' THEN 'coordination'
+            WHEN EXISTS (
+              SELECT 1 FROM json_each(t.payload_json, '$.pullRequests') pr
+              WHERE json_extract(pr.value, '$.reviewTarget') = 1
+                AND json_extract(pr.value, '$.linkedAt') <= r.completed_at
+            ) THEN 'review'
+            WHEN agent.added_by = 'orchestrator' AND agent.added_at <= r.completed_at
+              THEN 'execution' END AS role,
+          a.attempt_id, json_extract(a.payload_json, '$.reason') AS attempt,
+          coalesce(json_extract(r.payload_json, '$.turnTokenUsage.usageStatus'), 'unavailable') AS coverage,
+          json_extract(r.payload_json, '$.turnTokenUsage.inputTokens') AS input,
+          json_extract(r.payload_json, '$.turnTokenUsage.cachedInputTokens') AS cached,
+          json_extract(r.payload_json, '$.turnTokenUsage.outputTokens') AS output
+        FROM orchestration_v2_projection_threads t
+        CROSS JOIN orchestration_v2_projection_provider_turns r ON r.thread_id = t.thread_id
+        LEFT JOIN projection_projects p ON p.project_id = t.project_id
+        LEFT JOIN orchestrator_agents agent ON agent.thread_id = t.thread_id
+        LEFT JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id = r.run_attempt_id
+        WHERE t.deleted_at IS NULL AND t.updated_at > ${threadsSince}
+          AND r.completed_at > ${since} AND r.completed_at <= ${until}
+          AND json_extract(r.payload_json, '$.turnTokenUsage.localCommand') IS NOT 1
+      ), counted AS (
+        SELECT *, CASE WHEN input >= cached THEN input - cached END AS uncached
+        FROM (SELECT thread_id, thread, project_id, project, completed_at, status, model, role,
+          attempt_id, attempt, coverage,
+          CASE WHEN coverage <> 'unavailable' THEN input END AS input,
+          CASE WHEN coverage <> 'unavailable' THEN cached END AS cached,
+          CASE WHEN coverage <> 'unavailable' THEN output END AS output
+          FROM recent)
+      )
+      SELECT ${sql.literal(key)} AS "key", ${sql.literal(label)} AS "label",
+        max(completed_at) AS "latestAt", thread_id AS "threadId",
+        count(*) AS "turns",
+        count(CASE WHEN coverage = 'complete' THEN 1 END) AS "complete",
+        count(CASE WHEN coverage = 'partial' THEN 1 END) AS "partial",
+        count(CASE WHEN status <> 'completed' THEN 1 END) AS "unfinished",
+        count(DISTINCT CASE WHEN attempt = 'retry' THEN attempt_id END) AS "retries",
+        sum(input) AS "input", count(input) AS "inputTurns",
+        sum(uncached) AS "uncached", count(uncached) AS "uncachedTurns",
+        sum(cached) AS "cached", count(cached) AS "cachedTurns",
+        sum(output) AS "output", count(output) AS "outputTurns"
+      FROM counted
+      GROUP BY ${sql.literal(key)}
+      ORDER BY coalesce(sum(input), 0) + coalesce(sum(output), 0) DESC, "turns" DESC, "key"
+      LIMIT ${TURN_ACCOUNTING_GROUPS + 1}
+    `.pipe(
+      readOnly,
+      Effect.mapError(
+        (cause) =>
+          new UsageReadError({
+            reason: "scanFailed",
+            detail: "Could not read turn counters.",
+            cause,
+          }),
+      ),
+    );
+    return {
+      hasMore: rows.length > TURN_ACCOUNTING_GROUPS,
+      groups: rows
+        .slice(0, TURN_ACCOUNTING_GROUPS)
+        .map(
+          ({
+            latestAt: _,
+            input,
+            inputTurns,
+            uncached,
+            uncachedTurns,
+            cached,
+            cachedTurns,
+            output,
+            outputTurns,
+            ...group
+          }) => ({
+            ...group,
+            input: { total: input, turns: inputTurns },
+            uncached: { total: uncached, turns: uncachedTurns },
+            cached: { total: cached, turns: cachedTurns },
+            output: { total: output, turns: outputTurns },
+          }),
+        ),
+    };
+  });
+
+  return { readTurnAccounting, readSummary, refreshRates, readRates, awaitPersisted } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

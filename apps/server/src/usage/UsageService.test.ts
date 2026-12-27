@@ -13,7 +13,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -566,6 +566,116 @@ describe("Codex usage history", () => {
 });
 
 describe("UsageService", () => {
+  it.effect("counts each recent turn once and never reports a missing count as zero", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      yield* TestClock.setTime(Date.parse("2026-08-02T10:00:00Z"));
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const thread = (id: string, row: object = {}) =>
+          sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+            thread_id: id,
+            project_id: "project",
+            title: `Title ${id}`,
+            default_provider: "codex",
+            runtime_mode: "full-access",
+            interaction_mode: "default",
+            created_at: "2026-08-01T00:00:00.000Z",
+            updated_at: "2026-08-02T09:00:00.000Z",
+            payload_json: "{}",
+            ...row,
+          })}`;
+        const turn = (id: string, threadId: string, turnTokenUsage: unknown, row: object = {}) =>
+          sql`INSERT INTO orchestration_v2_projection_provider_turns ${sql.insert({
+            provider_turn_id: id,
+            thread_id: threadId,
+            provider_thread_id: id,
+            node_id: id,
+            ordinal: 1,
+            status: "completed",
+            completed_at: "2026-08-02T09:00:00.000Z",
+            // The context gauge is cumulative and must not be counted.
+            payload_json: encodeUnknownJsonString({
+              tokenUsage: { usedTokens: 1_000_000 },
+              turnTokenUsage,
+            }),
+            ...row,
+          })}`;
+        const usage = {
+          usageStatus: "complete",
+          models: ["one"],
+          inputTokens: 84,
+          cachedInputTokens: 50,
+          outputTokens: 9,
+        };
+        yield* thread("thread");
+        yield* thread("orchestrator:lead");
+        yield* thread("deleted", { deleted_at: "2026-08-02T09:00:00.000Z" });
+        yield* sql`INSERT INTO orchestration_v2_projection_run_attempts ${sql.insert({
+          attempt_id: "retry",
+          thread_id: "thread",
+          run_id: "run",
+          attempt_ordinal: 2,
+          root_node_id: "node",
+          provider: "codex",
+          provider_thread_id: "native",
+          status: "failed",
+          payload_json: encodeUnknownJsonString({ reason: "retry" }),
+        })}`;
+        yield* turn("first", "thread", usage);
+        yield* turn("failed", "thread", usage, { run_attempt_id: "retry", status: "failed" });
+        yield* turn("no-cache-count", "thread", { usageStatus: "partial", inputTokens: 10 });
+        yield* turn("local", "thread", { ...usage, localCommand: true });
+        yield* turn("yesterday", "thread", usage, { completed_at: "2026-08-01T10:00:00.000Z" });
+        yield* turn("deleted", "deleted", usage);
+        yield* turn("unknown", "orchestrator:lead", undefined);
+
+        const service = yield* UsageService.make;
+        assert.deepStrictEqual(yield* service.readTurnAccounting("thread"), {
+          hasMore: false,
+          groups: [
+            {
+              key: "thread",
+              label: "Title thread",
+              threadId: ThreadId.make("thread"),
+              turns: 3,
+              complete: 2,
+              partial: 1,
+              unfinished: 1,
+              retries: 1,
+              input: { total: 178, turns: 3 },
+              uncached: { total: 68, turns: 2 },
+              cached: { total: 100, turns: 2 },
+              output: { total: 18, turns: 2 },
+            },
+            {
+              key: "orchestrator:lead",
+              label: "Title orchestrator:lead",
+              threadId: ThreadId.make("orchestrator:lead"),
+              turns: 1,
+              complete: 0,
+              partial: 0,
+              unfinished: 0,
+              retries: 0,
+              input: { total: null, turns: 0 },
+              uncached: { total: null, turns: 0 },
+              cached: { total: null, turns: 0 },
+              output: { total: null, turns: 0 },
+            },
+          ],
+        });
+        const roles = yield* service.readTurnAccounting("role");
+        assert.deepStrictEqual(
+          roles.groups.map((group) => [group.key, group.turns]),
+          [
+            [null, 3],
+            ["coordination", 1],
+          ],
+        );
+      }).pipe(Effect.provide(layerService({ prefix: "turn-accounting", home, settings })));
+    }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "isolates sample receipts when another Codex instance is unasked, denied or disabled",
     () =>

@@ -55,6 +55,7 @@ import {
   useRefreshLimits,
   useUsageLimitBlocks,
 } from "./UsageLimits.tsx";
+import { TurnUsage } from "./TurnUsage.tsx";
 import { UsageAccessCard } from "./UsageAccessCard.tsx";
 import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
@@ -454,6 +455,15 @@ export function UsageScreen() {
               </View>
             </SectionCard>,
           ),
+        );
+      }
+      for (const environment of selectedEnvironments) {
+        if (!environment.isConnected) continue;
+        const label = selectedEnvironments.length > 1 ? environment.label : null;
+        add(
+          `turns:${environment.environmentId}`,
+          <TurnUsage environmentId={environment.environmentId} label={label} />,
+          JSON.stringify([environment.environmentId, label]),
         );
       }
     }
