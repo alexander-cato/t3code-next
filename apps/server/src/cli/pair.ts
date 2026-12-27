@@ -288,7 +288,11 @@ const formatPairOutput = (input: {
 type EnvironmentProbeResult =
   | { readonly _tag: "descriptor"; readonly descriptor: ExecutionEnvironmentDescriptor }
   | { readonly _tag: "unreachable" }
+  | { readonly _tag: "path-not-mounted" }
   | { readonly _tag: "not-a-t3-server" };
+
+// Tailscale Serve's reply for a path without a handler. It is Go's stock one, so other servers send it too.
+const GO_NOT_FOUND_BODY = "404 page not found\n";
 
 const probeEnvironmentDescriptor: (
   baseUrl: string,
@@ -305,6 +309,15 @@ const probeEnvironmentDescriptor: (
     // Gateway errors identify stale proxy mappings that pairing may repair.
     if (response.status === 502 || response.status === 503 || response.status === 504) {
       return { _tag: "unreachable" } as const;
+    }
+    if (response.status === 404) {
+      const body = yield* response.text.pipe(
+        Effect.timeout(PAIR_PROBE_TIMEOUT),
+        Effect.orElseSucceed(() => ""),
+      );
+      return {
+        _tag: body === GO_NOT_FOUND_BODY ? "path-not-mounted" : "not-a-t3-server",
+      } as const;
     }
     const descriptor = yield* HttpClientResponse.filterStatusOk(response).pipe(
       Effect.flatMap(HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)),
@@ -469,21 +482,16 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
       servePort: input.servePort,
     });
 
-    // Only unreachable ports or this environment's mappings are safe to reconfigure.
+    // Only unreachable ports, free Serve roots or this environment's mappings are safe to reconfigure.
     const existing = yield* probeEnvironmentDescriptor(baseUrl);
     if (existing._tag === "descriptor") {
       if (existing.descriptor.environmentId !== input.target.descriptor.environmentId) {
         return yield* new ServesOtherEnvironmentError({ servePort: input.servePort });
       }
-      // A dev backend also answers /.well-known, but /pair needs the web origin.
-      if (input.target.state.devUrl === undefined) {
-        return { baseUrl, notes };
-      }
     }
     if (existing._tag === "not-a-t3-server") {
       return yield* new ServePortOccupiedError({ servePort: input.servePort });
     }
-
     const localTarget = resolveTailscaleLocalTarget(input.target.state);
     if (isDevServerNotProxiableError(localTarget)) {
       return yield* localTarget;
@@ -491,12 +499,20 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
     // The probe above fails whenever this host cannot reach its own MagicDNS name, so the Serve
     // config, not the probe, decides whether the port is free.
     const platform = yield* HostProcess.Platform;
-    const holder = yield* readTailscaleServeRootHolder(input.servePort, {
-      host: (localTarget.localHost ?? "127.0.0.1").replace(/^\[|\]$/gu, ""),
-      port: localTarget.localPort,
-    }).pipe(Effect.mapError((cause) => new TailscaleUnavailableError({ cause })));
+    const holder = yield* readTailscaleServeRootHolder(
+      input.servePort,
+      {
+        host: (localTarget.localHost ?? "127.0.0.1").replace(/^\[|\]$/gu, ""),
+        port: localTarget.localPort,
+      },
+      { requireWebHandler: existing._tag === "path-not-mounted" },
+    ).pipe(Effect.mapError((cause) => new TailscaleUnavailableError({ cause })));
     if (holder === "other") {
       return yield* new ServePortOccupiedError({ servePort: input.servePort });
+    }
+    // A dev backend also answers /.well-known, but /pair needs the web origin.
+    if (existing._tag === "descriptor" && input.target.state.devUrl === undefined) {
+      return { baseUrl, notes };
     }
     yield* ensureTailscaleServe({
       localPort: localTarget.localPort,

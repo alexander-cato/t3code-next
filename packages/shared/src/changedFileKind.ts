@@ -74,7 +74,7 @@ const MOCK_NAME = /(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$|_(mocks?|
 const DOTNET_SNAPSHOT_NAME = /\.(approved|verified)\.(cs|csv|html|json|md|sql|txt|xml|ya?ml)$/;
 // Case-sensitive after the prefix: `MockClock.ts` is a mock, `Mockup.ts` is not.
 const MOCK_PREFIX = /^([Mm]ocks?|[Ff]ixtures?|[Ss]tubs?|[Ff]akes?)([-_.A-Z]|$)/;
-const JS_TEST_FIXTURE = /^test[-_]?fixtures?\.(?:[cm]?[jt]s|[jt]sx)$/i;
+const JS_TEST_SUPPORT = /(?:^test[-_]?fixtures?|\.testkit)\.(?:[cm]?[jt]s|[jt]sx)$/i;
 // Playwright keeps a test file's snapshots in a folder beside it, such as `home.spec.ts-snapshots/`.
 const PLAYWRIGHT_SNAPSHOT_DIR = /\.(?:test|spec)\.[cm]?[jt]sx?-snapshots$/;
 const MOCK_DIRS = new Set([
@@ -154,20 +154,25 @@ function isCppTest(name: string, lowerCaseDirs: ReadonlyArray<string>): boolean 
   );
 }
 
-// Unity writes a .meta file beside each asset. Scan once even when directory names repeat.
-function isUnityMeta(segments: readonly string[], name: string): boolean {
-  if (!name.endsWith(".meta")) return false;
+// Scan the suffix once even when the same directory sequence occurs repeatedly.
+function isGeneratedUnder(
+  segments: readonly string[],
+  name: string,
+  extension: string,
+  matches: (dir: string, index: number) => boolean,
+): boolean {
+  if (!name.endsWith(extension)) return false;
   const lineBreak = /[\r\n\u2028\u2029]/u;
   if (lineBreak.test(name)) return false;
   for (let i = segments.length - 1; i >= 0; i--) {
     const dir = segments[i] ?? "";
-    if ((dir === "Assets" || dir === "Packages") && (name !== ".meta" || i < segments.length - 1)) {
-      return true;
-    }
     if (lineBreak.test(dir)) return false;
+    if ((name !== extension || i < segments.length - 1) && matches(dir, i)) return true;
   }
   return false;
 }
+
+const GO_MODULE_HOST = /^[a-z\d.-]+\.[a-z]+$/;
 
 // Paths come from Git, where `/` is the only separator and `\` is a legal filename character.
 export function classifyChangedFile(path: string): ChangedFileKind {
@@ -182,11 +187,24 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     inDir(GENERATED_DIRS)
   )
     return "generated";
+  // Tapioca writes these Ruby type files. People write the ones in sorbet/rbi/shims.
+  if (
+    isGeneratedUnder(
+      segments,
+      name,
+      ".rbi",
+      (dir, i) =>
+        (dir === "gems" || dir === "dsl" || dir === "annotations") &&
+        segments[i - 1] === "rbi" &&
+        segments[i - 2] === "sorbet",
+    )
+  )
+    return "generated";
   if (
     MOCK_NAME.test(name) ||
     DOTNET_SNAPSHOT_NAME.test(name) ||
     MOCK_PREFIX.test(name) ||
-    JS_TEST_FIXTURE.test(name) ||
+    JS_TEST_SUPPORT.test(name) ||
     dirs.some((dir) => PLAYWRIGHT_SNAPSHOT_DIR.test(dir)) ||
     inDir(MOCK_DIRS)
   )
@@ -202,6 +220,17 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     isCppTest(name, dirs)
   )
     return "tests";
+  // A directory like vendor/acme.ui can also hold product code in another language.
+  if (
+    (name === "modules.txt" && segments.at(-1) === "vendor") ||
+    isGeneratedUnder(
+      segments,
+      name,
+      ".go",
+      (dir, i) => segments[i - 1] === "vendor" && GO_MODULE_HOST.test(dir),
+    )
+  )
+    return "generated";
   // After mocks and tests, so a snapshot in a fixture folder stays test support.
   if (MIGRATION_SNAPSHOT_PATH.test(path)) return "generated";
   if (ROOM_SCHEMA_PATH.test(path)) return "generated";
@@ -211,6 +240,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     !REQUIREMENTS_PATH.test(path)
   )
     return "docs";
-  if (isUnityMeta(segments, name)) return "generated";
+  if (isGeneratedUnder(segments, name, ".meta", (dir) => dir === "Assets" || dir === "Packages"))
+    return "generated";
   return "code";
 }

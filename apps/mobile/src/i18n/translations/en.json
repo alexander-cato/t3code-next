@@ -8284,5 +8284,13 @@
   "55e70d8f878f898c": "Could not update CCloud access.",
   "53265dbd61806484": "New CCloud devices wait",
   "0106597be38c458b": "Wait until the current CCloud settings can be read.",
-  "8f05b7fe8e552f80": ["On ", ["environments"], " they can sign back in through CCloud, because approval is off."]
+  "8f05b7fe8e552f80": ["On ", ["environments"], " they can sign back in through CCloud, because approval is off."],
+  "7e11663d5385e332": "Shared threads",
+  "f8f6f073d678ce29": "Checkpoint skipped: over 256 MB of new data in a project folder. Its changes in this turn can't be shown as a diff, and a rewind may not restore it. To save checkpoints again, add large build or cache folders to .gitignore.",
+  "5c77c39ac18de9b7": [["count", "plural", { "one": ["Tried to change ", ["count"], " file"], "other": ["Tried to change ", ["count"], " files"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "one": ["Tried to run ", ["count"], " command"], "other": ["Tried to run ", ["count"], " commands"] }]],
+  "3ef224a6d1edb064": "Could not check for updates",
+  "0408f69f10dfe816": "This machine could not look up the latest version. A newer one may be out.",
+  "b69a52f49e86a2bd": ["Could not check for provider updates: ", ["machines"]],
+  "7281db75fc850ed0": "guest link stop sharing revoke end access"
 }

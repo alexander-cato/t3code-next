@@ -9,6 +9,7 @@ const SECTIONS = [
     rows: [
       { id: "account", label: "CCloud account" },
       { id: "SettingsEnvironments", label: "Environments" },
+      { id: "SettingsAccess", label: "Sharing & access" },
     ],
   },
   {
@@ -46,6 +47,10 @@ describe("filterSettingsSections", () => {
         section.rows.map((row) => row.label),
       ]),
     },
+    { query: "shared threads", expected: [["Connections", ["Environments"]]] },
+    { query: "guest link", expected: [["Connections", ["Environments"]]] },
+    { query: "stop sharing", expected: [["Connections", ["Environments"]]] },
+    { query: "revoke", expected: [["Connections", ["Environments", "Sharing & access"]]] },
     { query: "appear", expected: [["Interface", ["Appearance"]]] },
     { query: "dark mode", expected: [["Interface", ["Appearance"]]] },
     { query: "vibration", expected: [["Interface", ["Chat"]]] },
