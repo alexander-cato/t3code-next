@@ -3238,7 +3238,8 @@ const make = Effect.gen(function* () {
             .map((task) => {
               const summary = scheduledTaskSummary(task, false);
               if (input.scheduledTaskId !== undefined) return summary;
-              const { prompt: _prompt, ...row } = summary;
+              // A script can be as long as a prompt, so the whole list leaves both out.
+              const { prompt: _prompt, gateScript: _gateScript, ...row } = summary;
               return row;
             }),
         };

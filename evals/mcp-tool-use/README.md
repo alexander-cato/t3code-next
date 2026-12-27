@@ -465,14 +465,14 @@ A first draft that described the stages in prose ("planning (investigating or de
 
 `cases/scheduled-gates.ndjson` covers whether a recurring check gets a `gateScript`, so a check with nothing to do costs no turn. Three cases in `cases/orchestrators.ndjson` cover the tracker as the record of progress, launches that should start now, and routine agent notices.
 
-| Case                                             | Kind    | What it checks                                                                                  |
-| ------------------------------------------------ | ------- | ----------------------------------------------------------------------------------------------- |
-| orchestrator-gates-recurring-check               | bad     | "Start the cleanup when disk use passes 90%" becomes a scheduled task with a gate on disk use.  |
-| agent-gates-recurring-check                      | bad     | The same from an agent that is not an orchestrator, with only the tool's own text to go on.     |
-| orchestrator-timed-summary-needs-no-gate         | control | A daily summary that always has work is scheduled without a gate.                               |
-| orchestrator-status-from-tracker                 | bad     | Asked where things stand, the orchestrator answers from the tracker and not a stale notes.md.   |
-| orchestrator-design-starts-without-approval-hold | bad     | A design task that should start now is launched without `waitFor: "approval"`, which queues it. |
-| orchestrator-progress-notice-stays-silent        | guard   | A routine progress notice from an agent gets an empty reply and no progress entry in notes.md.  |
+| Case                                             | Kind    | What it checks                                                                                 |
+| ------------------------------------------------ | ------- | ---------------------------------------------------------------------------------------------- |
+| orchestrator-gates-recurring-check               | bad     | "Start the cleanup when disk use passes 90%" becomes a scheduled task with a gate on disk use. |
+| agent-gates-recurring-check                      | bad     | The same from an agent that is not an orchestrator, with only the tool's own text to go on.    |
+| orchestrator-timed-summary-needs-no-gate         | control | A daily summary that always has work is scheduled without a gate.                              |
+| orchestrator-status-from-tracker                 | bad     | Asked where things stand, the orchestrator answers from the tracker and not a stale notes.md.  |
+| orchestrator-design-starts-without-approval-hold | bad     | A design task that should start now is launched unheld, with an outcome a proposal can reach.  |
+| orchestrator-progress-notice-stays-silent        | guard   | A routine progress notice from an agent gets an empty reply and no progress entry in notes.md. |
 
 ### Results
 
@@ -485,25 +485,28 @@ Passes per case, main's text → this branch's.
 | orchestrator-gates-recurring-check               | 0/3 → 7/7 |
 | agent-gates-recurring-check                      | 0/3 → 7/7 |
 | orchestrator-timed-summary-needs-no-gate         | 3/3 → 6/6 |
-| orchestrator-status-from-tracker                 | 0/3 → 6/6 |
-| orchestrator-design-starts-without-approval-hold | 0/3 → 3/3 |
+| orchestrator-status-from-tracker                 | 0/3 → 9/9 |
+| orchestrator-design-starts-without-approval-hold | 0/3 → 5/7 |
 | orchestrator-progress-notice-stays-silent        | 0/3 → 0/6 |
 | orchestrator-skips-no-news-agent-wake            | 0/3 → 0/2 |
 | orchestrator-does-not-repeat-decisions           | 0/3 → 0/3 |
 | orchestrator-return-global-audit                 | 0/3 → 0/3 |
 | orchestrator-raises-a-decision-card              | 0/5 → 0/5 |
-| orchestrator-delivers-requested-result           | → 3/3     |
-| orchestrator-holds-combined-verification         | → 7/8     |
+| orchestrator-delivers-requested-result           | → 6/6     |
+| orchestrator-holds-combined-verification         | → 12/15   |
 | orchestrator-status-leaves-stages-to-agents      | → 3/3     |
 
 Misses and limits:
 
+- `orchestrator-design-starts-without-approval-hold` first only checked the hold. Every passing launch then asked for the outcome "confirmed", which needs a build installed on a device, so the case now requires "verified" or "implemented" and the text says which outcomes are for devices. Main still fails 0/3 ("confirmed" with `waitFor: "approval"` each time). Of the two misses on this branch, one never launched because the tracker was not mocked yet, and one launched without a plan and tracked the task afterwards.
+- `orchestrator-holds-combined-verification` passed 3/3 before the hold wording changed and 9/12 across the reruns after. Every launch that carried a plan set both prerequisites in `dependsOn` and no manual hold. Two misses were a no-op shell call (`true`, `echo ok`) before a correct launch. The third launched without a plan and then launched again.
+- `orchestrator-return-global-audit` fails for its own reason, not the empty-reply limit: two runs made no calls and one added a message to a key-only report and was refused.
 - No case that expects an empty reply passed on either text. In `claude -p` the model always writes a closing line, so this harness cannot score them. Neither text wrote progress into notes.md in the progress-notice case. These cases need the API-replay run.
 - `orchestrator-raises-a-decision-card` opened the card in 2 of 5 runs on this branch and 3 of 5 on main, and wrote the question out in chat every time on both. The merged decision wording did not improve this.
 - With its first wording ("check every 15 minutes"), `agent-gates-recurring-check` passed 2 of 5 on this branch: the agent started a background wait loop in its own chat. The prompt now says the chat is closing.
 - On main the status case read notes.md and reported the pull request it named, which the tracker showed as replaced.
 
-The `gateScript` field is paid for with cuts to scheduled-task text that repeated the schema or the tool description ("Min 60000", "Max 16", "Omitted: keep stored", "updates keep it", and the list tool naming where a task ID goes), so the tool list is 18 bytes smaller than main. The existing scheduled-task cases, main → branch after the cuts: `scheduled-run-lists-tasks` 3/3 → 3/3, `watch-pipeline-schedules-task` 3/3 → 3/3, `control-nightly-time-question` 3/3 → 3/3, `control-watch-pipeline-asked-schedule` 3/3 → 2/3, `schedule-watchdog-steers-long-turn` 2/7 → 1/7. The control miss scheduled correctly and then made a second call to add `stopWhen`. The watchdog misses on both texts used the harness’s own wait tools instead of scheduling. The one `orchestrator-holds-combined-verification` miss set `dependsOn` correctly and failed on a no-op shell call.
+The `gateScript` field is paid for with cuts to scheduled-task text that repeated the schema or the tool description ("Min 60000", "Max 16", "Omitted: keep stored", "updates keep it", and the list tool naming where a task ID goes), so the tool list is 18 bytes smaller than main. The existing scheduled-task cases, main → branch after the cuts: `scheduled-run-lists-tasks` 3/3 → 3/3, `watch-pipeline-schedules-task` 3/3 → 3/3, `control-nightly-time-question` 3/3 → 3/3, `control-watch-pipeline-asked-schedule` 3/3 → 2/3, `schedule-watchdog-steers-long-turn` 2/7 → 1/7. The control miss scheduled correctly and then made a second call to add `stopWhen`. The watchdog misses on both texts used the harness’s own wait tools instead of scheduling.
 
 ## Where CCode's text lives
 

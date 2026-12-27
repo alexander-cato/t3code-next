@@ -490,8 +490,15 @@ export const make = Effect.fnUntraced(function* (
       Effect.map((limits) => limits.get(projectId) ?? ORCHESTRATOR_DEFAULT_AGENT_LIMIT),
     );
 
-  const describeQueued = (row: QueueRow) =>
-    `- ${JSON.stringify(row.title)} ${row.threadId}: queued, no chat until an agent finishes`;
+  const describeQueued = ({ title, threadId, task }: QueueRow) => {
+    const holds = [
+      ...(task?.dependsOn?.length ? [`after ${task.dependsOn.join(", ")}`] : []),
+      ...(task?.waitFor === "approval" || task?.waitFor === "external"
+        ? [`held for ${task.waitFor}`]
+        : []),
+    ];
+    return `- ${JSON.stringify(title)} ${threadId}: queued, no chat yet${holds.length ? `, ${holds.join(", ")}` : ""}`;
+  };
 
   const describeChat = (shell: OrchestrationV2ThreadShell) =>
     `- ${JSON.stringify(shell.title)} ${shell.id}: ${chatState(shell)}`;

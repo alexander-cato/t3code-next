@@ -316,19 +316,13 @@ export const make = Effect.fnUntraced(function* (
     ORDER BY cursor DESC LIMIT 41
   `;
 
-  // Any request Global has not read to the end. An accepted answer can still turn out blank or
-  // cut and be asked for again, so only Global's full read ends what the lead may owe.
+  // Any request from the current Global that it has not read to the end. An accepted answer can
+  // still turn out blank or cut and be asked for again, so only its full read ends what the lead
+  // may owe. A request from a peer lead or a replaced Global can never be read, so it is not owed.
   const owed = Effect.fn("OrchestratorReports.owed")(function* (lead: ThreadId) {
-    const rows = yield* sql`
-      SELECT 1 FROM orchestration_command_receipts c
-      LEFT JOIN orchestrator_reports receipt ON receipt.handoff_id='message:' || c.command_id
-        AND receipt.lead_id=c.aggregate_id
-      WHERE c.command_id GLOB 'orchestrator-handoff:*' AND c.aggregate_kind='thread'
-        AND c.aggregate_id=${lead} AND c.command_type='message.dispatch' AND c.status='accepted'
-        AND coalesce(receipt.read_complete,0)=0
-      LIMIT 1
-    `;
-    return rows.length > 0;
+    const host = yield* global;
+    if (!host) return false;
+    return (yield* rows(host.threadId, lead, { outstanding: true })).length > 0;
   }, NodeSqliteClient.readOnly);
 
   // Only a new MCP launch during the authenticated starter can opt a worker into split delivery.
