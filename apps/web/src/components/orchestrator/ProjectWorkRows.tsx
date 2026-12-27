@@ -360,7 +360,7 @@ export function WorkRow({
             // A narrow list gives the title the whole line. A chained row's word stays beside it.
             node.follows
               ? "items-baseline"
-              : "flex-col @min-[26rem]:flex-row @min-[26rem]:items-baseline",
+              : "flex-col @min-[21rem]:flex-row @min-[21rem]:items-baseline",
           )}
         >
           <span
@@ -425,7 +425,10 @@ function StageTrack({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const stages = useTaskStages(environmentId, row);
+  // Waiting in a queue and a release are not steps every task takes, so they show only when reached.
+  const stages = useTaskStages(environmentId, row).filter(
+    ({ key }) => key === row.stage || (key !== "queued" && key !== "released"),
+  );
   const at = stages.findIndex(({ key }) => key === row.stage);
   if (at < 0) return null;
   const done = row.state === "complete" || row.state === "archived";

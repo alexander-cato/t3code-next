@@ -610,6 +610,18 @@ function helperLabel(node: WorkNode, { m, agentName }: WorkFactContext) {
   return agent ? m(msg`Review by ${{ agent }}`) : helper.title;
 }
 
+/** A row sits under "Waiting" already, so its fact names only what it waits on. */
+const SHORT_REASON = {
+  checks: msg({ context: "what a waiting task waits on" })`Checks`,
+  review: msg({ context: "what a waiting task waits on" })`Review`,
+  approval: msg({ context: "what a waiting task waits on" })`Approval`,
+  external: msg({ context: "what a waiting task waits on" })`Outside dependency`,
+  release: msg({ context: "what a waiting task waits on" })`Release`,
+  install: msg({ context: "what a waiting task waits on" })`Install`,
+  dependencies: msg({ context: "what a waiting task waits on" })`Another task`,
+  agents: msg({ context: "what a waiting task waits on" })`Another chat`,
+} as const;
+
 /**
  * The one thing a row says beside its title, from recorded state only: how long it has worked, the
  * check count, who reviews it, when a limit lifts, or what it follows. Null when the row's group
@@ -715,6 +727,8 @@ export function workFact(node: WorkNode, context: WorkFactContext): WorkFact | n
   }
   const helper = helperLabel(node, context);
   if (helper) return { text: helper };
+  if (row.reason && row.reason in SHORT_REASON)
+    return { text: m(SHORT_REASON[row.reason as keyof typeof SHORT_REASON]) };
   return {
     text:
       row.reason && row.reason !== "turn-ended"
