@@ -921,6 +921,14 @@ it("tells running work from waits and the user's turn on a project row", () => {
     });
   const running = shell("running", { status: "running" });
   const at = "2026-12-01T00:00:00.000Z";
+  const blocked = shell("managed", {
+    quietCompletion: true,
+    latestRunPermissionDenied: true,
+    latestRunCompletedAt: DateTime.makeUnsafe(at),
+    lastVisitedAt: null,
+  });
+  expect(orchestratorChatStatus(blocked).phase).toBe("blocked");
+  expect(orchestratorChatStatus({ ...blocked, lastVisitedAt: at }).phase).toBe("complete");
   const prWatchState = {
     startedAt: at,
     headSha: "abcdef",

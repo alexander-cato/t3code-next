@@ -143,6 +143,9 @@ export interface ProjectThreadAwarenessV2Input {
     | "lineage"
     | "latestRunBackgroundWake"
     | "latestRunQuiet"
+    | "latestRunPermissionDenied"
+    | "latestRunCompletedAt"
+    | "lastVisitedAt"
     | "latestRunStopRequested"
     | "modelSelection"
     | "pendingBackgroundTasks"
@@ -155,6 +158,31 @@ export interface ProjectThreadAwarenessV2Input {
   >;
   /** What a live subagent below this thread is waiting on the user for. */
   readonly pendingSubagentRequest?: SubagentRequestAwareness | null;
+}
+
+export function hasUnseenBlockedRun(
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    | "latestRunPermissionDenied"
+    | "latestRunCompletedAt"
+    | "lastVisitedAt"
+    | "activityRunStatus"
+    | "status"
+    | "latestRunStopRequested"
+    | "latestRunQuiet"
+    | "settledOverride"
+  >,
+): boolean {
+  return (
+    thread.latestRunPermissionDenied === true &&
+    (thread.activityRunStatus ?? thread.status) === "completed" &&
+    thread.latestRunStopRequested !== true &&
+    thread.latestRunQuiet !== true &&
+    thread.settledOverride !== "settled" &&
+    (thread.lastVisitedAt == null ||
+      thread.latestRunCompletedAt == null ||
+      DateTime.isGreaterThan(thread.latestRunCompletedAt, thread.lastVisitedAt))
+  );
 }
 
 export function projectThreadAwarenessV2(
@@ -192,8 +220,11 @@ export function projectThreadAwarenessV2(
   ) {
     return null;
   }
-  const detail =
-    phase === "completed"
+  const blocked = phase === "completed" && thread.latestRunPermissionDenied === true;
+  if (blocked && !hasUnseenBlockedRun(thread)) return null;
+  const detail = blocked
+    ? undefined
+    : phase === "completed"
       ? "Review the completed task."
       : phase === "failed"
         ? "The agent run failed."
@@ -204,7 +235,7 @@ export function projectThreadAwarenessV2(
     projectTitle: project.title,
     threadTitle: thread.title,
     phase,
-    headline: headlineForPhase(phase),
+    headline: headlineForPhase(blocked ? "waiting_for_input" : phase),
     ...(detail === undefined ? {} : { detail }),
     modelTitle: thread.modelSelection.model,
     // A child's request leaves the parent's own timestamp alone. Alerts are
@@ -215,7 +246,9 @@ export function projectThreadAwarenessV2(
         : DateTime.max(thread.updatedAt, subagentRequest.updatedAt),
     ),
     deepLink: buildAgentAwarenessDeepLink({ environmentId, threadId: thread.id }),
-    ...(phase === "completed" && thread.quietCompletion ? { suppressAlert: true as const } : {}),
+    ...(phase === "completed" && !blocked && thread.quietCompletion
+      ? { suppressAlert: true as const }
+      : {}),
   };
 }
 
@@ -246,6 +279,7 @@ function resolveThreadAwarenessPhaseV2(
     case "waiting":
       return "running";
     case "completed":
+      if (thread.latestRunPermissionDenied === true) return "completed";
       return backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) ||
         monitorHoldsWakeCompletion(thread)
         ? "running"

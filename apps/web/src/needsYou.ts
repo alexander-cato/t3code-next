@@ -1,7 +1,15 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { effectiveSnoozed, unseenRunBlocker } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  effectiveSnoozed,
+  hasBlockedCompletion,
+  unseenRunBlocker,
+} from "@t3tools/client-runtime/state/thread-settled";
 import type { DelegatedWorkerAttention } from "@t3tools/client-runtime/state/delegated-worker-attention";
+import {
+  type HeldRequests,
+  withoutHeldRequests,
+} from "@t3tools/client-runtime/state/question-inbox";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg, type Msg } from "gt-react";
@@ -9,7 +17,15 @@ import { msg, type Msg } from "gt-react";
 import { isLatestRunSettled } from "./session-logic";
 
 /** Why a thread waits on the user, most urgent first. */
-const NEEDS_YOU_REASONS = ["approval", "input", "request", "worker", "plan", "failed"] as const;
+const NEEDS_YOU_REASONS = [
+  "approval",
+  "input",
+  "request",
+  "blocked",
+  "worker",
+  "plan",
+  "failed",
+] as const;
 type NeedsYouReason = (typeof NEEDS_YOU_REASONS)[number];
 const rankOf = (reason: NeedsYouReason) => NEEDS_YOU_REASONS.indexOf(reason);
 
@@ -17,6 +33,7 @@ export const NEEDS_YOU_REASON_LABELS: Record<NeedsYouReason, string | Msg> = {
   approval: msg({ context: "a thread waits for the user to approve an action" })`Approval`,
   input: msg({ context: "a thread waits for the user to answer a question" })`Question`,
   request: msg("Guest request"),
+  blocked: msg("Needs you"),
   worker: msg({ context: "a thread's delegated worker stopped making progress" })`Worker stuck`,
   plan: msg("Plan ready"),
   failed: msg({ context: "a thread's last run failed" })`Failed`,
@@ -58,7 +75,15 @@ type NeedsYouShell = Pick<
   | "unreadAfterSettlement"
   | "lastVisitedAt"
   | "updatedAt"
->;
+> & {
+  readonly source?: Pick<
+    EnvironmentThreadShell["source"],
+    | "pendingRuntimeRequest"
+    | "latestRunPermissionDenied"
+    | "latestRunStopRequested"
+    | "latestRunQuiet"
+  >;
+};
 
 function pendingReason(thread: NeedsYouShell): NeedsYouReason | null {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") return "approval";
@@ -83,6 +108,7 @@ function pendingReason(thread: NeedsYouShell): NeedsYouReason | null {
 export function rankNeedsYou(
   threads: ReadonlyArray<NeedsYouShell>,
   options: {
+    readonly held?: HeldRequests;
     readonly now: string;
     readonly providersByEnvironment?: ReadonlyMap<
       EnvironmentThreadShell["environmentId"],
@@ -101,7 +127,10 @@ export function rankNeedsYou(
     if (effectiveSnoozed(thread, { now: options.now })) continue;
     const key = scopedThreadKey(ref);
     const worker = options.workerAttention?.get(key)?.[0];
-    const own = pendingReason(thread);
+    const remaining = options.held ? withoutHeldRequests(thread, options.held) : thread;
+    const own =
+      pendingReason(remaining) ??
+      (remaining === thread && hasBlockedCompletion(thread) ? "blocked" : null);
     const failure =
       !own && !worker
         ? unseenRunBlocker(thread, options.providersByEnvironment?.get(thread.environmentId))
@@ -115,7 +144,7 @@ export function rankNeedsYou(
     const since =
       (reason === "input" ? thread.pendingUserInputAt : null) ??
       (reason === "worker" ? worker?.since : null) ??
-      (reason === "failed" ? thread.latestRun?.completedAt : null) ??
+      (reason === "failed" || reason === "blocked" ? thread.latestRun?.completedAt : null) ??
       thread.updatedAt;
     entries.push({
       key,

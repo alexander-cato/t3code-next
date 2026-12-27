@@ -13853,5 +13853,8 @@
   "7568af2e7300a7ab": "Sends activity to mobile notifications and Live Activities. Works without CCloud.",
   "2351b67380ede54a": "Couldn't check CCloud",
   "8f05b7fe8e552f80": ["On ", ["environments"], " they can sign back in through CCloud, because approval is off."],
-  "3ab951221d6d1105": "The provider requires sign-in."
+  "3ab951221d6d1105": "The provider requires sign-in.",
+  "8d657deca274c0d6": "Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.",
+  "344b046f45cf423f": "Fold background updates",
+  "d5bb83c5a9dc2b6a": "beta collapse hide subagent review pull request watch status replies chat"
 }

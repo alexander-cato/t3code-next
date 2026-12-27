@@ -6,7 +6,6 @@ import {
   type HeldRequests,
   type InboxApproval,
   type InboxQuestion,
-  withoutHeldRequests,
 } from "@t3tools/client-runtime/state/question-inbox";
 import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
@@ -70,10 +69,9 @@ export function useNeedsYouInbox(enabled = true): {
   const delegatedUnderParent = useDelegatedUnderParent();
   const clockMs = useSnoozeWakeClock(shells);
   const chats = rankNeedsYou(
-    shells
-      .filter((shell) => !hidden.has(threadKey(scopeThreadRef(shell.environmentId, shell.id))))
-      .map((shell) => withoutHeldRequests(shell, held)),
+    shells.filter((shell) => !hidden.has(threadKey(scopeThreadRef(shell.environmentId, shell.id)))),
     {
+      held,
       now: new Date(clockMs).toISOString(),
       delegatedUnderParent,
       ...(providersByEnvironment && { providersByEnvironment }),

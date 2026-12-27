@@ -47,6 +47,7 @@ import {
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
+import { hasUnseenPermissionDenial } from "@t3tools/client-runtime/state/thread-settled";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectSnapshots,
@@ -61,6 +62,7 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
+  readonly blocked: boolean;
   readonly subagentRequest: PendingSubagentRequest | null;
   readonly thread: EnvironmentThreadShell;
   readonly status: ThreadListStatus;
@@ -441,11 +443,13 @@ export function startThreadNotifications(
           ? `${status}:${requestId}`
           : `${thread.latestRun?.runId ?? ""}:${status}`;
       const completed = status === "ready" && thread.latestRun?.status === "completed";
-      const settled = completed && !monitorHoldsWakeCompletion(rawThread);
+      const blocked = completed && hasUnseenPermissionDenial(thread);
+      const settled = completed && (blocked || !monitorHoldsWakeCompletion(rawThread));
       const parsedCompletedAt = Date.parse(thread.latestRun?.completedAt ?? "");
       const completedAt = Number.isFinite(parsedCompletedAt) ? parsedCompletedAt : null;
       const state = {
         raw: rawThread,
+        blocked,
         subagentRequest,
         thread,
         status,
@@ -468,7 +472,7 @@ export function startThreadNotifications(
         archived: state.thread.archivedAt !== null,
         quiet:
           state.raw.latestRunStopRequested === true ||
-          state.raw.quietCompletion === true ||
+          (state.raw.quietCompletion === true && !state.blocked) ||
           state.raw.latestRunQuiet === true ||
           !inProjectScope(environmentId, state.thread),
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
@@ -481,12 +485,22 @@ export function startThreadNotifications(
       previous: new Map(),
       reconnecting: false,
       unsubscribe: () => {},
-      gate: createThreadNotificationGate<ThreadId>((threadId, kind) => {
+      gate: createThreadNotificationGate<ThreadId>((threadId, gateKind) => {
         const state = entry.previous.get(threadId);
         if (!state) return;
+        // A run that ended on blocked tool calls alerts like a finished one, but asks for the user.
+        const blocked = gateKind === "completion" && state.blocked;
+        const kind = blocked ? "input" : gateKind;
         void getMessages().then((m) => {
           if (watched.get(environmentId) !== entry) return;
           const current = entry.previous.get(threadId);
+          if (
+            blocked &&
+            (!current?.blocked ||
+              current.raw.latestRunId !== state.raw.latestRunId ||
+              current.completedAt !== state.completedAt)
+          )
+            return;
           if (current && visitedAtMs(current.thread) <= visitedAtMs(state.thread)) {
             present(environmentId, state, kind, m);
           }

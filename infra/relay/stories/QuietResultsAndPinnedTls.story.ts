@@ -1,8 +1,10 @@
-import { describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it, vi } from "@effect/vitest";
 import { RunId } from "@t3tools/contracts/baseSchemas";
 import type { RelayManagedEndpointOrigin } from "@t3tools/contracts/relay";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
+import * as LiveActivities from "../src/agentActivity/LiveActivities.ts";
 import * as EnvironmentLinks from "../src/environments/EnvironmentLinks.ts";
 import * as ManagedEndpointProvider from "../src/environments/ManagedEndpointProvider.ts";
 import * as RelaySchema from "../src/persistence/schema.ts";
@@ -30,6 +32,241 @@ const fcmMessages = (requests: ReadonlyArray<{ readonly bodyText: string }>) =>
 
 describe("Spec: quiet agent results, Live Activity preferences, and pinned TLS", () => {
   const story = Story.make({ name: "quiet-results-and-pinned-tls" });
+
+  it.effect.each(["completed", "waiting_for_approval"] as const)(
+    "repaints a renamed %s row only when it changes and rings again for a new event",
+    (phase) => {
+      const alice = Story.User.ref("user_rename");
+      const box = Story.Host.ref("env-rename");
+      const live = Story.Device.ios("rename-live", { pushToStartToken: "pts-rename" });
+      const push = Story.Device.ios("rename-push", {
+        preferences: { liveActivitiesEnabled: false },
+      });
+      const original = {
+        phase,
+        updatedAt: DateTime.formatIso(DateTime.makeUnsafe(Story.DEFAULT_START_TIME)),
+        threadTitle: "Build",
+        projectTitle: "App",
+      };
+      const renamed =
+        phase === "completed"
+          ? { ...original, threadTitle: "Build release" }
+          : { ...original, projectTitle: "App release" };
+      const rings = (threadTitle: string) =>
+        Story.expect("one alert per device with the current title", ({ ctx }) => {
+          for (const token of ["la-rename", "apns-rename-push"]) {
+            const requests = ctx.http.apnsRequests.filter((req) =>
+              req.url.endsWith("/device/" + token),
+            );
+            expect(apnsPushes(requests)).toMatchObject([{ alert: { title: threadTitle } }]);
+          }
+        });
+      return story(
+        Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+        Story.User.registerDevice(alice, live),
+        Story.ok(),
+        Story.User.registerDevice(alice, push),
+        Story.ok(),
+        Story.User.registerLiveActivity(alice, live, "la-rename"),
+        Story.ok(),
+        Story.Host.publishActivity(box, "thread"),
+        Story.ok(),
+        Story.drainApns(),
+        Story.External.clearRecorded("apns"),
+        Story.Host.publishActivity(box, "thread", { ...original, threadTitle: "Before rename" }),
+        Story.ok(),
+        Story.Host.publishActivity(box, "thread", original),
+        Story.ok(),
+        Story.drainApns(),
+        rings(original.threadTitle),
+        Story.External.clearRecorded("apns"),
+        Story.advance("1 second"),
+        Story.Host.publishActivity(box, "thread", renamed),
+        Story.ok(),
+        Story.drainApns(),
+        Story.expect("one silent card update with the new title", ({ ctx }) => {
+          expect(ctx.http.apnsRequests).toHaveLength(1);
+          const request = ctx.http.apnsRequests[0];
+          assert.isDefined(request);
+          expect(request.url).toContain("/device/la-rename");
+          const { aps } = JSON.parse(request.bodyText) as {
+            aps: { alert?: unknown; "content-state": { props: string } };
+          };
+          expect(aps.alert).toBeUndefined();
+          expect(JSON.parse(aps["content-state"].props)).toMatchObject({ activities: [renamed] });
+        }),
+        Story.External.clearRecorded("apns"),
+        Story.Host.publishActivity(box, "thread", renamed),
+        Story.ok(),
+        Story.drainApns(),
+        Story.expect("unchanged content is not resent", ({ ctx }) => {
+          expect(ctx.http.apnsRequests).toHaveLength(0);
+        }),
+        Story.advance("1 second"),
+        Story.Host.publishActivity(box, "thread", {
+          phase,
+          threadTitle: renamed.threadTitle,
+          projectTitle: renamed.projectTitle,
+        }),
+        Story.ok(),
+        Story.drainApns(),
+        rings(renamed.threadTitle),
+      );
+    },
+  );
+
+  it.effect.each([
+    { phase: "waiting_for_approval", order: "blocked first" },
+    { phase: "waiting_for_approval", order: "second thread first" },
+    { phase: "waiting_for_approval", order: "before target lookup" },
+    { phase: "completed", order: "blocked first" },
+    { phase: "completed", order: "second thread first" },
+    { phase: "completed", order: "before target lookup" },
+  ] as const)(
+    "keeps the $phase alert independent of the refreshed card ($order)",
+    ({ phase, order }) => {
+      const alice = Story.User.ref("user_attention");
+      const box = Story.Host.ref("env-attention");
+      const live = Story.Device.ios("attention-live", { pushToStartToken: "pts-attention" });
+      const title = phase === "completed" ? "Tests finished" : "Review changes";
+      const publishB = Story.Host.publishActivity(box, "b", { threadTitle: title, phase });
+      const interleaved = order === "before target lookup";
+      return story(
+        Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+        Story.User.registerDevice(alice, live),
+        Story.ok(),
+        Story.User.registerLiveActivity(alice, live, "la-attention"),
+        Story.ok(),
+        Story.Host.publishActivity(box, "a"),
+        Story.ok(),
+        Story.Host.publishActivity(box, "b"),
+        Story.ok(),
+        Story.drainApns(),
+        Story.External.clearRecorded("apns"),
+        Story.advance("1 second"),
+        Story.Host.publishActivity(box, "a", {
+          threadTitle: "Blocked build",
+          phase: "waiting_for_input",
+          blockedRunId: RunId.make("denied"),
+        }),
+        Story.ok(),
+        Story.advance("1 second"),
+        interleaved
+          ? Story.do("drain A after B is written but before B reads its delivery target", (state) =>
+              Effect.gen(function* () {
+                const { ctx } = state;
+                const activities = yield* ctx.run(LiveActivities.LiveActivities);
+                const lookup = activities.listDeliveryTargetsForEnvironment;
+                const spy = vi
+                  .spyOn(activities, "listDeliveryTargetsForEnvironment")
+                  .mockImplementationOnce((input) =>
+                    ctx.drainApnsQueue().pipe(
+                      Effect.orDie,
+                      Effect.andThen(() => lookup(input)),
+                    ),
+                  );
+                try {
+                  yield* publishB.run(state);
+                  expect(spy).toHaveBeenCalledTimes(1);
+                  expect(ctx.http.apnsRequests).toHaveLength(1);
+                } finally {
+                  spy.mockRestore();
+                }
+              }),
+            )
+          : publishB,
+        Story.ok(),
+        Story.do("deliver both jobs and redeliver the batch", ({ ctx }) => {
+          const batch = ctx.queues.apnsJobs;
+          expect(batch).toHaveLength(interleaved ? 1 : 2);
+          if (order === "second thread first") batch.reverse();
+          batch.push(...batch);
+        }),
+        Story.drainApns(),
+        Story.expect("each alert rings once and each card shows both current states", ({ ctx }) => {
+          const requests = ctx.http.apnsRequests.filter((req) =>
+            req.url.endsWith("/device/la-attention"),
+          );
+          const titles = requests.map((request) => {
+            const { aps } = JSON.parse(request.bodyText) as {
+              aps: { alert?: { title: string }; "content-state": { props: string } };
+            };
+            expect(JSON.parse(aps["content-state"].props)).toMatchObject({
+              activeCount: phase === "completed" ? 1 : 2,
+              activities: expect.arrayContaining([
+                expect.objectContaining({
+                  threadId: "a",
+                  phase: "waiting_for_input",
+                  blockedRunId: "denied",
+                }),
+                expect.objectContaining({ threadId: "b", phase }),
+              ]),
+            });
+            return aps.alert?.title;
+          });
+          expect(titles).toEqual(
+            order === "second thread first" ? [title, "Blocked build"] : ["Blocked build", title],
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect.each(["original first", "repaint first"] as const)(
+    "keeps only the original blocked alert when restart precedes queue drain (%s)",
+    (order) => {
+      const alice = Story.User.ref("user_restore");
+      const box = Story.Host.ref("env-restore");
+      const live = Story.Device.ios("restore-live", { pushToStartToken: "pts-restore" });
+      const push = Story.Device.ios("restore-push", {
+        preferences: { liveActivitiesEnabled: false },
+      });
+      const blocked = { phase: "waiting_for_input" as const, blockedRunId: RunId.make("first") };
+      return story(
+        Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+        Story.User.registerDevice(alice, live),
+        Story.ok(),
+        Story.User.registerDevice(alice, push),
+        Story.ok(),
+        Story.User.registerLiveActivity(alice, live, "la-restore"),
+        Story.ok(),
+        Story.Host.publishActivity(box, "parent"),
+        Story.ok(),
+        Story.drainApns(),
+        Story.External.clearRecorded("apns"),
+        Story.advance("1 second"),
+        Story.Host.publishActivity(box, "parent", blocked),
+        Story.ok(),
+        Story.advance("1 second"),
+        Story.Host.publishActivity(box, "parent", { ...blocked, suppressAlert: true }),
+        Story.ok(),
+        Story.do("choose delivery order", ({ ctx }) => {
+          expect(ctx.queues.apnsJobs).toHaveLength(3);
+          if (order === "repaint first") ctx.queues.apnsJobs.reverse();
+        }),
+        Story.drainApns(),
+        Story.expect("each device rang once", ({ ctx }) => {
+          for (const token of ["la-restore", "apns-restore-push"]) {
+            const requests = ctx.http.apnsRequests.filter((req) =>
+              req.url.endsWith("/device/" + token),
+            );
+            expect(apnsPushes(requests).filter((aps) => aps.alert)).toHaveLength(1);
+          }
+        }),
+        Story.External.clearRecorded("apns"),
+        Story.Host.publishActivity(box, "parent", {
+          ...blocked,
+          blockedRunId: RunId.make("quiet-only"),
+          suppressAlert: true,
+        }),
+        Story.ok(),
+        Story.drainApns(),
+        Story.expect("a quiet row by itself never rings", ({ ctx }) => {
+          expect(apnsPushes(ctx.http.apnsRequests).filter((aps) => aps.alert)).toHaveLength(0);
+        }),
+      );
+    },
+  );
 
   it.effect("repaints a managed agent's result silently and alerts for its next approval", () => {
     const alice = Story.User.ref("user_quiet");

@@ -14674,5 +14674,8 @@
   "7568af2e7300a7ab": "Sendet Aktivität an mobile Benachrichtigungen und Live-Aktivitäten. Funktioniert ohne CCloud.",
   "2351b67380ede54a": "CCloud nicht geprüft",
   "8f05b7fe8e552f80": ["Auf ", ["environments"], " können sie sich über CCloud wieder anmelden, weil die Genehmigung deaktiviert ist."],
-  "3ab951221d6d1105": "Der Anbieter erfordert eine Anmeldung."
+  "3ab951221d6d1105": "Der Anbieter erfordert eine Anmeldung.",
+  "8d657deca274c0d6": "Klappt kurze Updates von Subagenten und zu Pull Requests ein, sobald eine neuere Antwort sie ersetzt. Klappe die Arbeitszeit auf, um sie wieder zu sehen.",
+  "344b046f45cf423f": "Hintergrund-Updates einklappen",
+  "d5bb83c5a9dc2b6a": "beta einklappen ausblenden Subagent Review Pull Request beobachten Status Antworten Chat"
 }

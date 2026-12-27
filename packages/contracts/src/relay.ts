@@ -145,6 +145,8 @@ export const RelayAgentActivityState = Schema.Struct({
   deepLink: TrimmedNonEmptyString,
   /** The host routes this update internally. Show its activity without alerting. */
   suppressAlert: Schema.optional(Schema.Literal(true)),
+  /** A completed run asking for attention, distinct from a live request on the same thread. */
+  blockedRunId: Schema.optional(RunId),
 });
 export type RelayAgentActivityState = typeof RelayAgentActivityState.Type;
 
@@ -159,6 +161,7 @@ export const RelayAgentActivityAggregateRow = Schema.Struct({
   updatedAt: TrimmedNonEmptyString,
   deepLink: TrimmedNonEmptyString,
   suppressAlert: RelayAgentActivityState.fields.suppressAlert,
+  blockedRunId: RelayAgentActivityState.fields.blockedRunId,
 });
 export type RelayAgentActivityAggregateRow = typeof RelayAgentActivityAggregateRow.Type;
 
@@ -302,6 +305,7 @@ export const RELAY_RUN_ALERT_MAX_AGE_MS = 15 * 60 * 1_000;
 export const RelayRunAlert = Schema.Struct({
   runId: RunId,
   result: Schema.Literals(["notify", "failed", "silent"]),
+  permissionDenied: Schema.optional(Schema.Literal(true)),
   /** The agent's one-line result. Absent when the run failed before reporting. */
   title: Schema.optional(TrimmedNonEmptyString),
   completedAt: TrimmedNonEmptyString,
@@ -1111,6 +1115,7 @@ export type RelayPublishResponse = typeof RelayPublishResponse.Type;
 export const RelayHealthResponse = Schema.Struct({
   ok: Schema.Boolean,
   service: Schema.Literal("relay"),
+  supportsBlockedRuns: Schema.optional(Schema.Boolean),
 });
 export type RelayHealthResponse = typeof RelayHealthResponse.Type;
 

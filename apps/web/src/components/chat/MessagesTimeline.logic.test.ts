@@ -30,6 +30,7 @@ import {
 } from "../../test-fixtures";
 import type { TurnDiffSummary } from "../../types";
 import { describe, expect, it } from "vite-plus/test";
+import { mSource } from "gt-react";
 import {
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
@@ -37,6 +38,8 @@ import {
   timelineReadTargets,
   deriveMessagesTimelineRowsWithState,
   type MessagesTimelineRow,
+  type MessagesTimelineRowsInput,
+  timelineTurnFoldRunIdsByEntryId,
   workEntryDisplayLabel,
   workEntryIsVisibleInGroup,
 } from "./MessagesTimeline.logic";
@@ -3178,39 +3181,44 @@ it.each([false, true])(
         streaming: false,
       },
     });
-    const present = (intervening: TimelineEntry[] = []) =>
-      deriveMessagesTimelineRows({
-        timelineEntries: [
-          work("launch-tools", "initial", 1),
-          ...["wake-a", "wake-b"].map((subagentId) => ({
-            kind: "event" as const,
-            id: `child-${subagentId}`,
-            createdAt: time(2),
-            projectedItem: {
-              item: { type: "subagent", runId: "initial", subagentId, status: "completed" },
-            } as never,
-          })),
-          answer("launched", "initial", 5),
-          work("wake-a", "wake-a", 20, "delegated_task"),
-          work("monitor-notice", "wake-a", 21, "monitor"),
-          work("read-a", "wake-a", 22),
-          answer("ack-a", "wake-a", 25),
-          ...intervening,
-          work("wake-b", "wake-b", 40, "delegated_task"),
-          work("read-b", "wake-b", 41),
-          ...(!isWorking ? [answer("summary", "wake-b", 45)] : []),
-        ],
-        latestRun: {
-          runId: RunId.make("wake-b"),
-          status: isWorking ? "running" : "completed",
-          startedAt: time(40),
-          completedAt: isWorking ? null : time(45),
-        },
-        isWorking,
-        activeTurnStartedAt: time(40),
-        turnDiffSummaries: [],
-        supportsConversationRollback: false,
-      });
+    const inputFor = (
+      intervening: TimelineEntry[],
+      foldBackgroundUpdates: boolean,
+    ): MessagesTimelineRowsInput => ({
+      foldBackgroundUpdates,
+      timelineEntries: [
+        work("launch-tools", "initial", 1),
+        ...["wake-a", "wake-b"].map((subagentId) => ({
+          kind: "event" as const,
+          id: `child-${subagentId}`,
+          createdAt: time(2),
+          projectedItem: {
+            item: { type: "subagent", runId: "initial", subagentId, status: "completed" },
+          } as never,
+        })),
+        answer("launched", "initial", 5),
+        work("wake-a", "wake-a", 20, "delegated_task"),
+        work("monitor-notice", "wake-a", 21, "monitor"),
+        work("read-a", "wake-a", 22),
+        answer("ack-a", "wake-a", 25),
+        ...intervening,
+        work("wake-b", "wake-b", 40, "delegated_task"),
+        work("read-b", "wake-b", 41),
+        ...(!isWorking ? [answer("summary", "wake-b", 45)] : []),
+      ],
+      latestRun: {
+        runId: RunId.make("wake-b"),
+        status: isWorking ? "running" : "completed",
+        startedAt: time(40),
+        completedAt: isWorking ? null : time(45),
+      },
+      isWorking,
+      activeTurnStartedAt: time(40),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    const present = (intervening: TimelineEntry[] = [], foldBackgroundUpdates = false) =>
+      deriveMessagesTimelineRows(inputFor(intervening, foldBackgroundUpdates));
     const rows = present();
     const ids = rows.map((row) => row.id);
     expect(ids.filter((id) => id.startsWith("turn-fold:"))).toEqual(["turn-fold:initial"]);
@@ -3236,6 +3244,32 @@ it.each([false, true])(
       ]).map((row) => row.id);
       expect(separated).toContain("unrelated");
       expect(separated).toContain("summary");
+    }
+
+    const watch = [work("watch", "watch", 28, "monitor"), answer("watch-update", "watch", 29)];
+    expect(present(watch).map((row) => row.id)).toEqual(
+      expect.arrayContaining(["watch", "watch-update"]),
+    );
+    // With the Labs toggle on, pull request updates join too, and only replaced ones fold.
+    const folded = present(watch, true).map((row) => row.id);
+    expect(folded.filter((id) => id.startsWith("turn-fold:"))).toEqual(["turn-fold:initial"]);
+    expect(folded).toContain("launched");
+    expect(folded).toContain(isWorking ? "watch-update" : "summary");
+    if (!isWorking) {
+      const unread = {
+        ...inputFor(watch, true),
+        revealedMessageId: MessageId.make("watch-update"),
+      };
+      const boundary = timelineTurnFoldRunIdsByEntryId(unread, mSource).get("watch-update");
+      expect(boundary).toBe("initial");
+      expect(
+        deriveMessagesTimelineRows({ ...unread, expandedRunIds: new Set([boundary!]) }).map(
+          (row) => row.id,
+        ),
+      ).toContain("watch-update");
+    }
+    for (const hidden of ["ack-a", "watch", ...(isWorking ? [] : ["watch-update"])]) {
+      expect(folded).not.toContain(hidden);
     }
   },
 );

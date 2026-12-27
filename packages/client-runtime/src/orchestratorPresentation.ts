@@ -65,7 +65,7 @@ import type {
   EnvironmentThreadStructure,
   ThreadStructureVisibleTurnItem,
 } from "./state/models.ts";
-import { effectiveSnoozed } from "./state/threadSettled.ts";
+import { effectiveSnoozed, hasBlockedCompletion } from "./state/threadSettled.ts";
 import { asLaunchingThread, isThreadWorking } from "./state/threadInbox.ts";
 import type { PendingThreadRequests } from "./state/threadRequests.ts";
 import { childThreadUserRequest } from "./state/threadShell.ts";
@@ -261,6 +261,7 @@ export function orchestratorChatStatus(chat: EnvironmentThreadShell) {
     return { phase: "working" } as const;
   }
   if (runtime === "failed") return { phase: "failed", detail: chat.runtime?.lastError } as const;
+  if (hasBlockedCompletion(chat)) return { phase: "blocked", detail: undefined } as const;
   if (ci !== undefined) return { phase: "ci", pr: ci } as const;
   if (pr?.snapshot?.mergeability === "conflicting" || pr?.watch?.conflicting === true) {
     return { phase: "conflicts", pr } as const;

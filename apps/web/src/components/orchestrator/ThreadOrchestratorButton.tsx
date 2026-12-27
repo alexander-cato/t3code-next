@@ -1,4 +1,10 @@
-import { projectStandingKey } from "@t3tools/client-runtime/orchestrator-presentation";
+import { useQuietThreadShell } from "../../state/entities";
+import { useEnvironmentScope } from "../../state/session";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import {
+  orchestratorHubChats,
+  projectStandingKey,
+} from "@t3tools/client-runtime/orchestrator-presentation";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT, plural, part } from "gt-react";
 import { NetworkIcon } from "lucide-react";
@@ -65,7 +71,12 @@ function ManagedOrchestratorPill({
   const standing = useProjectStandings().get(
     projectStandingKey({ environmentId: owner.environmentId, projectId: owner.projectId }),
   );
-  const needsYouCount = standing?.chats["needs-you"].length ?? 0;
+  const host = useQuietThreadShell({
+    environmentId: owner.environmentId,
+    threadId: owner.threadId,
+  });
+  const canWrite = useEnvironmentScope(owner.environmentId, AuthSourceControlWriteScope);
+  const needsYouCount = orchestratorHubChats(standing, host, canWrite)["needs-you"].length;
   const orchestratorName = owner.title.trim() || gt`Orchestrator`;
   const ariaLabel =
     needsYouCount > 0

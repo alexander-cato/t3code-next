@@ -152,6 +152,7 @@ const thread = {
   hasPendingApprovals: false,
   hasPendingUserInput: false,
   pendingRequestId: "request-1",
+  latestRunPermissionDenied: false,
   quietCompletion: undefined as OrchestrationV2ThreadShell["quietCompletion"],
   session: null as { status: string } | null,
   latestTurn: { turnId: "turn", state: "running", completedAt: null as string | null },
@@ -183,6 +184,7 @@ function toV2ThreadShell(input: typeof thread) {
     createdBy: "user",
     creationSource: "web",
     latestRunId: latestTurn.turnId,
+    latestRunPermissionDenied: input.latestRunPermissionDenied,
     quietCompletion: input.quietCompletion,
     activeRunId: null,
     status:
@@ -422,6 +424,24 @@ it.each([true, false])(
       ]),
     );
     expect(state.sound).toHaveBeenCalledTimes(4);
+    state.onlyWhenNeeded = true;
+    const blocked = {
+      ...owned,
+      latestRunPermissionDenied: true,
+      latestTurn: { turnId: "denied", state: "completed", completedAt: "2026-09-13T07:00:02.000Z" },
+    };
+    state.shells.set("one", shell(blocked, attached, lead));
+    state.shells.set("one", shell({ ...blocked, title: "Renamed" }, attached, lead));
+    await vi.waitFor(() =>
+      expect(titles()).toEqual([
+        "Thread completed",
+        "Approval needed",
+        "Input needed",
+        "Thread failed",
+        "Input needed",
+      ]),
+    );
+    expect(state.sound).toHaveBeenCalledTimes(5);
     if (inFocus) state.toast.mock.calls[1]?.[0].actionProps.onClick();
     else TestNotification.sent[1]?.dispatchEvent(new Event("click"));
     expect(state.navigate).toHaveBeenCalledWith({

@@ -49,6 +49,16 @@ function speak(
 }
 
 describe("nextBackgroundThreadAnnouncement", () => {
+  it("speaks a blocked managed run once and leaves an existing request in charge", () => {
+    const blocked = { runStatus: "completed", quietCompletion: true, blocked: true } as const;
+    expect(
+      speak([
+        { threads: [login(), docs()] },
+        { threads: [login(blocked), docs({ ...blocked, blocked: false })] },
+        { threads: [login(blocked), docs({ ...blocked, runId: secondRun, request: "approval" })] },
+      ]),
+    ).toEqual(["Needs your input: Fix login redirect", "Needs approval: Update docs"]);
+  });
   it("names the thread with the same words the open thread uses", () => {
     expect(
       speak([

@@ -68,17 +68,23 @@ function alertAllowedForPhase(
   }
 }
 
+function attentionKey(row: RelayAgentActivityAggregateRow) {
+  return JSON.stringify([row.environmentId, row.threadId, row.blockedRunId ?? null]);
+}
+
 // A missing baseline is a replay, not a transition that should buzz the phone.
 export function attentionTransitionRows(input: TransitionInput) {
   if (input.previousAggregate === null) return [];
   const previouslyAttention = new Set(
-    input.previousAggregate.activities.filter((row) => isAttentionPhase(row.phase)).map(rowKey),
+    input.previousAggregate.activities
+      .filter((row) => isAttentionPhase(row.phase))
+      .map(attentionKey),
   );
   return input.nextAggregate.activities.filter(
     (row) =>
       !row.suppressAlert &&
       isAttentionPhase(row.phase) &&
-      !previouslyAttention.has(rowKey(row)) &&
+      !previouslyAttention.has(attentionKey(row)) &&
       alertAllowedForPhase(input.preferences, row.phase),
   );
 }
@@ -191,13 +197,14 @@ export function shouldAlertForActivity(input: {
   );
 }
 
-export function runAlertPhase(alert: Pick<RelayRunAlert, "result">) {
+export function runAlertPhase(alert: Pick<RelayRunAlert, "result" | "permissionDenied">) {
+  if (alert.result === "notify" && alert.permissionDenied) return "waiting_for_input" as const;
   return alert.result === "failed" ? ("failed" as const) : ("completed" as const);
 }
 
 // A run alert was saved until this relay had it, so it may be older than a state's own alert.
 export function shouldRingForRun(input: {
-  readonly alert: Pick<RelayRunAlert, "result" | "completedAt">;
+  readonly alert: Pick<RelayRunAlert, "result" | "completedAt" | "permissionDenied">;
   readonly preferences: RelayAgentAwarenessPreferences | null;
   readonly nowMs: number;
 }): boolean {

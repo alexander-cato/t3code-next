@@ -50,6 +50,34 @@ describe("projectThreadAwarenessV2", () => {
     ...overrides,
   });
 
+  it("keeps stopped, silent and visited denials quiet and gives a real request priority", () => {
+    const blocked = {
+      ...v2Thread({ status: "completed" }),
+      latestRunCompletedAt: updatedAt,
+      latestRunPermissionDenied: true,
+      quietCompletion: true as const,
+    };
+    const awareness = (patch: Partial<OrchestrationV2ThreadShell>) =>
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: { ...blocked, ...patch },
+      });
+    expect(awareness({ latestRunStopRequested: true })).toBeNull();
+    expect(awareness({ latestRunQuiet: true })).toBeNull();
+    expect(awareness({ lastVisitedAt: updatedAt })).toBeNull();
+    expect(awareness({ latestRunPermissionDenied: false })?.suppressAlert).toBe(true);
+    expect(
+      awareness({
+        pendingRuntimeRequest: {
+          kind: "command",
+          id: RuntimeRequestId.make("approval"),
+          createdAt: updatedAt,
+        },
+      })?.phase,
+    ).toBe("waiting_for_approval");
+  });
+
   it.each([
     ["holds a wake run", true, [{ taskId: "watch", kind: "monitor" as const }], "running"],
     [

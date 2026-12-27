@@ -1,6 +1,6 @@
 import { makeForegroundWorkTracker } from "../orchestration-v2/foregroundWork.ts";
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
-import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { RunId, ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isListedThreadLineage,
   type OrchestrationV2DomainEvent,
@@ -48,6 +48,7 @@ import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import {
+  AGENT_ACTIVITY_CONFIRMED_BLOCKS_SECRET,
   AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
   isAgentActivityPublishingEnabledValue,
   PUBLISH_AGENT_ACTIVITY_SECRET,
@@ -218,9 +219,17 @@ function isWaitingPhase(phase: RelayAgentActivityState["phase"] | undefined): bo
   return phase === "waiting_for_approval" || phase === "waiting_for_input";
 }
 
-// The same wait reads the same apart from the project title, which a rename changes.
-function waitIdentity(state: RelayAgentActivityState, waitRequestId: string | null): string {
-  return agentAwarenessPublishIdentity({ ...state, projectTitle: "" }, waitRequestId);
+// Titles and model labels can change without replacing the pending request.
+function waitIdentity(
+  state: RelayAgentActivityState,
+  waitRequestId: string | null,
+  latestRunId: AgentAwarenessThread["latestRunId"],
+): string {
+  return agentAwarenessPublishIdentity(
+    { ...state, projectTitle: "", threadTitle: "", modelTitle: "" },
+    waitRequestId,
+    latestRunId,
+  );
 }
 
 const RELAY_AGENT_ACTIVITY_DETAIL_MAX_LENGTH = 160;
@@ -228,8 +237,10 @@ const REDACTED_RELAY_AGENT_FAILURE_DETAIL = "The agent run failed.";
 const RELAY_AGENT_ACTIVITY_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 16_000] as const;
 const isRelayAuthInvalidError = Schema.is(RelayAuthInvalidError);
 const isRelayPublishRateLimitedError = Schema.is(RelayAgentActivityPublishRateLimitedError);
+// Older servers must still be able to read every pending clear after rollback.
 const PendingRemovalsJson = Schema.fromJsonString(Schema.Array(ThreadId));
-const decodePendingRemovals = Schema.decodeUnknownOption(PendingRemovalsJson);
+const ConfirmedBlocksJson = Schema.fromJsonString(Schema.Array(Schema.Tuple([ThreadId, RunId])));
+const encodeConfirmedBlocks = Schema.encodeEffect(ConfirmedBlocksJson);
 const encodePendingRemovals = Schema.encodeEffect(PendingRemovalsJson);
 // Nothing else re-queues a thread when the network returns, so a lost terminal state is retried until it lands.
 const RELAY_AGENT_ACTIVITY_STEADY_RETRY_DELAY_MS = 60_000;
@@ -398,15 +409,20 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
     state?.phase !== projectThreadAwarenessV2(awarenessInput)?.phase;
   const ownRequest = input.thread.value.pendingRuntimeRequest;
   const subagentWait = childDrivesWait ? input.pendingSubagentRequest : null;
+  const directWait =
+    subagentWait === null && ownRequest?.kind !== "auth_refresh" ? ownRequest : null;
+  // Relay claims include the timestamp. A restart after a rename must recover the same claim.
+  const timedState =
+    state !== null && isWaitingPhase(state.phase) && directWait !== null
+      ? { ...state, updatedAt: DateTime.formatIso(directWait.createdAt) }
+      : state;
   return {
     projectId: input.thread.value.projectId,
     state: snoozedCompletion(input.thread.value, state)
       ? null
-      : sanitizeRelayAgentActivityState(state),
+      : sanitizeRelayAgentActivityState(timedState),
     subagentWait,
-    waitRequestId:
-      subagentWait?.requestId ??
-      (ownRequest !== null && ownRequest.kind !== "auth_refresh" ? ownRequest.id : null),
+    waitRequestId: subagentWait?.requestId ?? directWait?.id ?? null,
     reason: "snapshot",
   };
 }
@@ -438,6 +454,7 @@ function terminalWorkSinceStart(thread: AgentAwarenessThread, startedAt: number)
 function pendingRunAlerts(input: {
   readonly environmentId: EnvironmentId;
   readonly alerts: ReadonlyArray<ScheduledRunAlerts.ScheduledRunAlert>;
+  readonly supportsBlockedRuns: boolean;
   readonly thread: Option.Option<AgentAwarenessThread>;
   readonly project: Option.Option<Project>;
   readonly state: RelayAgentActivityState | null;
@@ -462,6 +479,9 @@ function pendingRunAlerts(input: {
       {
         runId: alert.runId,
         result: alert.result,
+        ...(input.supportsBlockedRuns && alert.result === "notify" && alert.permissionDenied
+          ? { permissionDenied: true as const }
+          : {}),
         ...(title ? { title } : {}),
         completedAt: alert.completedAt,
         threadTitle: thread.title,
@@ -553,33 +573,61 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   // Removals and terminal updates the relay has not confirmed. Persisted because a restart loses
   // the hold and retry timers, and nothing else re-sends them; the relay would show a live row
   // as running until its TTL.
-  const pendingRemovals = new Set<ThreadId>(
-    yield* secrets.get(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET).pipe(
+  const readList = <A>(key: string, schema: Schema.Codec<ReadonlyArray<A>, string>) =>
+    secrets.get(key).pipe(
       Effect.map((bytes) =>
         Option.isSome(bytes)
-          ? Option.getOrElse(decodePendingRemovals(new TextDecoder().decode(bytes.value)), () => [])
+          ? Option.getOrElse(
+              Schema.decodeOption(schema)(new TextDecoder().decode(bytes.value)),
+              () => [],
+            )
           : [],
       ),
-      Effect.orElseSucceed((): ReadonlyArray<ThreadId> => []),
-    ),
+      Effect.orElseSucceed(() => []),
+    );
+  const pendingRemovals = new Set(
+    yield* readList(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET, PendingRemovalsJson),
   );
-  const savePendingRemovals = Effect.suspend(() =>
-    encodePendingRemovals([...pendingRemovals]),
+  const savedBlocks = yield* readList(AGENT_ACTIVITY_CONFIRMED_BLOCKS_SECRET, ConfirmedBlocksJson);
+  const confirmedBlocks = new Map(savedBlocks.filter(([id]) => pendingRemovals.has(id)));
+  const saveConfirmedBlocks = Effect.suspend(() =>
+    confirmedBlocks.size === 0
+      ? secrets.remove(AGENT_ACTIVITY_CONFIRMED_BLOCKS_SECRET)
+      : encodeConfirmedBlocks([...confirmedBlocks]).pipe(
+          Effect.flatMap((json) =>
+            secrets.set(AGENT_ACTIVITY_CONFIRMED_BLOCKS_SECRET, new TextEncoder().encode(json)),
+          ),
+        ),
   ).pipe(
-    Effect.flatMap((json) =>
-      secrets.set(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET, new TextEncoder().encode(json)),
-    ),
     Effect.catch((error) =>
-      Effect.logWarning("failed to save pending agent activity removals", { error }),
+      Effect.logWarning("failed to save confirmed agent activity blocks", { error }),
     ),
   );
-  const setPendingRemoval = (threadId: ThreadId, pending: boolean) =>
-    Effect.suspend(() => {
-      if (pendingRemovals.has(threadId) === pending) return Effect.void;
+  if (savedBlocks.length !== confirmedBlocks.size) yield* saveConfirmedBlocks;
+  const setPendingRemoval = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    pending: boolean,
+    confirmedBlock?: RunId,
+  ) {
+    if (pendingRemovals.has(threadId) !== pending) {
       if (pending) pendingRemovals.add(threadId);
       else pendingRemovals.delete(threadId);
-      return savePendingRemovals;
-    });
+      yield* encodePendingRemovals([...pendingRemovals]).pipe(
+        Effect.flatMap((json) =>
+          secrets.set(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET, new TextEncoder().encode(json)),
+        ),
+        Effect.catch((error) =>
+          Effect.logWarning("failed to save pending agent activity removals", { error }),
+        ),
+      );
+    }
+    if (!pending) {
+      if (confirmedBlocks.delete(threadId)) yield* saveConfirmedBlocks;
+    } else if (confirmedBlock !== undefined && confirmedBlocks.get(threadId) !== confirmedBlock) {
+      confirmedBlocks.set(threadId, confirmedBlock);
+      yield* saveConfirmedBlocks;
+    }
+  });
 
   const readSecretString = (name: string) =>
     secrets
@@ -652,6 +700,32 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   const pausedThreads = new Set<ThreadId>();
   // Whether this connection's relay delivers run alerts. Learned from its responses.
   let relayTakesRunAlerts = false;
+  let relaySupportsBlockedRuns: boolean | undefined;
+  let probe: { threads: Set<ThreadId>; idle: Latch.Latch } | undefined;
+  // The serial publisher stays available for unrelated threads during a slow health request.
+  const probeBlockedRuns = Effect.fnUntraced(function* (threadId: ThreadId, url: string) {
+    if (probe) {
+      probe.threads.add(threadId);
+      return;
+    }
+    const current = { threads: new Set([threadId]), idle: yield* Latch.make(false) };
+    probe = current;
+    yield* Effect.gen(function* () {
+      const client = yield* HttpApiClient.make(RelayApi, { baseUrl: url });
+      const health = yield* client.health.health().pipe(
+        Effect.timeout("5 seconds"),
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (probe !== current) return;
+      if (health?.ok) relaySupportsBlockedRuns = health.supportsBlockedRuns === true;
+      for (const id of current.threads) {
+        if (probe !== current) return;
+        if (relaySupportsBlockedRuns === undefined) yield* schedulePublishRetry(id);
+        else yield* enqueueTopLevelPublish(id);
+      }
+      if (probe === current) probe = undefined;
+    }).pipe(Effect.ensuring(current.idle.open), Effect.forkIn(scope));
+  });
   const pausePublishing = Effect.fnUntraced(function* (
     threadId: ThreadId,
     retryAfterSeconds: number,
@@ -683,6 +757,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     heldCompletions.clear();
     heartbeatDueByWorkingThread.clear();
     publishedWaitByThread.clear();
+    relaySupportsBlockedRuns = undefined;
+    probe = undefined;
     yield* Ref.set(publishedStateByThreadRef, new Map());
   });
 
@@ -692,11 +768,13 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   const forgetLink = Effect.suspend(() => {
     linkGeneration += 1;
     pendingRemovals.clear();
+    confirmedBlocks.clear();
     pausedThreads.clear();
     return Effect.all(
       [
         cancelPublishRetries,
         resetPublishedConnection,
+        saveConfirmedBlocks,
         secrets
           .remove(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET)
           .pipe(
@@ -779,7 +857,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       });
 
       // A run alert can publish a result before confirmation. A lost response must not strand it.
-      if (isTerminalState(input.state)) yield* setPendingRemoval(threadId, true);
+      if (isTerminalState(input.state) || input.state?.blockedRunId !== undefined)
+        yield* setPendingRemoval(threadId, true);
       const response = yield* relayClient.server
         .publishAgentActivity({
           params: {
@@ -825,10 +904,32 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       heldCompletions.delete(threadId);
       return;
     }
+    const savedRunAlerts = yield* runAlerts.forThread(threadId);
+    // Run alerts predate blocked runs. Probe without credentials only when a denial needs routing,
+    // including the first publication after a restart.
+    if (
+      relaySupportsBlockedRuns === undefined &&
+      (threadShell?.latestRunPermissionDenied ||
+        savedRunAlerts.some((alert) => alert.permissionDenied && alert.acceptedAt === null))
+    ) {
+      if (
+        threadShell?.latestRunPermissionDenied &&
+        (relayMayHoldRow || terminalWorkSinceStart(threadShell, startedAt))
+      ) {
+        yield* setPendingRemoval(threadId, true);
+      }
+      yield* probeBlockedRuns(threadId, relayConfig.url);
+      return "probing" as const;
+    }
+    const supportsBlockedRuns = relaySupportsBlockedRuns === true;
     const thread =
       threadShell === null || threadShell.archivedAt !== null
         ? Option.none<AgentAwarenessThread>()
-        : Option.some(threadShell);
+        : Option.some(
+            !supportsBlockedRuns && threadShell.latestRunPermissionDenied
+              ? { ...threadShell, latestRunPermissionDenied: false }
+              : threadShell,
+          );
     const project = Option.isSome(thread)
       ? yield* projects.getById(thread.value.projectId)
       : Option.none<Project>();
@@ -843,7 +944,6 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       snapshot.waitRequestId,
       threadShell?.latestRunId,
     );
-    const savedRunAlerts = yield* runAlerts.forThread(threadId);
     const acceptedResults = new Map(
       savedRunAlerts.flatMap((alert) =>
         alert.acceptedAt === null ? [] : [[alert.runId, alert.result] as const],
@@ -855,10 +955,17 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         alert.acceptedAt === null &&
         alert.result === "notify" &&
         Option.isSome(thread) &&
-        snoozedAtCompletion(
-          thread.value,
-          DateTime.toEpochMillis(DateTime.makeUnsafe(alert.completedAt)),
-        )
+        ((supportsBlockedRuns &&
+          alert.permissionDenied &&
+          thread.value.lastVisitedAt != null &&
+          !DateTime.isGreaterThan(
+            DateTime.makeUnsafe(alert.completedAt),
+            thread.value.lastVisitedAt,
+          )) ||
+          snoozedAtCompletion(
+            thread.value,
+            DateTime.toEpochMillis(DateTime.makeUnsafe(alert.completedAt)),
+          ))
       ) {
         yield* runAlerts.markAccepted(alert);
         acceptedResults.set(alert.runId, alert.result);
@@ -869,22 +976,46 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       pendingRunAlerts({
         environmentId,
         alerts: savedRunAlerts,
+        supportsBlockedRuns,
         thread,
         project,
         state,
         nowMs: alertsReadAtMs,
       }).filter((alert) => !acceptedResults.has(alert.runId));
     const latestRunId = threadShell?.latestRunId ?? null;
-    // The relay rings for an accepted run alert itself, so that run's state goes out quietly. An
-    // accepted failure does not quiet the completion of a run whose workspace setup was retried.
-    const quietIfAccepted = (state: RelayAgentActivityState | null) => {
+    const blockedRunId =
+      supportsBlockedRuns && threadShell?.latestRunPermissionDenied && snapshot.state !== null
+        ? latestRunId
+        : null;
+    const confirmedBlock = blockedRunId !== null && confirmedBlocks.get(threadId) === blockedRunId;
+    const blockedCompletion = snapshot.state?.phase === "completed" && blockedRunId !== null;
+    // An outstanding block must be revisited after restart, even if it predates startup.
+    const keepForVisit = blockedCompletion || confirmedBlock;
+    // Keep the completion's snooze and confirmation gates. Only delivery uses the input
+    // channel, so "Only when needed" still reports a blocked run.
+    const notificationState = (state: RelayAgentActivityState | null) => {
       const accepted = latestRunId === null ? undefined : acceptedResults.get(latestRunId);
-      return state !== null &&
+      if (state === null) return null;
+      // A retry can complete the same run after its setup failure already alerted.
+      const alreadyAlerted =
         isTerminalState(state) &&
         accepted !== undefined &&
-        (accepted === "failed") === (state.phase === "failed")
-        ? { ...state, suppressAlert: true as const }
-        : state;
+        (accepted === "failed") === (state.phase === "failed");
+      if (state.phase === "completed" && blockedRunId !== null) {
+        return {
+          ...state,
+          phase: "waiting_for_input" as const,
+          blockedRunId,
+          ...(confirmedBlock || alreadyAlerted ? { suppressAlert: true as const } : {}),
+        };
+      }
+      // A rename advances the thread clock. The result's own time survives a
+      // restart and keeps both its delivery identity and its freshness window.
+      const result =
+        isTerminalState(state) && threadShell?.latestRunCompletedAt != null
+          ? { ...state, updatedAt: DateTime.formatIso(threadShell.latestRunCompletedAt) }
+          : state;
+      return alreadyAlerted ? { ...result, suppressAlert: true as const } : result;
     };
     // False once a relay that predates run alerts takes the state that came with one.
     const sendRunAlerts = Effect.fnUntraced(function* (
@@ -895,7 +1026,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       for (const alert of runAlertsFor(state)) {
         const accepted = yield* publishState({
           projectId,
-          state: quietIfAccepted(state),
+          state: notificationState(state),
           alert,
           reason,
         }).pipe(withRelayClientTracing);
@@ -919,7 +1050,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       if (!(yield* sendRunAlerts(state, reason))) return;
       yield* publishState({
         projectId: snapshot.projectId,
-        state: quietIfAccepted(state),
+        state: notificationState(state),
         reason,
       }).pipe(withRelayClientTracing);
     });
@@ -946,7 +1077,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       // Clear moot deadlines so later transient nulls cannot skip their deferral window.
       publishConfirmDeadlines.delete(threadId);
       heldCompletions.delete(threadId);
-      yield* setPendingRemoval(threadId, false);
+      yield* setPendingRemoval(threadId, keepForVisit);
       yield* Effect.logDebug("agent activity publish skipped; projected state unchanged", {
         environmentId,
         threadId,
@@ -970,7 +1101,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       thread.value.activeRunId !== null;
     const requiresConfirmation =
       snapshot.state === null ? !sideChatResumed : snapshot.state.phase === "completed";
-    if (isTerminalOrRemoved && relayMayHoldRow) yield* setPendingRemoval(threadId, true);
+    if ((isTerminalOrRemoved && relayMayHoldRow) || blockedCompletion)
+      yield* setPendingRemoval(threadId, true);
     if (requiresConfirmation) {
       if (snapshot.state?.phase === "completed") heldCompletions.add(threadId);
       const nowMs = (yield* DateTime.now).epochMilliseconds;
@@ -1054,7 +1186,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         ? { ...snapshot.state, updatedAt: childAlert.updatedAt }
         : snapshot.state !== null &&
             publishedWait !== undefined &&
-            publishedWait.identity === waitIdentity(snapshot.state, snapshot.waitRequestId)
+            publishedWait.identity ===
+              waitIdentity(snapshot.state, snapshot.waitRequestId, latestRunId)
           ? { ...snapshot.state, updatedAt: publishedWait.updatedAt }
           : snapshot.state;
     // A fresh time makes the relay push again, which renews the activity's stale date.
@@ -1073,9 +1206,9 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     } else {
       heartbeatDueByWorkingThread.delete(threadId);
     }
-    if (state !== null && isWaitingPhase(state.phase)) {
+    if (state !== null && (blockedCompletion || isWaitingPhase(state.phase))) {
       publishedWaitByThread.set(threadId, {
-        identity: waitIdentity(state, snapshot.waitRequestId),
+        identity: waitIdentity(state, snapshot.waitRequestId, latestRunId),
         updatedAt: state.updatedAt,
       });
     } else {
@@ -1084,7 +1217,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
       new Map(publishedStates).set(threadId, publishIdentity),
     );
-    yield* setPendingRemoval(threadId, false);
+    yield* setPendingRemoval(threadId, keepForVisit, blockedCompletion ? blockedRunId : undefined);
   });
 
   const readAwarenessThread = (threadId: ThreadId) =>
@@ -1167,7 +1300,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       return yield* cancelPublishRetry(threadId);
     }
     yield* publishThreadUnsafe(threadId).pipe(
-      Effect.tap(() => cancelPublishRetry(threadId)),
+      Effect.tap((result) => (result === "probing" ? Effect.void : cancelPublishRetry(threadId))),
       Effect.catchCause((cause) => {
         if (Cause.hasInterruptsOnly(cause) || generation !== linkGeneration) return Effect.void;
         const error = Cause.findErrorOption(cause);
@@ -1201,8 +1334,17 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   const enqueueThreadPublish = (threadId: ThreadId) =>
     cancelPublishRetry(threadId).pipe(Effect.andThen(worker.enqueue(threadId)));
   enqueueTopLevelPublish = enqueueThreadPublish;
+  const drain = (id?: ThreadId) =>
+    worker.drain.pipe(
+      Effect.andThen(
+        Effect.suspend(() =>
+          probe && (id === undefined || probe.threads.has(id)) ? probe.idle.await : Effect.void,
+        ),
+      ),
+      Effect.andThen(worker.drain),
+    );
   const publishThread: AgentAwarenessRelay["Service"]["publishThread"] = (threadId) =>
-    enqueueThreadPublish(threadId).pipe(Effect.andThen(worker.drain));
+    enqueueThreadPublish(threadId).pipe(Effect.andThen(drain(threadId)));
 
   schedulePublishRetry = Effect.fnUntraced(function* (threadId: ThreadId) {
     const attempts = publishRetries.get(threadId)?.attempts ?? 0;
@@ -1403,7 +1545,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       yield* forkParked(
         Stream.runForEach(threads.streamReactorEvents("withTurnItems"), (event) => {
           const threadId = eventThreadId(event);
-          if (!shouldPublishAgentAwarenessEvent(event, isForegroundItem(event))) {
+          const visitedWait =
+            (event.type === "thread.visited" || event.type === "thread.visit-recorded") &&
+            publishedWaitByThread.has(threadId);
+          if (!shouldPublishAgentAwarenessEvent(event, isForegroundItem(event)) && !visitedWait) {
             return Effect.void;
           }
           return Effect.logDebug("agent activity publishing queued thread publish", {
@@ -1417,7 +1562,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 
   return AgentAwarenessRelay.of({
     publishThread,
-    drain: catchUpIdle.await.pipe(Effect.andThen(worker.drain)),
+    drain: catchUpIdle.await.pipe(Effect.andThen(drain())),
     requestCatchUp: Effect.fn("AgentAwarenessRelay.requestCatchUp")(function () {
       return Queue.offer(catchUpRequests, undefined).pipe(Effect.asVoid);
     }),
