@@ -587,7 +587,7 @@ describe("OrchestratorWorkspace", () => {
   );
 
   it("answers a decision once beside the task it names, with a separate approval in project Work", async () => {
-    await page.viewport(1280, 1200);
+    await page.viewport(700, 1200);
     const owner = makeOwner();
     const question = hostAsking(1);
     const taskPage = Effect.succeed({
@@ -1538,7 +1538,7 @@ describe("OrchestratorWorkspace", () => {
     const globalRef = scopeThreadRef(environmentId, globalThreadId);
     await using screen = await render(inApp(<OrchestratorPanel threadRef={globalRef} />));
     await expect
-      .element(screen.getByRole("region", { name: "Inbox" }).getByText(waitingAgent.title))
+      .element(screen.getByRole("region", { name: "Needs you" }).getByText(waitingAgent.title))
       .toBeVisible();
     await expect.element(screen.getByText("Remote approval")).not.toBeInTheDocument();
     expect(workspace.history).not.toHaveBeenCalled();
@@ -1550,9 +1550,8 @@ describe("OrchestratorWorkspace", () => {
       ).toMatchObject({ kind: "thread", threadId: shipped.id });
       expect(screen.router?.state.location.pathname).toBe("/");
     };
-    await expect.element(screen.getByText("Waiting on", { exact: true })).toBeVisible();
-    await openWorker();
-    await userEvent.click(screen.getByText("History", { exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Work options" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Finished work and history" }));
     await expect.element(screen.getByText("Install build")).toBeVisible();
     await openWorker();
     await expect.element(screen.getByText("Old title")).not.toBeInTheDocument();
@@ -1693,7 +1692,8 @@ describe("OrchestratorWorkspace", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Open Work" }));
     await expect.element(screen.getByText(otherProjectChat.title)).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Context" }));
+    await userEvent.click(screen.getByRole("button", { name: "Work options" }));
+    await userEvent.click(page.getByRole("menuitem", { name: /Shared files/ }));
     await userEvent.click(screen.getByRole("button", { name: /notes\.md/i }));
     await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     const editor = screen.getByRole("textbox", { name: "notes.md" });
@@ -1708,16 +1708,18 @@ describe("OrchestratorWorkspace", () => {
     await userEvent.click(page.getByRole("button", { name: "All chats" }));
     await expect.element(screen.getByText(otherProjectChat.title)).toBeVisible();
 
-    await userEvent.click(screen.getByRole("button", { name: "Context" }));
+    await userEvent.click(screen.getByRole("button", { name: "Work options" }));
+    await userEvent.click(page.getByRole("menuitem", { name: /Shared files/ }));
     await expect.element(editor).toHaveValue("Keep this draft");
 
     const save = pendingAnswer<{ readonly version: string }, OrchestratorError>();
     workspace.writeFile.mockReturnValueOnce(save.answer);
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    await userEvent.click(screen.getByRole("button", { name: "Work", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Back to Work" }));
     await expect.element(editor).not.toBeInTheDocument();
     save.settle(Effect.fail(new OrchestratorError({ message: "Write failed" })));
-    await userEvent.click(screen.getByRole("button", { name: "Context" }));
+    await userEvent.click(screen.getByRole("button", { name: "Work options" }));
+    await userEvent.click(page.getByRole("menuitem", { name: /Shared files/ }));
     await expect
       .element(screen.getByRole("alert").getByText("Write failed", { exact: true }))
       .toBeVisible();

@@ -54,6 +54,7 @@ import {
   description,
   useOpenWorkThread,
   useUnarchiveTask,
+  WorkDependencies,
 } from "./WorkDetails.tsx";
 
 /** Each group's color. The circle's fill is the task's stage. */
@@ -205,12 +206,13 @@ const rowTone = (row: ProjectWorkRow): WorkTone =>
 export function WorkRow({
   context,
   node,
-  tone = rowTone(node.row),
+  tone: given,
 }: {
   readonly context: WorkRowContext;
   readonly node: WorkNode;
   readonly tone?: WorkTone;
 }) {
+  const tone = given ?? rowTone(node.row);
   const m = useMessages();
   const theme = useTheme();
   const size = useTextRoles();
@@ -428,6 +430,9 @@ export function WorkDetail({
         ) : null}
       </View>
       {row.task ? <Delivery task={row.task} label={null} /> : null}
+      {finished ? null : (
+        <WorkDependencies environmentId={environmentId} threadId={row.threadId} task={row.task} />
+      )}
       {row.queuedLaunch && !finished ? (
         <CancelLaunch environmentId={environmentId} threadId={row.threadId} title={row.title} />
       ) : null}

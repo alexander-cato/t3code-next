@@ -46,7 +46,13 @@ import {
   SubagentProviderMark,
   useSubagentProvider,
 } from "../threads/SubagentRow";
-import { Evidence, useOpenRequest, useTaskAction, useUnarchiveTask } from "./TaskRow";
+import {
+  Evidence,
+  useOpenRequest,
+  useTaskAction,
+  useUnarchiveTask,
+  WorkDependencies,
+} from "./TaskRow";
 
 /** Each group's color. The circle's fill is the task's stage. */
 export type WorkTone = "need" | "working" | "waiting" | "blocked" | "finished";
@@ -207,12 +213,13 @@ const rowTone = (row: ProjectWorkRow): WorkTone =>
 export function WorkRow({
   context,
   node,
-  tone = rowTone(node.row),
+  tone: given,
 }: {
   readonly context: WorkRowContext;
   readonly node: WorkNode;
   readonly tone?: WorkTone;
 }) {
+  const tone = given ?? rowTone(node.row);
   const gt = useGT();
   const m = useMessages();
   const [opened, setOpened] = useState(false);
@@ -386,6 +393,14 @@ export function WorkDetail({
           </Text>
         ) : null}
       </View>
+      {row.state === "complete" || row.state === "stopped" || row.state === "archived" ? null : (
+        <WorkDependencies
+          environmentId={environmentId}
+          threadId={row.threadId}
+          task={row.task}
+          onOpen={(ref) => context.onOpen(ref, row.threadId)}
+        />
+      )}
       {row.task ? <Evidence task={row.task} /> : null}
     </View>
   );

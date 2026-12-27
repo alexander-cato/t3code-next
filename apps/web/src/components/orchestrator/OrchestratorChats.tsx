@@ -381,7 +381,7 @@ export function OrchestratorChatPopoverRow({
 }
 
 /** A chat's title row. It opens the chat, or the right panel with the side-thread shortcut. */
-export function OpenChatButton({
+function OpenChatButton({
   hostRef,
   chatId,
   children,
@@ -403,7 +403,7 @@ export function OpenChatButton({
   );
 }
 
-export function PeekChatButton({
+function PeekChatButton({
   hostRef,
   chat,
 }: {
@@ -752,7 +752,7 @@ function RequestChatTitle({ title }: { readonly title: string }) {
   );
 }
 
-export function OrchestratorRequestDetails({
+function OrchestratorRequestDetails({
   hostRef,
   chat,
   onOpen,

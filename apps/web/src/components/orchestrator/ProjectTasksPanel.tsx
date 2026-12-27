@@ -584,7 +584,7 @@ function LoadError({ error, retry }: { readonly error: string; readonly retry: (
   );
 }
 
-export function OpenGroup({
+function OpenGroup({
   label,
   nodes,
   tone,
@@ -617,7 +617,7 @@ export function OpenGroup({
 }
 
 /** A group that folds. Folded, it still says how many it holds and what they are about. */
-export function FoldGroup({
+function FoldGroup({
   ref,
   label,
   icon,

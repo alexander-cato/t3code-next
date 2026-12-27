@@ -164,7 +164,6 @@ it("keeps project tasks scoped when searching, filtering or paging past the chat
   );
   await expect.element(screen.getByText("Working")).toBeVisible();
   const waiting = screen.getByRole("region", { name: "Waiting" });
-  await waiting.getByRole("button", { name: /Waiting/ }).click();
   await waiting.getByRole("button", { name: /Update docs/ }).click();
   await expect
     .element(waiting.getByRole("link", { name: "Open chat" }))
@@ -172,9 +171,9 @@ it("keeps project tasks scoped when searching, filtering or paging past the chat
   const finished = screen.getByRole("region", { name: "Finished" });
   await finished.getByRole("button", { name: /Finished/ }).click();
   await finished.getByRole("button", { name: "Next page" }).click();
-  await expect.element(finished.getByText("Stopped")).toBeVisible();
+  await expect.element(finished.getByText(/Stopped/)).toBeVisible();
   await finished.getByRole("button", { name: "Previous page" }).click();
-  await expect.element(finished.getByText("Stopped")).not.toBeInTheDocument();
+  await expect.element(finished.getByText(/Stopped/)).not.toBeInTheDocument();
   await finished.getByRole("button", { name: "Next page" }).click();
   await screen.getByRole("button", { name: "Search tasks" }).click();
   await screen.getByRole("searchbox", { name: "Search tasks" }).fill("candidate");
@@ -183,7 +182,6 @@ it("keeps project tasks scoped when searching, filtering or paging past the chat
     .element(screen.getByRole("button", { name: "Unarchive Release candidate" }))
     .toBeVisible();
   await screen.rerender(<ProjectTasksPanel projectRef={{ environmentId: remote, projectId }} />);
-  await waiting.getByRole("button", { name: /Waiting/ }).click();
   await waiting.getByRole("button", { name: /Fix notifications/ }).click();
   await expect
     .element(waiting.getByRole("link", { name: "Open chat" }))

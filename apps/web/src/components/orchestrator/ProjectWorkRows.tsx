@@ -50,6 +50,7 @@ import {
   useManagedChatActions,
   useOrchestratorChatTrigger,
 } from "./OrchestratorChats";
+import { WorkDependencies } from "./OrchestratorWork";
 import { openWork } from "./orchestratorPanelStore";
 import { TaskEvidence, UnarchiveTaskButton, type useUnarchiveTask } from "./TaskDetails";
 import { chatPullRequestPill } from "./orchestratorWorkspace.logic";
@@ -226,7 +227,7 @@ export interface WorkRowContext {
 }
 
 /** What a row's fact is worded from. The minute tick keeps elapsed times current. */
-export function useWorkFactContext(environmentId: EnvironmentId): WorkFactContext {
+function useWorkFactContext(environmentId: EnvironmentId): WorkFactContext {
   const m = useMessages();
   const entries = useAtomValue(providerEntriesAtom).get(environmentId);
   const now = Date.parse(`${useNowMinute()}:00.000Z`);
@@ -313,12 +314,13 @@ const rowTone = (row: ProjectWorkRow): WorkTone =>
 export function WorkRow({
   context,
   node,
-  tone = rowTone(node.row),
+  tone: given,
 }: {
   readonly context: WorkRowContext;
   readonly node: WorkNode;
   readonly tone?: WorkTone;
 }) {
+  const tone = given ?? rowTone(node.row);
   const gt = useGT();
   const m = useMessages();
   const id = useId();
@@ -570,6 +572,15 @@ export function WorkDetail({
         ) : null}
       </div>
       {owner ? <p className="text-muted-foreground text-xs">{owner}</p> : null}
+      {row.state === "complete" || row.state === "stopped" || row.state === "archived" ? null : (
+        <WorkDependencies
+          hostRef={context.threadRef}
+          environmentId={environmentId}
+          threadId={row.threadId}
+          task={row.task}
+          onNavigate={context.onNavigate}
+        />
+      )}
       {row.task ? <TaskEvidence task={row.task} /> : null}
     </div>
   );

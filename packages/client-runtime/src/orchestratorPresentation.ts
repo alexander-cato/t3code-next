@@ -1402,7 +1402,7 @@ export const ORCHESTRATOR_WORK_LABELS = {
   history: msg("History"),
 };
 
-export const ORCHESTRATOR_PROGRESS_LABELS = {
+const ORCHESTRATOR_PROGRESS_LABELS = {
   queued: STATUS_COPY.queued,
   blocked: msg("Blocked"),
   working: STATUS_COPY.working,
@@ -1427,8 +1427,6 @@ const DELIVERY_LABELS = {
   installed: msg("Installed"),
   confirmed: msg("Confirmed"),
 };
-
-export const PROJECT_TASK_STATES = ProjectTaskState.literals;
 
 const TASK_STATE_COPY = {
   queued: STATUS_COPY.queued,
@@ -1517,19 +1515,6 @@ export function projectTaskDetails(item: ProjectTask, m: M): readonly string[] {
 
 export function orchestratorEvidenceLabel(stage: DeliveryStage, m: M): string {
   return m(DELIVERY_LABELS[stage]);
-}
-
-/** The outcome the user asked for, and how far it has got; `reached` is null once it is met. */
-export function orchestratorDelivery(task: OrchestratorTask, chat: EnvironmentThreadShell, m: M) {
-  const facts = deliveryFacts(task, chat);
-  const outcome = orchestratorEvidenceLabel(task.outcome, m);
-  return {
-    goal: task.target ? m(msg`${{ outcome }} on ${{ target: task.target }}`) : outcome,
-    reached:
-      facts.complete || facts.stage === undefined
-        ? null
-        : orchestratorEvidenceLabel(facts.stage, m),
-  };
 }
 
 export function orchestratorDeliveryLabel(
@@ -2393,7 +2378,7 @@ export function uniqueOrchestratorHistory(
 }
 
 /** Why blocked work stopped, or null when the chat only says that it did. */
-export function orchestratorBlockedReason(item: OrchestratorWorkItem, m: M): string | null {
+function orchestratorBlockedReason(item: OrchestratorWorkItem, m: M): string | null {
   const { chat, task } = item;
   if (task?.missingDependency) {
     // A blocked but readable prerequisite is also marked missing by the server.

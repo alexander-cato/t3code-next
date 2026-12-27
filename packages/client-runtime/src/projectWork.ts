@@ -276,7 +276,7 @@ function waitingLabel(key: string, row: ProjectWorkRow, m: M) {
  * The Work view's groups. A task appears once: above with the question about it, or else by state.
  * `filter` asks for one state, where a task stays in its own group whatever is asked about it.
  */
-export function projectWorkSections(
+function projectWorkSections(
   rows: ReadonlyArray<ProjectWorkRow>,
   prompts: ReadonlyArray<WorkPrompt>,
   filter: ProjectTaskState | "all",
@@ -506,7 +506,7 @@ const WAITING_ON = {
 } as const;
 
 /** "checks, a review, a usage reset": what a folded group waits on, most common first. */
-export function waitingDigest(nodes: ReadonlyArray<WorkNode>, m: M) {
+function waitingDigest(nodes: ReadonlyArray<WorkNode>, m: M) {
   const counts = new Map<keyof typeof WAITING_ON, number>();
   for (const { row } of nodes) {
     const key = row.state === "queued" || row.state === "snoozed" ? row.state : row.reason;
