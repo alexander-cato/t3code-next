@@ -3797,6 +3797,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
     let ptyProcess: PtyAdapter.PtyProcess | null = null;
     let startedShell: string | null = null;
+    // Holds the managed installs on this terminal's PATH until its process exits.
+    const managedInstallScope = yield* Scope.make();
 
     const startResult = yield* Effect.result(
       increment(terminalSessionsTotal, { lifecycle: eventType }).pipe(
@@ -3835,6 +3837,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               }).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
+                Scope.provide(managedInstallScope),
                 withShellPreparationTimeout,
                 Effect.catchTags({ TimeoutError: () => Effect.succeed([]) }),
               );
@@ -3873,6 +3876,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             ptyProcess = spawnResult.process;
             if (agent?.onExit) ptyProcess.onExit(agent.onExit);
             startedShell = spawnResult.shellLabel;
+            if (options.managedBinaryToolsDir !== undefined) {
+              ptyProcess.onExit(() => {
+                runFork(Scope.close(managedInstallScope, Exit.void));
+              });
+            }
 
             const processPid = ptyProcess.pid;
             let eventsActivated = false;
@@ -3930,6 +3938,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       const message = error.message;
       if (ptyProcess) {
         yield* startKillEscalation(ptyProcess, session.threadId, session.terminalId);
+      } else {
+        yield* Scope.close(managedInstallScope, Exit.void);
       }
 
       yield* modifyManagerState((state) => {

@@ -1,5 +1,6 @@
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
+  WindowContextRecord,
   ComposerContextId,
   EnvironmentContextRecord,
   ThreadContextRecord,
@@ -39,6 +40,7 @@ export interface RetainedContextPayloads extends RetainedAttachmentContextPayloa
   reviewComments: Map<string, ReviewCommentContext>;
   threads: Map<string, ThreadContextRecord>;
   environments: Map<string, EnvironmentContextRecord>;
+  windows: Map<string, WindowContextRecord>;
 }
 
 function createRetainedContextPayloads(): RetainedContextPayloads {
@@ -47,6 +49,7 @@ function createRetainedContextPayloads(): RetainedContextPayloads {
     reviewComments: new Map(),
     threads: new Map(),
     environments: new Map(),
+    windows: new Map(),
     files: new Map(),
     previewAnnotations: new Map(),
     restoredQueuedImageIds: new Set(),

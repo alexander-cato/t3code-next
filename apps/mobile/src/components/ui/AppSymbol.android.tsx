@@ -11,6 +11,7 @@ import IconShieldCheck from "@tabler/icons-react-native/IconShieldCheck";
 import IconShieldExclamation from "@tabler/icons-react-native/IconShieldExclamation";
 import IconUserFilled from "@tabler/icons-react-native/IconUserFilled";
 import IconAlertTriangle from "@tabler/icons-react-native/IconAlertTriangle";
+import IconAppWindow from "@tabler/icons-react-native/IconAppWindow";
 import IconApps from "@tabler/icons-react-native/IconApps";
 import IconArchive from "@tabler/icons-react-native/IconArchive";
 import IconCalendarClock from "@tabler/icons-react-native/IconCalendarClock";
@@ -267,6 +268,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "line.3.horizontal.decrease.circle.fill": IconFilterFilled,
   key: IconKey,
   macmini: IconServer,
+  macwindow: IconAppWindow,
   macstudio: IconDeviceDesktop,
   magnifyingglass: IconSearch,
   mic: IconMicrophone,

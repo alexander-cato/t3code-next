@@ -8769,5 +8769,12 @@
   "3ef224a6d1edb064": "Não foi possível verificar atualizações",
   "0408f69f10dfe816": "Esta máquina não conseguiu consultar a versão mais recente. Pode haver uma mais nova.",
   "b69a52f49e86a2bd": ["Não foi possível verificar atualizações dos provedores: ", ["machines"]],
-  "7281db75fc850ed0": "link de convidado parar de compartilhar revogar encerrar acesso"
+  "7281db75fc850ed0": "link de convidado parar de compartilhar revogar encerrar acesso",
+  "a4b94cda3ab14f73": ["Parar de compartilhar ", ["app"]],
+  "ce287e076801ae46": "Parar",
+  "b99d0f4c8458d40f": "Janela",
+  "5edf8f1b46396e61": ["Compartilhando ", ["app"]],
+  "d0006e898ba3da14": "App",
+  "d24d2fe54aa27801": ["Compartilhando ", ["app"], ": ", ["title"]],
+  "4e6aec640a3c9363": "Não foi possível parar de compartilhar a janela"
 }

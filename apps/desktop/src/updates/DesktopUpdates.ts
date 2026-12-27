@@ -488,11 +488,11 @@ export const make = Effect.gen(function* () {
     Effect.flatMap((state) => electronWindow.sendAll(IpcChannels.UPDATE_STATE_CHANNEL, state)),
   );
 
-  const publishState = (state: DesktopUpdateState) =>
+  const setStateLocked = (state: DesktopUpdateState) =>
     Ref.set(updateStateRef, state).pipe(Effect.andThen(PubSub.publish(stateChanges, state)));
 
   const setState = (state: DesktopUpdateState): Effect.Effect<void> =>
-    stateMutex.withPermits(1)(publishState(state)).pipe(Effect.andThen(emitState));
+    stateMutex.withPermits(1)(setStateLocked(state)).pipe(Effect.andThen(emitState));
 
   const updateState = (
     f: (state: DesktopUpdateState) => DesktopUpdateState,
@@ -1343,8 +1343,7 @@ export const make = Effect.gen(function* () {
                 : ("refused" as const);
             }
             const nextState = reduceDesktopUpdateStateOnDownloadLost(current);
-            yield* Ref.set(updateStateRef, nextState);
-            yield* PubSub.publish(stateChanges, nextState);
+            yield* setStateLocked(nextState);
             return "admitted" as const;
           }),
         ),
@@ -1617,7 +1616,7 @@ export const make = Effect.gen(function* () {
                         return false;
 
                       const { releaseNotesStatus: _status, ...next } = current;
-                      yield* publishState({
+                      yield* setStateLocked({
                         ...next,
                         releaseNotes: notes,
                         ...(!history.complete ? { releaseNotesStatus: "partial" } : {}),
@@ -1715,8 +1714,7 @@ export const make = Effect.gen(function* () {
                 return "unchanged" as const;
               }
               const nextState = reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent);
-              yield* Ref.set(updateStateRef, nextState);
-              yield* PubSub.publish(stateChanges, nextState);
+              yield* setStateLocked(nextState);
               return "updated" as const;
             }),
           );
@@ -1779,10 +1777,23 @@ export const make = Effect.gen(function* () {
           return Effect.void;
         }
         const error = new DesktopUpdateEventHandlingError({ event: "update-downloaded", cause });
-        return logUpdaterWarning(error.message, {
-          errorTag: error._tag,
-          cause: describeUpdateErrorCause(error.cause),
-          event: error.event,
+        return Effect.gen(function* () {
+          const recovered = yield* stateMutex.withPermits(1)(
+            Effect.gen(function* () {
+              const state = yield* Ref.get(updateStateRef);
+              if (state.status !== "downloading") return false;
+              yield* setStateLocked(
+                reduceDesktopUpdateStateOnDownloadFailure(state, error.message),
+              );
+              return true;
+            }),
+          );
+          if (recovered) yield* emitState;
+          yield* logUpdaterWarning(error.message, {
+            errorTag: error._tag,
+            cause: describeUpdateErrorCause(error.cause),
+            event: error.event,
+          });
         });
       }),
     );

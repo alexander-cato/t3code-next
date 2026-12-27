@@ -25,6 +25,10 @@
   "98f22d2462790e6b": "Désactiver l’environnement local ?",
   "e65d5f3cc928b924": "Le service en arrière-plan fonctionne déjà, donc CCode ne peut pas démarrer son propre serveur. Le service continue de fonctionner et vous pouvez vous y connecter dans Paramètres → Environnements.",
   "ef38662af2745542": "Désactiver et ouvrir",
+  "94fbef1f6143eba3": "Tout le monde dans cette discussion peut demander à l’agent de voir, contrôler, déplacer ou redimensionner cette fenêtre et d’utiliser les menus de l’app. En arrière-plan, il peut actionner des boutons, régler des curseurs et envoyer des formulaires. Terminez la discussion, cliquez sur Arrêter ou appuyez sur Command+Shift+Escape pour mettre fin au partage.",
+  "3245da189cec751a": "Mettre au premier plan",
+  "2ba55a0c50fa7369": ["Mettre ", ["app"], " au premier plan ?"],
+  "19576b3713fcfccf": "Cette action nécessite que la fenêtre partagée soit au premier plan. Elle recevra vos frappes au clavier.",
   "8d0e24a49eef1cd1": "Vérifiez le serveur de développement et réessayez.",
   "84da4a267b180590": "Compilez l’application web dans ce dossier. La fenêtre se recharge dès que index.html apparaît.",
   "248cca9d2ff58753": "Frontend personnalisé indisponible",
@@ -171,12 +175,14 @@
     ["port"],
     "). Si une app CCode sur une autre machine l’a démarré via SSH, cette app le redémarre : supprimez ou déconnectez-y cet environnement SSH, ou quittez cette app. Arrêtez ensuite le serveur et rouvrez CCode. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
   ],
-  "ef720924d04203f1": "Autoriser pendant 5 minutes",
   "14fd7f5ceffb4f83": "Autoriser le contrôle de ce Mac ?",
-  "a330085fd5890513": "CCode peut voir cette fenêtre d’app, interagir avec elle et utiliser les menus de l’app pendant 5 minutes. Appuyez à tout moment sur Commande+Maj+Échap pour arrêter.",
+  "6c17c8cd49d0398e": [
+    "CCode peut voir, contrôler, déplacer ou redimensionner cette fenêtre, utiliser les menus de l’app et envoyer des formulaires en arrière-plan. L’accès expire après ",
+    ["minutes"],
+    " minutes sauf si vous partagez la fenêtre avec une discussion. Command+Shift+Escape permet de l’arrêter à tout moment."
+  ],
   "e27a3b6ca0b79abb": "Autoriser l’accès à l’agent",
   "7db727c318684e80": "Partager cette session avec un agent ?",
-  "d21e9f671abdbfb2": "Tout ce qui s’exécute sur ce Mac avec les instructions copiées peut contrôler cette fenêtre d’app jusqu’à la fin de la session.",
   "58ad63f57b8df7c7": "↑ Faites glisser CCode dans la liste ci-dessus",
   "fe96c20661ca5f68": "Faites glisser CCode vers Réglages Système, ou cliquez pour l’afficher dans le Finder",
   "e6f991e3b83eac36": "macOS a empêché CCode d’utiliser votre caméra et votre micro",
@@ -201,6 +207,10 @@
   ],
   "e04ea1c325c18d2a": ["Le service en arrière-plan de CCode utilise ce home CCode (PID ", ["pid"], ", port ", ["port"], ", version ", ["version"], "). Arrêtez-le avec `", ["command"], "`, puis rouvrez CCode. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."],
   "9abd0fa4346de844": ["Le service en arrière-plan de CCode utilise ce home CCode (PID ", ["pid"], ", port ", ["port"], "). Arrêtez-le avec `", ["command"], "`, puis rouvrez CCode. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."],
-  "a47fd3d683ef960f": ["Partager cette session avec l’agent de « ", ["title"], " » ?"],
-  "6711f8217e3a1037": "L’agent de ce fil peut voir cette fenêtre d’app, y cliquer, y saisir du texte et utiliser ses menus jusqu’à la fin de la session."
+  "5f136b98e8613f12": ["Tout ce qui s’exécute sur ce Mac avec les instructions copiées peut contrôler cette fenêtre d’app pendant ", ["minutes"], " minutes au maximum."],
+  "9765e66859505221": ["Cela met fin à la session en cours avec ", ["app"], "."],
+  "0e60bbdfafce1e99": ["Partager cette fenêtre avec « ", ["title"], " » ?"],
+  "a4620bf76d66be52": "Autoriser",
+  "508f1bedf37dbccf": ["Cela arrête le partage de ", ["app"], " avec « ", ["title"], " »."],
+  "babd8173b3b0095b": "Partager la fenêtre"
 }

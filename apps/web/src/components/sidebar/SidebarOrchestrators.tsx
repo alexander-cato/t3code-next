@@ -36,6 +36,7 @@ import {
   useProjectStandings,
 } from "../../state/orchestrators";
 import { useEnvironmentsWithScope } from "../../state/session";
+import { useSharedThreadKeys, useThreadSharedApp } from "../../state/computerUse";
 import {
   CHAT_STATE_LABELS,
   ChatStateCount,
@@ -47,6 +48,7 @@ import { useSnoozeWakeClock } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SidebarSharedWindowIcon } from "./SidebarSharedWindowIcon";
 import {
   arrangeSidebarOrchestrators,
   sidebarOrchestratorThreadKeys,
@@ -123,6 +125,7 @@ export function useSidebarOrchestrators(input: {
     hiddenThreadKeys,
     showAll,
     openThreadKey: input.openThreadKey,
+    keptThreadKeys: useSharedThreadKeys(),
   });
   const rowByKey = new Map(arranged.allRows.map((row) => [row.key, row] as const));
   const folded = section.folded ?? [];
@@ -213,7 +216,7 @@ export function SidebarActiveOrchestrators(props: SidebarActiveOrchestratorsProp
             <li key={ref.environmentId} className="list-none">
               <ThreadRow
                 rowId={`global-orchestrator:${ref.environmentId}`}
-                threadKey={threadRef && scopedThreadKey(threadRef)}
+                threadRef={threadRef}
                 openThreadKey={props.openThreadKey}
                 revealThreadKey={props.revealThreadKey}
                 revealRef={props.revealRef}
@@ -401,7 +404,7 @@ function ActiveProjectRow({
       <ThreadRow
         rowId={rowId}
         parentId={parentId}
-        threadKey={threadRef && scopedThreadKey(threadRef)}
+        threadRef={threadRef}
         openThreadKey={props.openThreadKey}
         revealThreadKey={props.revealThreadKey}
         revealRef={props.revealRef}
@@ -515,7 +518,7 @@ function ActiveProjectRow({
 function ThreadRow({
   rowId,
   parentId,
-  threadKey,
+  threadRef,
   openThreadKey,
   revealThreadKey,
   revealRef,
@@ -528,7 +531,7 @@ function ThreadRow({
   readonly rowId: string;
   readonly parentId?: string;
   /** Null before the chat exists. */
-  readonly threadKey: string | null;
+  readonly threadRef: ScopedThreadRef | null;
   readonly className: string;
   readonly onOpen: () => void;
   readonly onContextMenu: (position: { x: number; y: number }, source: ContextMenuSource) => void;
@@ -536,6 +539,8 @@ function ThreadRow({
   readonly tooltip?: string | null;
   readonly children: ReactNode;
 }) {
+  const sharedApp = useThreadSharedApp(threadRef);
+  const threadKey = threadRef && scopedThreadKey(threadRef);
   const isOpen = threadKey !== null && openThreadKey === threadKey;
   const row = (
     <button
@@ -559,6 +564,7 @@ function ThreadRow({
       className={cn(ROW_CLASS_NAME, className)}
     >
       {children}
+      <SidebarSharedWindowIcon app={sharedApp} />
     </button>
   );
   return tooltip ? <SharedTooltipTrigger render={row} label={tooltip} side="right" /> : row;

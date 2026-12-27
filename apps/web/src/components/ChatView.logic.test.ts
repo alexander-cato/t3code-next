@@ -656,6 +656,7 @@ describe("waitForRevertedMessage", () => {
       prompt,
       threadContexts: [drafted, mentioned],
       environmentContexts: [machine],
+      windowContexts: [],
       terminalContexts: [{ id: "excerpt", terminalId: "default", text: excerpt.text }],
       reviewComments: [{ id: "review", filePath: "notes.txt", text: review.text }],
       previewAnnotations: [{ id: "button", comment: "Make this button blue" }],
@@ -1125,6 +1126,7 @@ describe("snapshotComposerSend", () => {
     reviewComments: [],
     threadContexts: [],
     environmentContexts: [],
+    windowContexts: [],
     replyTo: null,
   });
 

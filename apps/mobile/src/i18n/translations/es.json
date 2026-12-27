@@ -8801,5 +8801,12 @@
   "3ef224a6d1edb064": "No se pudo buscar actualizaciones",
   "0408f69f10dfe816": "Esta máquina no pudo consultar la última versión. Puede que haya una más reciente.",
   "b69a52f49e86a2bd": ["No se pudieron comprobar las actualizaciones de proveedores: ", ["machines"]],
-  "7281db75fc850ed0": "enlace de invitado dejar de compartir revocar quitar acceso"
+  "7281db75fc850ed0": "enlace de invitado dejar de compartir revocar quitar acceso",
+  "a4b94cda3ab14f73": ["Dejar de compartir ", ["app"]],
+  "ce287e076801ae46": "Detener",
+  "b99d0f4c8458d40f": "Ventana",
+  "5edf8f1b46396e61": ["Compartiendo ", ["app"]],
+  "d0006e898ba3da14": "App",
+  "d24d2fe54aa27801": ["Compartiendo ", ["app"], ": ", ["title"]],
+  "4e6aec640a3c9363": "No se pudo dejar de compartir la ventana"
 }

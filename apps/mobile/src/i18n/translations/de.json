@@ -8975,5 +8975,12 @@
   "3ef224a6d1edb064": "Es konnte nicht nach Updates gesucht werden",
   "0408f69f10dfe816": "Dieser Rechner konnte die neueste Version nicht abfragen. Möglicherweise gibt es eine neuere.",
   "b69a52f49e86a2bd": ["Anbieter-Updates konnten nicht geprüft werden: ", ["machines"]],
-  "7281db75fc850ed0": "Gastlink Freigabe beenden widerrufen Zugriff entziehen"
+  "7281db75fc850ed0": "Gastlink Freigabe beenden widerrufen Zugriff entziehen",
+  "a4b94cda3ab14f73": ["Freigabe von ", ["app"], " beenden"],
+  "ce287e076801ae46": "Stoppen",
+  "b99d0f4c8458d40f": "Fenster",
+  "5edf8f1b46396e61": [["app"], " wird geteilt"],
+  "d0006e898ba3da14": "App",
+  "d24d2fe54aa27801": [["app"], " wird geteilt: ", ["title"]],
+  "4e6aec640a3c9363": "Freigabe des Fensters konnte nicht beendet werden"
 }

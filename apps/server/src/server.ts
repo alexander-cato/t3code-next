@@ -116,6 +116,7 @@ import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts"
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as JsDebugger from "./jsDebugger/JsDebugger.ts";
+import * as LaunchNotices from "./mcp/LaunchNotices.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
@@ -1131,12 +1132,7 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   Layer.unwrap(
     Effect.map(HostProcess.Platform, (platform) =>
-      platform === "darwin"
-        ? HostComputerUse.layerRevocation.pipe(
-            Layer.provide(HostComputerUse.layer),
-            Layer.provide(ProjectionStoreV2.layer),
-          )
-        : Layer.empty,
+      platform === "darwin" ? HostComputerUse.layerRevocation : Layer.empty,
     ),
   ),
   // Follows delegated tasks running in linked environments, including after a restart.
@@ -1153,8 +1149,16 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
   ),
-  // delegate_task to a linked environment, from /mcp and the follower above.
-  Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
+  Layer.provide(
+    Layer.mergeAll(
+      // delegate_task to a linked environment, from /mcp and the follower above.
+      RemoteDelegation.layer,
+      // What t3_thread_launch owes its caller when the launch ends.
+      LaunchNotices.layer,
+      // Windows shared from the desktop app, for WebSocket clients and /mcp.
+      HostComputerUse.layer,
+    ).pipe(Layer.provide(ProjectionStoreV2.layer)),
+  ),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
   Layer.provide(PeerLinkRequests.layer),
   // Moving a thread to a linked environment, from Settings, menus and agents,

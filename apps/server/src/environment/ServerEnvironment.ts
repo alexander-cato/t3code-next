@@ -336,6 +336,8 @@ export const make = Effect.gen(function* () {
       threadGroups: true,
       mcpModeLimitHeader: true,
       linkFence: true,
+      computerUseShares:
+        hostPlatform === "darwin" && serverConfig.desktopBootstrapSecret !== undefined,
       virtualMachines: hostPlatform === "darwin" && hostArchitecture === "arm64",
       linkThreadStream: true,
       linkClientPairing: true,

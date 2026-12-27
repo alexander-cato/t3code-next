@@ -322,6 +322,7 @@ export const pierreSymbolIcons: Record<string, ImageLoader> = {
   "lock.open": pierre_unlock,
   macmini: pierre_server,
   macstudio: pierre_desktop,
+  macwindow: pierre_desktop,
   magnifyingglass: pierre_magnifying_glass,
   mic: pierre_mic,
   "mic.slash": pierre_mic_slash,

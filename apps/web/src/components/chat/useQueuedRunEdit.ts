@@ -17,6 +17,7 @@ import {
   type ChatAttachment,
 } from "@t3tools/contracts/chatAttachment";
 import type {
+  WindowContextRecord,
   ComposerContextRecord,
   EnvironmentContextRecord,
   ResponseContextRecord,
@@ -99,6 +100,7 @@ interface QueuedRunEditContent {
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly windowContexts: ReadonlyArray<WindowContextRecord>;
   readonly replyTo?: ResponseContextRecord | null;
 }
 
@@ -110,6 +112,7 @@ const isOwnedByEditDraft = (
   switch (asKnownContextRecord(record)?.kind) {
     case "thread":
     case "environment":
+    case "window":
     case "terminal":
     case "review-comment":
     case "preview-annotation":
@@ -186,6 +189,7 @@ async function submitQueuedRunEdit(input: {
         previewAnnotations: content.previewAnnotations,
         threadContexts: content.threadContexts,
         environmentContexts: content.environmentContexts,
+        windowContexts: content.windowContexts,
         replyTo: content.replyTo ?? null,
         attachments: newAttachments.map((attachment, index) => ({
           attachment,
@@ -381,6 +385,7 @@ export function useQueuedRunEdit(input: {
         });
       store.setThreadContexts(target, hydrated.threadContexts);
       store.setEnvironmentContexts(target, hydrated.environmentContexts);
+      store.setWindowContexts(target, hydrated.windowContexts);
       store.setTerminalContexts(target, hydrated.terminalContexts);
       store.setReviewComments(target, hydrated.reviewComments);
       store.setPreviewAnnotations(target, hydrated.previewAnnotations);
@@ -628,6 +633,7 @@ export function useQueuedRunEdit(input: {
     });
   };
 
+  /** Whether the queued message now holds `content`. */
   const saveEdit = async (
     content: QueuedRunEditContent,
     setThreadError: (threadId: ThreadId, error: string | null) => void,
@@ -635,14 +641,14 @@ export function useQueuedRunEdit(input: {
       readonly dispatchMode: ComposerDispatchMode;
       readonly submissionIntent: ComposerSubmissionIntent;
     },
-  ) => {
+  ): Promise<boolean> => {
     if (
       editing === null ||
       isSaving ||
       queuedRunEdits.get(editKey) !== editing ||
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
     )
-      return;
+      return false;
     const newAttachments = [...content.images, ...content.files];
     if (
       editing.existingAttachments.length + newAttachments.length >
@@ -654,7 +660,7 @@ export function useQueuedRunEdit(input: {
           msg`A message can have at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments.`,
         ),
       );
-      return;
+      return false;
     }
     // `onSend` puts the reply's reference before the text; a reply with no text is not a message.
     const promptWithoutReply = content.replyTo
@@ -665,11 +671,11 @@ export function useQueuedRunEdit(input: {
       editing.existingAttachments.length === 0 &&
       newAttachments.length === 0
     ) {
-      return;
+      return false;
     }
     // The save's result decides the edit's fate, even if the run starts meanwhile.
     const finishSave = queuedRunEdits.startSave(editKey);
-    if (finishSave === null) return;
+    if (finishSave === null) return false;
     const draftBeforeSave = useComposerDraftStore.getState().getComposerDraft(draftTarget);
     const draftChanged = () =>
       appAtomRegistry.get(queuedRunEdits.atom)[editKey] !== editing ||
@@ -723,10 +729,10 @@ export function useQueuedRunEdit(input: {
           URL.revokeObjectURL(image.previewUrl);
         }
       }
-      return;
+      return error === null;
     }
-    if (error !== null) return;
-    if (changedAfterSave) return;
+    if (error !== null) return false;
+    if (changedAfterSave) return true;
     releaseDraftAttachments(newAttachments);
     clearEditDraft(editing.runId);
     if (currentRouteThreadKeyRef.current === editKey) {
@@ -738,11 +744,15 @@ export function useQueuedRunEdit(input: {
     if (submission?.submissionIntent === "alternate" && submission.dispatchMode === "steer") {
       await steerSavedRun(editing);
     }
+    return true;
   };
 
   return {
     editingRunId: editing?.runId ?? null,
     isEditing: editing !== null,
+    originalContextIds: new Set<string>(
+      editing?.context?.records.map((record) => record.contextId),
+    ),
     isSaving,
     draftTarget,
     editingAttachments,

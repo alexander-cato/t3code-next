@@ -22,6 +22,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   threadContextRecord,
+  windowContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import { toastManager } from "../ui/toast";
 
@@ -292,6 +293,7 @@ const savedContent = (prompt: string) => ({
   previewAnnotations: [],
   threadContexts: [],
   environmentContexts: [],
+  windowContexts: [],
 });
 
 const promptOf = (ref: ComposerThreadTarget) =>
@@ -536,6 +538,51 @@ describe("useQueuedRunEdit", () => {
         input: { threadId: THREAD_A.threadId, runId: RUN },
       });
       await act(() => requireHook(hook).cancelEdit());
+    },
+  );
+
+  it.each(["kept", "deleted before reload", "deleted after reload"])(
+    "saves an older queued edit with its window chip %s",
+    async (state) => {
+      const { hook } = setup();
+      mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+      const record = windowContextRecord("window_notes", "TextEdit", "Notes");
+      const chip = formatInlineContextReference(record);
+      const target = queuedRunEditDraftId(THREAD_A, RUN);
+      const prompt = state === "deleted before reload" ? "edited" : `${chip} edited`;
+      const store = useComposerDraftStore.getState();
+      store.setPrompt(target, prompt);
+      await using _screen = await render(
+        view(THREAD_A, "queued", hook, [
+          {
+            id: MessageId.make("message-1"),
+            text: `${chip} original`,
+            attachments: [],
+            context: { version: 1, records: [record] },
+          },
+        ]),
+      );
+      expect(store.getComposerDraft(target)).toMatchObject({
+        prompt,
+        windowContexts: state === "deleted before reload" ? [] : [record],
+      });
+      if (state === "deleted after reload") {
+        await act(() => store.setWindowContexts(target, []));
+      }
+      const draft = store.getComposerDraft(target)!;
+      await act(() =>
+        requireHook(hook).saveEdit({ ...savedContent(draft.prompt), ...draft }, () => {}),
+      );
+      expect(mocks.editQueuedRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          input: expect.objectContaining({
+            text: state === "kept" ? prompt : "edited",
+            edit: expect.objectContaining({
+              context: { version: 1, records: state === "kept" ? [record] : [] },
+            }),
+          }),
+        }),
+      );
     },
   );
 
