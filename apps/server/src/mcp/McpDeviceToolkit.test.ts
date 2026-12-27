@@ -1,5 +1,5 @@
 import * as FileSystem from "effect/FileSystem";
-import { BuildDisk, makeBuildQueue } from "../orchestrators/BuildQueue.ts";
+import { BuildDisk, QueueWrite, makeBuildQueue } from "../orchestrators/BuildQueue.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -1128,18 +1128,62 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
     const wakes: string[] = [];
     let free = 11;
     let stopped = false;
+    const modes: string[] = [];
+    const write = yield* QueueWrite;
+    let full = false;
+    let retries = 0;
     const start = makeBuildQueue().pipe(
       Effect.provideService(BuildDisk, async () => free),
+      Effect.provideService(QueueWrite, async (file, data) => {
+        if (full) {
+          full = false;
+          retries++;
+          throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+        }
+        await write(file, data);
+      }),
       Effect.provideService(ThreadManagementService.ThreadManagementService, {
         ...real,
         getThreadShell: (id) =>
           Effect.succeed({
-            ...McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null }),
-            latestRunStopRequested: stopped && id === threadId,
+            ...McpToolAccessTestkit.liveThreadShell(id, { activeRunId: RunId.make("newer") }),
+            latestRunStopRequested: false,
           }),
+        getProjectThreadRecords: ({ threadId: id }, _, filter) => {
+          const shell = McpToolAccessTestkit.liveThreadShell(id);
+          const projection = McpToolAccessTestkit.idleThreadProjection(shell);
+          return Effect.succeed({
+            ...projection,
+            runs:
+              stopped && id === threadId && filter?.runIds?.includes(RunId.make("run:mcp-test"))
+                ? [
+                    {
+                      id: RunId.make("run:mcp-test"),
+                      threadId: id,
+                      ordinal: 1,
+                      providerInstanceId: codexInstanceId,
+                      modelSelection: shell.modelSelection,
+                      providerThreadId: null,
+                      userMessageId: MessageId.make("original"),
+                      rootNodeId: null,
+                      activeAttemptId: null,
+                      status: "interrupted" as const,
+                      requestedAt: EPOCH,
+                      startedAt: EPOCH,
+                      completedAt: EPOCH,
+                      checkpointId: null,
+                      contextHandoffId: null,
+                    },
+                  ]
+                : [],
+          });
+        },
         dispatch: (command) =>
           Effect.sync(() => {
-            if (command.type === "message.dispatch") wakes.push(command.threadId);
+            if (command.type === "message.dispatch") {
+              wakes.push(command.threadId);
+              modes.push(command.dispatchMode.type);
+            }
             return { sequence: 1, storedEvents: [] };
           }),
       }),
@@ -1175,7 +1219,13 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
         yield* queue(undefined);
         yield* queue(undefined);
         expect(wakes).toEqual([threadId]);
-        return yield* output(queue, threadId);
+        free = 15;
+        expect(yield* Effect.isFailure(queue(reserve(threadId)))).toBe(true);
+        free = 20;
+        const first = yield* output(queue, threadId);
+        free = 15;
+        expect(yield* queue(reserve(threadId))).toMatchObject({ leaseId: first.leaseId });
+        return first;
       }),
     );
     const queue = yield* start;
@@ -1187,6 +1237,7 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
     yield* queue(undefined);
     yield* queue(undefined);
     expect(wakes).toEqual([threadId, threadId]);
+    expect(modes).toEqual(["queue_after_active", "steer_active"]);
     stopped = true;
     yield* queue(undefined);
     expect(wakes).toEqual([threadId, threadId]);
@@ -1201,7 +1252,9 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
       yield* Effect.scoped(
         Effect.gen(function* () {
           yield* fs.open(second.outputDir + "/artifact");
+          full = true;
           yield* release(second.leaseId);
+          expect(retries).toBe(1);
           expect(yield* fs.exists(second.outputDir)).toBe(true);
         }),
       );
@@ -1244,7 +1297,9 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
       });
       expect(yield* fs.exists(kept.outputDir)).toBe(true);
       const fifth = yield* output(queue, next);
+      full = true;
       yield* TestClock.adjust("61 minutes");
+      expect(retries).toBe(2);
       yield* queue(undefined);
       expect(yield* fs.exists(fifth.outputDir)).toBe(false);
     }

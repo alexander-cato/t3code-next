@@ -1,7 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- statfs and lstat with bigint identity are needed for disposable output.
 import * as NodeFSP from "node:fs/promises";
 import * as Path from "effect/Path";
-import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type {
   OrchestratorResourceInput,
@@ -22,6 +22,7 @@ import { forkParked } from "../serverActivation.ts";
 const Request = Schema.Struct({
   leaseId: Schema.String.check(Schema.isPattern(/^build-[a-f0-9-]{36}$/)),
   threadId: ThreadId,
+  runId: Schema.NullOr(RunId),
   projectId: ProjectId,
   minFreeGiB: Schema.Finite,
   stopFreeGiB: Schema.Finite,
@@ -35,6 +36,7 @@ const State = Schema.Struct({
       ...Request.fields,
       ...Output.fields,
       until: Schema.Number,
+      confirmed: Schema.Boolean,
       wake: Schema.Boolean,
       warned: Schema.Boolean,
     }),
@@ -43,7 +45,7 @@ const State = Schema.Struct({
 });
 const decodeState = Schema.decodeSync(Schema.fromJsonString(State));
 type State = typeof State.Type;
-type Owner = { id: ThreadId; projectId: ProjectId };
+type Owner = { id: ThreadId; projectId: ProjectId; activeRunId: RunId | null };
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
 const io = <T>(run: () => Promise<T>) =>
@@ -54,6 +56,12 @@ const io = <T>(run: () => Promise<T>) =>
   });
 const missing = (error: unknown) =>
   error instanceof Error && "code" in error && error.code === "ENOENT";
+export class QueueWrite extends Context.Reference<(file: string, data: string) => Promise<void>>(
+  "t3/BuildQueueWrite",
+  {
+    defaultValue: () => (file, data) => NodeFSP.writeFile(file, data, { mode: 0o600, flag: "wx" }),
+  },
+) {}
 export class BuildDisk extends Context.Reference<(directory: string) => Promise<number>>(
   "t3/BuildDisk",
   {
@@ -113,18 +121,33 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
       return { line: [], held: null, pending: [] };
     }
   });
-  const save = (next: State) =>
+  const write = yield* QueueWrite;
+  const save = (next: State, onFull?: () => Promise<void>) =>
     io(async () => {
       await NodeFSP.mkdir(config.stateDir, { recursive: true });
       const tmp = file + ".tmp";
       await NodeFSP.unlink(tmp).catch((error) => {
         if (!missing(error)) throw error;
       });
-      await NodeFSP.writeFile(tmp, JSON.stringify(next), { mode: 0o600, flag: "wx" });
-      await NodeFSP.rename(tmp, file);
+      const commit = async () => {
+        await write(tmp, JSON.stringify(next));
+        await NodeFSP.rename(tmp, file);
+      };
+      try {
+        await commit();
+      } catch (error) {
+        if (!onFull || !(error instanceof Error && "code" in error && error.code === "ENOSPC"))
+          throw error;
+        await onFull();
+        await NodeFSP.unlink(tmp).catch((e) => {
+          if (!missing(e)) throw e;
+        });
+        await commit();
+      }
       current = next;
       return next;
     });
+  const reserveFile = file + ".reserve";
   const clean = Effect.fn("BuildQueue.clean")(
     function* (output: typeof Output.Type) {
       if (protectedRoot) return true;
@@ -178,6 +201,19 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
         return yield* invalid("No matching build reservation owned by this thread.");
       const stale = Effect.fn("BuildQueue.stale")(function* (entry: typeof Request.Type) {
         if (release && entry.leaseId === input.leaseId) return true;
+        if (entry.runId) {
+          const stopped = yield* threads
+            .getProjectThreadRecords(entry, ["runs"], { runIds: [entry.runId] })
+            .pipe(
+              Effect.map(({ runs }) =>
+                runs.some((run) =>
+                  ["interrupted", "failed", "cancelled", "rolled_back"].includes(run.status),
+                ),
+              ),
+              Effect.orElseSucceed(() => false),
+            );
+          if (stopped) return true;
+        }
         return yield* threads.getThreadShell(entry.threadId).pipe(
           Effect.map(
             (s) =>
@@ -193,13 +229,31 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
       const held = state.held;
       if (held && (held.until <= now || (yield* stale(held)))) {
         const keep = (release && owns ? input.keepOutput : undefined) ?? held.keepOutput;
-        state = yield* save({
-          ...state,
-          held: null,
-          pending: keep
-            ? state.pending
-            : [...state.pending, { folder: held.folder, identity: held.identity }],
-        });
+        // Leave space for the durable handoff even if the build consumes the last free blocks.
+        state = yield* save(
+          {
+            ...state,
+            held: null,
+            pending: keep
+              ? state.pending
+              : [...state.pending, { folder: held.folder, identity: held.identity }],
+          },
+          () => NodeFSP.unlink(reserveFile),
+        );
+        yield* io(() =>
+          NodeFSP.unlink(reserveFile).catch((e) => {
+            if (!missing(e)) throw e;
+          }),
+        );
+      }
+      const pending = state.pending[0];
+      if (pending) {
+        const removed = yield* clean(pending);
+        if (removed || state.pending.length > 1)
+          state = yield* save({
+            ...state,
+            pending: removed ? state.pending.slice(1) : [...state.pending.slice(1), pending],
+          });
       }
       const line = yield* Effect.filter(state.line, (r) => stale(r).pipe(Effect.map((v) => !v)));
       if (line.length !== state.line.length) state = yield* save({ ...state, line });
@@ -214,10 +268,13 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
           state.held?.threadId === id ? state.held : state.line.find((r) => r.threadId === id);
         const minFreeGiB = input.minFreeGiB ?? prior?.minFreeGiB ?? 18;
         const stopFreeGiB = input.stopFreeGiB ?? prior?.stopFreeGiB ?? Math.min(13, minFreeGiB);
+        if (minFreeGiB <= 0 || stopFreeGiB <= 0)
+          return yield* invalid("Build thresholds must be positive.");
         if (stopFreeGiB > minFreeGiB)
           return yield* invalid("stopFreeGiB must be at most minFreeGiB.");
         const request = {
           threadId: owner.id,
+          runId: owner.activeRunId,
           projectId: owner.projectId,
           leaseId: prior?.leaseId ?? "build-" + (yield* randomUuidV4),
           minFreeGiB,
@@ -226,13 +283,14 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
         };
         if (state.held?.threadId === id && state.held) {
           const available = yield* readDisk;
-          if (available === null || available < minFreeGiB)
+          const required = state.held.confirmed ? stopFreeGiB : minFreeGiB;
+          if (available === null || available < required)
             return yield* invalid(
-              `Cannot renew. ${available ?? "Unknown"} GiB free, need ${minFreeGiB} GiB. Existing lease is unchanged.`,
+              `Cannot renew. ${available ?? "Unknown"} GiB free, need ${required} GiB. Existing lease is unchanged.`,
             );
           state = yield* save({
             ...state,
-            held: { ...state.held, ...request, until: now + 3600000 },
+            held: { ...state.held, ...request, confirmed: true, until: now + 3600000 },
           });
         } else
           state = yield* save({
@@ -248,6 +306,13 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
         const folder = "build-" + (yield* randomUuidV4);
         const dir = directory(folder);
         const token = yield* io(async () => {
+          await NodeFSP.unlink(reserveFile).catch((e) => {
+            if (!missing(e)) throw e;
+          });
+          await NodeFSP.writeFile(reserveFile, new Uint8Array(1024 * 1024), {
+            flag: "wx",
+            mode: 0o600,
+          });
           await NodeFSP.mkdir(dir, { mode: 0o700 });
           return identity(dir);
         });
@@ -259,6 +324,7 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
             folder,
             identity: token,
             until: now + 3600000,
+            confirmed: reserve && first.threadId === id,
             wake: !(reserve && first.threadId === id),
             warned: false,
           },
@@ -273,36 +339,50 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
           const text = active.wake
             ? "CCode admitted your queued build. Recheck t3_resource reserve for the current lease and outputDir before building."
             : `CCode build disk warning. ${freeGiB ?? "Unknown"} GiB free, floor ${active.stopFreeGiB} GiB. Pause your build safely and release the lease.`;
-          const sent =
-            (yield* threads.hasAcceptedReceipt(commandId)) ||
-            (yield* Effect.isSuccess(
+          const targetRunId = active.wake
+            ? null
+            : yield* threads.getThreadShell(active.threadId).pipe(
+                Effect.map((s) => s?.activeRunId),
+                Effect.orElseSucceed(() => null),
+              );
+          const deliver = (steer: RunId | null | undefined) => {
+            const deliveryId = steer ? CommandId.make(key + "-steer") : commandId;
+            return Effect.isSuccess(
               threads.dispatch({
                 type: "message.dispatch",
-                commandId,
+                commandId: deliveryId,
                 threadId: active.threadId,
                 messageId: MessageId.make("message:" + key),
                 text,
                 attachments: [],
-                dispatchMode: { type: "queue_after_active" },
+                ...(!active.wake
+                  ? {
+                      notification: {
+                        source: { kind: "command" as const },
+                        outcome: "updated" as const,
+                        summary: text,
+                      },
+                    }
+                  : {}),
+                dispatchMode: steer
+                  ? { type: "steer_active", targetRunId: steer }
+                  : { type: "queue_after_active" },
                 createdBy: "agent",
                 creationSource: "server",
               }),
-            ));
+            );
+          };
+          const sent =
+            (yield* threads.hasAcceptedReceipt(commandId)) ||
+            (yield* threads.hasAcceptedReceipt(CommandId.make(key + "-steer"))) ||
+            (targetRunId && (yield* deliver(targetRunId))) ||
+            (yield* deliver(null));
           if (sent)
             state = yield* save({
               ...state,
               held: { ...active, wake: false, warned: !active.wake },
             });
         }
-      }
-      const pending = state.pending[0];
-      if (pending) {
-        const removed = yield* clean(pending);
-        if (removed || state.pending.length > 1)
-          state = yield* save({
-            ...state,
-            pending: removed ? state.pending.slice(1) : [...state.pending.slice(1), pending],
-          });
       }
       if (release) return { status: "released" };
       const queue = state.line.map(

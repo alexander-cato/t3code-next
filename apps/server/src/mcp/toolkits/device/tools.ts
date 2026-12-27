@@ -45,7 +45,7 @@ const DeviceToolFailure = Schema.Union([
 
 const ResourceTool = Tool.make("t3_resource", {
   description:
-    'Build: {action:"reserve",kind:"build",minFreeGiB:18}. Use the requested minimum. stopFreeGiB warns at 13 by default. If queued, end your turn. CCode wakes you. Recheck before building. Set CCODE_BUILD_OUTPUT and TMPDIR to outputDir. Release, stop or expiry removes it unless keepOutput. One build and one display across projects. Reserve in the working thread. Renew builds across turns hourly. Release or cancel by leaseId. targets: compatible device IDs or managed VM names from device_list. Pass hostId for devices. Open the target with device_open. If busy wait or choose another. Authorized cleanup closes only leased sessions and stops local iOS simulators only agents booted. Never deletes a VM.',
+    "Reserve here. Build minFreeGiB defaults to 18, stopFreeGiB 13. Queued? End turn. On wake reserve again. Set CCODE_BUILD_OUTPUT and TMPDIR to outputDir. Auto-delete unless keepOutput. Renew hourly. Release by leaseId. Device/VM targets from device_list, hostId for devices. cleanup closes own sessions only.",
   parameters: OrchestratorResourceInput,
   success: OrchestratorResourceResult,
   failure: DeviceToolFailure,

@@ -11,8 +11,8 @@ export const OrchestratorResourceInput = Schema.Struct({
   hostId: Schema.optional(DeviceHostId),
   targets: Schema.optional(Schema.Array(DeviceId).check(Schema.isBetweenLength(1, 32))),
   leaseId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
-  minFreeGiB: Schema.optional(Schema.Finite.check(Schema.isGreaterThan(0))),
-  stopFreeGiB: Schema.optional(Schema.Finite.check(Schema.isGreaterThan(0))),
+  minFreeGiB: Schema.optional(Schema.Finite),
+  stopFreeGiB: Schema.optional(Schema.Finite),
   keepOutput: Schema.optional(Schema.Boolean),
   cleanup: Schema.optional(Schema.Boolean),
 });
