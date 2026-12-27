@@ -57,6 +57,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { SourceControlRateLimitPausedError } from "../../packages/source-control-core/src/server/SourceControlRateLimit.ts";
+import { goalContinuationPrompt } from "../../apps/server/src/orchestration-v2/AppGoal.ts";
 import { remoteQuestionNotice } from "../../apps/server/src/peer/remoteQuestion.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
@@ -462,6 +463,8 @@ export const McpToolUseCase = Schema.Struct({
       }),
     ),
     precedingScheduledResponse: Schema.optional(Schema.String),
+    /** The turn T3 starts for a goal it keeps. It replaces `prompt`, which holds the objective. */
+    goalTurn: Schema.optional(Schema.Literals(["start", "continue"])),
     remoteQuestion: Schema.optional(
       Schema.Struct({
         taskId: Schema.String,
@@ -1517,10 +1520,16 @@ export const buildMessages = (sample: Sample) => {
     }
     if (turn.text) push(turn.role, text(turn.text));
   }
+  const goalTurn = testCase.setup.goalTurn;
   const userText =
-    testCase.promptContext === undefined
-      ? testCase.prompt
-      : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
+    goalTurn !== undefined
+      ? goalContinuationPrompt(
+          { objective: testCase.prompt, setAt: "2026-01-01T09:00:00.000Z" },
+          goalTurn === "start" ? "start" : undefined,
+        )
+      : testCase.promptContext === undefined
+        ? testCase.prompt
+        : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
   const scheduled = testCase.setup.precedingScheduledResponse;
   const prompt = withInlineContext(
     sideChatContext ?? (scheduled === undefined ? "" : scheduledResponseContext(scheduled)),

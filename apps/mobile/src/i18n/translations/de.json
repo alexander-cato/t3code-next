@@ -8979,5 +8979,15 @@
   "5edf8f1b46396e61": [["app"], " wird geteilt"],
   "d0006e898ba3da14": "App",
   "d24d2fe54aa27801": [["app"], " wird geteilt: ", ["title"]],
-  "4e6aec640a3c9363": "Freigabe des Fensters konnte nicht beendet werden"
+  "4e6aec640a3c9363": "Freigabe des Fensters konnte nicht beendet werden",
+  "18958565a9e6b6f4": "Ziel nach einem Neustart pausiert",
+  "26c33012cdda4821": "Ziel am Rundenlimit pausiert",
+  "ea783d897bf94afd": "Ziel wegen einer fehlgeschlagenen Runde pausiert",
+  "909b73b942460484": "Ziel im Planmodus pausiert",
+  "bf2e493c5d6df04d": "Ziel mit seinem Chat pausiert",
+  "5260d2928d5a9560": "Ziel pausiert, solange Nachrichten in der Warteschlange angehalten sind",
+  "b1a508fb843dfe45": "Ziel pausiert, weil ein anderer Anbieter hier ein eigenes Ziel hat",
+  "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " automatische Runde"], "other": [["count"], " automatische Runden"] }]],
+  "fbaf54bd2e9604ee": "Ziel pausieren",
+  "5b7b15cba30c0188": "Bericht des Agenten"
 }

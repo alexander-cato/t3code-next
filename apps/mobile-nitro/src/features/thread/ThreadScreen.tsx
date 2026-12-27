@@ -43,6 +43,7 @@ import {
   deriveThreadStructureRuntime,
   formatModelSelectionEffort,
   isBackgroundWorkRefusal,
+  lateGoalStopTarget,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import type { ThreadPendingUserInput } from "@t3tools/client-runtime/state/thread-requests";
@@ -223,6 +224,7 @@ import {
   type ThreadInspectorPreviewTarget,
 } from "./threadInspectorContext.ts";
 import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
+import { ThreadGoalRow } from "./ThreadGoalRow.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { ThreadSharedWindowBar } from "./ThreadSharedWindowBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
@@ -701,6 +703,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     const runId = runControls.interruptibleRunId;
     if (runId === null) return;
     if (!confirmedStopRunIds.current.has(runId)) {
+      const goal = shell?.goal;
       const confirmed = await confirm({
         title: m(msg("Stop agent?")),
         message: m(msg`Stop ${{ label: shell?.title ?? params.title }}?`),
@@ -711,7 +714,19 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       // The run can end, or another start, while the alert is up.
       const current = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef));
       const runtime = current === null ? null : deriveThreadRuntime(current.projection);
-      if (!threadRuntimeHasInterruptibleRun(runtime) || runtime?.activeRunId !== runId) return;
+      const liveRunId = threadRuntimeHasInterruptibleRun(runtime)
+        ? (runtime?.activeRunId ?? null)
+        : null;
+      if (liveRunId !== runId) {
+        const late = lateGoalStopTarget({
+          requestedGoal: goal,
+          goal: appAtomRegistry.get(environmentThreadShells.threadShellAtom(threadRef))?.goal,
+          liveRunId,
+          runs: current?.projection.runs,
+        });
+        if (late !== null) void stopThread(threadRef, late.runId);
+        return;
+      }
       confirmedStopRunIds.current.add(runId);
     }
     void stopThread(threadRef, runId);
@@ -1512,6 +1527,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     dismissKeyboard();
     setDecisionsRequested(open);
   }, []);
+  const goalDriver = providers?.find(
+    (candidate) => candidate.instanceId === shell?.modelSelection.instanceId,
+  )?.driver;
   const composerAccessory = useMemo(
     () => (
       <>
@@ -1529,6 +1547,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ) : null}
         {decisionsReplaceCards ? null : <ChildThreadApprovals threadRef={threadRef} />}
         <ThreadSharedWindowBar threadRef={threadRef} />
+        {shell?.goal && hasComposer ? (
+          <ThreadGoalRow
+            thread={shell}
+            goal={shell.goal}
+            driver={goalDriver}
+            busy={runControls.busy}
+            canOperate={canOperate}
+          />
+        ) : null}
         {guestShare !== null ? (
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
         ) : null}
@@ -1584,12 +1611,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       decisionsOpen,
       decisionsReplaceCards,
       environmentId,
+      goalDriver,
       guestShare,
       hasSubagents,
+      hasComposer,
       hideAccessory,
       loaded,
       missingWorkspace,
       openThreadReview,
+      runControls.busy,
       runControls.queuedCount,
       shell,
       sideChatsShown,

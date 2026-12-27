@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   backgroundWorkHoldsCompletion,
+  goalHoldsCompletion,
   monitorHoldsWakeCompletion,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { mSource, msg } from "gt-react";
@@ -55,6 +56,7 @@ export function resolveBackgroundThreadRunStatus(
     readonly pendingBackgroundTasks: SidebarThreadSummary["pendingBackgroundTasks"];
     readonly source: Pick<
       SidebarThreadSummary["source"],
+      | "goal"
       | "latestRunBackgroundWake"
       | "latestRunQuiet"
       | "latestRunStopRequested"
@@ -70,7 +72,8 @@ export function resolveBackgroundThreadRunStatus(
       thread.source.latestRunQuiet === true ||
       (!blocked &&
         (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks) ||
-          monitorHoldsWakeCompletion(thread.source))))
+          monitorHoldsWakeCompletion(thread.source) ||
+          goalHoldsCompletion(thread.source))))
   ) {
     return null;
   }

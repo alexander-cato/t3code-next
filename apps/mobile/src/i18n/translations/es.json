@@ -8805,5 +8805,15 @@
   "5edf8f1b46396e61": ["Compartiendo ", ["app"]],
   "d0006e898ba3da14": "App",
   "d24d2fe54aa27801": ["Compartiendo ", ["app"], ": ", ["title"]],
-  "4e6aec640a3c9363": "No se pudo dejar de compartir la ventana"
+  "4e6aec640a3c9363": "No se pudo dejar de compartir la ventana",
+  "18958565a9e6b6f4": "Objetivo en pausa tras un reinicio",
+  "26c33012cdda4821": "Objetivo en pausa al alcanzar el límite de turnos",
+  "ea783d897bf94afd": "Objetivo en pausa porque falló un turno",
+  "909b73b942460484": "Objetivo en pausa en modo Plan",
+  "bf2e493c5d6df04d": "Objetivo en pausa junto con su chat",
+  "5260d2928d5a9560": "Objetivo en pausa mientras los mensajes en cola están retenidos",
+  "b1a508fb843dfe45": "Objetivo en pausa porque otro proveedor tiene su propio objetivo aquí",
+  "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " turno automático"], "other": [["count"], " turnos automáticos"] }]],
+  "fbaf54bd2e9604ee": "Pausar objetivo",
+  "5b7b15cba30c0188": "Informe del agente"
 }

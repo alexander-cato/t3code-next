@@ -181,10 +181,11 @@ export function armLiveActivityForThread(ref: ThreadRef, fallbackTitle = "") {
   });
 }
 
-export function stopThread(ref: ThreadRef, runId: RunId) {
+/** Without `runId`, stops whatever the thread is doing. */
+export function stopThread(ref: ThreadRef, runId?: RunId) {
   return runAtomCommand(appAtomRegistry, threadEnvironment.interruptTurn, {
     environmentId: ref.environmentId,
-    input: { threadId: ref.threadId, runId },
+    input: { threadId: ref.threadId, ...(runId === undefined ? {} : { runId }) },
   });
 }
 

@@ -14,6 +14,7 @@ export function ThreadGoalSheet(props: {
   readonly presentation: ProviderGoalPresentation;
   readonly onClose: () => void;
   readonly onResume?: () => void;
+  readonly onPause?: () => void;
   readonly onClear?: () => void;
   readonly actionsDisabled: boolean;
 }) {
@@ -33,6 +34,13 @@ export function ThreadGoalSheet(props: {
             {presentation.objective}
           </Text>
         </ListSection>
+        {presentation.note !== null ? (
+          <ListSection title={gt`Agent's report`}>
+            <Text selectable textRole="body" className="px-4 py-3 text-foreground">
+              {presentation.note}
+            </Text>
+          </ListSection>
+        ) : null}
         {presentation.usage !== null ? (
           <ListSection title={gt`Usage`}>
             <View className="flex-row items-center gap-2.5 px-4 py-3">
@@ -66,6 +74,17 @@ export function ThreadGoalSheet(props: {
               onPress={() => {
                 props.onClose();
                 props.onResume?.();
+              }}
+            />
+          ) : null}
+          {props.onPause ? (
+            <ListActionRow
+              icon="pause"
+              label={gt`Pause goal`}
+              disabled={props.actionsDisabled}
+              onPress={() => {
+                props.onClose();
+                props.onPause?.();
               }}
             />
           ) : null}

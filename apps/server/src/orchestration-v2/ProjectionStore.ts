@@ -269,7 +269,8 @@ export type ProjectionRecoveryKind =
   | "subagent-results"
   | "delegated-workers"
   | "delegated-completions"
-  | "unread-steers";
+  | "unread-steers"
+  | "open-goals";
 
 export type ProjectionLimitRecoveryCandidate = Pick<
   OrchestrationV2ThreadShell,
@@ -2898,10 +2899,12 @@ export function threadShellFromProjection(
       threadId: projection.thread.id,
       providerThreads: projection.providerThreads,
     }),
-    goal: activeProviderGoalForShell(
-      projection.providerThreads,
-      projection.thread.activeProviderThreadId,
-    ),
+    goal:
+      projection.thread.goal ??
+      activeProviderGoalForShell(
+        projection.providerThreads,
+        projection.thread.activeProviderThreadId,
+      ),
     itemCount: activeLocalTurnItems(projection).length,
     visibleItemCount: projection.visibleTurnItems.length,
     createdAt: projection.thread.createdAt,
@@ -3214,7 +3217,8 @@ function shellFromState(input: {
       ? { runningSubagentCount: input.state.runningSubagentCount }
       : {}),
     providerInstanceHistory: input.state.providerInstanceHistory,
-    goal: input.state.goal,
+    // A goal CCode keeps outlives provider switches, so it shows over a provider's own.
+    goal: input.state.thread.goal ?? input.state.goal,
     itemCount: input.state.itemCount,
     visibleItemCount: input.visibleItemCount,
     createdAt: input.state.thread.createdAt,
@@ -8120,6 +8124,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       OR (item.type = 'notification' AND json_extract(item.payload_json, '$.source.kind') = 'system' AND json_extract(item.payload_json, '$.source.launchedThreadId') IS NOT NULL)
                       OR (item.type = 'notification' AND json_extract(item.payload_json, '$.source.kind') = 'delegated_task' AND json_extract(item.payload_json, '$.outcome') <> 'updated')
                     ELSE 0 END
+              `;
+            case "open-goals":
+              return sql`
+                SELECT thread_id FROM orchestration_v2_projection_threads
+                WHERE CASE WHEN json_valid(payload_json)
+                  THEN json_extract(payload_json, '$.goal.status') IN ('active', 'usage_limited')
+                  ELSE 0 END
               `;
             case "delegated-workers":
               return sql`

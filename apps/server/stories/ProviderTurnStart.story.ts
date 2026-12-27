@@ -110,7 +110,7 @@ describe("Spec: Provider turn startup", () => {
       const thread = Thread.ref("portable-goal");
       const prompt = nativeGoals
         ? "/goal all tests pass"
-        : /Work toward this objective[\s\S]*Objective: all tests pass/;
+        : /Work toward the thread goal[\s\S]*all tests pass/;
       return Story.make({
         name: `portable-goal-${driver}-${nativeGoals}`,
         providers: {
