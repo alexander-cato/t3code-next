@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import {
   ORCHESTRATOR_CONTEXT_FILE_MAX_CHARS,
+  ORCHESTRATOR_PREFERENCES_MAX_CHARS,
   OrchestratorError,
   type OrchestratorContextFile,
   type OrchestratorFileContent,
@@ -18,8 +19,58 @@ const MAX_FILE_BYTES = ORCHESTRATOR_CONTEXT_FILE_MAX_CHARS * 4;
 
 export const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 
+export const PREFERENCES_FILE = "preferences.md";
+
+/**
+ * What a turn gets of preferences.md: whole lines from the top, so a rule is never cut in half and
+ * the user can tell which lines are missing. Blank lines are not counted as left out.
+ */
+export const fitPreferences = (text: string, limit = ORCHESTRATOR_PREFERENCES_MAX_CHARS) => {
+  const lines = text.replaceAll("\r\n", "\n").trim().split("\n");
+  let kept = 0;
+  let length = -1;
+  for (const line of lines) {
+    length += line.length + 1;
+    if (length > limit) break;
+    kept++;
+  }
+  return {
+    text: lines.slice(0, kept).join("\n").trimEnd(),
+    unsentLines: lines.slice(kept).filter((line) => line.trim() !== "").length,
+  };
+};
+
 const orNull = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.orElseSucceed(() => null));
+
+const unsent = (reason: NonNullable<OrchestratorContextFile["unsent"]>) => ({
+  text: "",
+  unsentLines: 0,
+  unsent: reason,
+});
+
+/**
+ * What a turn gets of the folder's preferences.md, or null when there is none. A file that is too
+ * large, not text or cannot be read is reported with its reason, never treated as absent.
+ */
+export const readPreferences = Effect.fn("OrchestratorContext.readPreferences")(function* (
+  root: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const file = path.join(root, PREFERENCES_FILE);
+  const info = yield* fs.lstat(file).pipe(
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+    Effect.orElseSucceed(() => undefined),
+  );
+  if (info === null) return null;
+  if (info?.type !== "File") return unsent("unreadable");
+  if (Number(info.size) > MAX_FILE_BYTES) return unsent("tooLarge");
+  const text = yield* orNull(fs.readFileString(file));
+  if (text === null) return unsent("unreadable");
+  if (text.includes("\0")) return unsent("notText");
+  return { ...fitPreferences(text), unsent: null };
+});
 
 /** Agents write here freely, so links are skipped: they could point anywhere on the machine. */
 export const listFiles = Effect.fn("OrchestratorContext.listFiles")(function* (root: string) {
@@ -36,9 +87,12 @@ export const listFiles = Effect.fn("OrchestratorContext.listFiles")(function* (r
       const info = yield* orNull(fs.lstat(path.join(root, relative)));
       if (info?.type === "Directory") folders.push(relative);
       if (info?.type !== "File") continue;
+      const sent = relative === PREFERENCES_FILE ? yield* readPreferences(root) : null;
       files.push({
         path: relative,
         size: Number(info.size),
+        ...(sent?.unsent ? { unsent: sent.unsent } : {}),
+        ...(sent && sent.unsentLines > 0 ? { unsentLines: sent.unsentLines } : {}),
         updatedAt: DateTime.formatIso(
           Option.match(info.mtime, {
             onNone: () => DateTime.makeUnsafe(0),

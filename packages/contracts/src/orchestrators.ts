@@ -316,12 +316,18 @@ export type OrchestratorSetAgentLimitInput = typeof OrchestratorSetAgentLimitInp
 /** Relative to the context folder, with forward slashes. */
 const ContextPath = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
 export const ORCHESTRATOR_CONTEXT_FILE_MAX_CHARS = 262_144;
+/** How much of preferences.md a turn gets. Lines past it are left out, and the turn and the file list say so. */
+export const ORCHESTRATOR_PREFERENCES_MAX_CHARS = 20_000;
 
 export const OrchestratorContextInput = Schema.Struct({ orchestratorThreadId: ThreadId });
 export const OrchestratorContextFile = Schema.Struct({
   path: Schema.String,
   size: NonNegativeInt,
   updatedAt: IsoDateTime,
+  /** preferences.md only: lines at its end that turns do not get, because the file is over the limit. */
+  unsentLines: Schema.optionalKey(NonNegativeInt),
+  /** preferences.md only: why turns get none of it. */
+  unsent: Schema.optionalKey(Schema.Literals(["tooLarge", "notText", "unreadable"])),
 });
 export type OrchestratorContextFile = typeof OrchestratorContextFile.Type;
 export const OrchestratorContextResult = Schema.Struct({
