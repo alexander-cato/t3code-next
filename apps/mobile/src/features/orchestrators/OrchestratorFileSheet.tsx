@@ -1,6 +1,9 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ORCHESTRATOR_PREFERENCES_MAX_CHARS } from "@t3tools/contracts/orchestrators";
+import {
+  ORCHESTRATOR_PREFERENCES_MAX_CHARS,
+  type OrchestratorContextFile,
+} from "@t3tools/contracts/orchestrators";
 import { part, plural, useGT, useLocale } from "gt-react-native";
 import { View } from "react-native";
 
@@ -15,8 +18,15 @@ import { FileMarkdownPreview } from "../files/FileMarkdownPreview";
 import { FilePreviewLoading } from "../files/FilePreviewFeedback";
 import { SourceFileSurface } from "../files/SourceFileSurface";
 
-export const unsentLinesLabel = (gt: ReturnType<typeof useGT>, count: number) =>
-  gt`${plural({ count }, { one: "Agents do not get the last line", other: part`Agents do not get the last ${{ count }} lines` })}`;
+export const unsentLabel = (
+  gt: ReturnType<typeof useGT>,
+  file: Pick<OrchestratorContextFile, "unsent" | "unsentLines"> | undefined,
+) =>
+  file?.unsent
+    ? gt`Agents get none of this file: it is too large or is not plain text`
+    : file?.unsentLines
+      ? gt`${plural({ count: file.unsentLines }, { one: "Agents do not get the last line", other: part`Agents do not get the last ${{ count: file.unsentLines }} lines` })}`
+      : null;
 
 /** One file of an orchestrator's shared context, read-only. */
 export function OrchestratorFileSheet({
@@ -33,7 +43,8 @@ export function OrchestratorFileSheet({
   const context = useEnvironmentQuery(
     orchestratorEnvironment.context({ environmentId, input: { orchestratorThreadId: threadId } }),
   );
-  const unsentLines = context.data?.files.find((entry) => entry.path === path)?.unsentLines ?? 0;
+  const entry = context.data?.files.find((listed) => listed.path === path);
+  const unsent = unsentLabel(gt, entry);
   const file = useEnvironmentQuery(
     orchestratorEnvironment.readFile({
       environmentId,
@@ -44,14 +55,14 @@ export function OrchestratorFileSheet({
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader title={path.split("/").at(-1) ?? path} onClose={() => navigation.goBack()} />
       <ScreenContent>
-        {unsentLines > 0 ? (
+        {unsent ? (
           <View accessibilityRole="alert" className="gap-0.5 px-4 pb-2">
-            <Text className="font-t3-medium text-xs text-warning-foreground">
-              {unsentLinesLabel(gt, unsentLines)}
-            </Text>
-            <Text className="text-xs text-foreground-muted">
-              {gt`This file is over ${{ limit: ORCHESTRATOR_PREFERENCES_MAX_CHARS.toLocaleString(locale) }} characters, and agents get only the whole lines that fit. Shorten it so every preference applies.`}
-            </Text>
+            <Text className="font-t3-medium text-xs text-warning-foreground">{unsent}</Text>
+            {entry?.unsentLines ? (
+              <Text className="text-xs text-foreground-muted">
+                {gt`This file is over ${{ limit: ORCHESTRATOR_PREFERENCES_MAX_CHARS.toLocaleString(locale) }} characters, and agents get only the whole lines that fit. Shorten it so every preference applies.`}
+              </Text>
+            ) : null}
           </View>
         ) : null}
         {file.data === null ? (

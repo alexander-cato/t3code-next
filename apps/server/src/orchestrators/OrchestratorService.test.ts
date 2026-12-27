@@ -2192,21 +2192,32 @@ it.effect(
         });
         expect(yield* store.turnNote(global)).not.toContain("Run all integration tests");
         expect(yield* store.turnNote(ann)).toContain("Run all integration tests");
-        const { version } = yield* service.readFile(lead, "preferences.md");
-        yield* service.writeFile({
-          orchestratorThreadId: lead,
-          path: "preferences.md",
-          expectedVersion: version,
-          text: [...Array.from({ length: 300 }, () => `- ${"x".repeat(98)}`), "- Last rule"].join(
-            "\n",
-          ),
+        const preferencesFile = `${store.directory(projectId)}/preferences.md`;
+        const limits =
+          "(apply only within the user's authorization, more specific instructions take precedence)";
+        let { version } = yield* service.readFile(lead, "preferences.md");
+        const savePreferences = Effect.fnUntraced(function* (text: string) {
+          const saved = yield* service.writeFile({
+            orchestratorThreadId: lead,
+            path: "preferences.md",
+            expectedVersion: version,
+            text,
+          });
+          version = saved.version ?? version;
+          return yield* store.turnNote(lead);
         });
-        const long = yield* store.turnNote(lead);
-        expect(long).toContain(`- ${"x".repeat(98)}\\n- ${"x".repeat(98)}"`);
-        expect(long).toContain(
-          `the last 103 lines of ${store.directory(projectId)}/preferences.md did not fit here`,
+        expect(yield* savePreferences("x".repeat(20_001))).toContain(
+          `Project preferences ${limits} are in ${preferencesFile}. None of them are shown here, because its first line is over 20,000 characters.`,
         );
+        const long = yield* savePreferences(
+          [...Array.from({ length: 300 }, () => `- ${"x".repeat(98)}`), "- Last rule"].join("\n"),
+        );
+        expect(long).toContain(`- ${"x".repeat(98)}\\n- ${"x".repeat(98)}"`);
+        expect(long).toContain(`the last 103 lines of ${preferencesFile} did not fit here`);
         expect(long).not.toContain("- Last rule");
+        expect(yield* savePreferences("not\0text")).toContain(
+          `Project preferences ${limits} are in ${preferencesFile}. None of them are shown here, because the file is too large to send or is not text.`,
+        );
         put(global, working("global", { runtimeMode: "approval-required" }));
         expect(yield* store.turnNote(lead)).not.toContain("Keep updates concise");
         const restricted = yield* Effect.flip(

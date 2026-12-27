@@ -5863,6 +5863,7 @@
   "d80ba0b64baf79e6": "Gör panelen smalare",
   "8451b629b604f32b": [["width"], " punkter bred"],
   "8bf1ce1e3a02051d": ["Den här filen är längre än ", ["limit"], " tecken, och agenter får bara de hela rader som ryms. Korta ner den så att alla inställningar gäller."],
+  "bc4b2bf3415fba2c": "Agenter får inget av den här filen: den är för stor eller är inte vanlig text",
   "9e9c853cba9a6f64": [["count", "plural", { "one": "Agenter får inte den sista raden", "other": ["Agenter får inte de sista ", ["count"], " raderna"] }]],
   "f5e7433b460e2114": "Projektet lades inte till",
   "3b89afbe41e33667": "Sökväg till mappen",

@@ -13473,6 +13473,7 @@
   "0eb23bc972038faf": "Diese Datei wurde geändert, seit du mit dem Bearbeiten begonnen hast. Beim Neuladen siehst du sie, verlierst aber deine Änderungen.",
   "de94a8ba841e3a69": "Neu laden",
   "8bf1ce1e3a02051d": ["Diese Datei hat mehr als ", ["limit"], " Zeichen, und Agenten erhalten nur die ganzen Zeilen, die hineinpassen. Kürze sie, damit jede Einstellung gilt."],
+  "bc4b2bf3415fba2c": "Agenten erhalten nichts aus dieser Datei: Sie ist zu groß oder kein reiner Text",
   "9e9c853cba9a6f64": [["count", "plural", { "one": "Agenten erhalten die letzte Zeile nicht", "other": ["Agenten erhalten die letzten ", ["count"], " Zeilen nicht"] }]],
   "486adb324c7c5bf8": "Der Orchestrator und seine Agenten lesen und schreiben diese Dateien.",
   "190008a0db0e2963": "Noch keine Dateien. Füge Notizen, Spezifikationen oder Entscheidungen hinzu, die jeder Agent kennen sollte.",

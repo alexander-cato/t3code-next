@@ -26,7 +26,7 @@ export const PREFERENCES_FILE = "preferences.md";
  * the user can tell which lines are missing. Blank lines are not counted as left out.
  */
 export const fitPreferences = (text: string, limit = ORCHESTRATOR_PREFERENCES_MAX_CHARS) => {
-  const lines = text.trim().split("\n");
+  const lines = text.replaceAll("\r\n", "\n").trim().split("\n");
   let kept = 0;
   let length = -1;
   for (const line of lines) {
@@ -43,6 +43,29 @@ export const fitPreferences = (text: string, limit = ORCHESTRATOR_PREFERENCES_MA
 const orNull = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.orElseSucceed(() => null));
 
+const UNREADABLE = { text: "", unsentLines: 0, unreadable: true } as const;
+
+/**
+ * What a turn gets of the folder's preferences.md, or null when there is none. A file that is too
+ * large, not text or not a plain file is reported, never treated as absent.
+ */
+export const readPreferences = Effect.fn("OrchestratorContext.readPreferences")(function* (
+  root: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const file = path.join(root, PREFERENCES_FILE);
+  const info = yield* fs.lstat(file).pipe(
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+    Effect.orElseSucceed(() => undefined),
+  );
+  if (info === null) return null;
+  if (info?.type !== "File" || Number(info.size) > MAX_FILE_BYTES) return UNREADABLE;
+  const text = yield* orNull(fs.readFileString(file));
+  if (text === null || text.includes("\0")) return UNREADABLE;
+  return { ...fitPreferences(text), unreadable: false };
+});
+
 /** Agents write here freely, so links are skipped: they could point anywhere on the machine. */
 export const listFiles = Effect.fn("OrchestratorContext.listFiles")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -58,19 +81,12 @@ export const listFiles = Effect.fn("OrchestratorContext.listFiles")(function* (r
       const info = yield* orNull(fs.lstat(path.join(root, relative)));
       if (info?.type === "Directory") folders.push(relative);
       if (info?.type !== "File") continue;
-      const size = Number(info.size);
-      // A file has at least as many bytes as characters, so a smaller one is never read here.
-      const unsentLines =
-        relative === PREFERENCES_FILE &&
-        size > ORCHESTRATOR_PREFERENCES_MAX_CHARS &&
-        size <= MAX_FILE_BYTES
-          ? fitPreferences((yield* orNull(fs.readFileString(path.join(root, relative)))) ?? "")
-              .unsentLines
-          : 0;
+      const sent = relative === PREFERENCES_FILE ? yield* readPreferences(root) : null;
       files.push({
         path: relative,
-        size,
-        ...(unsentLines > 0 ? { unsentLines } : {}),
+        size: Number(info.size),
+        ...(sent?.unreadable ? { unsent: true as const } : {}),
+        ...(sent && sent.unsentLines > 0 ? { unsentLines: sent.unsentLines } : {}),
         updatedAt: DateTime.formatIso(
           Option.match(info.mtime, {
             onNone: () => DateTime.makeUnsafe(0),

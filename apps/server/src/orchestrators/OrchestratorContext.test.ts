@@ -78,6 +78,10 @@ it.effect("a long preferences.md keeps whole lines and reports the ones left out
       text: "- one",
       unsentLines: 1,
     });
+    expect(OrchestratorContext.fitPreferences("- one\r\n- two", 5)).toEqual({
+      text: "- one",
+      unsentLines: 1,
+    });
     expect(OrchestratorContext.fitPreferences("a line longer than the limit", 10)).toEqual({
       text: "",
       unsentLines: 1,
@@ -91,6 +95,11 @@ it.effect("a long preferences.md keeps whole lines and reports the ones left out
     );
     yield* fs.writeFileString(path.join(root, "library", "preferences.md"), rule.repeat(300));
     yield* fs.writeFileString(path.join(root, "notes.md"), rule.repeat(300));
+    expect(yield* OrchestratorContext.readPreferences(path.join(root, "library"))).toMatchObject({
+      unsentLines: 1,
+      unreadable: false,
+    });
+    expect(yield* OrchestratorContext.readPreferences(path.join(root, "workflows"))).toBeNull();
     expect(
       (yield* OrchestratorContext.listFiles(root)).map((file) => [file.path, file.unsentLines]),
     ).toEqual([
@@ -98,5 +107,10 @@ it.effect("a long preferences.md keeps whole lines and reports the ones left out
       ["preferences.md", 5],
       ["library/preferences.md", undefined],
     ]);
+
+    // Over the size the folder reads at all: the turn and the list must say so, not go quiet.
+    yield* fs.writeFileString(path.join(root, "preferences.md"), "x".repeat(1_048_577));
+    expect(yield* OrchestratorContext.readPreferences(root)).toMatchObject({ unreadable: true });
+    expect((yield* OrchestratorContext.listFiles(root))[1]).toMatchObject({ unsent: true });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

@@ -50,8 +50,15 @@ import {
 
 import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
 
-const unsentLinesLabel = (gt: ReturnType<typeof useGT>, count: number) =>
-  gt`${plural({ count }, { one: "Agents do not get the last line", other: part`Agents do not get the last ${{ count }} lines` })}`;
+const unsentLabel = (
+  gt: ReturnType<typeof useGT>,
+  file: Pick<OrchestratorContextFile, "unsent" | "unsentLines"> | undefined,
+) =>
+  file?.unsent
+    ? gt`Agents get none of this file: it is too large or is not plain text`
+    : file?.unsentLines
+      ? gt`${plural({ count: file.unsentLines }, { one: "Agents do not get the last line", other: part`Agents do not get the last ${{ count: file.unsentLines }} lines` })}`
+      : null;
 
 /** The plain files an orchestrator and its agents share. */
 export function OrchestratorContext({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
@@ -112,6 +119,10 @@ export function OrchestratorContext({ threadRef }: { readonly threadRef: ScopedT
         threadRef={threadRef}
         path={openPath}
         updatedAt={files.find((file) => file.path === openPath)?.updatedAt ?? null}
+        unsent={unsentLabel(
+          gt,
+          files.find((file) => file.path === openPath),
+        )}
         unsentLines={files.find((file) => file.path === openPath)?.unsentLines ?? 0}
         onBack={() => useOrchestratorPanelStore.getState().setOpenFile(threadRef, null)}
       />
@@ -324,6 +335,7 @@ function ContextFileGroup({
               : file.path === "preferences.md"
                 ? gt`Agent preferences`
                 : null;
+          const unsent = unsentLabel(gt, file);
           const displayPath =
             kind === "workflows" && file.path.startsWith("workflows/")
               ? file.path.slice("workflows/".length)
@@ -351,10 +363,8 @@ function ContextFileGroup({
                   <span className="flex min-w-0 font-mono text-xs text-foreground">
                     <MiddleTruncate value={displayPath} />
                   </span>
-                  {file.unsentLines ? (
-                    <span className="truncate text-warning-foreground text-xs">
-                      {unsentLinesLabel(gt, file.unsentLines)}
-                    </span>
+                  {unsent ? (
+                    <span className="truncate text-warning-foreground text-xs">{unsent}</span>
                   ) : subtitle ? (
                     <span className="truncate text-muted-foreground text-xs">{subtitle}</span>
                   ) : null}
@@ -452,6 +462,7 @@ function ContextFileEditor({
   threadRef,
   path,
   updatedAt,
+  unsent,
   unsentLines,
   onBack,
 }: {
@@ -459,7 +470,8 @@ function ContextFileEditor({
   readonly path: string;
   /** Null once the file is gone from the folder. */
   readonly updatedAt: string | null;
-  /** As of the last save: what the file list reports. */
+  /** As of the last save: what the file list reports agents do not get, if anything. */
+  readonly unsent: string | null;
   readonly unsentLines: number;
   readonly onBack: () => void;
 }) {
@@ -675,12 +687,14 @@ function ContextFileEditor({
         </div>
       ) : null}
 
-      {unsentLines > 0 ? (
+      {unsent ? (
         <div role="status" className="grid gap-0.5 text-xs">
-          <p className="font-medium text-warning-foreground">{unsentLinesLabel(gt, unsentLines)}</p>
-          <p className="text-muted-foreground">
-            {gt`This file is over ${{ limit: ORCHESTRATOR_PREFERENCES_MAX_CHARS.toLocaleString(locale) }} characters, and agents get only the whole lines that fit. Shorten it so every preference applies.`}
-          </p>
+          <p className="font-medium text-warning-foreground">{unsent}</p>
+          {unsentLines > 0 ? (
+            <p className="text-muted-foreground">
+              {gt`This file is over ${{ limit: ORCHESTRATOR_PREFERENCES_MAX_CHARS.toLocaleString(locale) }} characters, and agents get only the whole lines that fit. Shorten it so every preference applies.`}
+            </p>
+          ) : null}
         </div>
       ) : null}
 

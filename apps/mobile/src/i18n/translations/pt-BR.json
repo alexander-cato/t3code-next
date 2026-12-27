@@ -6028,6 +6028,7 @@
   "d80ba0b64baf79e6": "Estreitar painel",
   "8451b629b604f32b": [["width"], " pontos de largura"],
   "8bf1ce1e3a02051d": ["Este arquivo tem mais de ", ["limit"], " caracteres, e os agentes recebem apenas as linhas inteiras que cabem. Encurte-o para que todas as preferências sejam aplicadas."],
+  "bc4b2bf3415fba2c": "Os agentes não recebem nada deste arquivo: ele é grande demais ou não é texto simples",
   "9e9c853cba9a6f64": [["count", "plural", { "one": "Os agentes não recebem a última linha", "other": ["Os agentes não recebem as últimas ", ["count"], " linhas"] }]],
   "f5e7433b460e2114": "Projeto não adicionado",
   "3b89afbe41e33667": "Caminho da pasta",

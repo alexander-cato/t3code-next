@@ -326,6 +326,8 @@ export const OrchestratorContextFile = Schema.Struct({
   updatedAt: IsoDateTime,
   /** preferences.md only: lines at its end that turns do not get, because the file is over the limit. */
   unsentLines: Schema.optionalKey(NonNegativeInt),
+  /** preferences.md only: turns get none of it, because it is too large to read or is not text. */
+  unsent: Schema.optionalKey(Schema.Literal(true)),
 });
 export type OrchestratorContextFile = typeof OrchestratorContextFile.Type;
 export const OrchestratorContextResult = Schema.Struct({

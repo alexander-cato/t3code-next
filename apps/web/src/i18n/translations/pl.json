@@ -14048,6 +14048,7 @@
   "0eb23bc972038faf": "Ten plik zmienił się, odkąd zaczęto edycję. Przeładuj, aby go zobaczyć i utracić swoje zmiany.",
   "de94a8ba841e3a69": "Przeładuj",
   "8bf1ce1e3a02051d": ["Ten plik ma ponad ", ["limit"], " znaków, a agenci otrzymują tylko całe wiersze, które się mieszczą. Skróć go, aby każda preferencja była stosowana."],
+  "bc4b2bf3415fba2c": "Agenci nie otrzymują niczego z tego pliku: jest za duży lub nie jest zwykłym tekstem",
   "9e9c853cba9a6f64": [["count", "plural", { "one": "Agenci nie otrzymują ostatniego wiersza", "few": ["Agenci nie otrzymują ostatnich ", ["count"], " wierszy"], "many": ["Agenci nie otrzymują ostatnich ", ["count"], " wierszy"], "other": ["Agenci nie otrzymują ostatnich ", ["count"], " wierszy"] }]],
   "486adb324c7c5bf8": "Orkiestrator i jego agenci czytają i zapisują te pliki.",
   "190008a0db0e2963": "Brak plików. Dodaj notatki, specyfikacje lub decyzje, które powinien znać każdy agent.",

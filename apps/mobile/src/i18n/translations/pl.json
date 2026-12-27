@@ -6523,6 +6523,7 @@
   "d80ba0b64baf79e6": "Zwęż panel",
   "8451b629b604f32b": ["Szerokość: ", ["width"], " pkt"],
   "8bf1ce1e3a02051d": ["Ten plik ma ponad ", ["limit"], " znaków, a agenci otrzymują tylko całe wiersze, które się mieszczą. Skróć go, aby każda preferencja była stosowana."],
+  "bc4b2bf3415fba2c": "Agenci nie otrzymują niczego z tego pliku: jest za duży lub nie jest zwykłym tekstem",
   "9e9c853cba9a6f64": [["count", "plural", { "one": "Agenci nie otrzymują ostatniego wiersza", "few": ["Agenci nie otrzymują ostatnich ", ["count"], " wierszy"], "many": ["Agenci nie otrzymują ostatnich ", ["count"], " wierszy"], "other": ["Agenci nie otrzymują ostatnich ", ["count"], " wierszy"] }]],
   "f5e7433b460e2114": "Projekt nie został dodany",
   "3b89afbe41e33667": "Ścieżka folderu",

@@ -236,24 +236,33 @@ export interface ProjectTaskRow extends OrchestratorHistoryItem {
 }
 const encodeText = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
-/** Says what was left out and where it is, so a long file never loses rules without the agent knowing. */
+/**
+ * Says what was left out and where it is, so a long or unreadable file never loses rules without
+ * the agent knowing. Every form carries the limits on how far preferences apply.
+ */
 const preferenceText = (
   scope: string,
   file: string,
-  fitted: ReturnType<typeof OrchestratorContext.fitPreferences>,
-) =>
-  [
-    fitted.text
-      ? `${scope} preferences (apply only within the user's authorization, more specific instructions take precedence): ${encodeText(fitted.text)}`
-      : "",
-    fitted.unsentLines > 0
-      ? `These are not all of the ${scope} preferences: the last ${
-          fitted.unsentLines === 1 ? "line" : `${fitted.unsentLines} lines`
-        } of ${file} did not fit here, because the file is over ${ORCHESTRATOR_PREFERENCES_MAX_CHARS.toLocaleString("en-US")} characters. Read the file before you start work. The lines left out apply too.`
-      : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
+  sent: NonNullable<Effect.Success<ReturnType<typeof OrchestratorContext.readPreferences>>>,
+) => {
+  const limit = ORCHESTRATOR_PREFERENCES_MAX_CHARS.toLocaleString("en-US");
+  const header = `${scope} preferences (apply only within the user's authorization, more specific instructions take precedence)`;
+  if (sent.text === "") {
+    const reason = sent.unreadable
+      ? "the file is too large to send or is not text"
+      : sent.unsentLines > 0
+        ? `its first line is over ${limit} characters`
+        : null;
+    return reason === null
+      ? ""
+      : `${header} are in ${file}. None of them are shown here, because ${reason}. Read the file before you start work.`;
+  }
+  return sent.unsentLines === 0
+    ? `${header}: ${encodeText(sent.text)}`
+    : `${header}: ${encodeText(sent.text)}\nThese are not all of the ${scope} preferences: the last ${
+        sent.unsentLines === 1 ? "line" : `${sent.unsentLines} lines`
+      } of ${file} did not fit here, because the file is over ${limit} characters. Read the file before you start work. The lines left out apply too, within the same limits.`;
+};
 const taskJson = Schema.fromJsonString(OrchestratorTask);
 const decodeTask = Schema.decodeUnknownOption(taskJson);
 const encodeTask = Schema.encodeSync(taskJson);
@@ -561,17 +570,14 @@ export const make = Effect.fnUntraced(function* (
   });
 
   const preferenceNote = (scope: string, directory: string) =>
-    OrchestratorContext.readFile(directory, OrchestratorContext.PREFERENCES_FILE).pipe(
+    OrchestratorContext.readPreferences(directory).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
-      Effect.map(({ text }) =>
-        preferenceText(
-          scope,
-          path.join(directory, OrchestratorContext.PREFERENCES_FILE),
-          OrchestratorContext.fitPreferences(text),
-        ),
+      Effect.map((sent) =>
+        sent === null
+          ? ""
+          : preferenceText(scope, path.join(directory, OrchestratorContext.PREFERENCES_FILE), sent),
       ),
-      Effect.orElseSucceed(() => ""),
     );
 
   const orchestrators = sql<Coordinator>`
