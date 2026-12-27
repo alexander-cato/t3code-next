@@ -2600,8 +2600,9 @@ export const layer: Layer.Layer<
           ? promptText
           : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
       // A scheduled side session can leave the last visible answer outside the conversation we resume.
-      // Failed sends and bare grouped commands leave the scheduled reply for the next prompt.
+      // A bare command defers context, but its own answer can supersede the scheduled reply.
       const earlierRuns = projection.runs.filter((source) => source.ordinal < followUp.ordinal);
+      const deferredCommandRuns: RunId[] = [];
       let firstSend = followUp;
       let previous = earlierRuns.pop();
       while (
@@ -2614,6 +2615,7 @@ export const layer: Layer.Layer<
             previous.activeAttemptId !== null &&
             deferredAttemptIds.has(previous.activeAttemptId)))
       ) {
+        if (previous.status === "completed") deferredCommandRuns.push(previous.id);
         firstSend = previous;
         previous = earlierRuns.pop();
       }
@@ -2655,7 +2657,7 @@ export const layer: Layer.Layer<
       ) {
         // Let read failures stop the turn. Sending a bare confirmation could approve an older offer.
         const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-          turnItemRunIds: [previous.id],
+          turnItemRunIds: [previous.id, ...deferredCommandRuns],
           turnItemTypes: ["user_message", "assistant_message"],
         });
         const original =
@@ -2667,17 +2669,22 @@ export const layer: Layer.Layer<
           eligibleReply(original) &&
           (previousIsScheduled || isScheduledFreshRun(previous, turnItems))
         ) {
+          const isFinalAnswer = (item: OrchestrationV2TurnItem) =>
+            item.type === "assistant_message" &&
+            item.status === "completed" &&
+            !item.streaming &&
+            item.phase !== "commentary" &&
+            item.phase !== "partial_answer";
           const answer = turnItems.findLast(
             (item) =>
               item.type === "assistant_message" &&
+              item.runId === previous.id &&
               item.providerThreadId === previous.providerThreadId,
           );
           if (
             answer?.type === "assistant_message" &&
-            answer.status === "completed" &&
-            !answer.streaming &&
-            answer.phase !== "commentary" &&
-            answer.phase !== "partial_answer"
+            isFinalAnswer(answer) &&
+            !turnItems.some((item) => item.runId !== previous.id && isFinalAnswer(item))
           ) {
             scheduledContext = scheduledResponseContext(answer.text);
           }

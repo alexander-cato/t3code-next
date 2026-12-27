@@ -1248,8 +1248,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
           Story.when(Thread.send(thread, "/git/hello WORLD")),
           ...turn(thread, codex, { text: "/git/hello WORLD", attachments: [] }),
         ] as const;
-      return withCommands(
-        ...reviewed(scheduled),
+      const commandAfterSchedule = [
         Story.when(
           Thread.send(scheduled, "Check the build", {
             freshContext: true,
@@ -1260,11 +1259,22 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.emit(Provider.assistantMessage(scheduled, "Should I retry the build?")),
         Story.emit(Provider.turnCompleted(scheduled)),
         Story.when(Thread.send(scheduled, "/git/hello WORLD")),
+      ] as const;
+      return withCommands(
+        ...reviewed(scheduled),
+        ...commandAfterSchedule,
         ...turn(scheduled, codex, { text: "/git/hello WORLD" }),
         Story.when(Thread.send(scheduled, "yes")),
         ...turn(scheduled, codex, { text: /Should I retry the build\?[\s\S]*User message:\nyes$/ }),
         Story.when(Thread.send(scheduled, "Thanks")),
         ...turn(scheduled, codex, { text: "Thanks" }),
+
+        ...commandAfterSchedule,
+        Story.turnStarts(scheduled, "/git/hello WORLD"),
+        Story.emit(Provider.assistantMessage(scheduled, "Show the release notes?")),
+        Story.emit(Provider.turnCompleted(scheduled)),
+        Story.when(Thread.send(scheduled, "yes")),
+        ...turn(scheduled, codex, { text: "yes" }),
 
         ...reviewed(command),
         ...switchToClaude(command, "/git/hello WORLD"),
