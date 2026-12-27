@@ -1811,6 +1811,7 @@ describe("scheduled run alerts", () => {
       const blocked = ended("blocked", now, {
         quietCompletion: true,
         latestRunPermissionDenied: true,
+        pendingBackgroundTasks: [{ taskId: "build", kind: "command", awaited: true }],
       });
       const publish = Effect.fnUntraced(function* (value: OrchestrationV2ThreadShell) {
         yield* Ref.set(currentShell, value);
@@ -1820,11 +1821,14 @@ describe("scheduled run alerts", () => {
       });
       yield* publish(blocked);
       yield* publish({ ...blocked, updatedAt: yield* DateTime.now });
-      yield* publish({ ...blocked, lastVisitedAt: now });
+      const visited = { ...blocked, lastVisitedAt: now };
+      yield* publish(visited);
+      yield* publish({ ...visited, pendingBackgroundTasks: [] });
       yield* publish(ended("routine", yield* DateTime.now, { quietCompletion: true }));
       assert.deepEqual(sent(publications), [
         "running",
         "waiting_for_input",
+        "running",
         "removed",
         "completed quietly",
       ]);

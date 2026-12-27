@@ -279,7 +279,7 @@ function resolveThreadAwarenessPhaseV2(
     case "waiting":
       return "running";
     case "completed":
-      if (thread.latestRunPermissionDenied === true) return "completed";
+      if (hasUnseenBlockedRun(thread)) return "completed";
       return backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) ||
         monitorHoldsWakeCompletion(thread)
         ? "running"

@@ -605,6 +605,14 @@ describe("v2 thread shell lists", () => {
       expect(row(denied, null)).toBe("action");
       expect(row(denied, "2026-12-07T11:00:00.000Z")).toBe("action");
       expect(row(denied, "2026-12-07T12:00:00.000Z")).toBe("ready");
+
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        threads: [{ ...thread, lastVisitedAt: shell.latestRunCompletedAt }],
+      });
+      const visited = registry.get(threads.threadShellAtom({ environmentId, threadId: shell.id }))!;
+      expect(isThreadWorking(visited)).toBe(true);
+      expect(visited.remoteWorking).toBe(thread === shell);
     }
   });
 

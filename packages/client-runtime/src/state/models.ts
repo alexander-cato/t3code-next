@@ -1,3 +1,4 @@
+import { hasUnseenBlockedRun } from "@t3tools/shared/agentAwareness";
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
@@ -320,7 +321,7 @@ export function shellRuntime(thread: OrchestrationV2ThreadShell): ThreadRuntimeS
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) &&
     // These need the user now, whatever still runs.
     thread.status !== "failed" &&
-    thread.latestRunPermissionDenied !== true;
+    !hasUnseenBlockedRun(thread);
   // A provider-native subagent's work has no run; the server reports it as activity alone.
   if (thread.latestRunId === null && !parkAtIdle && thread.activityRunStatus == null) {
     return null;
