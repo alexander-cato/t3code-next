@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 
 export const WORKTREE_CHANGED = "files changed since the inspection";
 // Electron's `node:fs` never unlinks `.asar` files; `original-fs` is its unpatched fs.
-const unpatchedFs = () =>
+export const unpatchedFs = () =>
   (process.getBuiltinModule("original-fs") as typeof NodeFS | undefined) ??
   process.getBuiltinModule("node:fs");
 

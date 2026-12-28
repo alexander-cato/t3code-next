@@ -1,8 +1,16 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the simulated full disk checks the reserve file inside a promise.
 import * as NodeFS from "node:fs";
 import * as FileSystem from "effect/FileSystem";
-import { BuildDisk, QueueWrite, makeBuildQueue } from "../orchestrators/BuildQueue.ts";
+import {
+  BuildDisk,
+  BuildOpenFiles,
+  QueueWrite,
+  makeBuildQueue,
+} from "../orchestrators/BuildQueue.ts";
 import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- stands in for Electron's unpatched fs.
+import * as NodeFSP from "node:fs/promises";
 import {
   EnvironmentId,
   EventId,
@@ -41,6 +49,11 @@ import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as ProcessRunner from "../processRunner.ts";
 import * as TestClock from "effect/testing/TestClock";
 import * as Schema from "effect/Schema";
 
@@ -1137,7 +1150,9 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
     const write = yield* QueueWrite;
     let full = false;
     let retries = 0;
+    let isOpen = false;
     const start = makeBuildQueue().pipe(
+      Effect.provideService(BuildOpenFiles, () => Effect.sync(() => isOpen)),
       Effect.provideService(BuildDisk, async () => free),
       Effect.provideService(QueueWrite, async (file, data) => {
         // Stays full until the queue gives up the space it holds in reserve.
@@ -1285,64 +1300,71 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
     yield* queue(undefined);
     expect(wakes).toEqual([threadId, threadId, next]);
     const second = yield* output(queue, next);
-    const release = (leaseId: string) =>
-      queue({ owner: reserve(next).owner, input: { action: "release", leaseId } });
-    if ((yield* HostProcess.Platform) === "darwin") {
-      expect(yield* fs.exists(first.outputDir)).toBe(false);
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          yield* fs.open(second.outputDir + "/artifact");
-          full = true;
-          yield* release(second.leaseId);
-          expect(retries).toBe(4);
-          expect(yield* fs.exists(second.outputDir)).toBe(true);
-        }),
-      );
+    const release = Effect.fnUntraced(function* (leaseId: string) {
+      yield* queue({ owner: reserve(next).owner, input: { action: "release", leaseId } });
       yield* queue(undefined);
-      expect(yield* fs.exists(second.outputDir)).toBe(false);
-      const third = yield* output(queue, next);
-      const outside = yield* fs.makeTempDirectoryScoped();
-      yield* fs.writeFileString(outside + "/sentinel", "safe");
-      yield* fs.symlink(outside, third.outputDir + "/reports");
-      yield* release(third.leaseId);
-      expect(yield* fs.readFileString(outside + "/sentinel")).toBe("safe");
-      const fourth = yield* output(queue, next);
-      yield* fs.rename(fourth.outputDir, fourth.outputDir + "-moved");
-      yield* fs.symlink(outside, fourth.outputDir);
-      yield* release(fourth.leaseId);
-      expect(yield* fs.readFileString(outside + "/sentinel")).toBe("safe");
-      for (const name of [
-        ".git",
-        "worktrees",
-        "library",
-        "reports",
-        "userdata",
-        "CleanShot",
-        "backups",
-        "snapshots",
-        "VMs",
-        "CoreSimulator",
-        "Devices",
-        "guest.utm",
-      ]) {
-        const guarded = yield* output(queue, next);
-        yield* fs.makeDirectory(guarded.outputDir + "/" + name);
-        yield* release(guarded.leaseId);
-        expect(yield* fs.exists(guarded.outputDir + "/" + name)).toBe(true);
-      }
-      const kept = yield* output(queue, next);
-      yield* queue({
-        owner: reserve(next).owner,
-        input: { action: "release", leaseId: kept.leaseId, keepOutput: true },
-      });
-      expect(yield* fs.exists(kept.outputDir)).toBe(true);
-      const fifth = yield* output(queue, next);
-      full = true;
-      yield* TestClock.adjust("61 minutes");
-      expect(retries).toBe(5);
-      yield* queue(undefined);
-      expect(yield* fs.exists(fifth.outputDir)).toBe(false);
+    });
+    expect(yield* fs.exists(first.outputDir)).toBe(false);
+    isOpen = true;
+    full = true;
+    yield* release(second.leaseId);
+    expect(retries).toBe(4);
+    expect(yield* fs.exists(second.outputDir)).toBe(true);
+    isOpen = false;
+    yield* TestClock.adjust("1 minute");
+    yield* queue(undefined);
+    expect(yield* fs.exists(second.outputDir)).toBe(false);
+    const third = yield* output(queue, next);
+    const outside = yield* fs.makeTempDirectoryScoped();
+    yield* fs.writeFileString(outside + "/sentinel", "safe");
+    yield* fs.symlink(outside, third.outputDir + "/linked");
+    yield* release(third.leaseId);
+    expect(yield* fs.exists(third.outputDir)).toBe(false);
+    expect(yield* fs.readFileString(outside + "/sentinel")).toBe("safe");
+    const fourth = yield* output(queue, next);
+    yield* fs.rename(fourth.outputDir, fourth.outputDir + "-moved");
+    yield* fs.symlink(outside, fourth.outputDir);
+    yield* release(fourth.leaseId);
+    expect(yield* fs.readFileString(outside + "/sentinel")).toBe("safe");
+    for (const name of [
+      ".git",
+      "worktrees",
+      "library",
+      "reports",
+      "userdata",
+      "CleanShot",
+      "backups",
+      "snapshots",
+      "VMs",
+      "CoreSimulator",
+      "Devices",
+      "guest.utm",
+    ]) {
+      const guarded = yield* output(queue, next);
+      yield* fs.makeDirectory(guarded.outputDir + "/" + name);
+      yield* release(guarded.leaseId);
+      expect(yield* fs.exists(guarded.outputDir + "/" + name)).toBe(true);
     }
+    const kept = yield* output(queue, next);
+    yield* queue({
+      owner: reserve(next).owner,
+      input: { action: "release", leaseId: kept.leaseId, keepOutput: true },
+    });
+    yield* queue(undefined);
+    expect(yield* fs.exists(kept.outputDir)).toBe(true);
+    const fifth = yield* output(queue, next);
+    // Rechecking a guarded folder saves its record, which may also use the reserve.
+    yield* TestClock.adjust("1 minute");
+    full = true;
+    yield* queue(undefined);
+    expect(retries).toBe(5);
+    full = true;
+    yield* TestClock.adjust("61 minutes");
+    yield* queue(undefined);
+    expect(retries).toBe(6);
+    // The guarded folders above are due for another check, but output that just expired goes first.
+    yield* queue(undefined);
+    expect(yield* fs.exists(fifth.outputDir)).toBe(false);
   }).pipe(Effect.provide(layerSupport)),
 );
 
@@ -1368,7 +1390,9 @@ it.effect("runs a second build only with room, keeping saved leases and output a
     const write = yield* QueueWrite;
     let crash = false;
     let failWrite = false;
+    let isOpen = false;
     const start = makeBuildQueue().pipe(
+      Effect.provideService(BuildOpenFiles, () => Effect.sync(() => isOpen)),
       Effect.provideService(BuildDisk, async () => {
         if (free === null) throw new Error("unreadable");
         return free;
@@ -1432,7 +1456,7 @@ it.effect("runs a second build only with room, keeping saved leases and output a
       file,
       JSON.stringify({ line: [waiting(b, "b"), waiting(c, "c")], held, pending: [] }),
     );
-    const second = yield* Effect.scoped(
+    const { second, stuck } = yield* Effect.scoped(
       Effect.gen(function* () {
         const queue = yield* start;
         expect(yield* queue(undefined)).toMatchObject({
@@ -1481,8 +1505,23 @@ it.effect("runs a second build only with room, keeping saved leases and output a
           position: 1,
           reason: expect.stringContaining("need 23 GiB"),
         });
-        expect(yield* queue(undefined)).toMatchObject({ leases: [{ threadId: a }] });
-        yield* fs.remove(woken.leases[1].outputDir, { recursive: true, force: true });
+        // Output that cannot be deleted waits on record, not in the way of a second build.
+        const stuck = woken.leases[1].outputDir;
+        isOpen = true;
+        expect(yield* queue(undefined)).toMatchObject({
+          leases: [{ threadId: a }],
+          kept: [{ outputDir: stuck }],
+        });
+        // Giving the slot back again leaves that record alone.
+        free = 23;
+        expect(yield* queue(undefined)).toMatchObject({
+          leases: [{ threadId: a }, { threadId: b }],
+        });
+        free = 22;
+        expect(yield* queue(suite)).toMatchObject({ status: "queued", position: 1 });
+        isOpen = false;
+        expect(yield* queue(undefined)).toMatchObject({ kept: [{ outputDir: stuck }] });
+        isOpen = true;
         free = 23;
         const second = yield* output(yield* queue(suite));
         expect(yield* queue(reserve(c, { native: false }))).toMatchObject({ status: "queued" });
@@ -1492,7 +1531,7 @@ it.effect("runs a second build only with room, keeping saved leases and output a
         expect(
           yield* Effect.isFailure(queue(reserve(b, { minFreeGiB: 20, stopFreeGiB: 15 }))),
         ).toBe(true);
-        return second;
+        return { second, stuck };
       }),
     );
     yield* Effect.scoped(
@@ -1501,7 +1540,10 @@ it.effect("runs a second build only with room, keeping saved leases and output a
         expect(yield* queue(undefined)).toMatchObject({
           leases: [{ threadId: a }, { threadId: b }],
           queue: [{ threadId: c }, { threadId: d }],
+          // Only the stuck folder: the output of both active builds has an owner.
+          kept: [{ outputDir: stuck, reason: expect.stringContaining("files in it open") }],
         });
+        isOpen = false;
         free = 12;
         yield* queue(undefined);
         expect(warned).toEqual([a, b]);
@@ -1517,8 +1559,8 @@ it.effect("runs a second build only with room, keeping saved leases and output a
           input: { action: "release", leaseId: second.leaseId },
         });
         expect(yield* fs.readFileString(first.outputDir + "/artifact")).toBe("compiled");
-        if ((yield* HostProcess.Platform) === "darwin")
-          expect(yield* fs.exists(second.outputDir)).toBe(false);
+        yield* queue(undefined);
+        expect(yield* fs.exists(second.outputDir)).toBe(false);
         free = null;
         yield* TestClock.adjust("1 minute");
         expect(warned).toEqual([a, b]);
@@ -1541,5 +1583,380 @@ it.effect("runs a second build only with room, keeping saved leases and output a
     free = 4;
     yield* queue(undefined);
     expect(warned).toEqual([a, b, a, a]);
+    expect(yield* fs.exists(stuck)).toBe(false);
+    expect(yield* fs.readFileString(first.outputDir + "/artifact")).toBe("compiled");
   }).pipe(Effect.provide(layerSupport)),
+);
+
+/** A build queue whose clock only `clock.minutes` moves, so its 30-second poll never runs. */
+const cleanupFixture = Effect.gen(function* () {
+  const real = yield* ThreadManagementService.ThreadManagementService;
+  const fs = yield* FileSystem.FileSystem;
+  const outside = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+  // File change times are real, so the clock starts at one.
+  const now = Option.getOrThrow((yield* fs.stat(outside)).mtime).getTime();
+  const testClock = yield* Clock.Clock;
+  const time = (): number => now + clock.minutes * 60_000;
+  const clock = {
+    ...testClock,
+    minutes: 0,
+    currentTimeMillisUnsafe: time,
+    currentTimeMillis: Effect.sync(time),
+    sleep: () => Effect.never,
+  };
+  const openFiles = {
+    check: (() => Effect.succeed(false)) as Effect.Success<typeof BuildOpenFiles>,
+  };
+  const start = Effect.map(
+    makeBuildQueue(),
+    (update) => (call: Parameters<typeof update>[0]) =>
+      update(call).pipe(Effect.provideService(Clock.Clock, clock)),
+  ).pipe(
+    Effect.provideService(Clock.Clock, clock),
+    Effect.provideService(BuildDisk, async () => 100),
+    Effect.provideService(BuildOpenFiles, (dir, run) => openFiles.check(dir, run)),
+    Effect.provideService(ThreadManagementService.ThreadManagementService, {
+      ...real,
+      getThreadShell: (id) =>
+        Effect.succeed({
+          ...McpToolAccessTestkit.liveThreadShell(id),
+          latestRunStopRequested: false,
+        }),
+      getProjectThreadRecords: ({ threadId: id }) =>
+        Effect.succeed(
+          McpToolAccessTestkit.idleThreadProjection(McpToolAccessTestkit.liveThreadShell(id)),
+        ),
+    }),
+  );
+  type Queue = Effect.Success<typeof start>;
+  const owner = McpToolAccessTestkit.liveThreadShell(threadId);
+  const build = Effect.fnUntraced(function* (queue: Queue) {
+    const lease = yield* queue({ owner, input: { action: "reserve", kind: "build" } });
+    if (lease.status !== "reserved" || !lease.outputDir) throw new Error("Expected a lease");
+    return { leaseId: lease.leaseId, dir: lease.outputDir };
+  });
+  const write = Effect.fnUntraced(function* (file: string, text = "x") {
+    yield* fs.makeDirectory(file.slice(0, file.lastIndexOf("/")), { recursive: true });
+    yield* fs.writeFileString(file, text);
+  });
+  const kept = Effect.fnUntraced(function* (queue: Queue, dir: string) {
+    const listed = yield* queue({ owner, input: { action: "list" } });
+    return listed.status === "listed"
+      ? listed.kept?.find(({ outputDir }) => outputDir === dir)?.reason
+      : undefined;
+  });
+  /** Ends the reservation and lets one cleanup pass run. */
+  const release = Effect.fnUntraced(function* (
+    queue: Queue,
+    leaseId: string,
+    keepOutput?: boolean,
+  ) {
+    yield* queue({ owner, input: { action: "release", leaseId, keepOutput } });
+    yield* queue(undefined);
+  });
+  /** Each restart reads the same record. */
+  const restart = Effect.fnUntraced(function* (day: number, passes: number) {
+    clock.minutes = day * 24 * 60;
+    const queue = yield* start;
+    for (let pass = 0; pass < passes; pass++) yield* queue(undefined);
+    return queue;
+  });
+  /** Electron's own fs cannot delete .asar files; its unpatched copy can. */
+  const withUnpatchedFs = <A, E, R>(
+    promises: Partial<typeof NodeFSP>,
+    effect: Effect.Effect<A, E, R>,
+  ) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const getBuiltinModule = process.getBuiltinModule;
+        return vi.spyOn(process, "getBuiltinModule").mockImplementation(((id: string) => {
+          const nodeFs = getBuiltinModule("node:fs");
+          return id === "original-fs"
+            ? { ...nodeFs, promises: { ...nodeFs.promises, ...promises } }
+            : getBuiltinModule(id);
+        }) as typeof getBuiltinModule);
+      }),
+      () => effect,
+      (spy) => Effect.sync(() => spy.mockRestore()),
+    );
+  const recordFile = `${(yield* ServerConfig.ServerConfig).stateDir}/build-queue.json`;
+  return {
+    fs,
+    outside,
+    clock,
+    openFiles,
+    start,
+    owner,
+    build,
+    write,
+    kept,
+    release,
+    restart,
+    withUnpatchedFs,
+    recordFile,
+  };
+});
+
+it.effect("deletes ordinary build output and keeps the rest on record with a reason", () =>
+  Effect.gen(function* () {
+    const fixture = yield* cleanupFixture;
+    const { fs, outside, build, write, kept, release, restart, recordFile } = fixture;
+    const { ordinary, worktree, repository, asked, active } = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const queue = yield* fixture.start;
+        const ordinary = yield* build(queue);
+        for (const file of ["Index/VM/a", "home/Library/a", "home/userdata/a", "app/x.utm/a"])
+          yield* write(`${ordinary.dir}/${file}`);
+        yield* write(`${ordinary.dir}/repo/.git/worktrees/w/gitdir`, `${ordinary.dir}/w/.git\n`);
+        yield* write(`${ordinary.dir}/w/.git`, `gitdir: ${ordinary.dir}/repo/.git/worktrees/w\n`);
+        yield* write(`${ordinary.dir}/repo/sub/.git`, "gitdir: ../.git/modules/sub\n");
+        const rm = vi.fn(NodeFSP.rm);
+        yield* fixture.withUnpatchedFs({ rm }, release(queue, ordinary.leaseId));
+        expect(rm).toHaveBeenCalledWith(ordinary.dir, { recursive: true });
+
+        const worktree = yield* build(queue);
+        yield* write(`${outside}/main/.git/worktrees/w/HEAD`);
+        yield* write(`${worktree.dir}/deep/w/.git`, `gitdir: ${outside}/main/.git/worktrees/w\n`);
+        yield* release(queue, worktree.leaseId);
+        // The worktree may be on a disk that is not connected now.
+        const repository = yield* build(queue);
+        yield* write(`${repository.dir}/main/.git/worktrees/w/gitdir`, `${outside}/away/w/.git\n`);
+        yield* release(queue, repository.leaseId);
+        const asked = yield* build(queue);
+        yield* release(queue, asked.leaseId, true);
+        const active = yield* build(queue);
+        return { ordinary, worktree, repository, asked, active };
+      }),
+    );
+    expect(yield* fs.exists(ordinary.dir)).toBe(false);
+
+    // None of these are on record, as after a crash. The last one is a link to other files.
+    const root = asked.dir.slice(0, asked.dir.lastIndexOf("/"));
+    const idle = `${root}/build-00000000-0000-4000-8000-000000000001`;
+    const linked = `${root}/build-00000000-0000-4000-8000-000000000002`;
+    const renamed = `${root}/kept-by-hand`;
+    yield* write(`${idle}/deep/artifact`);
+    yield* write(`${renamed}/artifact`);
+    yield* write(`${outside}/sentinel`, "safe");
+    yield* fs.symlink(outside, linked);
+
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const queue = yield* restart(0, 2);
+        expect(yield* kept(queue, worktree.dir)).toContain("a repository outside this folder");
+        expect(yield* kept(queue, repository.dir)).toContain("a Git worktree outside this folder");
+        expect(yield* kept(queue, asked.dir)).toContain("asked to keep it");
+        expect(yield* kept(queue, idle)).toContain("No build reservation names this folder");
+        expect(yield* kept(queue, active.dir)).toBeUndefined();
+        expect(yield* fs.readFileString(`${root}/why-these-folders-remain.txt`)).toMatch(
+          /^build-\S+: .*a repository outside this folder\.$/m,
+        );
+        expect(yield* fs.exists(active.dir)).toBe(true);
+      }),
+    );
+    yield* fs.remove(`${worktree.dir}/deep`, { recursive: true });
+    // The disk can get another device number when the computer restarts.
+    const saved = yield* fs.readFileString(recordFile);
+    yield* fs.writeFileString(recordFile, saved.replaceAll(/"identity":"\d+-/g, '"identity":"1-'));
+    yield* restart(6, 6).pipe(Effect.scoped);
+    expect(yield* fs.exists(active.dir)).toBe(false);
+    expect(yield* fs.exists(worktree.dir)).toBe(false);
+    expect(yield* fs.exists(idle)).toBe(true);
+    yield* restart(8, 6).pipe(Effect.scoped);
+    expect(yield* fs.exists(idle)).toBe(false);
+    for (const dir of [repository.dir, asked.dir, renamed, linked])
+      expect(yield* fs.exists(dir)).toBe(true);
+    expect(yield* fs.readFileString(`${outside}/sentinel`)).toBe("safe");
+
+    // Older versions drop `kept`, and never recorded output an agent asked to keep.
+    const older = JSON.parse(yield* fs.readFileString(recordFile)) as { kept?: unknown };
+    delete older.kept;
+    yield* fs.writeFileString(recordFile, JSON.stringify(older));
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const queue = yield* restart(20, 1);
+        // The date is saved before anything else happens, so a restart does not reset the wait.
+        expect(yield* fs.readFileString(recordFile)).toContain('"foundAt"');
+        for (let pass = 0; pass < 3; pass++) yield* queue(undefined);
+        const due = DateTime.formatIso(
+          DateTime.makeUnsafe(fixture.clock.currentTimeMillisUnsafe() + 7 * 24 * 60 * 60_000),
+        ).slice(0, 10);
+        expect(yield* kept(queue, asked.dir)).toContain(`deletes it after ${due}`);
+        expect(yield* fs.readFileString(`${root}/why-these-folders-remain.txt`)).toContain(due);
+      }),
+    );
+    yield* restart(26, 4).pipe(Effect.scoped);
+    expect(yield* fs.exists(asked.dir)).toBe(true);
+    yield* restart(28, 4).pipe(Effect.scoped);
+    expect(yield* fs.exists(asked.dir)).toBe(false);
+    expect(yield* fs.exists(repository.dir)).toBe(true);
+  }).pipe(Effect.scoped, Effect.provide(layerSupport)),
+);
+
+it.effect("retries build output it cannot check or delete less and less often", () =>
+  Effect.gen(function* () {
+    const fixture = yield* cleanupFixture;
+    const { fs, outside, clock, openFiles, owner, build, write, kept, release } = fixture;
+    const checkForReal = yield* BuildOpenFiles;
+    const queue = yield* fixture.start;
+
+    // Real lsof, where it is sure to exist.
+    if ((yield* HostProcess.Platform) === "darwin") {
+      openFiles.check = checkForReal;
+      const used = yield* build(queue);
+      yield* write(`${used.dir}/artifact`);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* fs.open(`${used.dir}/artifact`);
+          yield* release(queue, used.leaseId);
+          expect(yield* kept(queue, used.dir)).toContain("has files in it open");
+        }),
+      );
+      clock.minutes += 1;
+      yield* queue(undefined);
+      expect(yield* fs.exists(used.dir)).toBe(false);
+    }
+
+    // lsof that is missing, fails, or stops halfway.
+    let checks = 0;
+    let result: Effect.Effect<ProcessRunner.ProcessRunOutput, ProcessRunner.ProcessRunError>;
+    openFiles.check = (dir) => {
+      checks++;
+      return checkForReal(dir, () => result);
+    };
+    const ended = (code: number, stderr = "") =>
+      Effect.succeed({
+        stdout: "",
+        stderr,
+        code: ChildProcessSpawner.ExitCode(code),
+        timedOut: false,
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        stdoutInvalidUtf8: false,
+        stderrInvalidUtf8: false,
+      });
+    const unchecked = yield* build(queue);
+    result = Effect.fail(
+      new ProcessRunner.ProcessTimeoutError({
+        command: "lsof",
+        argumentCount: 0,
+        timeoutMs: 20_000,
+      }),
+    );
+    yield* release(queue, unchecked.leaseId);
+    expect(yield* kept(queue, unchecked.dir)).toContain("could not tell whether its files");
+    for (const [minutes, total, next] of [
+      [0, 1, ended(127, "lsof: not found")],
+      [1, 2, ended(1, "lsof: permission denied")],
+      [1, 2, ended(0)],
+      [1, 3, ended(0)],
+      [3, 3, ended(0)],
+      [1, 4, ended(0)],
+    ] as const) {
+      result = next;
+      clock.minutes += minutes;
+      yield* queue(undefined);
+      expect(checks).toBe(total);
+    }
+    expect(yield* fs.exists(unchecked.dir)).toBe(true);
+
+    // The queue answers while a check runs.
+    const checking = yield* Deferred.make<void>();
+    const checked = yield* Deferred.make<boolean>();
+    openFiles.check = () =>
+      Deferred.succeed(checking, undefined).pipe(Effect.andThen(Deferred.await(checked)));
+    clock.minutes += 8;
+    const pass = yield* Effect.forkChild(queue(undefined));
+    yield* Deferred.await(checking);
+    expect(yield* queue({ owner, input: { action: "list" } })).toMatchObject({ status: "listed" });
+    yield* Deferred.succeed(checked, false);
+    yield* Fiber.join(pass);
+    expect(yield* fs.exists(unchecked.dir)).toBe(false);
+    openFiles.check = () => Effect.succeed(false);
+
+    // Read-only folders go, and nothing they link to changes.
+    const readOnly = yield* build(queue);
+    yield* write(`${outside}/linked/artifact`);
+    yield* fs.link(`${outside}/linked/artifact`, `${readOnly.dir}/hard-link`);
+    yield* fs.chmod(`${outside}/linked/artifact`, 0o444);
+    yield* fs.chmod(`${outside}/linked`, 0o555);
+    yield* write(`${readOnly.dir}/mod/pkg/artifact`);
+    yield* fs.symlink(`${outside}/linked`, `${readOnly.dir}/mod/pkg/link`);
+    yield* fs.chmod(`${readOnly.dir}/mod/pkg`, 0o555);
+    yield* fs.chmod(`${readOnly.dir}/mod`, 0o555);
+    yield* release(queue, readOnly.leaseId);
+    expect(yield* fs.exists(readOnly.dir)).toBe(false);
+    expect((yield* fs.stat(`${outside}/linked`)).mode & 0o777).toBe(0o555);
+    expect((yield* fs.stat(`${outside}/linked/artifact`)).mode & 0o777).toBe(0o444);
+    yield* fs.chmod(`${outside}/linked`, 0o755);
+
+    // A disk mounted at the folder itself or inside it has its own device number.
+    const mounted = yield* build(queue);
+    yield* write(`${mounted.dir}/disk/artifact`);
+    const withDiskAt = (disk: string) =>
+      fixture.withUnpatchedFs(
+        {
+          lstat: (async (target: string, options: { bigint: true }) => {
+            const info = await NodeFSP.lstat(target, options);
+            if (target === disk || target.startsWith(`${disk}/`)) info.dev += 1n;
+            return info;
+          }) as typeof NodeFSP.lstat,
+        },
+        queue(undefined),
+      );
+    yield* queue({ owner, input: { action: "release", leaseId: mounted.leaseId } });
+    yield* withDiskAt(mounted.dir);
+    expect(yield* kept(queue, mounted.dir)).toContain("mounted at this folder");
+    clock.minutes += 1;
+    yield* withDiskAt(`${mounted.dir}/disk`);
+    expect(yield* kept(queue, mounted.dir)).toContain('mounted at "disk"');
+    clock.minutes += 2;
+    yield* queue(undefined);
+    expect(yield* fs.exists(mounted.dir)).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(layerSupport)),
+);
+
+it.effect("keeps the 7-day wait of an unrecorded build folder after a failed delete", () =>
+  Effect.gen(function* () {
+    const { fs, clock, openFiles, start, build, write, release, restart, withUnpatchedFs } =
+      yield* cleanupFixture;
+    const stray = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const queue = yield* start;
+        const { leaseId, dir } = yield* build(queue);
+        yield* release(queue, leaseId);
+        return dir.replace(/build-[^/]+$/, "build-00000000-0000-4000-8000-000000000001");
+      }),
+    );
+    yield* write(`${stray}/artifact`);
+    yield* restart(0, 2).pipe(Effect.scoped);
+    const queue = yield* restart(8, 1);
+    openFiles.check = () => Effect.succeed(true);
+    yield* queue(undefined);
+    expect(yield* fs.exists(stray)).toBe(true);
+    openFiles.check = () => Effect.succeed(false);
+    clock.minutes += 1;
+    const rm = vi.fn(async () => {
+      throw new Error("busy");
+    });
+    yield* withUnpatchedFs({ rm }, queue(undefined));
+    expect(rm).toHaveBeenCalledOnce();
+    // Someone started using it. File times are real, so the change is placed ahead of the clock.
+    clock.minutes += 2;
+    const changed = BigInt(clock.currentTimeMillisUnsafe());
+    yield* withUnpatchedFs(
+      {
+        lstat: (async (target: string, options: { bigint: true }) => {
+          const info = await NodeFSP.lstat(target, options);
+          if (target.endsWith("/artifact")) info.ctimeMs = changed;
+          return info;
+        }) as typeof NodeFSP.lstat,
+      },
+      queue(undefined),
+    );
+    expect(yield* fs.exists(stray)).toBe(true);
+    clock.minutes += 8 * 24 * 60;
+    yield* queue(undefined);
+    expect(yield* fs.exists(stray)).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(layerSupport)),
 );

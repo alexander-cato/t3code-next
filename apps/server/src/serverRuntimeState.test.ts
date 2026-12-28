@@ -174,6 +174,9 @@ describe("server ownership", () => {
         }),
       );
       assert.isFalse(ServerOwnership.isOtherServerOnBaseDir(baseDir, dev));
+      // A failed check cannot rule a server out.
+      yield* fs.writeFileString(path.join(userdata, "server-owner.sqlite"), "x".repeat(4096));
+      assert.isTrue(ServerOwnership.isOtherServerOnBaseDir(baseDir, dev));
     }).pipe(Effect.provide(layerOwnership)),
   );
 
