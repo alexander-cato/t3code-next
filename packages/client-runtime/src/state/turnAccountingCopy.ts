@@ -51,7 +51,7 @@ export function turnAccountingAmount(
 ): string {
   if (count.total === null) return "?";
   return count.turns < group.turns
-    ? `≥ ${formatTokens(count.total, locale, "down")}`
+    ? `≥\u00a0${formatTokens(count.total, locale, "down")}`
     : formatTokens(count.total, locale);
 }
 
