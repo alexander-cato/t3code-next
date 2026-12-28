@@ -13,6 +13,11 @@ import {
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import {
+  RESTART_CONTINUATION_DESCRIPTION,
+  RESTART_CONTINUATION_UNAVAILABLE,
+  supportsRestartContinuation,
+} from "@t3tools/client-runtime/state/server";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
@@ -2725,12 +2730,15 @@ function AgentFeedbackRow() {
 export function MaintenanceSettingsPanel() {
   const setting = useSearchableSetting();
   const gt = useGT();
+  const m = useMessages();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const { scope, environment, connectedEnvironments, configPending } = useSettingsScope();
   const environmentId = environment?.environmentId ?? null;
   const isEnvironmentScope = scope.environmentIds.length === 1 && environmentId !== null;
-  const hasServerTargets = connectedEnvironments.length > 0;
+  const canContinue =
+    connectedEnvironments.length > 0 &&
+    connectedEnvironments.every((target) => supportsRestartContinuation(target.serverConfig));
 
   return (
     <SettingsPageContainer>
@@ -2768,14 +2776,10 @@ export function MaintenanceSettingsPanel() {
           {...setting("continue-threads-after-server-update")}
           serverScoped
           settingKeys={["continueThreadsAfterServerUpdate"]}
-          description={gt`Automatically resume interrupted threads after an update, crash, or machine restart on the selected environments.`}
-          status={
-            !configPending && !hasServerTargets
-              ? gt`All selected connected environments must support restart continuation.`
-              : undefined
-          }
+          description={m(RESTART_CONTINUATION_DESCRIPTION)}
+          status={!configPending && !canContinue ? m(RESTART_CONTINUATION_UNAVAILABLE) : undefined}
           resetAction={
-            hasServerTargets &&
+            canContinue &&
             settings.continueThreadsAfterServerUpdate !==
               DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate ? (
               <SettingResetButton
@@ -2793,7 +2797,7 @@ export function MaintenanceSettingsPanel() {
             <ScopedSwitch
               settingKeys={["continueThreadsAfterServerUpdate"]}
               checked={settings.continueThreadsAfterServerUpdate}
-              disabled={!hasServerTargets}
+              disabled={!canContinue}
               onCheckedChange={(checked) =>
                 updateSettings({ continueThreadsAfterServerUpdate: Boolean(checked) })
               }

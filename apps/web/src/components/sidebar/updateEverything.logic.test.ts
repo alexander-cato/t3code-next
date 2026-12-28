@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   collectChannelSwitchTargets,
+  collectRestartingMachines,
   localSwitchBlockReason,
   collectServerUpdateTargets,
   describeUpdateCapsule,
@@ -41,7 +42,6 @@ function machine(
             : {}),
         },
       },
-      settings: { continueThreadsAfterServerUpdate: false },
     },
     connected: true,
     hostedByThisApp: false,
@@ -91,6 +91,20 @@ describe("resolveFleetTargetVersion", () => {
     expect(resolveFleetTargetVersion(offered, "0.1.15")).toBe(offered);
     expect(resolveFleetTargetVersion(offered, null)).toBe(offered);
   });
+});
+
+it("counts app-hosted servers only when this app restarts and skips offline machines", () => {
+  const local = machine("hosted", "0.0.40", "desktop-managed", { hostedByThisApp: true });
+  const remote = machine("remote", "0.0.40", "boot-service");
+  const offline = machine("offline", "0.0.40", "boot-service", { connected: false });
+  const machines = [local, remote, offline, machine("current", "0.0.41", "boot-service")];
+  expect(collectRestartingMachines(machines, [remote, offline], false)).toEqual([
+    remote.environmentId,
+  ]);
+  expect(collectRestartingMachines(machines, [local, remote, offline], true)).toEqual([
+    local.environmentId,
+    remote.environmentId,
+  ]);
 });
 
 describe("collectServerUpdateTargets", () => {

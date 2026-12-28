@@ -26,6 +26,11 @@ import {
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
 } from "@t3tools/contracts/settings";
 import { msg, part, plural, type Msg } from "gt-i18n";
+import {
+  RESTART_CONTINUATION_DESCRIPTION,
+  RESTART_CONTINUATION_UNAVAILABLE,
+  supportsRestartContinuation,
+} from "@t3tools/client-runtime/state/server";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -668,6 +673,9 @@ export function ServerSettingsScreen() {
 
   const toggle = (key: BooleanSettingKey, title: string, description: string) => {
     const lockedReason = managed(key);
+    const unavailable =
+      key === "continueThreadsAfterServerUpdate" &&
+      !targets.every((entry) => supportsRestartContinuation(entry.environment.serverConfig));
     const envOnlyNote =
       projectSelected &&
       !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey)
@@ -677,9 +685,11 @@ export function ServerSettingsScreen() {
       <>
         <ToggleRow
           title={title}
-          description={lockedReason ?? envOnlyNote}
+          description={
+            lockedReason ?? (unavailable ? m(RESTART_CONTINUATION_UNAVAILABLE) : envOnlyNote)
+          }
           value={uniform(key)}
-          disabled={disabledFor(key)}
+          disabled={unavailable || disabledFor(key)}
           onChange={(value) => write({ [key]: value } as ServerSettingsPatch)}
         />
         {failureFor(key)}
@@ -1058,7 +1068,7 @@ function MaintenanceSections(props: {
         {props.toggle(
           "continueThreadsAfterServerUpdate",
           m(msg("Continue after restart")),
-          m(msg("Resume interrupted threads after an update or restart.")),
+          m(RESTART_CONTINUATION_DESCRIPTION),
         )}
         {props.toggle(
           "keepAwakeWhileAgentsWork",

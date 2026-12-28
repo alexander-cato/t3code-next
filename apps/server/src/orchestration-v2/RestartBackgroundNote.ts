@@ -400,8 +400,13 @@ type ProviderTurnState = Pick<
   "runAttemptId" | "providerThreadId" | "status" | "promptDropped"
 >;
 
+type NoteSource = Pick<
+  OrchestrationV2Run,
+  "status" | "activeAttemptId" | "restartCancelledBackgroundWork" | "restartInterruptedAttemptId"
+>;
+
 export function isRestartNoteSource(
-  source: Pick<OrchestrationV2Run, "status" | "activeAttemptId" | "restartCancelledBackgroundWork">,
+  source: NoteSource,
   providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>,
 ): boolean {
   return isNoteSource(source, (attemptId) =>
@@ -410,7 +415,7 @@ export function isRestartNoteSource(
 }
 
 function isNoteSource(
-  source: Pick<OrchestrationV2Run, "status" | "activeAttemptId" | "restartCancelledBackgroundWork">,
+  source: NoteSource,
   attemptCancelled: (attemptId: OrchestrationV2Run["activeAttemptId"]) => boolean,
 ): boolean {
   return (
@@ -419,6 +424,7 @@ function isNoteSource(
       source.status === "waiting" ||
       source.status === "cancelled") &&
     (source.restartCancelledBackgroundWork?.length ?? 0) > 0 &&
+    source.restartInterruptedAttemptId !== source.activeAttemptId &&
     !attemptCancelled(source.activeAttemptId)
   );
 }
@@ -635,7 +641,7 @@ export function delegatedTaskResultRun(
   return executing ?? awaited.find((run) => run.status === "queued") ?? awaited[0] ?? taskRuns[0];
 }
 
-export function matchesRestartPromptBinding(
+export function matchesNativePromptBinding(
   thread: OrchestrationV2ProviderThread | undefined,
   attempt: OrchestrationV2RunAttempt,
   threadId: OrchestrationV2Run["threadId"],
@@ -649,10 +655,143 @@ export function matchesRestartPromptBinding(
     thread.status !== "closed" &&
     thread.status !== "archived" &&
     thread.providerInstanceId === attempt.providerInstanceId &&
-    thread.driver === "codex" &&
     thread.nativeThreadRef?.driver === thread.driver &&
     thread.nativeThreadRef.strength === "strong" &&
     thread.nativeThreadRef.nativeId === attempt.nativeThreadId
+  );
+}
+
+export function matchesRestartPromptBinding(
+  thread: OrchestrationV2ProviderThread | undefined,
+  attempt: OrchestrationV2RunAttempt,
+  threadId: OrchestrationV2Run["threadId"],
+) {
+  return thread?.driver === "codex" && matchesNativePromptBinding(thread, attempt, threadId);
+}
+
+/** The opening RPC and event ingestion run independently. A positive receipt
+ * can precede the very first snapshot. It never proves a completed turn. */
+export function confirmedOpeningWithoutTurn(
+  run: OrchestrationV2Run | undefined,
+  attempt: OrchestrationV2RunAttempt | undefined,
+  binding: OrchestrationV2ProviderThread | undefined,
+  turns: OrchestrationV2ThreadProjection["providerTurns"],
+) {
+  return (
+    attempt?.promptDelivery === "confirmed" &&
+    attempt.localPromptTurnId !== undefined &&
+    attempt.providerTurnId === null &&
+    run?.id === attempt.runId &&
+    run.activeAttemptId === attempt.id &&
+    run.rootNodeId === attempt.rootNodeId &&
+    run.providerThreadId === attempt.providerThreadId &&
+    run.providerInstanceId === attempt.providerInstanceId &&
+    (run.status === "running" || run.status === "cancelled") &&
+    attempt.status === run.status &&
+    matchesNativePromptBinding(binding, attempt, run.threadId) &&
+    !turns.some(
+      (turn) =>
+        turn.runAttemptId === attempt.id &&
+        (turn.id === attempt.localPromptTurnId || !retiredUnsentTurn(turn, attempt)),
+    )
+  );
+}
+
+// Only these drivers used the legacy ACP writer. New drivers have explicit receipts.
+const legacyAcpDrivers = new Set(["acpRegistry", "antigravity", "devin", "fx", "kiro"]);
+
+// Older writers kept no receipt, but a root reply moves the turn's cursor off its local
+// value. A wake for earlier work can move it too, so only a session's first turn proves it.
+function legacyClaudeReply(
+  attempt: OrchestrationV2RunAttempt | undefined,
+  turn: OrchestrationV2ProviderTurn,
+) {
+  const local = `turn:${attempt?.id}`;
+  const cursor = turn.nativeTurnRef?.nativeId;
+  return (
+    attempt !== undefined &&
+    turn.ordinal === 1 &&
+    attempt.localPromptTurnId === undefined &&
+    (attempt.promptDelivery === undefined || attempt.promptDelivery === "sending") &&
+    cursor != null &&
+    cursor !== local &&
+    !cursor.startsWith(`${local}:`)
+  );
+}
+
+/**
+ * Whether an interrupted turn may never have received its prompt, so continuing it is unsafe.
+ * Both legacy ACP and Claude can publish a weak cursor before sending any input.
+ */
+export function unconfirmedOpeningPrompt(
+  attempt: OrchestrationV2RunAttempt | undefined,
+  turns: OrchestrationV2ThreadProjection["providerTurns"],
+  turnItems: OrchestrationV2ThreadProjection["turnItems"],
+  attemptId: OrchestrationV2Run["activeAttemptId"] | undefined = attempt?.id,
+) {
+  const turn = latestProviderTurnForAttempt(turns, attemptId);
+  // Claude CLIs before 2.1.252 never acknowledge a prompt, but still complete its turn.
+  if (attempt?.promptDelivery === "unconfirmed")
+    return !(
+      turn?.nativeTurnRef?.driver === "claudeAgent" &&
+      turn.status === "completed" &&
+      !turn.promptDropped &&
+      turn.id === attempt.localPromptTurnId
+    );
+  if (!turn || turn.promptDropped) return false;
+  const unfinished =
+    turn.status === "running" || turn.status === "cancelled" || turn.status === "interrupted";
+  const driver = turn.nativeTurnRef?.driver;
+  if (driver === "claudeAgent" && unfinished)
+    return (
+      attempt?.id !== turn.runAttemptId ||
+      attempt.rootNodeId !== turn.nodeId ||
+      attempt.providerThreadId !== turn.providerThreadId ||
+      !(
+        (attempt.promptDelivery === "confirmed" && attempt.localPromptTurnId === turn.id) ||
+        legacyClaudeReply(attempt, turn)
+      )
+    );
+  if (
+    attempt?.promptDelivery !== "sending" ||
+    attempt.restartPromptDigest ||
+    turn.nativeTurnRef?.strength !== "weak" ||
+    !legacyAcpDrivers.has(turn.nativeTurnRef.driver) ||
+    turn.nodeId !== attempt.rootNodeId ||
+    turn.providerThreadId !== attempt.providerThreadId
+  )
+    return false;
+  if (unfinished) return true;
+  // fx steers issued a second prompt on the same turn. Its success could
+  // complete that turn while the original request was still outstanding.
+  return (
+    driver === "fx" &&
+    turn.status === "completed" &&
+    turnItems.some(
+      (item) =>
+        item.type === "user_message" &&
+        (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
+        item.runId === attempt.runId &&
+        item.nodeId === turn.nodeId &&
+        item.providerThreadId === turn.providerThreadId &&
+        item.providerTurnId === turn.id,
+    )
+  );
+}
+
+/**
+ * Whether an uncertain opening also holds independent new messages. A Claude turn without any
+ * receipt predates them, so it cannot be told apart from an ordinary stopped turn.
+ */
+export function openingPromptHoldsQueue(
+  ...[attempt, turns, turnItems, attemptId = attempt?.id]: Parameters<
+    typeof unconfirmedOpeningPrompt
+  >
+) {
+  return (
+    unconfirmedOpeningPrompt(attempt, turns, turnItems, attemptId) &&
+    (attempt?.promptDelivery === "unconfirmed" ||
+      latestProviderTurnForAttempt(turns, attemptId)?.nativeTurnRef?.driver !== "claudeAgent")
   );
 }
 
@@ -661,16 +800,36 @@ export function restartDeliveryAllowsWake(
   source: OrchestrationV2Run,
   projection: Pick<
     OrchestrationV2ThreadProjection,
-    "attempts" | "providerTurns" | "providerThreads"
+    "attempts" | "providerTurns" | "providerThreads" | "turnItems"
   >,
   fromPreparation: boolean,
 ): boolean {
-  if (source.restartContinuationOfRunId === undefined) return true;
   const attempt = projection.attempts.find(
     (item) => item.id === source.activeAttemptId && item.runId === source.id,
   );
-  if (attempt?.promptDelivery === "unconfirmed") return false;
+  if (
+    unconfirmedOpeningPrompt(
+      attempt,
+      projection.providerTurns,
+      projection.turnItems,
+      source.activeAttemptId,
+    ) ||
+    (attempt?.localPromptTurnId !== undefined && attempt.promptDelivery === "prepared")
+  )
+    return false;
   const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);
+  if (
+    attempt?.localPromptTurnId &&
+    attempt.promptDelivery === "confirmed" &&
+    (!turn || turn.promptDropped)
+  ) {
+    return confirmedOpeningWithoutTurn(
+      source,
+      attempt,
+      projection.providerThreads.find((row) => row.id === source.providerThreadId),
+      projection.providerTurns,
+    );
+  }
   // Codex can acknowledge the RPC before the turn reaches the projection. Only
   // admit verification here. The new start still needs the exact interrupted
   // native message, including the attempt-specific client ID and input digest.
@@ -687,7 +846,12 @@ export function restartDeliveryAllowsWake(
       matchesRestartPromptBinding(binding, attempt, source.threadId)
     );
   }
-  if (!fromPreparation || source.restartCancelledBackgroundWork?.length) return true;
+  if (
+    source.restartContinuationOfRunId === undefined ||
+    !fromPreparation ||
+    source.restartCancelledBackgroundWork?.length
+  )
+    return true;
   return (
     attempt !== undefined &&
     source.status === "cancelled" &&
@@ -699,14 +863,56 @@ export function restartDeliveryAllowsWake(
   );
 }
 
+// A user replacement keeps the run's lineage but owns a new message and attempt.
+export function isRestartContinuationMessage(
+  run: Pick<OrchestrationV2Run, "restartContinuationOfRunId" | "userMessageId">,
+): boolean {
+  return (
+    run.restartContinuationOfRunId !== undefined &&
+    run.userMessageId === `message:restart-continuation:${run.restartContinuationOfRunId}`
+  );
+}
+
+/** Reconciliation can park the same attempt more than once before it reaches the wire. */
+export function retiredUnsentTurn(
+  turn: OrchestrationV2ProviderTurn,
+  attempt: OrchestrationV2RunAttempt | undefined,
+) {
+  return (
+    attempt?.localPromptTurnId !== undefined &&
+    turn.runAttemptId === attempt.id &&
+    turn.nodeId === attempt.rootNodeId &&
+    turn.status === "cancelled" &&
+    turn.promptDropped === true
+  );
+}
+
+/** Undo transcript promotion only while this exact attempt is still unoffered. */
+export function restoreRestartQueue(run: OrchestrationV2Run): OrchestrationV2Run {
+  const { restartQueue, ...original } = run;
+  return {
+    ...original,
+    ...((restartQueue?.freshAfterRunId || restartQueue?.afterCaptureAttemptId) && { restartQueue }),
+    status: "queued",
+    queueHeld: true,
+    queueHoldReason: "restart",
+    ordinal: restartQueue?.queuedOrdinal ?? run.ordinal,
+    queuePosition: restartQueue?.position ?? run.ordinal,
+    startedAt: null,
+  };
+}
+
 /** The provider never accepted this continuation's prompt, so starting it again repeats nothing. */
 export function continuationFailedBeforePrompt(
-  run: Pick<OrchestrationV2Run, "status" | "activeAttemptId" | "restartContinuationOfRunId">,
+  run: Pick<
+    OrchestrationV2Run,
+    "status" | "activeAttemptId" | "restartContinuationOfRunId" | "userMessageId"
+  >,
   providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "promptDropped">>,
 ): boolean {
   return (
     run.status === "failed" &&
-    run.restartContinuationOfRunId !== undefined &&
+    isRestartContinuationMessage(run) &&
     !providerTurns.some(
       (turn) => turn.runAttemptId === run.activeAttemptId && isDeliveredProviderTurn(turn),
     )
@@ -916,7 +1122,7 @@ export function restartContinuationBlocked(
 }
 
 export function isRestartContinuationSource(
-  source: Pick<OrchestrationV2Run, "status" | "activeAttemptId" | "restartCancelledBackgroundWork">,
+  source: NoteSource,
   providerTurns: ReadonlyArray<
     Pick<OrchestrationV2ProviderTurn, "runAttemptId" | "ordinal" | "status">
   >,

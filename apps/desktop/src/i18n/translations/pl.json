@@ -194,7 +194,7 @@
   "5fffb30273be1bd7": ["CCode ", ["version"], " już się pobiera."],
   "3afb627bdc53c6f1": "Nowa wersja CCode jest gotowa do instalacji.",
   "ca1a9503ec337a71": ["CCode ", ["version"], " jest gotowy do instalacji."],
-  "833ca2f4b65e8f08": "CCode uruchomi się ponownie, aby ją zainstalować. Wszystkie uruchomione zadania zostaną przerwane.",
+  "aa33f8117dd58d1f": "CCode uruchomi się ponownie, aby zainstalować aktualizację. Jeśli ta opcja jest włączona, CCode spróbuje automatycznie wznowić wątki spełniające warunki. Sprawdź, czy we wstrzymanych wątkach są oczekujące prośby lub niepotwierdzone działania.",
   "5314beed6f0699b5": "Ta wersja CCode nie obsługuje historii migracji bazy danych. Użyj wersji, która ostatnio zapisała dane w tej bazie, lub zainstaluj zgodną aktualizację.",
   "6c7b288cc43cdcc9": [
     "Inny serwer CCode, na przykład usługa w tle, korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj ten serwer lub wykonaj `t3 update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `t3 service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `t3 service install` z aktualnego interfejsu CLI. Użyj `npx t3@latest`, jeśli polecenie `t3` nie istnieje lub jest nieaktualne, i do każdego polecenia przekaż `",

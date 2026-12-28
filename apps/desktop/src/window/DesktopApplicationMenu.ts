@@ -116,7 +116,11 @@ const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(functi
         version === null
           ? m(msg("A new version of CCode is ready to install."))
           : m(msg`CCode ${{ version }} is ready to install.`),
-      detail: m(msg("CCode will restart to install it. Any running tasks will be interrupted.")),
+      detail: m(
+        msg(
+          "CCode will restart to install the update. When enabled, CCode will try to resume eligible threads automatically. Check paused threads for pending requests or unconfirmed work.",
+        ),
+      ),
       buttons: [m(msg({ context: "button, restarts the app" })`Restart`), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,

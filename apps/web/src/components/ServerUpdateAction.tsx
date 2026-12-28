@@ -18,6 +18,7 @@ import {
   refusedUpdateReason,
   serverUpdateFailureText,
   splitMoreInfoLink,
+  UPDATE_RESTART_NOTICE,
   type ServerUpdateStage,
   type ServerUpdateState,
 } from "@t3tools/client-runtime/state/server";
@@ -155,6 +156,15 @@ export type ServerUpdateOutcome =
   | { readonly status: "updated" | "skipped" }
   | { readonly status: "failed"; readonly message: string };
 
+function confirmRestart(m: M, servers: ReadonlyArray<string>, desktop: boolean) {
+  const question = m(msg`Update and restart CCode on ${{ servers: servers.join(", ") }}?`);
+  const detail = desktop ? m(msg("Affected desktop apps will close and relaunch.")) : "";
+  return requestConfirmDialog(
+    [question, detail, m(UPDATE_RESTART_NOTICE)].filter(Boolean).join("\n\n"),
+    { initialFocus: "confirm" },
+  );
+}
+
 /** Toasts its success or failure unless `quiet`; never rejects. */
 export function useServerUpdate() {
   const m = useMessages();
@@ -246,15 +256,16 @@ export function ServerUpdatesAction({
       const available = eligible.filter(
         (target) => !pendingUpdateEnvironmentIds.has(target.environmentId),
       );
-      const desktopTargets = available.filter((target) => target.selfUpdate === "desktop-managed");
-      if (desktopTargets.length > 0) {
-        const confirmed =
-          (await requestConfirmDialog(
-            gt`Update the CCode desktop apps on ${{ servers: desktopTargets.map((target) => target.serverLabel).join(", ") }}? They will close and relaunch on those machines.`,
-            { initialFocus: "confirm" },
-          )) ?? true;
-        if (!confirmed) return;
-      }
+      const restarting = available.filter((target) => !target.trackOnly);
+      if (
+        restarting.length > 0 &&
+        !(await confirmRestart(
+          messages,
+          restarting.map((target) => target.serverLabel),
+          restarting.some((target) => target.selfUpdate === "desktop-managed"),
+        ))
+      )
+        return;
       await Promise.all(available.map((target) => update(target)));
     });
     pending.current = false;
@@ -380,16 +391,7 @@ export function ServerUpdateAction({
     ) {
       return;
     }
-    if (isDesktopAppUpdate) {
-      const confirmed =
-        (await requestConfirmDialog(
-          gt`Update the CCode desktop app that runs the ${{ serverLabel }}? It will close and relaunch on that machine.`,
-          { initialFocus: "confirm" },
-        )) ?? true;
-      if (!confirmed) {
-        return;
-      }
-    }
+    if (!(await confirmRestart(messages, [serverLabel], isDesktopAppUpdate))) return;
     if (!canUpdateServer(appAtomRegistry.get(sessionStateAtom))) return;
     await update({
       environmentId,
@@ -505,6 +507,8 @@ export function OutdatedServerUpdateAction({
   const gt = useGT();
   const update = useAtomCommand(updateOutdatedServer, { reportFailure: false });
   const handleUpdate = async () => {
+    if (pendingUpdateEnvironmentIds.has(environmentId)) return;
+    if (!(await confirmRestart(m, [serverLabel], false))) return;
     if (pendingUpdateEnvironmentIds.has(environmentId)) return;
     pendingUpdateEnvironmentIds.add(environmentId);
     const result = await update({

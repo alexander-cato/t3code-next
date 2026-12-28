@@ -246,20 +246,26 @@ function mergeAcpAppContext(
   return merged;
 }
 
+type RecoveryPaused = { readonly _tag: "RecoveryPaused" };
+
 const sendPromptWhenIdle = Effect.fnUntraced(function* <A>(
   turn: Pick<ActiveAcpTurn, "interrupted" | "finalized" | "lastProgressAt">,
   prompt: () => Effect.Effect<A, EffectAcpErrors.AcpError>,
   retryLimitPaused: Effect.Effect<boolean>,
   superseded: () => boolean,
-): Effect.fn.Return<A, EffectAcpErrors.AcpError> {
+  beforeSend?: Effect.Effect<void, RecoveryPaused>,
+  onBusy?: Effect.Effect<boolean>,
+): Effect.fn.Return<A, EffectAcpErrors.AcpError | RecoveryPaused> {
   // A Stop or a prompt-steer can land during the wait, so both are rechecked before each resend.
   const stopped = () => turn.interrupted || turn.finalized || superseded();
   let quietRetries = 0;
   let progressAt = turn.lastProgressAt;
   while (true) {
+    if (beforeSend) yield* beforeSend;
     const sent = yield* Effect.result(prompt());
     if (Result.isSuccess(sent)) return sent.success;
-    if (!isAgentBusyPromptError(sent.failure) || stopped()) return yield* sent.failure;
+    if (!isAgentBusyPromptError(sent.failure)) return yield* sent.failure;
+    if ((onBusy && !(yield* onBusy)) || stopped()) return yield* sent.failure;
     if (turn.lastProgressAt !== progressAt || (yield* retryLimitPaused)) {
       quietRetries = 0;
       progressAt = turn.lastProgressAt;
@@ -2160,6 +2166,8 @@ interface ActiveAcpTurn {
   foregroundIdle: Deferred.Deferred<void>;
   /** Counts the turn's prompts; only the latest one settles the turn. */
   promptSequence: number;
+  /** Only the opening prompt can establish delivery of the run's input. */
+  openingPrompt: "unoffered" | "offered" | "confirmed" | undefined;
   /** What the opening prompt carried, until the agent rejects that prompt. */
   openingInstructions: AcpDeliveredInstructions | undefined;
   /** The turn already resent a prompt after a resumable outcome failure. */
@@ -11155,6 +11163,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
         });
 
+        const confirmOpeningPrompt = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          if (context.openingPrompt !== "offered") return;
+          context.openingPrompt = "confirmed";
+          if (context.input.recordPromptDelivery)
+            yield* context.input.recordPromptDelivery(context.providerTurnId, "confirmed");
+        });
         const finalizeTurn = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           status: "completed" | "interrupted" | "failed" | "cancelled",
@@ -11163,6 +11177,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             readonly childTurnsContinue?: boolean;
             readonly threadDisposition?: "reusable" | "broken";
             readonly keepsBackgroundWork?: boolean;
+            readonly promptDropped?: true;
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
@@ -11175,12 +11190,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 toolStatus(tool.status) === "running" && flavor.toolOutlivesPrompt?.(tool) === true,
             );
           }
-          const settledStatus = context.interrupted ? "interrupted" : status;
+          const settledStatus = context.interrupted
+            ? "interrupted"
+            : context.openingPrompt === "unoffered" && status === "completed"
+              ? "failed"
+              : status;
           // Some agents answer the prompt only after the turn settles; a completed turn read it.
           if (settledStatus === "completed") confirmInstructions(context.openingInstructions);
           const threadDisposition = options?.threadDisposition ?? "reusable";
           context.finalizedStatus = settledStatus;
           context.finalized = true;
+          // ACP v2 can report completion before returning the prompt RPC.
+          // A later steer settling the turn cannot confirm the opening request.
+          if (settledStatus === "completed" && context.promptSequence === 1)
+            yield* confirmOpeningPrompt(context);
           yield* cancelUnsettledReplyVerification(context);
           const watchdog = context.inactivityWatchdog;
           context.inactivityWatchdog = undefined;
@@ -11316,7 +11339,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             flavor.executedModel === undefined
               ? undefined
               : yield* flavor.executedModel(context.nativeThreadId);
-          const settledTurn = providerTurnPayload(context, settledStatus, now);
+          const dropped =
+            context.openingPrompt === "unoffered" || options?.promptDropped
+              ? { promptDropped: true as const }
+              : {};
+          const settledTurn = { ...providerTurnPayload(context, settledStatus, now), ...dropped };
           const turn: OrchestrationV2ProviderTurn =
             executedModel === undefined
               ? settledTurn
@@ -11411,6 +11438,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     `terminal-failure:${context.providerTurnId}`,
                   ),
                   status: settledStatus,
+                  ...dropped,
                   ...(childTurnsContinue ? { childTurnsContinue: true } : {}),
                   failure: failure ?? makeProviderFailure({ class: "provider_error" }),
                   ...(context.providerRetry === undefined
@@ -11428,6 +11456,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   providerTurnId: context.providerTurnId,
                   runOrdinal: context.input.runOrdinal,
                   status: settledStatus,
+                  ...dropped,
                   failure: null,
                   threadDisposition,
                 },
@@ -12321,7 +12350,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context: ActiveAcpTurn,
           prompt: (
             superseded: () => boolean,
-          ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>,
+          ) => Effect.Effect<
+            EffectAcpSchema.PromptResponse,
+            EffectAcpErrors.AcpError | RecoveryPaused
+          >,
           settle: {
             readonly generation: number;
             readonly checkPromptOutcome: AcpPromptOutcomeCheck | undefined;
@@ -12617,6 +12649,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   rollbackOfferedAppContext();
                   if (context.finalized || superseded()) return;
                   const error = Cause.findError(cause);
+                  if (Result.isSuccess(error) && error.success._tag === "RecoveryPaused") {
+                    // The gate runs before the first offer or after an explicit
+                    // busy refusal. Neither put the prompt in native history.
+                    yield* finalizeTurn(
+                      context,
+                      "failed",
+                      makeProviderFailure({
+                        class: "validation_error",
+                        message:
+                          "Automatic recovery paused before the provider accepted this prompt. Review the thread before continuing.",
+                      }),
+                      { promptDropped: true },
+                    );
+                    return;
+                  }
                   // Native close rejects prompts cancelled before insertion with -32800.
                   const interrupted =
                     context.interrupted ||
@@ -12828,6 +12875,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     : turnInput,
                   requestedSessionId,
                 );
+            const compactSession = isCompactionMessage(turnInput.message)
+              ? flavor.compactSession
+              : undefined;
+            const sendsPrompt = !isContinuationTurn && compactSession === undefined;
+            const nativeTurnId = `${requestedSessionId}:turn:${turnInput.providerTurnOrdinal}`;
+            const providerTurnId = deriveProviderTurnId(nativeTurnId);
             if (!isContinuationTurn) {
               const freshlyResumed = yield* Ref.modify(
                 resumedSessionAwaitingFirstPrompt,
@@ -12857,13 +12910,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 }
               }
               // Before the turn is installed, so a failure leaves no active turn behind.
+              if (turnInput.beforePrompt) yield* turnInput.beforePrompt();
+              if (
+                sendsPrompt &&
+                turnInput.recordPromptDelivery &&
+                !(yield* turnInput.recordPromptDelivery(providerTurnId, "prepared"))
+              )
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver,
+                  detail: "The run stopped before the provider could receive its prompt.",
+                });
               yield* runsBareCommand
                 ? bareCommand.onSend
                 : (turnInput.onPromptOffer ?? Effect.void);
             }
             const startedAt = yield* DateTime.now;
-            const nativeTurnId = `${requestedSessionId}:turn:${turnInput.providerTurnOrdinal}`;
-            const providerTurnId = deriveProviderTurnId(nativeTurnId);
             const completed = yield* Deferred.make<void, never>();
             const promptWireSettled = yield* Deferred.make<void, never>();
             const promptDispatched = yield* Deferred.make<void, never>();
@@ -12958,6 +13019,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               promptDispatched,
               foregroundIdle: yield* Deferred.make<void>(),
               promptSequence: 0,
+              openingPrompt: sendsPrompt ? "unoffered" : undefined,
               openingInstructions: promptParts?.sentInstructions,
               outcomeResumed: false,
               promptSentAt: null,
@@ -13197,9 +13259,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 promptDispatched,
               ).pipe(Effect.forkIn(sessionScope));
             }
-            const compactSession = isCompactionMessage(turnInput.message)
-              ? flavor.compactSession
-              : undefined;
             const initialAppContext =
               promptParts !== null && promptParts.appContextEntries.length > 0
                 ? {
@@ -13210,18 +13269,61 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     sequence: ++context.appContextSequence,
                   }
                 : undefined;
+            // This fiber outlives startTurn. A busy refusal can also delay a retry
+            // until after the project or provider policy has changed.
+            const beforeSend = Effect.fn("AcpAdapter.beforeSend")(function* (
+              superseded: () => boolean,
+            ) {
+              const stopped = () => context.interrupted || context.finalized || superseded();
+              if (
+                stopped() ||
+                (turnInput.canDispatchRecoveryPrompt &&
+                  !(yield* turnInput.canDispatchRecoveryPrompt)) ||
+                stopped() ||
+                (sendsPrompt &&
+                  turnInput.recordPromptDelivery &&
+                  !(yield* turnInput.recordPromptDelivery(providerTurnId, "unconfirmed"))) ||
+                (yield* Ref.get(runtimeCallbackGeneration)) !== promptGeneration ||
+                stopped()
+              )
+                return yield* Effect.fail({ _tag: "RecoveryPaused" } as const);
+            });
+            // The close and inactivity paths can settle a turn without returning
+            // through followPrompt. Keep evidence only for the opening request.
+            const rejected = Effect.suspend(() => {
+              if (context.finalized) return Effect.succeed(false);
+              context.openingPrompt = "unoffered";
+              return (
+                turnInput.recordPromptDelivery?.(providerTurnId, "prepared") ?? Effect.succeed(true)
+              );
+            });
             yield* followPrompt(
               context,
               (superseded) =>
                 compactSession === undefined
                   ? sendPromptWhenIdle(
                       context,
-                      () => runtime.prompt({ prompt: promptParts!.prompt }, promptOptions),
+                      () => {
+                        context.openingPrompt = "offered";
+                        return runtime.prompt({ prompt: promptParts!.prompt }, promptOptions);
+                      },
                       busyRetryLimitPaused(context),
                       superseded,
+                      beforeSend(superseded),
+                      rejected,
+                    ).pipe(
+                      Effect.tap((response) =>
+                        !context.finalized &&
+                        response.stopReason !== "cancelled" &&
+                        response.stopReason !== "refusal" &&
+                        response.stopReason !== "error"
+                          ? confirmOpeningPrompt(context)
+                          : Effect.void,
+                      ),
                     )
-                  : Deferred.succeed(context.promptDispatched, undefined).pipe(
-                      Effect.andThen(compactSession.compact(runtime, requestedSessionId)),
+                  : beforeSend(superseded).pipe(
+                      Effect.andThen(Deferred.succeed(context.promptDispatched, undefined)),
+                      Effect.andThen(() => compactSession.compact(runtime, requestedSessionId)),
                       Effect.as({
                         stopReason: "end_turn",
                       } satisfies EffectAcpSchema.PromptResponse),

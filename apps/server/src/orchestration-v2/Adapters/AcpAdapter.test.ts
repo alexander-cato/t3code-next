@@ -4053,33 +4053,63 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("delivers a follow-up the agent rejects while it is still processing", () =>
-    Effect.gen(function* () {
-      let promptCalls = 0;
-      const rejected = yield* Deferred.make<void>();
-      const acp = yield* openInactivityHarness({
-        runtime: {
-          onPrompt: () =>
-            ++promptCalls === 2
-              ? Deferred.succeed(rejected, undefined).pipe(
-                  Effect.andThen(
-                    Effect.fail(
-                      EffectAcpErrors.AcpRequestError.internalError(
-                        "Agent is already processing. Use steer() or followUp() to queue messages, or wait for completion.",
-                      ),
-                    ),
-                  ),
-                )
-              : Effect.succeed(END_TURN),
-        },
-      });
-      assert.equal((yield* acp.thread.turn("turn 1")).terminal.status, "completed");
-      const t2 = yield* acp.thread.startTurn("turn 2");
-      yield* Deferred.await(rejected);
-      yield* TestClock.adjust("1 minute");
-      assert.equal((yield* t2.awaitTerminal()).status, "completed");
-      assert.equal(promptCalls, 3);
-    }).pipe(Effect.provide(layerTest)),
+  it.effect.each(["retry", "stop", "close", "watchdog", "lost reply"])(
+    "tracks a busy follow-up through %s",
+    (decision) =>
+      Effect.gen(function* () {
+        let calls = 0;
+        const rejected = yield* Deferred.make<void>();
+        const cancelled = yield* Deferred.make<void>();
+        const closed = yield* Deferred.make<void>();
+        const close = decision === "close";
+        const busyCall = close ? 1 : 2;
+        const acp = yield* openAcpHarness({
+          continuation: close,
+          flavor: {
+            followAgentWorkState: close,
+            promptInactivityTimeout: decision === "watchdog" ? "500 millis" : "15 minutes",
+          },
+          runtime: {
+            onCancel: () => Deferred.succeed(cancelled, undefined).pipe(Effect.asVoid),
+            onCloseSession: () => Deferred.succeed(closed, undefined).pipe(Effect.as({})),
+            onPrompt: Effect.fnUntraced(function* () {
+              calls++;
+              if (calls === busyCall) {
+                yield* Deferred.succeed(rejected, undefined);
+                return yield* EffectAcpErrors.AcpRequestError.internalError(
+                  "Agent is already processing.",
+                );
+              }
+              if (calls === 3 && decision === "lost reply")
+                return yield* acpTransportError("Reply lost after delivery");
+              return END_TURN;
+            }),
+          },
+        });
+        if (!close) assert.equal((yield* acp.thread.turn("turn 1")).terminal.status, "completed");
+        const next = yield* acp.thread.startTurn("turn 2");
+        yield* Deferred.await(rejected);
+        const stop = decision === "stop" || close;
+        if (stop) {
+          yield* TestClock.adjust("1 millis");
+          const stopping = yield* Effect.forkChild(
+            next.interrupt({ requestRuntimeRestart: close }),
+          );
+          yield* Deferred.await(close ? closed : cancelled);
+          yield* TestClock.adjust("1 second");
+          yield* Fiber.join(stopping);
+        } else {
+          yield* TestClock.adjust("2 seconds");
+        }
+        const terminal = yield* next.awaitTerminal();
+        assert.equal(
+          terminal.status,
+          stop ? "interrupted" : decision === "retry" ? "completed" : "failed",
+        );
+        const unsent = stop || decision === "watchdog";
+        assert.equal(terminal.promptDropped === true, unsent);
+        assert.equal(calls, unsent ? busyCall : busyCall + 1);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("holds the inactivity timeout while the agent waits on an approval", () =>
