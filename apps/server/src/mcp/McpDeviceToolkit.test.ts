@@ -29,9 +29,11 @@ import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as Resources from "../orchestrators/OrchestratorResources.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -1320,5 +1322,136 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
       yield* queue(undefined);
       expect(yield* fs.exists(fifth.outputDir)).toBe(false);
     }
+  }).pipe(Effect.provide(layerSupport)),
+);
+
+it.effect("runs a second build only with room, keeping saved leases and output apart", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const real = yield* ThreadManagementService.ThreadManagementService;
+    const host = yield* HostResources.HostResources;
+    const probes = yield* HostResources.HostSystemProbes;
+    const file = stateDir + "/build-queue.json";
+    const [a, b, c, d] = ["a", "b", "c", "d"].map((id) => ThreadId.make(id)) as [
+      ThreadId,
+      ThreadId,
+      ThreadId,
+      ThreadId,
+    ];
+    let free = 30;
+    let load = 1;
+    let memory = 48;
+    const warned: string[] = [];
+    const start = makeBuildQueue().pipe(
+      Effect.provideService(BuildDisk, async () => free),
+      Effect.provideService(HostResources.HostSystemProbes, { ...probes, loadavg: () => [load] }),
+      Effect.provideService(HostResources.HostResources, {
+        ...host,
+        read: Effect.map(host.read, (snapshot) => ({
+          ...snapshot,
+          availableMemoryBytes: memory * 2 ** 30,
+        })),
+      }),
+      Effect.provideService(ThreadManagementService.ThreadManagementService, {
+        ...real,
+        getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+        dispatch: (command) =>
+          Effect.sync(() => {
+            if (command.type === "message.dispatch" && command.notification)
+              warned.push(command.threadId);
+            return { sequence: 1, storedEvents: [] };
+          }),
+      }),
+    );
+    const reserve = (id: ThreadId, input: { native?: boolean; minFreeGiB?: number } = {}) => ({
+      owner: McpToolAccessTestkit.liveThreadShell(id),
+      input: { action: "reserve" as const, kind: "build" as const, ...input },
+    });
+    // Written by the version that allowed one build.
+    const saved = (id: ThreadId, minFreeGiB: number, stopFreeGiB: number, digit: string) => ({
+      leaseId: `build-${digit.repeat(36)}`,
+      threadId: id,
+      runId: null,
+      projectId,
+      minFreeGiB,
+      stopFreeGiB,
+      keepOutput: false,
+    });
+    yield* fs.makeDirectory(stateDir, { recursive: true });
+    yield* fs.writeFileString(
+      file,
+      JSON.stringify({
+        line: [saved(b, 18, 13, "b"), saved(c, 18, 13, "c")],
+        held: {
+          ...saved(a, 10, 5, "a"),
+          folder: `build-${"0".repeat(36)}`,
+          identity: "1-1-1",
+          until: 60 * 60_000,
+          confirmed: true,
+          wake: false,
+          warned: false,
+        },
+        pending: [],
+      }),
+    );
+    const bOutput = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const queue = yield* start;
+        expect(yield* queue(undefined)).toMatchObject({
+          leases: [{ threadId: a }],
+          queue: [{ threadId: b, reason: "Waiting for the active native build." }, { threadId: c }],
+        });
+        const suite = reserve(b, { native: false });
+        expect(yield* queue(suite)).toMatchObject({
+          reason: expect.stringContaining("Waiting to see"),
+        });
+        load = 7;
+        yield* TestClock.adjust("3 minutes");
+        // Both budgets plus the higher floor: 5 + 5 + 13.
+        free = 22;
+        expect(yield* queue(suite)).toMatchObject({
+          reason: expect.stringContaining("need 23 GiB"),
+        });
+        free = 23;
+        expect(yield* queue(suite)).toMatchObject({ reason: expect.stringContaining("too busy") });
+        load = 0;
+        expect(yield* queue(suite)).toMatchObject({
+          reason: expect.stringContaining("Cannot measure"),
+        });
+        load = 1;
+        memory = 15;
+        expect(yield* queue(suite)).toMatchObject({
+          reason: expect.stringContaining("free memory"),
+        });
+        // A request that would fit does not pass the head of the line.
+        expect(yield* queue(reserve(d, { native: false, minFreeGiB: 1 }))).toMatchObject({
+          status: "queued",
+          position: 3,
+        });
+        memory = 48;
+        const second = yield* queue(suite);
+        if (second.status !== "reserved" || !second.outputDir) throw new Error("Expected a lease");
+        yield* fs.writeFileString(second.outputDir + "/artifact", "compiled");
+        expect(yield* queue(reserve(c, { native: false }))).toMatchObject({ status: "queued" });
+        expect(yield* Effect.isFailure(queue(reserve(b, { native: true })))).toBe(true);
+        expect(yield* Effect.isFailure(queue(reserve(b, { minFreeGiB: 20 })))).toBe(true);
+        return second.outputDir;
+      }),
+    );
+    const queue = yield* start;
+    expect(yield* queue(undefined)).toMatchObject({
+      leases: [{ threadId: a }, { threadId: b }],
+      queue: [{ threadId: c }, { threadId: d }],
+    });
+    free = 12;
+    yield* queue(undefined);
+    expect(warned).toEqual([a, b]);
+    yield* queue({
+      owner: reserve(a).owner,
+      input: { action: "release", leaseId: `build-${"a".repeat(36)}` },
+    });
+    expect(yield* fs.readFileString(bOutput + "/artifact")).toBe("compiled");
+    expect(yield* queue(undefined)).toMatchObject({ leases: [{ threadId: b }] });
   }).pipe(Effect.provide(layerSupport)),
 );
