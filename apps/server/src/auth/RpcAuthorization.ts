@@ -383,7 +383,10 @@ const requiredScopesForRpcCall = (
   if (method === WS_METHODS.serverRetryResourceTelemetry) {
     return [AuthEnvironmentMaintainScope, AuthDiagnosticsReadScope];
   }
-  if (method === WS_METHODS.serverGetWrappedHistory || method === WS_METHODS.serverGetTurnAccounting) {
+  if (
+    method === WS_METHODS.serverGetWrappedHistory ||
+    method === WS_METHODS.serverGetTurnAccounting
+  ) {
     return [AuthDiagnosticsReadScope, AuthOrchestrationReadScope];
   }
   if (method === WS_METHODS.assetsCreateUrl) {

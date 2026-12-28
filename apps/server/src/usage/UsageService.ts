@@ -2806,11 +2806,11 @@ export const make = Effect.gen(function* () {
     by: TurnAccountingBy,
   ) {
     const now = yield* Clock.currentTimeMillis;
-    const since = new Date(now - 24 * 3_600_000).toISOString();
-    const until = new Date(now).toISOString();
+    const since = DateTime.formatIso(DateTime.makeUnsafe(now - 24 * 3_600_000));
+    const until = DateTime.formatIso(DateTime.makeUnsafe(now));
     // Every turn event also moves its thread's updated_at, so older threads hold no recent turns.
     // The spare hour covers a completion stamped slightly after its event.
-    const threadsSince = new Date(now - 25 * 3_600_000).toISOString();
+    const threadsSince = DateTime.formatIso(DateTime.makeUnsafe(now - 25 * 3_600_000));
     const { key, label } = TURN_ACCOUNTING_COLUMNS[by];
     const rows = yield* sql<TurnAccountingRow>`
       WITH recent AS MATERIALIZED (

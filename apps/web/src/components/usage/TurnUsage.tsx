@@ -18,6 +18,7 @@ import { useEnvironmentScopes } from "../../state/session";
 import { openThread } from "../../workspaceActions";
 import { Button } from "../ui/button";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 /** Who used the tokens. `label` names the environment when several are shown. */
 export function TurnUsage(props: {
@@ -123,16 +124,24 @@ function TurnUsageSection({
                       className="relative border-b border-border/50 text-right whitespace-nowrap text-muted-foreground tabular-nums transition-colors hover:bg-muted/50 has-focus-visible:bg-muted/50"
                     >
                       <td className="py-2.5 pl-2 text-left whitespace-normal">
-                        <button
-                          type="button"
-                          title={by === "thread" ? undefined : gt`Open the most recent thread`}
-                          onClick={() =>
-                            openThread(router, { environmentId, threadId: group.threadId })
-                          }
-                          className="text-left text-foreground outline-none after:absolute after:inset-0"
-                        >
-                          {title}
-                        </button>
+                        <Tooltip disabled={by === "thread"}>
+                          <TooltipTrigger
+                            render={
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openThread(router, { environmentId, threadId: group.threadId })
+                                }
+                                className="text-left text-foreground outline-none after:absolute after:inset-0"
+                              />
+                            }
+                          >
+                            {title}
+                          </TooltipTrigger>
+                          <TooltipPopup>
+                            <T>Open the most recent thread</T>
+                          </TooltipPopup>
+                        </Tooltip>
                         {notes ? <p className="mt-0.5 text-xs">{notes}</p> : null}
                       </td>
                       <td className="py-2.5 pl-6">{group.turns.toLocaleString(locale)}</td>
@@ -158,7 +167,7 @@ function TurnUsageSection({
             <p>
               <T>
                 Main-agent turns only. Subagents and deleted threads are not counted. ≥ means some
-                turns did not report a count, and — means none did.
+                turns did not report a count, and ? means none did.
               </T>
               {expanded && usage.hasMore ? (
                 <>

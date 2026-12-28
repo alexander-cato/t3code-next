@@ -55,7 +55,7 @@ function TurnUsageSection({
   const usage = result._tag === "Success" ? result.value : null;
   const groups = usage?.groups ?? [];
   const shown = expanded ? groups : groups.slice(0, TURN_ACCOUNTING_PREVIEW);
-  const explanation = gt`Main-agent turns only. Subagents and deleted threads are not counted. ≥ means some turns did not report a count, and — means none did.`;
+  const explanation = gt`Main-agent turns only. Subagents and deleted threads are not counted. ≥ means some turns did not report a count, and ? means none did.`;
 
   return (
     <SettingsSection

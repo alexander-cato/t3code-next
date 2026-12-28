@@ -4,7 +4,7 @@ import type {
   TurnAccountingGroup,
 } from "@t3tools/contracts/usage";
 import { formatTokens } from "@t3tools/shared/usageFormat";
-import { msg, part, plural, type M } from "gt-i18n";
+import { msg, part, plural, type M, type Msg } from "gt-i18n";
 
 /** Groups shown before "Show more". */
 export const TURN_ACCOUNTING_PREVIEW = 5;
@@ -17,12 +17,12 @@ export const TURN_ACCOUNTING_VIEWS = [
   { value: "attempt", label: msg({ context: "first try or retry of a turn" })`Attempt` },
 ] satisfies ReadonlyArray<{ readonly value: TurnAccountingBy; readonly label: unknown }>;
 
-const KEY_LABELS: Record<string, string> = {
+const KEY_LABELS: Record<string, string | Msg> = {
   coordination: msg("Coordination"),
   execution: msg("Task work"),
   review: msg("Pull request review"),
   initial: msg("First try"),
-  retry: msg("Retry"),
+  retry: msg({ context: "a repeated attempt at a turn" })`Retry`,
   steering_restart: msg("Restarted to steer"),
   provider_recovery: msg("Provider recovery"),
 };
@@ -48,7 +48,7 @@ export function turnAccountingAmount(
   group: TurnAccountingGroup,
   locale: string,
 ): string {
-  if (count.total === null) return "—";
+  if (count.total === null) return "?";
   const tokens = formatTokens(count.total, locale);
   return count.turns < group.turns || group.partial > 0 ? `≥ ${tokens}` : tokens;
 }
@@ -58,9 +58,7 @@ export function turnAccountingNotes(group: TurnAccountingGroup, resolve: M): str
   const { retries, turns, unfinished } = group;
   const reported = group.complete + group.partial;
   return [
-    reported < turns
-      ? resolve(msg`${{ reported }} of ${{ turns }} turns reported tokens`)
-      : null,
+    reported < turns ? resolve(msg`${{ reported }} of ${{ turns }} turns reported tokens`) : null,
     unfinished > 0 ? resolve(msg`${{ unfinished }} did not finish`) : null,
     retries > 0
       ? resolve(
