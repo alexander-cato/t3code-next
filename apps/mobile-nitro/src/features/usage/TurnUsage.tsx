@@ -1,4 +1,5 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import {
   TURN_ACCOUNTING_PREVIEW,
   TURN_ACCOUNTING_VIEWS,
@@ -17,6 +18,7 @@ import { useState } from "react";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { serverEnvironment, useEnvironmentScopes } from "../../state/server.ts";
+import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -49,13 +51,16 @@ function TurnUsageSection({
   const locale = useFormattingLocale();
   const [by, setBy] = useState<TurnAccountingBy>("thread");
   const [expanded, setExpanded] = useState(false);
-  const result = useAtomValue(serverEnvironment.turnAccounting({ environmentId, input: { by } }));
-  const usage = result._tag === "Success" ? result.value : null;
+  const query = serverEnvironment.turnAccounting({ environmentId, input: { by } });
+  const result = useAtomValue(query);
+  const retry = useAtomRefresh(query);
+  const usage = selectEnvironmentQueryData(result);
+  const failed = result._tag === "Failure";
   const groups = usage?.groups ?? [];
   const shown = expanded ? groups : groups.slice(0, TURN_ACCOUNTING_PREVIEW);
   const explanation = m(
     msg(
-      "Main-agent turns only. Subagents and deleted threads are not counted. ≥ means some turns did not report a count, and ? means none did.",
+      "Tokens that providers reported for finished turns, including subagents. Hidden providers are counted, and deleted threads are not. ≥ means some tokens were not reported, and ? means none were.",
     ),
   );
 
@@ -86,7 +91,31 @@ function TurnUsageSection({
             compact
           />
         </View>
-        {usage === null || groups.length === 0 ? (
+        {failed ? (
+          <View
+            layout={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 12,
+              paddingLeft: 16,
+              paddingRight: 16,
+              paddingTop: 8,
+            }}
+          >
+            <Text fontSize={14} color={theme.warning} numberOfLines={0} layout={{ flex: 1 }}>
+              {usage === null
+                ? m(msg("Turn usage is unavailable."))
+                : m(msg("Could not refresh. These counts are out of date."))}
+            </Text>
+            <Button
+              label={m(msg("Try again"))}
+              tone="secondary"
+              disabled={result.waiting}
+              onPress={retry}
+            />
+          </View>
+        ) : null}
+        {failed && usage === null ? null : usage === null || groups.length === 0 ? (
           <Text
             fontSize={14}
             color={theme.secondary}
@@ -94,11 +123,9 @@ function TurnUsageSection({
             numberOfLines={0}
             layout={{ padding: 24 }}
           >
-            {usage !== null
-              ? m(msg("No turns finished in the last 24 hours."))
-              : result._tag === "Failure"
-                ? m(msg("Turn usage is unavailable."))
-                : m(msg("Loading…"))}
+            {usage === null
+              ? m(msg("Loading…"))
+              : m(msg("No turns finished in the last 24 hours."))}
           </Text>
         ) : (
           <View layout={{ paddingTop: 8 }}>

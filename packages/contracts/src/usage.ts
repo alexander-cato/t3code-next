@@ -219,7 +219,7 @@ export type TurnAccountingBy = typeof TurnAccountingBy.Type;
 
 export const TurnAccountingInput = Schema.Struct({ by: TurnAccountingBy });
 
-/** `total` is null when no turn reported this count. Fewer `turns` than the group has means a lower bound. */
+/** `total` is null when no turn reported this count. `turns` reported all of theirs, so fewer than the group has means a lower bound. */
 export const TurnAccountingCount = Schema.Struct({
   total: Schema.NullOr(NonNegativeInt),
   turns: NonNegativeInt,
@@ -247,7 +247,11 @@ export const TurnAccountingGroup = Schema.Struct({
 });
 export type TurnAccountingGroup = typeof TurnAccountingGroup.Type;
 
-/** Main-agent turns that ended in the last 24 hours, largest group first. Holds no prompts or replies. */
+/**
+ * Turns that ended in the last 24 hours, largest group first. A provider's own subagents count
+ * toward the thread that started them; a delegated task is its own thread. Grouped by model, a turn
+ * counts in each group its tokens fall in. Holds no prompts or replies.
+ */
 export const TurnAccounting = Schema.Struct({
   groups: Schema.Array(TurnAccountingGroup),
   hasMore: Schema.Boolean,

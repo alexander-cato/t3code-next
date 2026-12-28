@@ -25,6 +25,7 @@ const KEY_LABELS: Record<string, string | Msg> = {
   retry: msg({ context: "a repeated attempt at a turn" })`Retry`,
   steering_restart: msg("Restarted to steer"),
   provider_recovery: msg("Provider recovery"),
+  subagent: msg("Subagents"),
 };
 
 export function turnAccountingTitle(
@@ -42,15 +43,16 @@ export function turnAccountingTitle(
   return known === undefined ? group.key : resolve(known);
 }
 
-/** A lower bound when some of the group's turns did not report the whole count. */
+/** A lower bound when some of the group's turns did not report the whole count, subagents included. */
 export function turnAccountingAmount(
   count: TurnAccountingCount,
   group: TurnAccountingGroup,
   locale: string,
 ): string {
   if (count.total === null) return "?";
-  const tokens = formatTokens(count.total, locale);
-  return count.turns < group.turns || group.partial > 0 ? `≥ ${tokens}` : tokens;
+  return count.turns < group.turns
+    ? `≥ ${formatTokens(count.total, locale, "down")}`
+    : formatTokens(count.total, locale);
 }
 
 /** What needs saying beyond the counts. Empty for a group whose turns all finished and reported. */

@@ -1,4 +1,5 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import {
   TURN_ACCOUNTING_PREVIEW,
   TURN_ACCOUNTING_VIEWS,
@@ -49,8 +50,11 @@ function TurnUsageSection({
   const router = useRouter();
   const [by, setBy] = useState<TurnAccountingBy>("thread");
   const [expanded, setExpanded] = useState(false);
-  const result = useAtomValue(serverEnvironment.turnAccounting({ environmentId, input: { by } }));
-  const usage = result._tag === "Success" ? result.value : null;
+  const query = serverEnvironment.turnAccounting({ environmentId, input: { by } });
+  const result = useAtomValue(query);
+  const retry = useAtomRefresh(query);
+  const usage = selectEnvironmentQueryData(result);
+  const failed = result._tag === "Failure";
   const groups = usage?.groups ?? [];
   const shown = expanded ? groups : groups.slice(0, TURN_ACCOUNTING_PREVIEW);
 
@@ -80,14 +84,25 @@ function TurnUsageSection({
           ))}
         </ToggleGroup>
       </div>
+      {failed ? (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 text-sm text-warning-foreground"
+        >
+          {usage === null
+            ? gt`Turn usage is unavailable.`
+            : gt`Could not refresh. These counts are out of date.`}
+          <Button size="xs" variant="outline" disabled={result.waiting} onClick={retry}>
+            <T>Try again</T>
+          </Button>
+        </div>
+      ) : null}
       {usage === null || groups.length === 0 ? (
-        <p className="py-6 text-center text-sm text-muted-foreground">
-          {usage !== null
-            ? gt`No turns finished in the last 24 hours.`
-            : result._tag === "Failure"
-              ? gt`Turn usage is unavailable.`
-              : gt`Loading…`}
-        </p>
+        failed && usage === null ? null : (
+          <p className="py-6 text-center text-sm text-muted-foreground">
+            {usage === null ? gt`Loading…` : gt`No turns finished in the last 24 hours.`}
+          </p>
+        )
       ) : (
         <>
           <div className="overflow-x-auto">
@@ -123,7 +138,7 @@ function TurnUsageSection({
                       key={group.key ?? ""}
                       className="relative border-b border-border/50 text-right whitespace-nowrap text-muted-foreground tabular-nums transition-colors hover:bg-muted/50 has-focus-visible:bg-muted/50"
                     >
-                      <td className="py-2.5 pl-2 text-left whitespace-normal">
+                      <td className="min-w-40 py-2.5 pl-2 text-left whitespace-normal">
                         <Tooltip disabled={by === "thread"}>
                           <TooltipTrigger
                             render={
@@ -136,7 +151,7 @@ function TurnUsageSection({
                               />
                             }
                           >
-                            {title}
+                            <span className="line-clamp-2 wrap-anywhere">{title}</span>
                           </TooltipTrigger>
                           <TooltipPopup>
                             <T>Open the most recent thread</T>
@@ -166,8 +181,9 @@ function TurnUsageSection({
           <div className="flex items-start justify-between gap-3 text-xs text-muted-foreground">
             <p>
               <T>
-                Main-agent turns only. Subagents and deleted threads are not counted. ≥ means some
-                turns did not report a count, and ? means none did.
+                Tokens that providers reported for finished turns, including subagents. Hidden
+                providers are counted, and deleted threads are not. ≥ means some tokens were not
+                reported, and ? means none were.
               </T>
               {expanded && usage.hasMore ? (
                 <>

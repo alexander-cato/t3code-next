@@ -1,4 +1,5 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import {
   TURN_ACCOUNTING_PREVIEW,
   TURN_ACCOUNTING_VIEWS,
@@ -51,11 +52,14 @@ function TurnUsageSection({
   const openThread = useOpenThread();
   const [by, setBy] = useState<TurnAccountingBy>("thread");
   const [expanded, setExpanded] = useState(false);
-  const result = useAtomValue(serverEnvironment.turnAccounting({ environmentId, input: { by } }));
-  const usage = result._tag === "Success" ? result.value : null;
+  const query = serverEnvironment.turnAccounting({ environmentId, input: { by } });
+  const result = useAtomValue(query);
+  const retry = useAtomRefresh(query);
+  const usage = selectEnvironmentQueryData(result);
+  const failed = result._tag === "Failure";
   const groups = usage?.groups ?? [];
   const shown = expanded ? groups : groups.slice(0, TURN_ACCOUNTING_PREVIEW);
-  const explanation = gt`Main-agent turns only. Subagents and deleted threads are not counted. ≥ means some turns did not report a count, and ? means none did.`;
+  const explanation = gt`Tokens that providers reported for finished turns, including subagents. Hidden providers are counted, and deleted threads are not. ≥ means some tokens were not reported, and ? means none were.`;
 
   return (
     <SettingsSection
@@ -81,14 +85,33 @@ function TurnUsageSection({
           size="compact"
         />
       </View>
-      {usage === null || groups.length === 0 ? (
-        <Text className="px-4 py-6 text-center text-sm text-foreground-muted">
-          {usage !== null
-            ? gt`No turns finished in the last 24 hours.`
-            : result._tag === "Failure"
+      {failed ? (
+        <View className="flex-row flex-wrap items-center gap-x-3 px-4 pt-4">
+          <Text className="shrink text-sm text-warning-foreground">
+            {usage === null
               ? gt`Turn usage is unavailable.`
-              : gt`Loading…`}
-        </Text>
+              : gt`Could not refresh. These counts are out of date.`}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: result.waiting }}
+            className="py-2 active:opacity-70 disabled:opacity-50"
+            disabled={result.waiting}
+            hitSlop={8}
+            onPress={retry}
+          >
+            <Text className="text-sm font-t3-medium text-primary">{gt`Try again`}</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {usage === null || groups.length === 0 ? (
+        failed && usage === null ? (
+          <View className="h-4" />
+        ) : (
+          <Text className="px-4 py-6 text-center text-sm text-foreground-muted">
+            {usage === null ? gt`Loading…` : gt`No turns finished in the last 24 hours.`}
+          </Text>
+        )
       ) : (
         <View className="py-2">
           {shown.map((group) => {

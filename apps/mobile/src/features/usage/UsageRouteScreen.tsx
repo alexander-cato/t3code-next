@@ -499,16 +499,16 @@ function UsageScreen(props: {
                           </SettingsSection>
                         ) : null}
                       </UsageUpdating>
-                      {selectedEnvironments.map((environment) =>
-                        environment.isConnected ? (
-                          <TurnUsage
-                            key={environment.environmentId}
-                            environmentId={environment.environmentId}
-                            label={selectedEnvironments.length > 1 ? environment.label : null}
-                          />
-                        ) : null,
-                      )}
                     </>
+                  )}
+                  {selectedEnvironments.map((environment) =>
+                    !isPending && environment.isConnected ? (
+                      <TurnUsage
+                        key={environment.environmentId}
+                        environmentId={environment.environmentId}
+                        label={selectedEnvironments.length > 1 ? environment.label : null}
+                      />
+                    ) : null,
                   )}
                 </>
               )}

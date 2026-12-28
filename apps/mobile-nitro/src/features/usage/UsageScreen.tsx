@@ -457,15 +457,15 @@ export function UsageScreen() {
           ),
         );
       }
-      for (const environment of selectedEnvironments) {
-        if (!environment.isConnected) continue;
-        const label = selectedEnvironments.length > 1 ? environment.label : null;
-        add(
-          `turns:${environment.environmentId}`,
-          <TurnUsage environmentId={environment.environmentId} label={label} />,
-          JSON.stringify([environment.environmentId, label]),
-        );
-      }
+    }
+    for (const environment of selectedEnvironments) {
+      if (isPending || !environment.isConnected) continue;
+      const label = selectedEnvironments.length > 1 ? environment.label : null;
+      add(
+        `turns:${environment.environmentId}`,
+        <TurnUsage environmentId={environment.environmentId} label={label} />,
+        JSON.stringify([environment.environmentId, label]),
+      );
     }
   }
 

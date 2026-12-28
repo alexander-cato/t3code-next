@@ -354,7 +354,7 @@ const decodeCachedSources = Schema.decodeUnknownOption(
 
 const TURN_ACCOUNTING_GROUPS = 100;
 const TURN_ACCOUNTING_COLUMNS = {
-  thread: { key: "thread_id", label: "thread" },
+  thread: { key: "owner_id", label: "thread" },
   project: { key: "project_id", label: "project" },
   model: { key: "model", label: "model" },
   role: { key: "role", label: "NULL" },
@@ -2812,10 +2812,23 @@ export const make = Effect.gen(function* () {
     // The spare hour covers a completion stamped slightly after its event.
     const threadsSince = DateTime.formatIso(DateTime.makeUnsafe(now - 25 * 3_600_000));
     const { key, label } = TURN_ACCOUNTING_COLUMNS[by];
+    // Matches isProviderNativeSubagentThread. A delegated task's thread is not one, so it keeps its own row.
+    const nativeParent = sql.literal(`CASE
+      WHEN json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+        AND json_extract(t.payload_json, '$.creationSource') = 'provider'
+      THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END`);
     const rows = yield* sql<TurnAccountingRow>`
-      WITH recent AS MATERIALIZED (
-        SELECT t.thread_id, t.title AS thread, t.project_id, p.title AS project,
-          r.completed_at, r.status,
+      WITH RECURSIVE ancestors(thread_id, owner_id, parent_id) AS (
+        SELECT t.thread_id, t.thread_id, ${nativeParent}
+        FROM orchestration_v2_projection_threads t
+        WHERE t.deleted_at IS NULL AND t.updated_at > ${threadsSince}
+        UNION
+        SELECT ancestors.thread_id, t.thread_id, ${nativeParent}
+        FROM ancestors
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = ancestors.parent_id
+      ), recent AS MATERIALIZED (
+        SELECT r.provider_turn_id AS turn_id, t.thread_id AS owner_id, t.title AS thread,
+          t.project_id, p.title AS project, r.completed_at, r.status,
           CASE WHEN json_array_length(r.payload_json, '$.turnTokenUsage.models') > 1 THEN NULL
             ELSE coalesce(json_extract(r.payload_json, '$.turnTokenUsage.models[0]'),
                           json_extract(r.payload_json, '$.model')) END AS model,
@@ -2827,40 +2840,73 @@ export const make = Effect.gen(function* () {
             ) THEN 'review'
             WHEN agent.added_by = 'orchestrator' AND agent.added_at <= r.completed_at
               THEN 'execution' END AS role,
-          a.attempt_id, json_extract(a.payload_json, '$.reason') AS attempt,
+          a.attempt_id,
+          CASE WHEN o.owner_id <> o.thread_id THEN 'subagent'
+            ELSE json_extract(a.payload_json, '$.reason') END AS attempt,
           coalesce(json_extract(r.payload_json, '$.turnTokenUsage.usageStatus'), 'unavailable') AS coverage,
           json_extract(r.payload_json, '$.turnTokenUsage.inputTokens') AS input,
           json_extract(r.payload_json, '$.turnTokenUsage.cachedInputTokens') AS cached,
-          json_extract(r.payload_json, '$.turnTokenUsage.outputTokens') AS output
-        FROM orchestration_v2_projection_threads t
-        CROSS JOIN orchestration_v2_projection_provider_turns r ON r.thread_id = t.thread_id
+          json_extract(r.payload_json, '$.turnTokenUsage.outputTokens') AS output,
+          json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.inputTokens') AS other_input,
+          json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.outputTokens') AS other_output,
+          -- Claude's main count omits subagents and compaction, so without otherUsage they are unknown.
+          -- Other subagents are known only when each one saved turns of its own.
+          json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.inputTokens') IS NULL AND (
+            coalesce(json_extract(r.payload_json, '$.nativeTurnRef.driver'), '') = 'claudeAgent'
+            OR coalesce(json_extract(r.payload_json, '$.turnTokenUsage.hasSubagents'), 0) = 1 AND (
+              NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_subagents s
+                WHERE s.thread_id = r.thread_id AND s.origin = 'provider_native'
+              ) OR EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_subagents s
+                WHERE s.thread_id = r.thread_id AND s.origin = 'provider_native' AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_provider_turns c
+                  WHERE c.thread_id = s.child_thread_id
+                )
+              )
+            )
+          ) AS misses_other
+        FROM ancestors o
+        CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = o.owner_id
+        CROSS JOIN orchestration_v2_projection_provider_turns r ON r.thread_id = o.thread_id
         LEFT JOIN projection_projects p ON p.project_id = t.project_id
         LEFT JOIN orchestrator_agents agent ON agent.thread_id = t.thread_id
         LEFT JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id = r.run_attempt_id
-        WHERE t.deleted_at IS NULL AND t.updated_at > ${threadsSince}
+        WHERE o.parent_id IS NULL AND t.deleted_at IS NULL
           AND r.completed_at > ${since} AND r.completed_at <= ${until}
           AND json_extract(r.payload_json, '$.turnTokenUsage.localCommand') IS NOT 1
       ), counted AS (
-        SELECT *, CASE WHEN input >= cached THEN input - cached END AS uncached
-        FROM (SELECT thread_id, thread, project_id, project, completed_at, status, model, role,
+        SELECT turn_id, owner_id, thread, project_id, project, completed_at, status, model, role,
           attempt_id, attempt, coverage,
           CASE WHEN coverage <> 'unavailable' THEN input END AS input,
           CASE WHEN coverage <> 'unavailable' THEN cached END AS cached,
-          CASE WHEN coverage <> 'unavailable' THEN output END AS output
-          FROM recent)
+          CASE WHEN coverage <> 'unavailable' THEN output END AS output,
+          coverage <> 'complete' OR misses_other AS short
+        FROM recent
+        UNION ALL
+        -- Work beyond the main agent has no reported model or cache split.
+        SELECT turn_id, owner_id, thread, project_id, project, completed_at, status, NULL, role,
+          attempt_id, attempt, coverage, other_input, NULL, other_output, 0
+        FROM recent WHERE other_input + other_output > 0
+      ), split AS (
+        SELECT *, CASE WHEN input >= cached THEN input - cached END AS uncached FROM counted
       )
       SELECT ${sql.literal(key)} AS "key", ${sql.literal(label)} AS "label",
-        max(completed_at) AS "latestAt", thread_id AS "threadId",
-        count(*) AS "turns",
-        count(CASE WHEN coverage = 'complete' THEN 1 END) AS "complete",
-        count(CASE WHEN coverage = 'partial' THEN 1 END) AS "partial",
-        count(CASE WHEN status <> 'completed' THEN 1 END) AS "unfinished",
+        max(completed_at) AS "latestAt", owner_id AS "threadId",
+        count(DISTINCT turn_id) AS "turns",
+        count(DISTINCT CASE WHEN coverage = 'complete' THEN turn_id END) AS "complete",
+        count(DISTINCT CASE WHEN coverage = 'partial' THEN turn_id END) AS "partial",
+        count(DISTINCT CASE WHEN status <> 'completed' THEN turn_id END) AS "unfinished",
         count(DISTINCT CASE WHEN attempt = 'retry' THEN attempt_id END) AS "retries",
-        sum(input) AS "input", count(input) AS "inputTurns",
-        sum(uncached) AS "uncached", count(uncached) AS "uncachedTurns",
-        sum(cached) AS "cached", count(cached) AS "cachedTurns",
-        sum(output) AS "output", count(output) AS "outputTurns"
-      FROM counted
+        sum(input) AS "input",
+        count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR input IS NULL THEN turn_id END) AS "inputTurns",
+        sum(uncached) AS "uncached",
+        count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR uncached IS NULL THEN turn_id END) AS "uncachedTurns",
+        sum(cached) AS "cached",
+        count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR cached IS NULL THEN turn_id END) AS "cachedTurns",
+        sum(output) AS "output",
+        count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR output IS NULL THEN turn_id END) AS "outputTurns"
+      FROM split
       GROUP BY ${sql.literal(key)}
       ORDER BY coalesce(sum(input), 0) + coalesce(sum(output), 0) DESC, "turns" DESC, "key"
       LIMIT ${TURN_ACCOUNTING_GROUPS + 1}

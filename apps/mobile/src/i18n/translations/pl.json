@@ -9494,11 +9494,12 @@
   "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " automatyczna tura"], "few": [["count"], " automatyczne tury"], "many": [["count"], " automatycznych tur"], "other": [["count"], " automatycznej tury"] }]],
   "fbaf54bd2e9604ee": "Wstrzymaj cel",
   "5b7b15cba30c0188": "Raport agenta",
-  "f40c76acdd00451b": "Tylko tury głównego agenta. Subagenci i usunięte wątki nie są liczeni. ≥ oznacza, że niektóre tury nie podały liczby, a ? że nie podała jej żadna.",
+  "9fc64982ecd041a4": "Tokeny zgłoszone przez dostawców dla zakończonych tur, łącznie z subagentami. Ukryci dostawcy są liczeni, a usunięte wątki nie. ≥ oznacza, że części tokenów nie zgłoszono, a ? że nie zgłoszono żadnych.",
   "3c22944378fea57c": "Tury z ostatnich 24 godzin",
   "7c566d9063cccacc": ["Tury z ostatnich 24 godzin · ", ["environment"]],
-  "262304cccbbedb7d": "W ciągu ostatnich 24 godzin nie zakończyła się żadna tura.",
   "4d9f4efe75cc0df5": "Użycie w turach jest niedostępne.",
+  "4b1aec705deb79a3": "Nie udało się odświeżyć. Te liczby są nieaktualne.",
+  "262304cccbbedb7d": "W ciągu ostatnich 24 godzin nie zakończyła się żadna tura.",
   "5e39b11d375c22e4": ["Wejście ", ["input"], " · bez cache ", ["uncached"], " · z cache ", ["cached"], " · wyjście ", ["output"]],
   "f61d2d4c5dc67285": "Wyświetlane są tylko największe grupy.",
   "49b13c7dfd1e2669": "Otwiera najnowszy wątek",
@@ -9516,6 +9517,6 @@
   "50b2c3120185b284": "Nie zapisano",
   "56ef7bb320be6efa": ["Tury z podaną liczbą tokenów: ", ["reported"], " z ", ["turns"]],
   "1f04a34ed0ebef9e": ["Niezakończone: ", ["unfinished"]],
-  "beced2070712a761": [["count", "plural", { "one": [["count"], " ponowna próba"], "other": [["count"], " ponownej próby"] }]],
-  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " tura"], "other": [["count"], " tury"] }]]
+  "beced2070712a761": [["count", "plural", { "few": [["count"], " ponowne próby"], "many": [["count"], " ponownych prób"], "one": [["count"], " ponowna próba"], "other": [["count"], " ponownej próby"] }]],
+  "cafa73502ce09dbd": [["count", "plural", { "few": [["count"], " tury"], "many": [["count"], " tur"], "one": [["count"], " tura"], "other": [["count"], " tury"] }]]
 }

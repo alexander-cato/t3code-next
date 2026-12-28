@@ -21,6 +21,7 @@ import {
 } from "@t3tools/contracts/providerInstance";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
+  type TurnAccountingBy,
   UsageDay,
   UsageReadError,
   type UsageSource,
@@ -630,45 +631,107 @@ describe("UsageService", () => {
         yield* turn("deleted", "deleted", usage);
         yield* turn("unknown", "orchestrator:lead", undefined);
 
+        const child = (id: string, parentThreadId: string, creationSource: string) =>
+          thread(id, {
+            payload_json: encodeUnknownJsonString({
+              creationSource,
+              lineage: { parentThreadId, relationshipToParent: "subagent" },
+            }),
+          });
+        const nativeTask = (threadId: string, childThreadId: string) =>
+          sql`INSERT INTO orchestration_v2_projection_subagents ${sql.insert({
+            subagent_id: childThreadId,
+            thread_id: threadId,
+            parent_node_id: "node",
+            provider: "codex",
+            child_thread_id: childThreadId,
+            origin: "provider_native",
+            status: "completed",
+            updated_at: "2026-08-02T09:00:00.000Z",
+            payload_json: "{}",
+          })}`;
+        const { models: _, ...unnamedModel } = usage;
+        yield* thread("codex");
+        yield* child("native", "codex", "provider");
+        yield* child("nested", "native", "provider");
+        yield* child("delegated", "codex", "mcp");
+        yield* nativeTask("codex", "native");
+        yield* nativeTask("native", "nested");
+        yield* turn("codex", "codex", { ...usage, hasSubagents: true });
+        yield* turn("native", "native", { ...unnamedModel, hasSubagents: true });
+        yield* turn("nested", "nested", unnamedModel);
+        yield* turn("delegated", "delegated", usage);
+        const claude = (id: string, turnTokenUsage: object) =>
+          turn(id, id, undefined, {
+            payload_json: encodeUnknownJsonString({
+              nativeTurnRef: { driver: "claudeAgent" },
+              turnTokenUsage: { ...usage, hasSubagents: true, ...turnTokenUsage },
+            }),
+          });
+        yield* thread("claude");
+        yield* claude("claude", { otherUsage: { inputTokens: 1_000, outputTokens: 5 } });
+        yield* thread("claude-unknown");
+        yield* claude("claude-unknown", {});
+        yield* thread("silent");
+        yield* turn("silent", "silent", { ...usage, hasSubagents: true });
+
         const service = yield* UsageService.make;
-        assert.deepStrictEqual(yield* service.readTurnAccounting("thread"), {
-          hasMore: false,
-          groups: [
-            {
-              key: "thread",
-              label: "Title thread",
-              threadId: ThreadId.make("thread"),
-              turns: 3,
-              complete: 2,
-              partial: 1,
-              unfinished: 1,
-              retries: 1,
-              input: { total: 178, turns: 3 },
-              uncached: { total: 68, turns: 2 },
-              cached: { total: 100, turns: 2 },
-              output: { total: 18, turns: 2 },
-            },
-            {
-              key: "orchestrator:lead",
-              label: "Title orchestrator:lead",
-              threadId: ThreadId.make("orchestrator:lead"),
-              turns: 1,
-              complete: 0,
-              partial: 0,
-              unfinished: 0,
-              retries: 0,
-              input: { total: null, turns: 0 },
-              uncached: { total: null, turns: 0 },
-              cached: { total: null, turns: 0 },
-              output: { total: null, turns: 0 },
-            },
-          ],
-        });
-        const roles = yield* service.readTurnAccounting("role");
+        const read = (by: TurnAccountingBy) =>
+          Effect.map(service.readTurnAccounting(by), ({ groups }) =>
+            Object.fromEntries(
+              groups.map(({ key, turns, input, uncached, cached, output }) => [
+                key,
+                [turns, ...[input, uncached, cached, output].flatMap((c) => [c.total, c.turns])],
+              ]),
+            ),
+          );
+        const { groups } = yield* service.readTurnAccounting("thread");
         assert.deepStrictEqual(
-          roles.groups.map((group) => [group.key, group.turns]),
+          groups.find((group) => group.key === "thread"),
+          {
+            key: "thread",
+            label: "Title thread",
+            threadId: ThreadId.make("thread"),
+            turns: 3,
+            complete: 2,
+            partial: 1,
+            unfinished: 1,
+            retries: 1,
+            input: { total: 178, turns: 2 },
+            uncached: { total: 68, turns: 2 },
+            cached: { total: 100, turns: 2 },
+            output: { total: 18, turns: 2 },
+          },
+        );
+        // Turns, then the total and how many turns reported all of it, for input, uncached, cached and output.
+        assert.deepStrictEqual(yield* read("thread"), {
+          thread: [3, 178, 2, 68, 2, 100, 2, 18, 2],
+          "orchestrator:lead": [1, null, 0, null, 0, null, 0, null, 0],
+          codex: [3, 252, 3, 102, 3, 150, 3, 27, 3],
+          delegated: [1, 84, 1, 34, 1, 50, 1, 9, 1],
+          claude: [1, 1_084, 1, 34, 0, 50, 0, 14, 1],
+          "claude-unknown": [1, 84, 0, 34, 0, 50, 0, 9, 0],
+          silent: [1, 84, 0, 34, 0, 50, 0, 9, 0],
+        });
+        assert.deepStrictEqual(yield* read("model"), {
+          one: [7, 588, 5, 238, 5, 350, 5, 63, 5],
+          null: [5, 1_178, 3, 68, 2, 100, 2, 23, 3],
+        });
+        assert.deepStrictEqual(
+          (yield* service.readTurnAccounting("attempt")).groups.map(({ key, turns }) => [
+            key,
+            turns,
+          ]),
           [
-            [null, 3],
+            [null, 8],
+            ["subagent", 2],
+            ["retry", 1],
+          ],
+        );
+        assert.deepStrictEqual(
+          (yield* service.readTurnAccounting("role")).groups.map(({ key, turns }) => [key, turns]),
+          [
+            [null, 10],
             ["coordination", 1],
           ],
         );
