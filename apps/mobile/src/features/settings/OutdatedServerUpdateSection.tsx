@@ -54,7 +54,8 @@ export function OutdatedServerUpdateSection({
   function check() {
     if (busy) return;
     setCheckErrorDismissed(false);
-    startCheck(async () => {
+    // The setter runs a bare function as an updater, so return the reader from one.
+    startCheck(() => async () => {
       const description = await describe(environmentId);
       if (AsyncResult.isFailure(description)) throw squashAtomCommandFailure(description);
       return description.value.serverVersion;

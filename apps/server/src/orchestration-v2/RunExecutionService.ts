@@ -1513,7 +1513,12 @@ export const layer: Layer.Layer<
                     change.promptDelivery === "unconfirmed" ? "prepared" : "unconfirmed";
                   if (
                     change.localPromptTurnId !== deliveryAttempt.localPromptTurnId ||
-                    deliveryAttempt.promptDelivery !== expected
+                    (deliveryAttempt.promptDelivery !== expected &&
+                      // An explicit busy refusal outranks output that looked like a reply.
+                      !(
+                        change.promptDelivery === "prepared" &&
+                        deliveryAttempt.promptDelivery === "confirmed"
+                      ))
                   )
                     return false;
                 }

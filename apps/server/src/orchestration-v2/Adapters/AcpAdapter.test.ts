@@ -4112,6 +4112,94 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("sends the opening prompt before a steer that arrives while its receipt is saved", () =>
+    Effect.gen(function* () {
+      const saving = yield* Deferred.make<void>();
+      const saved = yield* Deferred.make<void>();
+      const prompts: Array<string> = [];
+      const acp = yield* openAcpHarness({
+        flavor: { steersWithPrompt: () => true },
+        runtime: {
+          onPrompt: (payload) => Effect.sync(() => (prompts.push(promptText(payload)), END_TURN)),
+        },
+      });
+      const turn = yield* acp.thread.startTurn("First message", {
+        recordPromptDelivery: (_turnId, status) =>
+          status === "unconfirmed"
+            ? Deferred.succeed(saving, undefined).pipe(
+                Effect.andThen(Deferred.await(saved)),
+                Effect.as(true),
+              )
+            : Effect.succeed(true),
+      });
+      yield* Deferred.await(saving);
+      const steer = yield* turn
+        .steer("Second message")
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust("1 millis");
+      yield* Deferred.succeed(saved, undefined);
+      yield* Fiber.join(steer);
+      yield* turn.awaitTerminal();
+      assert.lengthOf(prompts, 2);
+      assert.include(prompts[0], "First message");
+      assert.include(prompts[1], "Second message");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    { reply: "text", confirms: true },
+    { reply: "late tool end", confirms: false },
+    { reply: "refusal", confirms: true },
+    { reply: "error", confirms: true },
+    { reply: "lost", confirms: false },
+  ])("knows whether the agent took a prompt from its $reply", ({ reply, confirms }) =>
+    Effect.gen(function* () {
+      const receipts: Array<string> = [];
+      const answered = yield* Deferred.make<void>();
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: Effect.fnUntraced(function* (_payload, _options, controller) {
+            if (reply === "refusal") return { stopReason: "refusal" as const };
+            if (reply === "error")
+              return yield* EffectAcpErrors.AcpRequestError.internalError("Quota used up");
+            if (reply === "lost") return yield* acpTransportError("Reply lost after delivery");
+            yield* controller.emitSessionUpdate(
+              reply === "text"
+                ? {
+                    sessionUpdate: "agent_message_chunk",
+                    content: { type: "text", text: "On it" },
+                  }
+                : { sessionUpdate: "tool_call_update", toolCallId: "old", status: "completed" },
+            );
+            yield* Deferred.await(answered);
+            return END_TURN;
+          }),
+        },
+      });
+      const turn = yield* acp.thread.startTurn("turn 1", {
+        recordPromptDelivery: (_turnId, status) =>
+          Effect.sync(() => {
+            receipts.push(status);
+            return true;
+          }),
+      });
+      const working = reply === "text" || reply === "late tool end";
+      if (working) {
+        yield* acp.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type !== "user_message",
+        );
+      } else {
+        assert.equal((yield* turn.awaitTerminal()).status, "failed");
+      }
+      assert.deepEqual(receipts, ["prepared", "unconfirmed", ...(confirms ? ["confirmed"] : [])]);
+      if (working) {
+        yield* Deferred.succeed(answered, undefined);
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("holds the inactivity timeout while the agent waits on an approval", () =>
     Effect.gen(function* () {
       const acp = yield* openInactivityHarness({

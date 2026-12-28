@@ -2168,6 +2168,8 @@ interface ActiveAcpTurn {
   promptSequence: number;
   /** Only the opening prompt can establish delivery of the run's input. */
   openingPrompt: "unoffered" | "offered" | "confirmed" | undefined;
+  /** The session was idle when the turn began, so its output answers the opening prompt. */
+  outputConfirmsOpening: boolean;
   /** What the opening prompt carried, until the agent rejects that prompt. */
   openingInstructions: AcpDeliveredInstructions | undefined;
   /** The turn already resent a prompt after a resumable outcome failure. */
@@ -2206,6 +2208,27 @@ interface ActiveAcpTurn {
 const PROMPT_OUTCOME_CHECK_TIMEOUT = Duration.seconds(5);
 /** Bounds `readPromptBackgroundActivity`; send and steer hold runtime permits while it runs. */
 const PROMPT_BACKGROUND_ACTIVITY_READ_TIMEOUT = Duration.seconds(5);
+
+/** Tool updates are excluded: the previous prompt's tools can still report their end. */
+function acpUpdateStartsReply(notification: EffectAcpSchema.SessionNotification): boolean {
+  const update = notification.update;
+  switch (update.sessionUpdate) {
+    case "agent_message_chunk":
+    case "agent_thought_chunk":
+    case "agent_message":
+    case "agent_thought":
+      return acpRootSessionUpdateIngestsOutput(notification);
+    case "tool_call":
+      return (
+        update.status === undefined ||
+        update.status === null ||
+        update.status === "pending" ||
+        update.status === "in_progress"
+      );
+    default:
+      return false;
+  }
+}
 
 function acpRootSessionUpdateIngestsOutput(
   notification: EffectAcpSchema.SessionNotification,
@@ -8123,6 +8146,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ? "cancelled"
                 : "completed",
             failure,
+            { promptAnswered: failure !== undefined && context.workAccepted },
           );
         });
 
@@ -9413,6 +9437,27 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (!promptStarts(notification.update)) return;
           yield* Deferred.succeed(context.promptStarted, undefined);
         });
+        // The prompt's own reply arrives only when the work ends, so a turn cut off
+        // midway needs earlier evidence that the agent took the message.
+        const noteOpeningReply = Effect.fnUntraced(function* (
+          notification: EffectAcpSchema.SessionNotification,
+        ) {
+          const context = yield* Ref.get(activeTurn);
+          if (
+            context?.openingPrompt !== "offered" ||
+            context.promptSequence !== 1 ||
+            context.finalized ||
+            context.interrupted ||
+            context.nativeThreadId !== notification.sessionId ||
+            !(yield* Deferred.isDone(context.promptDispatched))
+          )
+            return;
+          if (
+            flavor.cancelAfterPromptStarts?.isStart(notification.update) === true ||
+            (context.outputConfirmsOpening && acpUpdateStartsReply(notification))
+          )
+            yield* confirmOpeningPrompt(context);
+        });
         // The client offers a suggestion only while its run is the thread's latest completed run,
         // so one sent before the prompt response still lands on the right turn.
         const offerPromptSuggestion = Effect.fnUntraced(function* (
@@ -9487,6 +9532,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 yield* Deferred.succeed(steerInjection(injectedSteerId), undefined);
               }
               yield* markPromptStarted(rawNotification);
+              yield* noteOpeningReply(rawNotification);
               const embedded = embeddedTerminalIdsFromSessionUpdate(rawNotification);
               if (embedded !== undefined) {
                 rememberEmbeddedTerminals({
@@ -11178,6 +11224,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             readonly threadDisposition?: "reusable" | "broken";
             readonly keepsBackgroundWork?: boolean;
             readonly promptDropped?: true;
+            /** The agent answered the prompt itself, so its failure is not a lost message. */
+            readonly promptAnswered?: boolean;
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
@@ -11202,7 +11250,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context.finalized = true;
           // ACP v2 can report completion before returning the prompt RPC.
           // A later steer settling the turn cannot confirm the opening request.
-          if (settledStatus === "completed" && context.promptSequence === 1)
+          if (
+            (settledStatus === "completed" || options?.promptAnswered === true) &&
+            context.promptSequence === 1
+          )
             yield* confirmOpeningPrompt(context);
           yield* cancelUnsettledReplyVerification(context);
           const watchdog = context.inactivityWatchdog;
@@ -12571,6 +12622,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     yield* finalizeTurn(context, "failed", failure, {
                       childTurnsContinue: hasSurvivingBackgroundWork(context),
                       keepsBackgroundWork: keepsRunningCommands,
+                      promptAnswered: true,
                       ...(hiddenFailure === undefined
                         ? {}
                         : { threadDisposition: hiddenFailure.threadDisposition }),
@@ -12701,6 +12753,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         cause: failure,
                         class: "provider_error",
                       }),
+                    {
+                      promptAnswered:
+                        !interrupted && agentAnswered && error.success.code !== -32800,
+                    },
                   ).pipe(
                     Effect.andThen(
                       Effect.logWarning("orchestration-v2.acp-prompt-failed", {
@@ -12728,6 +12784,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 reason: "previous_turn_active",
               });
             }
+            const outputConfirmsOpening = !(yield* sessionHasPendingBackgroundWork);
             useProviderThreadIdentity(turnInput.providerThread);
             // load/resume can invoke client methods; install the incoming policy before activation.
             latestRuntimePolicy = turnInput.runtimePolicy;
@@ -13020,6 +13077,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               foregroundIdle: yield* Deferred.make<void>(),
               promptSequence: 0,
               openingPrompt: sendsPrompt ? "unoffered" : undefined,
+              outputConfirmsOpening,
               openingInstructions: promptParts?.sentInstructions,
               outcomeResumed: false,
               promptSentAt: null,
@@ -13293,6 +13351,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const rejected = Effect.suspend(() => {
               if (context.finalized) return Effect.succeed(false);
               context.openingPrompt = "unoffered";
+              context.outputConfirmsOpening = false;
               return (
                 turnInput.recordPromptDelivery?.(providerTurnId, "prepared") ?? Effect.succeed(true)
               );
@@ -13360,6 +13419,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
         ) {
           return yield* runtimeTransitionPermit.withPermit(startTurnUnlocked(turnInput));
+        });
+
+        // The opening prompt saves its receipt before it goes out. A steer that
+        // overtook it would supersede a message the agent never received.
+        const awaitOpeningPrompt = Effect.fnUntraced(function* (
+          providerTurnId: ActiveAcpTurn["providerTurnId"],
+        ) {
+          const context = yield* Ref.get(activeTurn);
+          if (
+            context === null ||
+            context.providerTurnId !== providerTurnId ||
+            context.openingPrompt === undefined ||
+            context.promptSequence > 1
+          )
+            return;
+          yield* Effect.raceFirst(
+            Deferred.await(context.promptDispatched),
+            Deferred.await(context.completed),
+          );
         });
 
         const steerWithPrompt = Effect.fn("AcpAdapter.steerWithPrompt")(function* (
@@ -13982,6 +14060,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             : {}),
           steerTurn: Effect.fn("AcpAdapter.steerTurn")(
             function* (turnInput) {
+              yield* awaitOpeningPrompt(turnInput.providerTurnId);
               if (steersWithPrompt) return yield* steerWithPrompt(turnInput);
               const steering = flavor.steering;
               // A text-only steer leaves attachments to the orchestrator's restart.
