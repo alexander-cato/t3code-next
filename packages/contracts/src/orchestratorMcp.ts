@@ -1066,8 +1066,7 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
   enabled: Schema.optional(Schema.Boolean.annotate({ description: "Default true." })),
   bindToCurrentThread: Schema.optional(
     Schema.Boolean.annotate({
-      description:
-        "Post here, else new thread per run. Unset: true in own project; updates keep it.",
+      description: "Post here, else new thread per run. Unset: true in own project.",
     }),
   ),
   freshSession: Schema.optional(
@@ -1080,6 +1079,12 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
       description: "Use `auto` when the bound thread's agent waits in one long turn.",
     }),
   ),
+  gateScript: Schema.optional(Schema.NullOr(TrimmedNonEmptyString))
+    .annotate({
+      description:
+        "Shell check before each timed run. Exit 0 only when there is work; otherwise no turn starts. Needs full access. Null clears.",
+    })
+    .annotateKey({ advertiseNull: true }),
   stopWhen: ScheduledTaskUpsertInput.fields.stopWhen,
   maxRuns: ScheduledTaskUpsertInput.fields.maxRuns,
   maxConsecutiveFailures: ScheduledTaskUpsertInput.fields.maxConsecutiveFailures,
@@ -1112,6 +1117,7 @@ export const OrchestratorMcpScheduledTask = Schema.Struct({
   nextRunAt: Schema.NullOr(IsoDateTime),
   lastRunStatus: ScheduledTaskRunStatus,
   lastRunQueued: ScheduledTask.fields.lastRunQueued,
+  gateScript: ScheduledTask.fields.gateScript,
   webhookUrl: Schema.optional(Schema.String).annotate({
     description:
       "Webhook bearer URL, returned only on task creation to callers allowed to run it. Lists and updates omit it; the user can copy it from Settings. Creation may omit it without CCloud remote access or run permission.",
@@ -1157,6 +1163,7 @@ export const OrchestratorMcpUpdateScheduledTaskInput = Schema.Struct({
   maxRuns: ScheduledTaskUpsertInput.fields.maxRuns,
   maxConsecutiveFailures: ScheduledTaskUpsertInput.fields.maxConsecutiveFailures,
   sendMode: OrchestratorMcpScheduleTaskInput.fields.sendMode,
+  gateScript: OrchestratorMcpScheduleTaskInput.fields.gateScript,
 });
 export type OrchestratorMcpUpdateScheduledTaskInput =
   typeof OrchestratorMcpUpdateScheduledTaskInput.Type;

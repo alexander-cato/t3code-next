@@ -316,6 +316,15 @@ export const make = Effect.fnUntraced(function* (
     ORDER BY cursor DESC LIMIT 41
   `;
 
+  // Any request from the current Global that it has not read to the end. An accepted answer can
+  // still turn out blank or cut and be asked for again, so only its full read ends what the lead
+  // may owe. A request from a peer lead or a replaced Global can never be read, so it is not owed.
+  const owed = Effect.fn("OrchestratorReports.owed")(function* (lead: ThreadId) {
+    const host = yield* global;
+    if (!host) return false;
+    return (yield* rows(host.threadId, lead, { outstanding: true })).length > 0;
+  }, NodeSqliteClient.readOnly);
+
   // Only a new MCP launch during the authenticated starter can opt a worker into split delivery.
   // The launch service uses its command id for both the new thread and its initial message.
   const linkLaunch = Effect.fn("OrchestratorReports.linkLaunch")(
@@ -1136,6 +1145,7 @@ export const make = Effect.fnUntraced(function* (
 
   return {
     duringLaunch,
+    owed,
     reports,
     report,
     readTarget,
