@@ -51,6 +51,8 @@ If a tracked task ends early, the lead can follow up with its owner within the s
 
 Agents can reserve a device, VM, exclusive display or heavy build slot across projects in the same environment. Reservations coordinate participating agents. They do not prevent unrelated programs from using the machine. Releasing a reservation leaves the resource running unless the agent also requests cleanup of a session it started.
 
+Build reservations are for native app builds, full test suites and packaged builds. Formatting, lint, scoped type checks and focused tests run without one. Builds start in the order they were requested. A second build can run beside the first when there is enough free disk for both to finish and the machine has processor time and memory to spare. Two native builds never overlap. When CCode can't measure the machine, as on Windows, one build runs at a time. If disk space runs low, every active build is told to pause.
+
 ## Task stages
 
 Each agent shows how far its task has come, such as **Building 3/7**, beside its current activity. The stages are Queued, Planning, Building, Testing, In review, Done and Released. Done reads **Merged** once the agent's pull request merges.

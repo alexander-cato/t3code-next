@@ -45,7 +45,7 @@ const DeviceToolFailure = Schema.Union([
 
 const ResourceTool = Tool.make("t3_resource", {
   description:
-    "Reserve here. Build minFreeGiB defaults to 18, stopFreeGiB 13. Queued? End turn. On wake reserve again. Set CCODE_BUILD_OUTPUT and TMPDIR to outputDir. Auto-delete unless keepOutput. Renew hourly. Release by leaseId. Device/VM targets from device_list, hostId for devices. cleanup closes own sessions only.",
+    "Build is for native or packaged apps and full suites, not light checks. minFreeGiB 18, stopFreeGiB 13. Queued? End turn, reserve on wake. Set CCODE_BUILD_OUTPUT, TMPDIR to outputDir. Deleted unless keepOutput. Renew hourly. Targets, hostId from device_list. cleanup only own.",
   parameters: OrchestratorResourceInput,
   success: OrchestratorResourceResult,
   failure: DeviceToolFailure,
