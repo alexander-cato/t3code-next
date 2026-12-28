@@ -2843,7 +2843,12 @@ export const make = Effect.gen(function* () {
           a.attempt_id,
           CASE WHEN o.owner_id <> o.thread_id THEN 'subagent'
             ELSE json_extract(a.payload_json, '$.reason') END AS attempt,
-          coalesce(json_extract(r.payload_json, '$.turnTokenUsage.usageStatus'), 'unavailable') AS coverage,
+          json_extract(r.payload_json, '$.turnTokenUsage.localCommand') IS 1 AS local_command,
+          CASE WHEN json_extract(r.payload_json, '$.turnTokenUsage.localCommand') IS 1
+              AND json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.inputTokens') IS NULL
+            THEN 'unavailable'
+            ELSE coalesce(json_extract(r.payload_json, '$.turnTokenUsage.usageStatus'), 'unavailable')
+          END AS coverage,
           json_extract(r.payload_json, '$.turnTokenUsage.inputTokens') AS input,
           json_extract(r.payload_json, '$.turnTokenUsage.cachedInputTokens') AS cached,
           json_extract(r.payload_json, '$.turnTokenUsage.outputTokens') AS output,
@@ -2874,7 +2879,19 @@ export const make = Effect.gen(function* () {
         LEFT JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id = r.run_attempt_id
         WHERE o.parent_id IS NULL AND t.deleted_at IS NULL
           AND r.completed_at > ${since} AND r.completed_at <= ${until}
-          AND json_extract(r.payload_json, '$.turnTokenUsage.localCommand') IS NOT 1
+          -- A local command's own counts are not model work. Claude's /compact is one, and reports
+          -- its tokens in otherUsage or not at all.
+          AND (
+            json_extract(r.payload_json, '$.turnTokenUsage.localCommand') IS NOT 1
+            OR json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.inputTokens')
+              + json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.outputTokens') > 0
+            OR json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.inputTokens') IS NULL
+              AND EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_turn_items i
+                WHERE i.thread_id = r.thread_id AND i.type = 'compaction'
+                  AND i.provider_turn_id = r.provider_turn_id
+              )
+          )
       ), counted AS (
         SELECT turn_id, owner_id, thread, project_id, project, completed_at, status, model, role,
           attempt_id, attempt, coverage,
@@ -2882,11 +2899,12 @@ export const make = Effect.gen(function* () {
           CASE WHEN coverage <> 'unavailable' THEN cached END AS cached,
           CASE WHEN coverage <> 'unavailable' THEN output END AS output,
           coverage <> 'complete' OR misses_other AS short
-        FROM recent
+        FROM recent WHERE NOT local_command OR other_input IS NULL
         UNION ALL
         -- Work beyond the main agent has no reported model or cache split.
         SELECT turn_id, owner_id, thread, project_id, project, completed_at, status, NULL, role,
-          attempt_id, attempt, coverage, other_input, NULL, other_output, 0
+          attempt_id, attempt, coverage, other_input, NULL, other_output,
+          coverage <> 'complete'
         FROM recent WHERE other_input + other_output > 0
       ), split AS (
         SELECT *, CASE WHEN input >= cached THEN input - cached END AS uncached FROM counted

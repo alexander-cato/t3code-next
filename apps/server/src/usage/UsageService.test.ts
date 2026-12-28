@@ -672,6 +672,43 @@ describe("UsageService", () => {
         yield* claude("claude", { otherUsage: { inputTokens: 1_000, outputTokens: 5 } });
         yield* thread("claude-unknown");
         yield* claude("claude-unknown", {});
+        yield* turn("interrupted", "claude", undefined, {
+          status: "interrupted",
+          payload_json: encodeUnknownJsonString({
+            nativeTurnRef: { driver: "claudeAgent" },
+            turnTokenUsage: {
+              ...usage,
+              usageStatus: "partial",
+              otherUsage: { inputTokens: 200, outputTokens: 2 },
+            },
+          }),
+        });
+        const localCommand = (id: string, otherUsage?: object) =>
+          Effect.andThen(
+            thread(id),
+            claude(id, {
+              localCommand: true,
+              hasSubagents: false,
+              inputTokens: 0,
+              cachedInputTokens: 0,
+              outputTokens: 0,
+              otherUsage,
+            }),
+          );
+        yield* localCommand("compact", { inputTokens: 700, outputTokens: 30 });
+        yield* localCommand("compact-unknown");
+        yield* sql`INSERT INTO orchestration_v2_projection_turn_items ${sql.insert({
+          turn_item_id: "compaction",
+          thread_id: "compact-unknown",
+          provider_turn_id: "compact-unknown",
+          ordinal: 1,
+          type: "compaction",
+          status: "completed",
+          updated_at: "2026-08-02T09:00:00.000Z",
+          payload_json: "{}",
+        })}`;
+        yield* localCommand("cost");
+        yield* localCommand("rename", { inputTokens: 0, outputTokens: 0 });
         yield* thread("silent");
         yield* turn("silent", "silent", { ...usage, hasSubagents: true });
 
@@ -709,13 +746,15 @@ describe("UsageService", () => {
           "orchestrator:lead": [1, null, 0, null, 0, null, 0, null, 0],
           codex: [3, 252, 3, 102, 3, 150, 3, 27, 3],
           delegated: [1, 84, 1, 34, 1, 50, 1, 9, 1],
-          claude: [1, 1_084, 1, 34, 0, 50, 0, 14, 1],
+          claude: [2, 1_368, 1, 68, 0, 100, 0, 25, 1],
+          compact: [1, 700, 1, null, 0, null, 0, 30, 1],
+          "compact-unknown": [1, null, 0, null, 0, null, 0, null, 0],
           "claude-unknown": [1, 84, 0, 34, 0, 50, 0, 9, 0],
           silent: [1, 84, 0, 34, 0, 50, 0, 9, 0],
         });
         assert.deepStrictEqual(yield* read("model"), {
-          one: [7, 588, 5, 238, 5, 350, 5, 63, 5],
-          null: [5, 1_178, 3, 68, 2, 100, 2, 23, 3],
+          one: [9, 672, 5, 272, 5, 400, 5, 72, 5],
+          null: [7, 2_078, 4, 68, 2, 100, 2, 55, 4],
         });
         assert.deepStrictEqual(
           (yield* service.readTurnAccounting("attempt")).groups.map(({ key, turns }) => [
@@ -723,7 +762,7 @@ describe("UsageService", () => {
             turns,
           ]),
           [
-            [null, 8],
+            [null, 11],
             ["subagent", 2],
             ["retry", 1],
           ],
@@ -731,7 +770,7 @@ describe("UsageService", () => {
         assert.deepStrictEqual(
           (yield* service.readTurnAccounting("role")).groups.map(({ key, turns }) => [key, turns]),
           [
-            [null, 10],
+            [null, 13],
             ["coordination", 1],
           ],
         );
