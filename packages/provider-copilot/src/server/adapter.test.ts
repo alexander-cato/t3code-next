@@ -521,10 +521,15 @@ describe("CopilotAdapter", () => {
       Effect.scoped(
         Effect.gen(function* () {
           let result: string | undefined;
-          const { thread } = yield* open({
+          const { harness, thread } = yield* open({
             runtimeMode: mode,
             onSend: (session, message) => {
               session.readPrompt(message);
+              session.emit("tool.execution_start", {
+                toolCallId: "write-1",
+                toolName: "bash",
+                arguments: { command: "touch a.ts" },
+              });
               void askToWrite(session, `${CWD}/a.ts`, humanOnly).then((answer) => {
                 // Copilot abandons the turn after a refusal that carries no feedback.
                 result = answer?.kind === "reject" && answer.feedback ? "refused" : answer?.kind;
@@ -534,6 +539,13 @@ describe("CopilotAdapter", () => {
           });
           const turn = yield* thread.startTurn("Write it");
           const pending = yield* turn.awaitRequest();
+          const items = harness.turnItems(turn);
+          const command = items.find((item) => item.type === "command_execution");
+          assert.isDefined(command);
+          assert.deepEqual(
+            items.find((item) => item.type === "approval_request")?.nativeItemRef,
+            command.nativeItemRef,
+          );
           yield* turn.respond({ requestId: pending.id, decision: "decline" });
           yield* turn.awaitTerminal();
           assert.equal(result, "refused");

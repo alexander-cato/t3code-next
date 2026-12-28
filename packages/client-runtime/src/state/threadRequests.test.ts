@@ -1116,6 +1116,7 @@ describe("what the transcript waits on", () => {
       status: "running" as const,
       input,
     });
+    // Requests below are named `request-<id>`; an approval with only that id names no command.
     const card = (id: string, nativeId: string, prompt: string) => ({
       ...row(`card-${id}`, nativeId),
       type: "approval_request" as const,
@@ -1137,7 +1138,11 @@ describe("what the transcript waits on", () => {
                   id: item.requestId,
                   nodeId: NodeId.make(item.requestId),
                   providerTurnId: null,
-                  nativeRequestRef: null,
+                  nativeRequestRef: {
+                    driver: ProviderDriverKind.make("codex"),
+                    nativeId: `request-${item.requestId}`,
+                    strength: "strong" as const,
+                  },
                   kind,
                   status: "pending" as const,
                   responseCapability: { type: "not_resumable" as const, reason: "test" },
@@ -1153,9 +1158,19 @@ describe("what the transcript waits on", () => {
     expect(held([build, lint, card("a", "build", "Build the app")])).toEqual(["build"]);
     expect(held([build, lint, card("a", "build", "")], "file-change")).toEqual([]);
     // A provider whose approval has only its own id.
-    expect(held([build, lint, card("a", "request-1", "pnpm lint")])).toEqual(["lint"]);
+    expect(held([build, lint, card("a", "request-a", "pnpm lint")])).toEqual(["lint"]);
+    // The id of a command elsewhere, such as in a subagent, holds nothing here.
+    expect(held([lint, card("a", "elsewhere", "pnpm lint")])).toEqual([]);
+    const acp = card("a", "request-a", "pnpm lint");
     expect(
-      held([lint, command("again", "pnpm lint"), card("a", "request-1", "pnpm lint")]),
+      held([lint, { ...acp, nativeItemRef: { ...acp.nativeItemRef, strength: "weak" } }]),
+    ).toEqual([]);
+    // An agent can reuse a native id in a later run.
+    const older = { ...command("older", "sleep 9"), runId: RunId.make("older") };
+    const reused = { ...older, nativeItemRef: build.nativeItemRef };
+    expect(held([reused, build, card("a", "build", "")])).toEqual(["build"]);
+    expect(
+      held([lint, command("again", "pnpm lint"), card("a", "request-a", "pnpm lint")]),
     ).toEqual([]);
   });
 });

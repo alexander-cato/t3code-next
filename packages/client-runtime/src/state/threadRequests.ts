@@ -583,9 +583,10 @@ export const NO_TRANSCRIPT_HOLDS: TranscriptHolds = {
 };
 
 /**
- * What waiting cards say about other rows. Claude, Codex and ACP approvals carry the native id of
- * the command they hold. The others carry only their own, so the command's text has to name it,
- * and text that fits two running commands names neither.
+ * What waiting cards say about other rows. An approval carries the native id of the command it
+ * holds. Muse and Pi send only the request's own id, so there the command's text has to name it,
+ * and text that fits two running commands names neither. ACP also repeats one id on both, but that
+ * one is the tool call's, which its weak ref tells apart.
  */
 export function deriveTranscriptHolds(
   projection: Pick<ThreadStructure, "runtimeRequests" | "turnItems">,
@@ -595,13 +596,15 @@ export function deriveTranscriptHolds(
       ? [{ id: item.id, runId: item.runId }]
       : [],
   );
-  const pendingCommandIds = new Set(
+  const pendingCommands = new Map(
     projection.runtimeRequests.flatMap((request) =>
-      request.status === "pending" && request.kind === "command" ? [request.id] : [],
+      request.status === "pending" && request.kind === "command"
+        ? [[request.id, request.nativeRequestRef?.nativeId] as const]
+        : [],
     ),
   );
   const heldCommandIds: string[] = [];
-  if (pendingCommandIds.size > 0) {
+  if (pendingCommands.size > 0) {
     const commands = projection.turnItems.flatMap((item) =>
       item.type === "command_execution" &&
       (item.status === "pending" || item.status === "running" || item.status === "waiting")
@@ -609,12 +612,17 @@ export function deriveTranscriptHolds(
         : [],
     );
     for (const card of projection.turnItems) {
-      if (card.type !== "approval_request" || !pendingCommandIds.has(card.requestId)) continue;
+      if (card.type !== "approval_request" || !pendingCommands.has(card.requestId)) continue;
       const nativeId = card.nativeItemRef?.nativeId;
       const own = commands.find(
-        (command) => nativeId != null && command.nativeItemRef?.nativeId === nativeId,
+        (command) =>
+          nativeId != null &&
+          command.nativeItemRef?.nativeId === nativeId &&
+          (card.runId === null || command.runId === card.runId),
       );
-      const prompt = card.prompt?.trim();
+      const onlyOwnId =
+        card.nativeItemRef?.strength !== "weak" && nativeId === pendingCommands.get(card.requestId);
+      const prompt = onlyOwnId ? card.prompt?.trim() : undefined;
       const named =
         own === undefined && prompt
           ? commands.filter(

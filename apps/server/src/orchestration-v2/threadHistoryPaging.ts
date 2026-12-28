@@ -1193,14 +1193,16 @@ function pendingRequestIdsOf(
   );
 }
 
-// Clients build the answer panel of an open question or approval from its row,
-// and a run that kept working pushes that row out of the newest turns.
+// Clients build the answer panel of an open question or approval from its row, and stop the
+// working timer for a waiting secret card. A run that kept working pushes those rows out of the
+// newest turns.
 function isRetainedDependency(
   item: OrchestrationV2TurnItem,
   pendingRequestIds: ReadonlySet<string>,
 ): boolean {
   return (
     item.type === "run_interrupt_request" ||
+    (item.type === "secret_request" && item.status === "waiting") ||
     ((item.type === "user_input_request" || item.type === "approval_request") &&
       pendingRequestIds.has(String(item.requestId)))
   );
