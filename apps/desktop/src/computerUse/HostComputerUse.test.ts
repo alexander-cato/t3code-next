@@ -344,9 +344,9 @@ describe("several shared windows", () => {
     await f.service.setEnabled(true);
     await f.service.shareMentions!({ mentionIds: [await f.pick()], ...thread });
     const more = await f.pick("Other");
-    const stopWhileAsked = () =>
+    const stopWhileAsked = (windowId?: string) =>
       f.approveMention.mockImplementationOnce(async () => {
-        await f.agent().revoke();
+        await f.agent().revoke(windowId);
         return "approved";
       });
 
@@ -357,6 +357,26 @@ describe("several shared windows", () => {
     expect(f.approveMention.mock.lastCall?.[1].aborted).toBe(true);
     expect((await f.service.getState()).session).toBeNull();
     expect(f.grants.at(-1)).toBeNull();
+
+    // Stopping its only window ends the share too, so a full Stop after it has nothing left to reach.
+    await f.service.shareMentions!({ mentionIds: [await f.pick()], ...thread });
+    stopWhileAsked((await f.service.getState()).session?.targets[0].id);
+    await expect(f.service.shareMentions!({ mentionIds: [more], ...thread })).resolves.toEqual({
+      status: "declined",
+    });
+    expect((await f.service.getState()).session).toBeNull();
+
+    // Stopping one of several windows keeps the share, and the question with it.
+    f.listTargets.mockResolvedValue([
+      target,
+      otherWindow,
+      { ...target, windowId: 44, title: "Third" },
+    ]);
+    await f.service.shareMentions!({ mentionIds: [await f.pick(), more], ...thread });
+    stopWhileAsked((await f.service.getState()).session?.targets[0].id);
+    const mentionThird = { mentionIds: [await f.pick("Third")], ...thread };
+    await expect(f.service.shareMentions!(mentionThird)).resolves.toEqual({ status: "shared" });
+    await f.service.stop();
 
     // Stopping one chat's share does not answer for another chat.
     await f.service.shareMentions!({ mentionIds: [more], ...thread });

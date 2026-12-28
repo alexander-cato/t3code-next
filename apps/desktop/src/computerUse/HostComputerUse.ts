@@ -657,16 +657,15 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
         ),
       revoke: async (windowId) => {
         if (active !== current) return;
-        // The thread is finished or open to a guest, so nothing should outlive it here.
-        if (windowId === undefined) {
-          // A question from another chat is not this chat's to answer.
-          if (pending?.threadId !== undefined && pending.threadId === current.share?.threadId) {
-            pending.approval.abort();
-          }
-          return endActive();
+        const window = windowId === undefined ? undefined : current.windows.get(windowId);
+        if (windowId !== undefined && !window) return;
+        if (window && current.windows.size > 1) return endWindow(current, window);
+        // The share is over, so its open question goes too. One from another chat is not its to answer.
+        if (pending?.threadId !== undefined && pending.threadId === current.share?.threadId) {
+          pending.approval.abort();
         }
-        const window = current.windows.get(windowId);
-        if (window) await endWindow(current, window);
+        // The thread is finished or open to a guest, so nothing should outlive it here.
+        return endActive();
       },
     });
 
