@@ -12724,12 +12724,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       error.success._tag === "AcpRequestError" &&
                       error.success.code === -32800);
                   const failure = Cause.squash(cause);
+                  const sessionLost = flavor.restartRuntimeAfterPromptError?.(failure) === true;
                   // A resumed prompt stands in for an outcome failure.
-                  if (
-                    !interrupted &&
-                    (context.outcomeResumed ||
-                      flavor.restartRuntimeAfterPromptError?.(failure) === true)
-                  ) {
+                  if (!interrupted && (context.outcomeResumed || sessionLost)) {
                     yield* requireRuntimeRestart;
                   }
                   // An agent that answered with an error may still finish tools it started,
@@ -12754,8 +12751,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         class: "provider_error",
                       }),
                     {
+                      // An agent that lost its session cannot say whether the message got there.
                       promptAnswered:
-                        !interrupted && agentAnswered && error.success.code !== -32800,
+                        !interrupted &&
+                        !sessionLost &&
+                        agentAnswered &&
+                        error.success.code !== -32800,
                     },
                   ).pipe(
                     Effect.andThen(

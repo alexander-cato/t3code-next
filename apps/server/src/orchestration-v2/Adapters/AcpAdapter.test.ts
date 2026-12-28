@@ -4151,17 +4151,21 @@ describe("AcpAdapter", () => {
     { reply: "late tool end", confirms: false },
     { reply: "refusal", confirms: true },
     { reply: "error", confirms: true },
+    { reply: "lost session error", confirms: false },
     { reply: "lost", confirms: false },
   ])("knows whether the agent took a prompt from its $reply", ({ reply, confirms }) =>
     Effect.gen(function* () {
       const receipts: Array<string> = [];
       const answered = yield* Deferred.make<void>();
       const acp = yield* openAcpHarness({
+        flavor: { restartRuntimeAfterPromptError: () => reply === "lost session error" },
         runtime: {
           onPrompt: Effect.fnUntraced(function* (_payload, _options, controller) {
             if (reply === "refusal") return { stopReason: "refusal" as const };
             if (reply === "error")
               return yield* EffectAcpErrors.AcpRequestError.internalError("Quota used up");
+            if (reply === "lost session error")
+              return yield* EffectAcpErrors.AcpRequestError.internalError("Session not found");
             if (reply === "lost") return yield* acpTransportError("Reply lost after delivery");
             yield* controller.emitSessionUpdate(
               reply === "text"
