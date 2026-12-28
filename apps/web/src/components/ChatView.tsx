@@ -1825,12 +1825,15 @@ export default function ChatView(props: ChatViewProps) {
     runId: activeActivityRun?.runId,
     secretCards: transcriptHolds.secretCards,
   });
-  // Any open request, whoever asked: a full-screen app must not cover its card.
+  // Any request with a card in this chat, whoever asked: a full-screen app must not cover it.
+  // Background work that waits on the user and a subagent's question have no card here.
   const requestOpen =
     activePendingApproval !== null ||
     activePendingUserInput !== null ||
     activeThreadShell?.hasPendingApprovals === true ||
-    activeThreadShell?.hasPendingUserInput === true;
+    activeThreadShell?.source.pendingRuntimeRequest?.kind === "user_input" ||
+    (activeThreadShell?.pendingDecisionCount ?? 0) > 0 ||
+    activeThreadShell?.pendingSubagentRequest === "approval";
   const [heldApprovalRequestIds, setHeldApprovalRequestIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
