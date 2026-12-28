@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the simulated full disk checks the reserve file inside a promise.
+import * as NodeFS from "node:fs";
 import * as FileSystem from "effect/FileSystem";
 import { BuildDisk, QueueWrite, makeBuildQueue } from "../orchestrators/BuildQueue.ts";
 import { describe, expect, it } from "@effect/vitest";
@@ -29,9 +31,11 @@ import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as Resources from "../orchestrators/OrchestratorResources.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -1129,17 +1133,19 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
     let free = 11;
     let stopped = false;
     const modes: string[] = [];
+    let readyText = "";
     const write = yield* QueueWrite;
     let full = false;
     let retries = 0;
     const start = makeBuildQueue().pipe(
       Effect.provideService(BuildDisk, async () => free),
       Effect.provideService(QueueWrite, async (file, data) => {
-        if (full) {
-          full = false;
+        // Stays full until the queue gives up the space it holds in reserve.
+        if (full && NodeFS.existsSync(file.replace(/tmp$/, "reserve"))) {
           retries++;
           throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
         }
+        full = false;
         await write(file, data);
       }),
       Effect.provideService(ThreadManagementService.ThreadManagementService, {
@@ -1183,6 +1189,7 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
             if (command.type === "message.dispatch") {
               wakes.push(command.threadId);
               expect(command.dispatchMode.type).toBe("queue_after_active");
+              if (!command.notification) readyText = command.text;
               modes.push(
                 command.notification?.source.kind === "command" &&
                   command.notification.source.buildDiskWarning
@@ -1222,11 +1229,16 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
     const first = yield* Effect.scoped(
       Effect.gen(function* () {
         const queue = yield* start;
-        yield* queue(undefined);
+        // The reason describes the line after this call's own admission.
+        expect(yield* queue(undefined)).toMatchObject({
+          queue: [{ threadId: next, reason: expect.stringContaining("active native build") }],
+        });
         yield* queue(undefined);
         expect(wakes).toEqual([threadId]);
+        expect(readyText).toContain("native false");
         free = 15;
-        expect(yield* Effect.isFailure(queue(reserve(threadId)))).toBe(true);
+        // Too little room at confirmation gives the slot back, first in line.
+        expect(yield* queue(reserve(threadId))).toMatchObject({ status: "queued", position: 1 });
         free = 20;
         const first = yield* output(queue, threadId);
         free = 15;
@@ -1250,9 +1262,20 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
       leases: [{ leaseId: first.leaseId }],
       queue: [{ threadId: next }],
     });
+    const cancelled = reserve(ThreadId.make("cancelled-builder"));
+    const queued = yield* queue(cancelled);
+    if (queued.status !== "queued") throw new Error("Expected a queued request");
+    full = true;
+    // A new request leaves the reserve for the saves that active builds depend on.
+    expect(yield* Effect.isFailure(queue(reserve(ThreadId.make("late-builder"))))).toBe(true);
+    yield* queue({ ...cancelled, input: { action: "release", leaseId: queued.leaseId } });
+    expect(retries).toBe(2);
     free = 12;
+    // The disk can fill before the first warning, whose episode is saved before it is sent.
+    full = true;
     yield* queue(undefined);
     yield* queue(undefined);
+    expect(retries).toBe(3);
     expect(wakes).toEqual([threadId, threadId]);
     expect(modes).toEqual(["ready", "warning"]);
     stopped = true;
@@ -1271,7 +1294,7 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
           yield* fs.open(second.outputDir + "/artifact");
           full = true;
           yield* release(second.leaseId);
-          expect(retries).toBe(1);
+          expect(retries).toBe(4);
           expect(yield* fs.exists(second.outputDir)).toBe(true);
         }),
       );
@@ -1316,9 +1339,207 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
       const fifth = yield* output(queue, next);
       full = true;
       yield* TestClock.adjust("61 minutes");
-      expect(retries).toBe(2);
+      expect(retries).toBe(5);
       yield* queue(undefined);
       expect(yield* fs.exists(fifth.outputDir)).toBe(false);
     }
+  }).pipe(Effect.provide(layerSupport)),
+);
+
+it.effect("runs a second build only with room, keeping saved leases and output apart", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const real = yield* ThreadManagementService.ThreadManagementService;
+    const host = yield* HostResources.HostResources;
+    const probes = yield* HostResources.HostSystemProbes;
+    const file = stateDir + "/build-queue.json";
+    const [a, b, c, d] = ["a", "b", "c", "d"].map((id) => ThreadId.make(id)) as [
+      ThreadId,
+      ThreadId,
+      ThreadId,
+      ThreadId,
+    ];
+    let free: number | null = 30;
+    let load = 1;
+    let memory = 48;
+    const warned: string[] = [];
+    const receipts = new Set<string>();
+    const write = yield* QueueWrite;
+    let crash = false;
+    let failWrite = false;
+    const start = makeBuildQueue().pipe(
+      Effect.provideService(BuildDisk, async () => {
+        if (free === null) throw new Error("unreadable");
+        return free;
+      }),
+      Effect.provideService(QueueWrite, async (path, data) => {
+        if (failWrite) throw new Error("stopped before saving");
+        await write(path, data);
+      }),
+      Effect.provideService(HostResources.HostSystemProbes, { ...probes, loadavg: () => [load] }),
+      Effect.provideService(HostResources.HostResources, {
+        ...host,
+        read: Effect.map(host.read, (snapshot) => ({
+          ...snapshot,
+          availableMemoryBytes: memory * 2 ** 30,
+        })),
+      }),
+      Effect.provideService(ThreadManagementService.ThreadManagementService, {
+        ...real,
+        getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+        hasAcceptedReceipt: (id) => Effect.sync(() => receipts.has(id)),
+        dispatch: (command) =>
+          Effect.sync(() => {
+            receipts.add(command.commandId);
+            failWrite = crash;
+            if (command.type === "message.dispatch" && command.notification)
+              warned.push(command.threadId);
+            return { sequence: 1, storedEvents: [] };
+          }),
+      }),
+    );
+    const reserve = (
+      id: ThreadId,
+      input: { native?: boolean; minFreeGiB?: number; stopFreeGiB?: number } = {},
+    ) => ({
+      owner: McpToolAccessTestkit.liveThreadShell(id),
+      input: { action: "reserve" as const, kind: "build" as const, ...input },
+    });
+    const output = Effect.fnUntraced(function* (result: OrchestratorResourceResult) {
+      if (result.status !== "reserved" || !result.outputDir) throw new Error("Expected a lease");
+      yield* fs.writeFileString(result.outputDir + "/artifact", "compiled");
+      return { leaseId: result.leaseId, outputDir: result.outputDir };
+    });
+    const first = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const queue = yield* start;
+        return yield* output(yield* queue(reserve(a, { minFreeGiB: 10, stopFreeGiB: 5 })));
+      }),
+    );
+    // Rewrite it as the version that allowed one build saved it.
+    const waiting = (id: ThreadId, digit: string) => ({
+      leaseId: `build-${digit.repeat(36)}`,
+      threadId: id,
+      runId: null,
+      projectId,
+      minFreeGiB: 18,
+      stopFreeGiB: 13,
+      keepOutput: false,
+    });
+    const { native: _, ...held } = JSON.parse(yield* fs.readFileString(file)).held;
+    yield* fs.writeFileString(
+      file,
+      JSON.stringify({ line: [waiting(b, "b"), waiting(c, "c")], held, pending: [] }),
+    );
+    const second = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const queue = yield* start;
+        expect(yield* queue(undefined)).toMatchObject({
+          leases: [{ threadId: a }],
+          queue: [
+            { threadId: b, reason: expect.stringContaining("active native build") },
+            { threadId: c, reason: expect.stringContaining("reserve again now with native false") },
+          ],
+        });
+        const suite = reserve(b, { native: false });
+        expect(yield* queue(suite)).toMatchObject({
+          reason: expect.stringContaining("Waiting to see"),
+        });
+        load = 7;
+        yield* TestClock.adjust("3 minutes");
+        // Both budgets plus the higher floor: 5 + 5 + 13.
+        free = 22;
+        expect(yield* queue(suite)).toMatchObject({
+          reason: expect.stringContaining("need 23 GiB"),
+        });
+        free = 23;
+        expect(yield* queue(suite)).toMatchObject({ reason: expect.stringContaining("too busy") });
+        load = 0;
+        expect(yield* queue(suite)).toMatchObject({
+          reason: expect.stringContaining("Cannot measure"),
+        });
+        load = 1;
+        memory = 15;
+        expect(yield* queue(suite)).toMatchObject({
+          reason: expect.stringContaining("free memory"),
+        });
+        // A request that would fit does not pass the head of the line.
+        expect(yield* queue(reserve(d, { native: false, minFreeGiB: 1 }))).toMatchObject({
+          status: "queued",
+          position: 3,
+          reason: "Waiting for the build slot.",
+        });
+        memory = 48;
+        // Admitted and woken by the loop, then the room goes before the agent confirms.
+        const woken = yield* queue(undefined);
+        if (woken.status !== "listed" || !woken.leases[1]?.outputDir)
+          throw new Error("Expected a second lease");
+        free = 22;
+        expect(yield* queue(suite)).toMatchObject({
+          status: "queued",
+          position: 1,
+          reason: expect.stringContaining("need 23 GiB"),
+        });
+        expect(yield* queue(undefined)).toMatchObject({ leases: [{ threadId: a }] });
+        yield* fs.remove(woken.leases[1].outputDir, { recursive: true, force: true });
+        free = 23;
+        const second = yield* output(yield* queue(suite));
+        expect(yield* queue(reserve(c, { native: false }))).toMatchObject({ status: "queued" });
+        expect(yield* Effect.isFailure(queue(reserve(b, { native: true })))).toBe(true);
+        expect(yield* Effect.isFailure(queue(reserve(b, { minFreeGiB: 20 })))).toBe(true);
+        // The same allowance above a higher floor still needs room for both.
+        expect(
+          yield* Effect.isFailure(queue(reserve(b, { minFreeGiB: 20, stopFreeGiB: 15 }))),
+        ).toBe(true);
+        return second;
+      }),
+    );
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const queue = yield* start;
+        expect(yield* queue(undefined)).toMatchObject({
+          leases: [{ threadId: a }, { threadId: b }],
+          queue: [{ threadId: c }, { threadId: d }],
+        });
+        free = 12;
+        yield* queue(undefined);
+        expect(warned).toEqual([a, b]);
+        // Hovering at the floor or losing the reading stays in the same episode.
+        for (const reading of [13.9, 12.9, null, 12.9]) {
+          free = reading;
+          yield* TestClock.adjust("1 minute");
+        }
+        expect(warned).toEqual([a, b]);
+        free = 5.5;
+        yield* queue({
+          owner: reserve(b).owner,
+          input: { action: "release", leaseId: second.leaseId },
+        });
+        expect(yield* fs.readFileString(first.outputDir + "/artifact")).toBe("compiled");
+        if ((yield* HostProcess.Platform) === "darwin")
+          expect(yield* fs.exists(second.outputDir)).toBe(false);
+        free = null;
+        yield* TestClock.adjust("1 minute");
+        expect(warned).toEqual([a, b]);
+        // The warning at b's floor must not use up the one at a's, even if the server stops between
+        // sending a warning and saving it.
+        free = 20;
+        yield* queue(reserve(a));
+        free = 4;
+        crash = true;
+        expect(yield* Effect.isFailure(queue(undefined))).toBe(true);
+        expect(warned).toEqual([a, b, a]);
+      }),
+    );
+    crash = failWrite = false;
+    const queue = yield* start;
+    yield* queue(undefined);
+    expect(warned).toEqual([a, b, a]);
+    free = 20;
+    yield* TestClock.adjust("1 minute");
+    free = 4;
+    yield* queue(undefined);
+    expect(warned).toEqual([a, b, a, a]);
   }).pipe(Effect.provide(layerSupport)),
 );

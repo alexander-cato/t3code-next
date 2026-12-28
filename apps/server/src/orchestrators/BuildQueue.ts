@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { ServerConfig } from "../config.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -27,24 +28,35 @@ const Request = Schema.Struct({
   minFreeGiB: Schema.Finite,
   stopFreeGiB: Schema.Finite,
   keepOutput: Schema.Boolean,
+  // Absent in state saved before a second build was possible. Absent counts as native.
+  native: Schema.optionalKey(Schema.Boolean),
 });
 const Output = Schema.Struct({ folder: Request.fields.leaseId, identity: Schema.String });
-const State = Schema.Struct({
+const Held = Schema.Struct({
+  ...Request.fields,
+  ...Output.fields,
+  until: Schema.Number,
+  confirmed: Schema.Boolean,
+  wake: Schema.Boolean,
+  warned: Schema.Boolean,
+  // The current low-disk episode, saved before its warning is sent so a restart reuses its ID.
+  low: Schema.optionalKey(Schema.Struct({ at: Schema.Number, floor: Schema.Number })),
+});
+// Versions that allowed one build read `held` and drop `second` on their first save. Going back to
+// one loses that lease: its output folder is never deleted, and its build may still be running.
+const Saved = Schema.Struct({
   line: Schema.Array(Request),
-  held: Schema.NullOr(
-    Schema.Struct({
-      ...Request.fields,
-      ...Output.fields,
-      until: Schema.Number,
-      confirmed: Schema.Boolean,
-      wake: Schema.Boolean,
-      warned: Schema.Boolean,
-    }),
-  ),
+  held: Schema.NullOr(Held),
+  second: Schema.optionalKey(Held),
   pending: Schema.Array(Output),
 });
-const decodeState = Schema.decodeSync(Schema.fromJsonString(State));
-type State = typeof State.Type;
+const decodeSaved = Schema.decodeSync(Schema.fromJsonString(Saved));
+type Request = typeof Request.Type;
+type State = {
+  readonly line: ReadonlyArray<Request>;
+  readonly held: ReadonlyArray<typeof Held.Type>;
+  readonly pending: ReadonlyArray<typeof Output.Type>;
+};
 type Owner = { id: ThreadId; projectId: ProjectId; activeRunId: RunId | null };
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
@@ -71,6 +83,33 @@ export class BuildDisk extends Context.Reference<(directory: string) => Promise<
     },
   },
 ) {}
+
+const LEASE_MS = 60 * 60_000;
+// A build that just started does not show in the one-minute load average yet.
+const SETTLE_MS = 2 * 60_000;
+const MIN_BUILD_GIB = 5;
+// Free space hovering around the floor is one low-disk episode, so it warns once.
+const RECOVERY_GIB = 1;
+const MAX_LOAD_PER_CPU = 0.75;
+const MIN_MEMORY_SHARE = 0.25;
+const MIN_MEMORY_BYTES = 8 * 2 ** 30;
+
+/** Disk a build may still write. Agents often ask for no headroom, so it is never below 5 GiB. */
+const budget = (request: Request) =>
+  Math.max(MIN_BUILD_GIB, request.minFreeGiB - request.stopFreeGiB);
+const isNative = (request: Pick<Request, "native">) => request.native !== false;
+const NATIVE_HINT =
+  "If yours compiles no native code, such as a JavaScript test suite, call reserve again now with native false. You keep your place. If unsure, wait.";
+
+/** Free space that lets every build use its whole budget and still end above the highest floor. */
+const requiredGiB = (request: Request, others: ReadonlyArray<Request>) => {
+  if (!others.length) return request.minFreeGiB;
+  const all = [request, ...others];
+  const total =
+    all.reduce((sum, build) => sum + budget(build), 0) +
+    Math.max(...all.map((build) => build.stopFreeGiB));
+  return Math.round(total * 100) / 100;
+};
 
 const protectedName =
   /^(?:\.git|worktrees?|library|reports?|userdata|cleanshot(?: .*|$)|backups?|snapshots?|vms?|devices|coresimulator|.*\.(?:vmwarevm|pvm|utm|avd|sparsebundle))$/i;
@@ -102,6 +141,8 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
   const threads = yield* ThreadManagementService;
   const runner = yield* ProcessRunner.make();
   const measure = yield* BuildDisk;
+  const host = yield* HostResources.HostResources;
+  const probes = yield* HostResources.HostSystemProbes;
   const lock = yield* Semaphore.make(1);
   const file = path.join(config.stateDir, "build-queue.json");
   const root = path.join(
@@ -115,14 +156,22 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
   let current: State | undefined;
   const load = io(async (): Promise<State> => {
     try {
-      return decodeState(await NodeFSP.readFile(file, "utf8"));
+      const { line, held, second, pending } = decodeSaved(await NodeFSP.readFile(file, "utf8"));
+      return { line, held: [held, second].filter((lease) => lease != null), pending };
     } catch (error) {
       if (!missing(error)) throw error;
-      return { line: [], held: null, pending: [] };
+      return { line: [], held: [], pending: [] };
     }
   });
   const write = yield* QueueWrite;
-  const save = (next: State, onFull?: () => Promise<void>) =>
+  // Space for the durable handoff even if a build consumes the last free blocks.
+  const reserveFile = file + ".reserve";
+  const dropReserve = () =>
+    NodeFSP.unlink(reserveFile).catch((e) => {
+      if (!missing(e)) throw e;
+    });
+  /** On a full disk this spends the reserve and retries once, unless `keepReserve` is set. */
+  const save = (next: State, keepReserve = false) =>
     io(async () => {
       await NodeFSP.mkdir(config.stateDir, { recursive: true });
       const tmp = file + ".tmp";
@@ -130,15 +179,22 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
         if (!missing(error)) throw error;
       });
       const commit = async () => {
-        await write(tmp, JSON.stringify(next));
+        const { line, held, pending } = next;
+        const saved: typeof Saved.Type = {
+          line,
+          held: held[0] ?? null,
+          ...(held[1] ? { second: held[1] } : {}),
+          pending,
+        };
+        await write(tmp, JSON.stringify(saved));
         await NodeFSP.rename(tmp, file);
       };
       try {
         await commit();
       } catch (error) {
-        if (!onFull || !(error instanceof Error && "code" in error && error.code === "ENOSPC"))
+        if (keepReserve || !(error instanceof Error && "code" in error && error.code === "ENOSPC"))
           throw error;
-        await onFull();
+        await dropReserve();
         await NodeFSP.unlink(tmp).catch((e) => {
           if (!missing(e)) throw e;
         });
@@ -147,7 +203,14 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
       current = next;
       return next;
     });
-  const reserveFile = file + ".reserve";
+  const writeReserve = () =>
+    NodeFSP.writeFile(reserveFile, new Uint8Array(1024 * 1024), { flag: "wx", mode: 0o600 });
+  const restoreReserve = Effect.promise(() =>
+    writeReserve().catch(async (e) => {
+      if (!(e instanceof Error && "code" in e && e.code === "EEXIST"))
+        await NodeFSP.unlink(reserveFile).catch(() => undefined);
+    }),
+  );
   const clean = Effect.fn("BuildQueue.clean")(
     function* (output: typeof Output.Type) {
       if (protectedRoot) return true;
@@ -175,6 +238,48 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
     Effect.orElseSucceed(() => false),
   );
 
+  /** Why `next` cannot run beside the active build, or null when there is room. */
+  const secondBlocked = Effect.fn("BuildQueue.secondBlocked")(function* (
+    next: Request,
+    active: typeof Held.Type,
+    freeGiB: number,
+  ) {
+    if (isNative(next) && isNative(active)) return "Waiting for the active native build.";
+    const required = requiredGiB(next, [active]);
+    if (freeGiB < required)
+      return `${freeGiB} GiB free, need ${required} GiB to run beside the active build.`;
+    const { cpuCount, availableMemoryBytes, totalMemoryBytes } = yield* host.read;
+    // Windows always reports a load of zero.
+    const load = probes.loadavg()[0] ?? 0;
+    if (!(load > 0 && cpuCount > 0 && totalMemoryBytes > 0))
+      return "Cannot measure machine load or memory, so one build runs at a time.";
+    if (load > cpuCount * MAX_LOAD_PER_CPU) return "The machine is too busy for a second build.";
+    if (availableMemoryBytes < Math.max(MIN_MEMORY_BYTES, totalMemoryBytes * MIN_MEMORY_SHARE))
+      return "Not enough free memory for a second build.";
+    return null;
+  });
+
+  /** Why the head of the line cannot start yet, or null when it can. */
+  const waitReason = Effect.fn("BuildQueue.waitReason")(function* (
+    { held, pending }: State,
+    first: Request,
+    freeGiB: number | null,
+    now: number,
+  ) {
+    if (freeGiB === null) return "Cannot measure build disk space.";
+    const [running] = held;
+    if (!running)
+      return freeGiB < first.minFreeGiB
+        ? `${freeGiB} GiB free, need ${first.minFreeGiB} GiB.`
+        : null;
+    if (held.length > 1) return "Waiting for the build slot.";
+    const full = yield* secondBlocked(first, running, freeGiB);
+    if (full) return full;
+    if (!running.confirmed || running.until - LEASE_MS + SETTLE_MS > now)
+      return "Waiting to see how much of the machine the active build uses.";
+    return pending.length ? "Waiting for an earlier build's output to be cleaned up." : null;
+  });
+
   const update = Effect.fn("BuildQueue.update")(
     function* (
       call:
@@ -191,15 +296,14 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
       const id = owner?.id;
       const release = input?.action === "release";
       const reserve = input?.action === "reserve";
-      const owns = state.held?.threadId === id && state.held !== null;
       if (
         release &&
-        ![...state.line, state.held].some(
-          (r) => r && r.threadId === id && r.leaseId === input.leaseId,
+        ![...state.line, ...state.held].some(
+          (r) => r.threadId === id && r.leaseId === input.leaseId,
         )
       )
         return yield* invalid("No matching build reservation owned by this thread.");
-      const stale = Effect.fn("BuildQueue.stale")(function* (entry: typeof Request.Type) {
+      const stale = Effect.fn("BuildQueue.stale")(function* (entry: Request) {
         if (release && entry.leaseId === input.leaseId) return true;
         if (entry.runId) {
           const stopped = yield* threads
@@ -226,25 +330,19 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
           Effect.orElseSucceed(() => false),
         );
       });
-      const held = state.held;
-      if (held && (held.until <= now || (yield* stale(held)))) {
-        const keep = (release && owns ? input.keepOutput : undefined) ?? held.keepOutput;
-        // Leave space for the durable handoff even if the build consumes the last free blocks.
-        state = yield* save(
-          {
-            ...state,
-            held: null,
-            pending: keep
-              ? state.pending
-              : [...state.pending, { folder: held.folder, identity: held.identity }],
-          },
-          () => NodeFSP.unlink(reserveFile),
-        );
-        yield* io(() =>
-          NodeFSP.unlink(reserveFile).catch((e) => {
-            if (!missing(e)) throw e;
-          }),
-        );
+      for (const held of state.held) {
+        if (held.until > now && !(yield* stale(held))) continue;
+        const keep =
+          (release && held.leaseId === input.leaseId ? input.keepOutput : undefined) ??
+          held.keepOutput;
+        state = yield* save({
+          ...state,
+          held: state.held.filter((lease) => lease !== held),
+          pending: keep
+            ? state.pending
+            : [...state.pending, { folder: held.folder, identity: held.identity }],
+        });
+        if (!state.held.length) yield* io(dropReserve);
       }
       const pending = state.pending[0];
       if (pending) {
@@ -255,6 +353,7 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
             pending: removed ? state.pending.slice(1) : [...state.pending.slice(1), pending],
           });
       }
+      if (state.held.length) yield* restoreReserve;
       const line = yield* Effect.filter(state.line, (r) => stale(r).pipe(Effect.map((v) => !v)));
       if (line.length !== state.line.length) state = yield* save({ ...state, line });
       const readDisk = io(async () => {
@@ -264,8 +363,8 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
         return measure(root);
       }).pipe(Effect.orElseSucceed(() => null));
       if (reserve && owner) {
-        const prior =
-          state.held?.threadId === id ? state.held : state.line.find((r) => r.threadId === id);
+        const lease = state.held.find((r) => r.threadId === id);
+        const prior = lease ?? state.line.find((r) => r.threadId === id);
         const minFreeGiB = input.minFreeGiB ?? prior?.minFreeGiB ?? 18;
         const stopFreeGiB = input.stopFreeGiB ?? prior?.stopFreeGiB ?? Math.min(13, minFreeGiB);
         if (minFreeGiB <= 0 || stopFreeGiB <= 0)
@@ -280,66 +379,137 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
           minFreeGiB,
           stopFreeGiB,
           keepOutput: input.keepOutput ?? prior?.keepOutput ?? false,
+          native: input.native ?? prior?.native ?? true,
         };
-        if (state.held?.threadId === id && state.held) {
+        const others = state.held.filter((r) => r !== lease);
+        if (lease && !lease.confirmed) {
+          // Room can vanish between the wake and this call. Give the slot back instead of idling in it.
           const available = yield* readDisk;
+          const [other] = others;
+          const fits =
+            available !== null &&
+            available >= minFreeGiB &&
+            (!other || (yield* secondBlocked(request, other, available)) === null);
+          state = yield* save(
+            fits
+              ? {
+                  ...state,
+                  held: state.held.map((r) =>
+                    r === lease
+                      ? {
+                          ...lease,
+                          ...request,
+                          confirmed: true,
+                          wake: false,
+                          until: now + LEASE_MS,
+                        }
+                      : r,
+                  ),
+                }
+              : {
+                  line: [request, ...state.line],
+                  held: others,
+                  pending: [...state.pending, { folder: lease.folder, identity: lease.identity }],
+                },
+          );
+        } else if (lease) {
+          if (request.native && !isNative(lease) && others.some(isNative))
+            return yield* invalid(
+              "Another native build is active. Release this lease and reserve again to wait for it.",
+            );
+          const available = yield* readDisk;
+          // The other build was admitted against this lease's budget and floor. Recheck if they grow.
           const required =
-            state.held.confirmed && minFreeGiB <= state.held.minFreeGiB ? stopFreeGiB : minFreeGiB;
+            others.length && requiredGiB(request, others) > requiredGiB(lease, others)
+              ? Math.max(minFreeGiB, requiredGiB(request, others))
+              : minFreeGiB <= lease.minFreeGiB
+                ? stopFreeGiB
+                : minFreeGiB;
           if (available === null || available < required)
             return yield* invalid(
               `Cannot renew. ${available ?? "Unknown"} GiB free, need ${required} GiB. Existing lease is unchanged.`,
             );
           state = yield* save({
             ...state,
-            held: { ...state.held, ...request, confirmed: true, until: now + 3600000 },
+            held: state.held.map((r) =>
+              r === lease ? { ...lease, ...request, until: now + LEASE_MS } : r,
+            ),
           });
         } else
-          state = yield* save({
-            ...state,
-            line: prior
-              ? state.line.map((r) => (r === prior ? request : r))
-              : [...state.line, request],
-          });
+          // A new request can be retried later. An active build's warning needs the reserve more.
+          state = yield* save(
+            {
+              ...state,
+              line: prior
+                ? state.line.map((r) => (r === prior ? request : r))
+                : [...state.line, request],
+            },
+            !prior,
+          );
       }
-      const freeGiB = state.held || state.line.length ? yield* readDisk : null;
+      const freeGiB = state.held.length || state.line.length ? yield* readDisk : null;
+      // Only the head of the line is ever admitted, so a large request is not passed by small ones.
       const first = state.line[0];
-      if (!state.held && first && freeGiB !== null && freeGiB >= first.minFreeGiB) {
+      let blocked = first ? yield* waitReason(state, first, freeGiB, now) : null;
+      if (first && blocked === null) {
         const folder = "build-" + (yield* randomUuidV4);
         const dir = directory(folder);
         const token = yield* io(async () => {
-          await NodeFSP.unlink(reserveFile).catch((e) => {
-            if (!missing(e)) throw e;
-          });
-          await NodeFSP.writeFile(reserveFile, new Uint8Array(1024 * 1024), {
-            flag: "wx",
-            mode: 0o600,
-          });
+          await dropReserve();
+          await writeReserve();
           await NodeFSP.mkdir(dir, { mode: 0o700 });
           return identity(dir);
         });
         state = yield* save({
           ...state,
           line: state.line.slice(1),
-          held: {
-            ...first,
-            folder,
-            identity: token,
-            until: now + 3600000,
-            confirmed: reserve && first.threadId === id,
-            wake: !(reserve && first.threadId === id),
-            warned: false,
-          },
+          held: [
+            ...state.held,
+            {
+              ...first,
+              folder,
+              identity: token,
+              until: now + LEASE_MS,
+              confirmed: reserve && first.threadId === id,
+              wake: !(reserve && first.threadId === id),
+              warned: false,
+            },
+          ],
         });
+        const [next] = state.line;
+        blocked = next ? yield* waitReason(state, next, freeGiB, now) : null;
       }
-      const active = state.held;
-      if (active) {
-        const warn = freeGiB === null || freeGiB < active.stopFreeGiB;
-        if (active.wake || (warn && !active.warned)) {
-          const key = active.leaseId + (active.wake ? "-ready" : "-low");
+      // Builds share the disk, so crossing the highest floor warns all of them.
+      const floor = Math.max(...state.held.map((r) => r.stopFreeGiB));
+      const patch = (leaseId: string, change: (held: typeof Held.Type) => typeof Held.Type) =>
+        save({ ...state, held: state.held.map((r) => (r.leaseId === leaseId ? change(r) : r)) });
+      const isLow = freeGiB === null || freeGiB < floor;
+      const recovered = freeGiB !== null && freeGiB >= floor + RECOVERY_GIB;
+      for (const { leaseId, ...active } of state.held) {
+        // A build warned at the other's higher floor is warned again at its own.
+        const crossed =
+          freeGiB !== null && freeGiB < active.stopFreeGiB ? active.stopFreeGiB : floor;
+        let { low, warned } = active;
+        if (recovered && (low || warned))
+          state = yield* patch(leaseId, ({ low: _, ...rest }) => ({ ...rest, warned: false }));
+        else if (
+          isLow &&
+          !active.wake &&
+          (low ? freeGiB !== null && crossed < low.floor : !warned)
+        ) {
+          const episode = (low = { at: now, floor: crossed });
+          warned = false;
+          state = yield* patch(leaseId, (r) => ({ ...r, low: episode, warned: false }));
+        }
+        if (active.wake || (isLow && low && !warned)) {
+          // A build sent back to the line keeps its lease ID, but each admission has its own folder.
+          const key = active.wake
+            ? `${active.folder}-ready`
+            : `${leaseId}-low-${low?.at}-${low?.floor}`;
           const commandId = CommandId.make(key);
           const text = active.wake
-            ? "CCode admitted your queued build. Recheck t3_resource reserve for the current lease and outputDir before building."
-            : `CCode build disk warning. ${freeGiB ?? "Unknown"} GiB free, floor ${active.stopFreeGiB} GiB. Pause your build safely and release the lease.`;
+            ? `CCode admitted your queued build. Recheck t3_resource reserve for the current lease and outputDir before building.${isNative(active) ? " Pass native false only if it compiles no native code, such as a JavaScript test suite." : ""}`
+            : `CCode build disk warning. ${freeGiB ?? "Unknown"} GiB free, floor ${low?.floor} GiB. Pause your build safely and release the lease.`;
           const sent =
             (yield* threads.hasAcceptedReceipt(commandId)) ||
             (yield* Effect.isSuccess(
@@ -365,49 +535,47 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
               }),
             ));
           if (sent)
-            state = yield* save({
-              ...state,
-              held: { ...active, wake: false, warned: !active.wake },
-            });
+            state = yield* patch(leaseId, (r) => ({
+              ...r,
+              wake: false,
+              warned: !active.wake,
+            }));
         }
       }
       if (release) return { status: "released" };
-      const queue = state.line.map(
-        ({ leaseId, threadId, projectId, minFreeGiB, stopFreeGiB }, index) => ({
-          leaseId,
-          threadId,
-          projectId,
-          minFreeGiB,
-          stopFreeGiB,
+      const queue = state.line.map((request, index) => {
+        const reason =
+          ((index === 0 || freeGiB === null) && blocked) || "Waiting for the build slot.";
+        return {
+          leaseId: request.leaseId,
+          threadId: request.threadId,
+          projectId: request.projectId,
+          minFreeGiB: request.minFreeGiB,
+          stopFreeGiB: request.stopFreeGiB,
           position: index + 1,
           freeGiB,
-          reason:
-            freeGiB === null
-              ? "Cannot measure build disk space."
-              : freeGiB < minFreeGiB
-                ? `${freeGiB} GiB free, need ${minFreeGiB} GiB.`
-                : "Waiting for the build slot.",
-        }),
-      );
-      const lease = active
-        ? {
-            kind: "build" as const,
-            leaseId: active.leaseId,
-            threadId: active.threadId,
-            projectId: active.projectId,
-            keepOutput: active.keepOutput,
-            outputDir: directory(active.folder),
-            expiresAt: DateTime.formatIso(DateTime.makeUnsafe(active.until)),
-            disk: { minFreeGiB: active.minFreeGiB, stopFreeGiB: active.stopFreeGiB, freeGiB },
-          }
-        : null;
+          // Anyone in line may have left it out, and only the agent knows what its build compiles.
+          reason: isNative(request) ? `${reason} ${NATIVE_HINT}` : reason,
+        };
+      });
+      const leases = state.held.map((active) => ({
+        kind: "build" as const,
+        leaseId: active.leaseId,
+        threadId: active.threadId,
+        projectId: active.projectId,
+        keepOutput: active.keepOutput,
+        outputDir: directory(active.folder),
+        expiresAt: DateTime.formatIso(DateTime.makeUnsafe(active.until)),
+        disk: { minFreeGiB: active.minFreeGiB, stopFreeGiB: active.stopFreeGiB, freeGiB },
+      }));
       if (reserve) {
-        if (lease?.threadId === id && lease) return { status: "reserved", ...lease };
+        const lease = leases.find((r) => r.threadId === id);
+        if (lease) return { status: "reserved", ...lease };
         const waiting = queue.find((r) => r.threadId === id);
         if (!waiting) return yield* invalid("Build request cancelled.");
         return { status: "queued", ...waiting };
       }
-      return { status: "listed", leases: lease ? [lease] : [], queue };
+      return { status: "listed", leases, queue };
     },
     Effect.uninterruptible,
     lock.withPermits(1),
@@ -415,7 +583,7 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
   yield* forkParked(
     Effect.forever(
       Effect.gen(function* () {
-        if (!current || current.held || current.line.length || current.pending.length)
+        if (!current || current.held.length || current.line.length || current.pending.length)
           yield* update(undefined).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Build queue reconciliation failed", { cause }),

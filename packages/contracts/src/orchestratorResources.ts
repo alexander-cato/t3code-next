@@ -14,6 +14,8 @@ export const OrchestratorResourceInput = Schema.Struct({
   minFreeGiB: Schema.optional(Schema.Finite),
   stopFreeGiB: Schema.optional(Schema.Finite),
   keepOutput: Schema.optional(Schema.Boolean),
+  /** For builds. False when nothing native is compiled; absent counts as native. */
+  native: Schema.optional(Schema.Boolean),
   cleanup: Schema.optional(Schema.Boolean),
 });
 export type OrchestratorResourceInput = typeof OrchestratorResourceInput.Type;
