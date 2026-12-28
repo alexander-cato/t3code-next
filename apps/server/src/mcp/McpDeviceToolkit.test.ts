@@ -1131,6 +1131,7 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
     let free = 11;
     let stopped = false;
     const modes: string[] = [];
+    let readyText = "";
     const write = yield* QueueWrite;
     let full = false;
     let retries = 0;
@@ -1185,6 +1186,7 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
             if (command.type === "message.dispatch") {
               wakes.push(command.threadId);
               expect(command.dispatchMode.type).toBe("queue_after_active");
+              if (!command.notification) readyText = command.text;
               modes.push(
                 command.notification?.source.kind === "command" &&
                   command.notification.source.buildDiskWarning
@@ -1224,9 +1226,13 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
     const first = yield* Effect.scoped(
       Effect.gen(function* () {
         const queue = yield* start;
-        yield* queue(undefined);
+        // The reason describes the line after this call's own admission.
+        expect(yield* queue(undefined)).toMatchObject({
+          queue: [{ threadId: next, reason: expect.stringContaining("active native build") }],
+        });
         yield* queue(undefined);
         expect(wakes).toEqual([threadId]);
+        expect(readyText).toContain("native false");
         free = 15;
         // Too little room at confirmation gives the slot back, first in line.
         expect(yield* queue(reserve(threadId))).toMatchObject({ status: "queued", position: 1 });
@@ -1340,7 +1346,7 @@ it.effect("runs a second build only with room, keeping saved leases and output a
       ThreadId,
       ThreadId,
     ];
-    let free = 30;
+    let free: number | null = 30;
     let load = 1;
     let memory = 48;
     const warned: string[] = [];
@@ -1349,7 +1355,10 @@ it.effect("runs a second build only with room, keeping saved leases and output a
     let crash = false;
     let failWrite = false;
     const start = makeBuildQueue().pipe(
-      Effect.provideService(BuildDisk, async () => free),
+      Effect.provideService(BuildDisk, async () => {
+        if (free === null) throw new Error("unreadable");
+        return free;
+      }),
       Effect.provideService(QueueWrite, async (path, data) => {
         if (failWrite) throw new Error("stopped before saving");
         await write(path, data);
@@ -1416,7 +1425,7 @@ it.effect("runs a second build only with room, keeping saved leases and output a
           leases: [{ threadId: a }],
           queue: [
             { threadId: b, reason: expect.stringContaining("active native build") },
-            { threadId: c },
+            { threadId: c, reason: expect.stringContaining("reserve again now with native false") },
           ],
         });
         const suite = reserve(b, { native: false });
@@ -1445,6 +1454,7 @@ it.effect("runs a second build only with room, keeping saved leases and output a
         expect(yield* queue(reserve(d, { native: false, minFreeGiB: 1 }))).toMatchObject({
           status: "queued",
           position: 3,
+          reason: "Waiting for the build slot.",
         });
         memory = 48;
         // Admitted and woken by the loop, then the room goes before the agent confirms.
@@ -1481,6 +1491,13 @@ it.effect("runs a second build only with room, keeping saved leases and output a
         free = 12;
         yield* queue(undefined);
         expect(warned).toEqual([a, b]);
+        // Hovering at the floor or losing the reading stays in the same episode.
+        for (const reading of [13.9, 12.9, null, 12.9]) {
+          free = reading;
+          yield* TestClock.adjust("1 minute");
+        }
+        expect(warned).toEqual([a, b]);
+        free = 5.5;
         yield* queue({
           owner: reserve(b).owner,
           input: { action: "release", leaseId: second.leaseId },
@@ -1488,6 +1505,9 @@ it.effect("runs a second build only with room, keeping saved leases and output a
         expect(yield* fs.readFileString(first.outputDir + "/artifact")).toBe("compiled");
         if ((yield* HostProcess.Platform) === "darwin")
           expect(yield* fs.exists(second.outputDir)).toBe(false);
+        free = null;
+        yield* TestClock.adjust("1 minute");
+        expect(warned).toEqual([a, b]);
         // The warning at b's floor must not use up the one at a's, even if the server stops between
         // sending a warning and saving it.
         free = 20;
