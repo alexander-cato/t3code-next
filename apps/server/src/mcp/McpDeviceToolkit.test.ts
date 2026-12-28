@@ -1228,7 +1228,8 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
         yield* queue(undefined);
         expect(wakes).toEqual([threadId]);
         free = 15;
-        expect(yield* Effect.isFailure(queue(reserve(threadId)))).toBe(true);
+        // Too little room at confirmation gives the slot back, first in line.
+        expect(yield* queue(reserve(threadId))).toMatchObject({ status: "queued", position: 1 });
         free = 20;
         const first = yield* output(queue, threadId);
         free = 15;
@@ -1343,8 +1344,16 @@ it.effect("runs a second build only with room, keeping saved leases and output a
     let load = 1;
     let memory = 48;
     const warned: string[] = [];
+    const receipts = new Set<string>();
+    const write = yield* QueueWrite;
+    let crash = false;
+    let failWrite = false;
     const start = makeBuildQueue().pipe(
       Effect.provideService(BuildDisk, async () => free),
+      Effect.provideService(QueueWrite, async (path, data) => {
+        if (failWrite) throw new Error("stopped before saving");
+        await write(path, data);
+      }),
       Effect.provideService(HostResources.HostSystemProbes, { ...probes, loadavg: () => [load] }),
       Effect.provideService(HostResources.HostResources, {
         ...host,
@@ -1356,51 +1365,59 @@ it.effect("runs a second build only with room, keeping saved leases and output a
       Effect.provideService(ThreadManagementService.ThreadManagementService, {
         ...real,
         getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+        hasAcceptedReceipt: (id) => Effect.sync(() => receipts.has(id)),
         dispatch: (command) =>
           Effect.sync(() => {
+            receipts.add(command.commandId);
+            failWrite = crash;
             if (command.type === "message.dispatch" && command.notification)
               warned.push(command.threadId);
             return { sequence: 1, storedEvents: [] };
           }),
       }),
     );
-    const reserve = (id: ThreadId, input: { native?: boolean; minFreeGiB?: number } = {}) => ({
+    const reserve = (
+      id: ThreadId,
+      input: { native?: boolean; minFreeGiB?: number; stopFreeGiB?: number } = {},
+    ) => ({
       owner: McpToolAccessTestkit.liveThreadShell(id),
       input: { action: "reserve" as const, kind: "build" as const, ...input },
     });
-    // Written by the version that allowed one build.
-    const saved = (id: ThreadId, minFreeGiB: number, stopFreeGiB: number, digit: string) => ({
+    const output = Effect.fnUntraced(function* (result: OrchestratorResourceResult) {
+      if (result.status !== "reserved" || !result.outputDir) throw new Error("Expected a lease");
+      yield* fs.writeFileString(result.outputDir + "/artifact", "compiled");
+      return { leaseId: result.leaseId, outputDir: result.outputDir };
+    });
+    const first = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const queue = yield* start;
+        return yield* output(yield* queue(reserve(a, { minFreeGiB: 10, stopFreeGiB: 5 })));
+      }),
+    );
+    // Rewrite it as the version that allowed one build saved it.
+    const waiting = (id: ThreadId, digit: string) => ({
       leaseId: `build-${digit.repeat(36)}`,
       threadId: id,
       runId: null,
       projectId,
-      minFreeGiB,
-      stopFreeGiB,
+      minFreeGiB: 18,
+      stopFreeGiB: 13,
       keepOutput: false,
     });
-    yield* fs.makeDirectory(stateDir, { recursive: true });
+    const { native: _, ...held } = JSON.parse(yield* fs.readFileString(file)).held;
     yield* fs.writeFileString(
       file,
-      JSON.stringify({
-        line: [saved(b, 18, 13, "b"), saved(c, 18, 13, "c")],
-        held: {
-          ...saved(a, 10, 5, "a"),
-          folder: `build-${"0".repeat(36)}`,
-          identity: "1-1-1",
-          until: 60 * 60_000,
-          confirmed: true,
-          wake: false,
-          warned: false,
-        },
-        pending: [],
-      }),
+      JSON.stringify({ line: [waiting(b, "b"), waiting(c, "c")], held, pending: [] }),
     );
-    const bOutput = yield* Effect.scoped(
+    const second = yield* Effect.scoped(
       Effect.gen(function* () {
         const queue = yield* start;
         expect(yield* queue(undefined)).toMatchObject({
           leases: [{ threadId: a }],
-          queue: [{ threadId: b, reason: "Waiting for the active native build." }, { threadId: c }],
+          queue: [
+            { threadId: b, reason: expect.stringContaining("active native build") },
+            { threadId: c },
+          ],
         });
         const suite = reserve(b, { native: false });
         expect(yield* queue(suite)).toMatchObject({
@@ -1430,28 +1447,65 @@ it.effect("runs a second build only with room, keeping saved leases and output a
           position: 3,
         });
         memory = 48;
-        const second = yield* queue(suite);
-        if (second.status !== "reserved" || !second.outputDir) throw new Error("Expected a lease");
-        yield* fs.writeFileString(second.outputDir + "/artifact", "compiled");
+        // Admitted and woken by the loop, then the room goes before the agent confirms.
+        const woken = yield* queue(undefined);
+        if (woken.status !== "listed" || !woken.leases[1]?.outputDir)
+          throw new Error("Expected a second lease");
+        free = 22;
+        expect(yield* queue(suite)).toMatchObject({
+          status: "queued",
+          position: 1,
+          reason: expect.stringContaining("need 23 GiB"),
+        });
+        expect(yield* queue(undefined)).toMatchObject({ leases: [{ threadId: a }] });
+        yield* fs.remove(woken.leases[1].outputDir, { recursive: true, force: true });
+        free = 23;
+        const second = yield* output(yield* queue(suite));
         expect(yield* queue(reserve(c, { native: false }))).toMatchObject({ status: "queued" });
         expect(yield* Effect.isFailure(queue(reserve(b, { native: true })))).toBe(true);
         expect(yield* Effect.isFailure(queue(reserve(b, { minFreeGiB: 20 })))).toBe(true);
-        return second.outputDir;
+        // The same allowance above a higher floor still needs room for both.
+        expect(
+          yield* Effect.isFailure(queue(reserve(b, { minFreeGiB: 20, stopFreeGiB: 15 }))),
+        ).toBe(true);
+        return second;
       }),
     );
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const queue = yield* start;
+        expect(yield* queue(undefined)).toMatchObject({
+          leases: [{ threadId: a }, { threadId: b }],
+          queue: [{ threadId: c }, { threadId: d }],
+        });
+        free = 12;
+        yield* queue(undefined);
+        expect(warned).toEqual([a, b]);
+        yield* queue({
+          owner: reserve(b).owner,
+          input: { action: "release", leaseId: second.leaseId },
+        });
+        expect(yield* fs.readFileString(first.outputDir + "/artifact")).toBe("compiled");
+        if ((yield* HostProcess.Platform) === "darwin")
+          expect(yield* fs.exists(second.outputDir)).toBe(false);
+        // The warning at b's floor must not use up the one at a's, even if the server stops between
+        // sending a warning and saving it.
+        free = 20;
+        yield* queue(reserve(a));
+        free = 4;
+        crash = true;
+        expect(yield* Effect.isFailure(queue(undefined))).toBe(true);
+        expect(warned).toEqual([a, b, a]);
+      }),
+    );
+    crash = failWrite = false;
     const queue = yield* start;
-    expect(yield* queue(undefined)).toMatchObject({
-      leases: [{ threadId: a }, { threadId: b }],
-      queue: [{ threadId: c }, { threadId: d }],
-    });
-    free = 12;
     yield* queue(undefined);
-    expect(warned).toEqual([a, b]);
-    yield* queue({
-      owner: reserve(a).owner,
-      input: { action: "release", leaseId: `build-${"a".repeat(36)}` },
-    });
-    expect(yield* fs.readFileString(bOutput + "/artifact")).toBe("compiled");
-    expect(yield* queue(undefined)).toMatchObject({ leases: [{ threadId: b }] });
+    expect(warned).toEqual([a, b, a]);
+    free = 20;
+    yield* TestClock.adjust("1 minute");
+    free = 4;
+    yield* queue(undefined);
+    expect(warned).toEqual([a, b, a, a]);
   }).pipe(Effect.provide(layerSupport)),
 );
