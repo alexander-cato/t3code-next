@@ -558,6 +558,7 @@ export interface ThreadFeedProps {
   readonly activeWorkStartedAt: string | null;
   /** A question or an approval is pending, so the live turn says Needs you and stops its timer. */
   readonly awaitingUser?: ThreadFeedDisplay["awaitingUser"];
+  readonly heldCommandIds?: ThreadFeedDisplay["heldCommandIds"];
   readonly runlessWorkActive?: boolean;
   readonly listRef: RefObject<LegendListRef | null>;
   readonly freeze: SharedValue<boolean>;
@@ -3709,6 +3710,7 @@ function useThreadFeedPresentation(
         windowsHost: props.windowsHost ?? false,
         cutOffRun: props.cutOffRun,
         awaitingUser: props.awaitingUser,
+        heldCommandIds: props.heldCommandIds,
       },
       messages,
       locale,

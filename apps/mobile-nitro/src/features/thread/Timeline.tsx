@@ -1865,7 +1865,9 @@ const WorkRow = memo(function WorkRow(props: {
   const answerPreview = answer
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(item), m).preview
     : null;
-  const label = readTitle || (row.groupStandIn?.label ?? workEntryRowLabel(workEntry, expanded, m));
+  const label =
+    readTitle ||
+    (row.groupStandIn?.label ?? row.heldLabel ?? workEntryRowLabel(workEntry, expanded, m));
   const commandNotice =
     !expanded && item.type === "notification" && item.summary === label
       ? commandNotificationLabel(item)

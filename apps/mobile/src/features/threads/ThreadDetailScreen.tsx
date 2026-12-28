@@ -355,6 +355,7 @@ export interface ThreadDetailScreenProps {
   readonly activePendingUserInput: PendingUserInput | null;
   /** What stops the working run, which is not always the request the composer shows. */
   readonly awaitingUser: TranscriptWaitKind | undefined;
+  readonly heldCommandIds?: ReadonlyArray<string>;
   readonly activePendingUserInputDrafts: Record<string, PendingUserInputDraftAnswer>;
   readonly activePendingUserInputAnswers: Record<string, string | ReadonlyArray<string>> | null;
   readonly respondingUserInputId: RuntimeRequestId | null;
@@ -2076,6 +2077,7 @@ function ThreadDetailBody(
     activeWorkStartedAt:
       props.activityRun?.runId === stalledQueueRunId ? null : props.activeWorkStartedAt,
     awaitingUser: props.awaitingUser,
+    heldCommandIds: props.heldCommandIds,
     runlessWorkActive: props.runlessWorkActive ?? false,
     listRef,
     freeze,

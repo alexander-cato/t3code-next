@@ -23,14 +23,13 @@ describe("a command held for approval", () => {
   it("never reads as running, even with a description", () => {
     const described = {
       command: "pnpm build",
-      structuredPayload: { type: "command_execution", description: "Check build" },
+      structuredPayload: { id: "build", type: "command_execution", description: "Check build" },
     } as Parameters<typeof heldCommandLabel>[0];
-    expect(heldCommandLabel(described, true, false)).toBe("Waiting to run pnpm");
-    expect(heldCommandLabel({ ...described, command: "" }, true, false)).toBe(
+    expect(heldCommandLabel(described, ["build"], false)).toBe("Waiting to run pnpm");
+    expect(heldCommandLabel({ ...described, command: "" }, ["build"], false)).toBe(
       "Waiting to run command",
     );
-    expect(heldCommandLabel(described, false, false)).toBeNull();
-    expect(heldCommandLabel({}, true, false)).toBeNull();
+    expect(heldCommandLabel(described, ["other"], false)).toBeNull();
   });
 });
 

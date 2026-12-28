@@ -51,6 +51,8 @@ export interface TurnItemSource {
 
 export interface TimelineRowSharedState {
   pendingApprovals: ReadonlyMap<RuntimeRequestId, PendingApproval>;
+  /** Command items an approval holds. */
+  heldCommandIds: ReadonlyArray<string>;
   respondingRequestIds: ReadonlyArray<RuntimeRequestId>;
   canOperateThread: boolean;
   onRespondToApproval:
@@ -135,6 +137,8 @@ export interface TimelineRowActivityState {
   isRevertingCheckpoint: boolean;
   /** What the live turn waits on the user for, or null while it works. */
   awaitingUser: TranscriptWaitKind | null;
+  /** Any open request, whether or not the live turn waits on it. */
+  requestOpen: boolean;
   isPreparingWorktree: boolean;
   providerStartingLabel: string | null;
   providerStarting: NonNullable<ThreadRunSummary["providerStarting"]> | null;

@@ -143,7 +143,11 @@ import {
   SYNCING_SHOW_DELAY_MS,
 } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
-import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
+import {
+  environmentThreadDetails,
+  threadEnvironment,
+  unconfirmedEnvironmentAtom,
+} from "../../state/threads";
 import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
@@ -787,6 +791,9 @@ function ThreadRouteContent(
     AuthTerminalOperateScope,
   );
   const selectedThreadDetail = useSelectedThreadOutline()?.projection ?? null;
+  const transcriptHolds = useAtomValue(
+    environmentThreadDetails.transcriptHoldsAtom(selectedThreadDetailRef),
+  );
   const retryablePreparation = useThreadStructureValue(
     selectedThreadDetailRef,
     selectRetryablePreparation,
@@ -1745,7 +1752,7 @@ function ThreadRouteContent(
   const transcriptWait = deriveTranscriptWait({
     requests: requests.pendingRequests,
     runId: composer.selectedThreadActivityRun?.runId,
-    shellRequest: selectedThread?.source?.pendingRuntimeRequest,
+    secretCards: transcriptHolds.secretCards,
   });
   return (
     <>
@@ -1847,6 +1854,7 @@ function ThreadRouteContent(
         respondingApprovalId={requests.respondingApprovalId}
         activePendingUserInput={requests.activePendingUserInput}
         awaitingUser={transcriptWait?.kind}
+        heldCommandIds={transcriptHolds.heldCommandIds}
         activePendingUserInputDrafts={requests.activePendingUserInputDrafts}
         activePendingUserInputAnswers={requests.activePendingUserInputAnswers}
         respondingUserInputId={requests.respondingUserInputId}

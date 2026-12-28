@@ -8,6 +8,7 @@ import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
 import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import {
+  heldCommandLabel,
   liveThoughtLine,
   resolveViewedImageAsset,
   workEntriesViewedImagePaths,
@@ -423,7 +424,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     <T>Setting up worktree…</T>
   ) : compacting ? (
     <CompactingLabel createdAt={row.createdAt} />
-  ) : awaitingUser === "approval" || awaitingUser === "command-approval" ? (
+  ) : awaitingUser === "approval" ? (
     // Nothing runs while the agent waits on the user. A timer would call that work.
     m(WAITING_FOR_APPROVAL_LABEL)
   ) : awaitingUser === "input" ? (
@@ -722,16 +723,11 @@ export function LiveWorkEntryTimelineRow({
     ctx.threadRef !== null,
   );
   const { awaitingUser } = use(TimelineRowActivityCtx);
-  // Nothing runs while the turn waits on the user, so the row neither moves nor says "Running".
-  const active = row.active && awaitingUser === null;
-  const label = liveWorkEntryLabel(
-    row.entry,
-    ctx.workspaceRoot,
-    row.active,
-    m,
-    ctx.windowsHost,
-    awaitingUser === "command-approval",
-  );
+  const heldLabel = heldCommandLabel(row.entry, ctx.heldCommandIds, ctx.windowsHost, m);
+  // Nothing runs while the turn waits on the user or an approval holds the command.
+  const active = row.active && awaitingUser === null && heldLabel === null;
+  const label =
+    heldLabel ?? liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
 
   const item = row.entry.projectedItem?.item;

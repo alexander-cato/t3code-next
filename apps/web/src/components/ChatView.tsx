@@ -1816,12 +1816,21 @@ export default function ChatView(props: ChatViewProps) {
     composerRef,
     setThreadError,
   });
+  const transcriptHolds = useAtomValue(
+    environmentThreadDetails.transcriptHoldsAtom(routeThreadDetailRef),
+  );
   // Separate from the composer's question and the inbox: only what stops this run counts.
   const transcriptWait = deriveTranscriptWait({
     requests: serverPendingRequests,
     runId: activeActivityRun?.runId,
-    shellRequest: activeThreadShell?.source?.pendingRuntimeRequest,
+    secretCards: transcriptHolds.secretCards,
   });
+  // Any open request, whoever asked: a full-screen app must not cover its card.
+  const requestOpen =
+    activePendingApproval !== null ||
+    activePendingUserInput !== null ||
+    activeThreadShell?.hasPendingApprovals === true ||
+    activeThreadShell?.hasPendingUserInput === true;
   const [heldApprovalRequestIds, setHeldApprovalRequestIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -4758,6 +4767,8 @@ export default function ChatView(props: ChatViewProps) {
                   isCompacting={isCompacting && !backgroundReport}
                   awaitingUser={transcriptWait?.kind ?? null}
                   awaitingRequestId={transcriptWait?.requestId ?? null}
+                  heldCommandIds={transcriptHolds.heldCommandIds}
+                  requestOpen={requestOpen}
                   activeTurnStartedAt={hideLiveProgress ? null : activeWorkStartedAt}
                   providerStartingLabel={
                     providerStartingRun?.providerStartingLabelMsg

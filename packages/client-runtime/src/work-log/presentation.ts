@@ -392,17 +392,18 @@ export function genericCommandStatusLabel(
 
 /**
  * The label for a command an approval holds, or null for any other row. It comes ahead of the
- * command's own description: a held command has not run, so it must not read "Running".
+ * command's own description: a held command has not run, so it must not read "Running". The ids
+ * come from `deriveTranscriptHolds`.
  */
 export function heldCommandLabel(
   entry: Pick<WorkLogPresentationEntry, "command" | "structuredPayload">,
-  held: boolean,
-  windowsHost: boolean,
+  heldCommandIds: ReadonlyArray<string>,
+  windowsHost: boolean | undefined,
   resolve: M = mSource,
 ): string | null {
-  if (!held) return null;
+  const item = entry.structuredPayload;
+  if (item === undefined || !heldCommandIds.includes(item.id)) return null;
   const command = entry.command?.trim();
-  if (!command && entry.structuredPayload?.type !== "command_execution") return null;
   const program = command ? commandProgramName(command, windowsHost) : null;
   return resolve(
     program === null ? msg("Waiting to run command") : msg`Waiting to run ${{ program }}`,

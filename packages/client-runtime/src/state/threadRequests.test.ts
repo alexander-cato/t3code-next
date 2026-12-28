@@ -1,4 +1,4 @@
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { minuteTick } from "../clock.ts";
@@ -42,6 +42,7 @@ import {
   derivePendingThreadRequests,
   approvalTextParts,
   declinePendingApprovals,
+  deriveTranscriptHolds,
   deriveTranscriptWait,
   sendApprovalFeedback,
   makeThreadRequestsResolvedAnnouncer,
@@ -1052,18 +1053,11 @@ describe("what the transcript waits on", () => {
   const wait = (
     approvals: ReadonlyArray<ThreadPendingApproval>,
     userInputs: ReadonlyArray<ReturnType<typeof question>>,
-    shellRequest: Parameters<typeof deriveTranscriptWait>[0]["shellRequest"] = null,
-  ) => deriveTranscriptWait({ requests: { approvals, userInputs }, runId: run, shellRequest });
+    secretCards: Parameters<typeof deriveTranscriptWait>[0]["secretCards"] = [],
+  ) => deriveTranscriptWait({ requests: { approvals, userInputs }, runId: run, secretCards });
 
   it("keeps the timer for a decision the agent does not wait on", () => {
     expect(wait([], [question("decision", "message")])).toBeNull();
-    expect(
-      wait([], [question("decision", "message")], {
-        id: RuntimeRequestId.make("decision"),
-        kind: "user_input" as const,
-        blocking: false,
-      }),
-    ).toBeNull();
   });
 
   it("finds a blocking question behind an earlier one the agent did not wait on", () => {
@@ -1073,29 +1067,95 @@ describe("what the transcript waits on", () => {
     });
   });
 
-  it("counts a private card, which only the shell carries", () => {
-    const secret = {
-      id: RuntimeRequestId.make("secret"),
-      kind: "user_input" as const,
-      blocking: true,
-    };
-    expect(wait([], [], secret)).toEqual({ kind: "input", requestId: "secret" });
-    expect(wait([], [question("async", "message")], secret)).toEqual({
+  it("counts a secret card the working run waits on, even behind an earlier question", () => {
+    const secret = { id: "secret", runId: run };
+    const old = { id: "old", runId: RunId.make("run-0") };
+    expect(wait([], [], [old, secret])).toEqual({ kind: "input", requestId: "secret" });
+    expect(wait([], [question("async", "message")], [secret])).toEqual({
       kind: "input",
       requestId: "secret",
     });
+    expect(wait([approval("background", { runId: null })], [], [old])).toBeNull();
   });
 
-  it("ignores an approval that another run or no run asked for", () => {
+  it("ignores an approval that another run, no run or an unknown run asked for", () => {
     expect(wait([approval("background", { runId: null })], [])).toBeNull();
     expect(wait([approval("other", { runId: RunId.make("run-0") })], [])).toBeNull();
+    const { runId: _, ...unloaded } = approval("unloaded");
+    expect(wait([unloaded], [])).toBeNull();
     expect(wait([approval("background", { runId: null }), approval("mine")], [])).toEqual({
-      kind: "command-approval",
+      kind: "approval",
       requestId: "mine",
     });
   });
 
-  it("says a command is held only for a command approval", () => {
-    expect(wait([approval("edit", { requestKind: "file-change" })], [])?.kind).toBe("approval");
+  it("names the command each approval holds, not whichever runs", () => {
+    const at = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+    const row = (id: string, nativeId: string) => ({
+      id: TurnItemId.make(id),
+      threadId: ThreadId.make("thread"),
+      runId: run,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: {
+        driver: ProviderDriverKind.make("codex"),
+        nativeId,
+        strength: "strong" as const,
+      },
+      parentItemId: null,
+      ordinal: 0,
+      title: null,
+      startedAt: at,
+      completedAt: null,
+      updatedAt: at,
+    });
+    const command = (id: string, input: string) => ({
+      ...row(id, id),
+      type: "command_execution" as const,
+      status: "running" as const,
+      input,
+    });
+    const card = (id: string, nativeId: string, prompt: string) => ({
+      ...row(`card-${id}`, nativeId),
+      type: "approval_request" as const,
+      status: "waiting" as const,
+      requestId: RuntimeRequestId.make(id),
+      requestKind: "command" as const,
+      prompt,
+    });
+    const held = (
+      turnItems: Parameters<typeof deriveTranscriptHolds>[0]["turnItems"],
+      kind: "command" | "file-change" = "command",
+    ) =>
+      deriveTranscriptHolds({
+        turnItems,
+        runtimeRequests: turnItems.flatMap((item) =>
+          item.type === "approval_request"
+            ? [
+                {
+                  id: item.requestId,
+                  nodeId: NodeId.make(item.requestId),
+                  providerTurnId: null,
+                  nativeRequestRef: null,
+                  kind,
+                  status: "pending" as const,
+                  responseCapability: { type: "not_resumable" as const, reason: "test" },
+                  createdAt: at,
+                  resolvedAt: null,
+                },
+              ]
+            : [],
+        ),
+      }).heldCommandIds;
+    const build = command("build", "pnpm build");
+    const lint = command("lint", "pnpm lint");
+    expect(held([build, lint, card("a", "build", "Build the app")])).toEqual(["build"]);
+    expect(held([build, lint, card("a", "build", "")], "file-change")).toEqual([]);
+    // A provider whose approval has only its own id.
+    expect(held([build, lint, card("a", "request-1", "pnpm lint")])).toEqual(["lint"]);
+    expect(
+      held([lint, command("again", "pnpm lint"), card("a", "request-1", "pnpm lint")]),
+    ).toEqual([]);
   });
 });

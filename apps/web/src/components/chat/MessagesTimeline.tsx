@@ -212,6 +212,7 @@ import {
 
 const NOOP_USE_ARTIFACT_TEMPLATE = () => {};
 const EMPTY_PENDING_APPROVALS: ReadonlyArray<PendingApproval> = [];
+const NO_HELD_COMMANDS: ReadonlyArray<string> = [];
 const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds"] = [];
 
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
@@ -342,6 +343,10 @@ interface MessagesTimelineProps {
   awaitingUser?: TranscriptWaitKind | null;
   /** Which request is waiting, so a second one of the same kind is announced too. */
   awaitingRequestId?: string | null;
+  /** Command items an approval holds. */
+  heldCommandIds?: ReadonlyArray<string>;
+  /** Whether any request is open, even one that does not stop the turn. */
+  requestOpen?: boolean;
   footer?: ReactNode;
   /** A transient line in the timeline's existing end padding. */
   footerStatus?: ReactNode;
@@ -499,6 +504,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   isCompacting = false,
   awaitingUser = null,
   awaitingRequestId = null,
+  heldCommandIds = NO_HELD_COMMANDS,
+  requestOpen = false,
   listRef,
   timelineEntries,
   readWindow,
@@ -1625,6 +1632,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     resolvedTheme,
     workspaceRoot,
     windowsHost,
+    heldCommandIds,
     windowsDrivePaths,
     skills,
     runs,
@@ -1678,6 +1686,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     isRevertingCheckpoint,
     backgroundWorktreeSetup,
     awaitingUser,
+    requestOpen,
     isPreparingWorktree,
     providerStartingLabel,
     providerStarting,

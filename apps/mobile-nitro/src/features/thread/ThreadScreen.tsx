@@ -688,6 +688,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview || global ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
+  const transcriptHolds = useAtomValue(environmentThreadDetails.transcriptHoldsAtom(threadRef));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const approval = requests?.approvals[0] ?? null;
   const userInput = requests?.userInputs.find((request) => !request.decisionCard) ?? null;
@@ -1725,9 +1726,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             deriveTranscriptWait({
               requests,
               runId: latestRun?.runId,
-              shellRequest: shell?.source?.pendingRuntimeRequest,
+              secretCards: transcriptHolds.secretCards,
             })?.kind
           }
+          heldCommandIds={transcriptHolds.heldCommandIds}
           hasSubagents={hasSubagents}
           cwd={cwd}
           canQuoteBase={hasComposer && canOperate}
@@ -1834,6 +1836,7 @@ interface ThreadTimelinePaneProps {
   readonly activeWorkStartedAt: string | null;
   /** A question or an approval is pending, so the live turn says Needs you and stops its timer. */
   readonly awaitingUser: ThreadFeedAwaitingUser | undefined;
+  readonly heldCommandIds: ReadonlyArray<string>;
   readonly hasSubagents: boolean;
   readonly cwd: string | null;
   readonly canQuoteBase: boolean;
@@ -1864,6 +1867,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     runlessWorkStartedAt,
     activeWorkStartedAt,
     awaitingUser,
+    heldCommandIds,
     hasSubagents,
     cwd,
     canQuoteBase,
@@ -2293,6 +2297,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           environmentId,
           childThreadInputs,
           awaitingUser,
+          heldCommandIds,
         },
         m,
         locale,
@@ -2654,6 +2659,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   }, [
     activeWorkStartedAt,
     awaitingUser,
+    heldCommandIds,
     stalledQueueRunId,
     embedWidth,
     environmentId,

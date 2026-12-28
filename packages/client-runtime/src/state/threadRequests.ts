@@ -1,7 +1,6 @@
 import type {
   ProviderApprovalDetails,
   OrchestrationV2ThreadProjection,
-  OrchestrationV2PendingRuntimeRequestSummary,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2UserInputQuestion,
 } from "@t3tools/contracts/orchestrationV2";
@@ -563,57 +562,94 @@ function userInputBlocksRun(request: Pick<ThreadPendingUserInput, "responseMode"
   return request.responseMode !== "message";
 }
 
-/**
- * What a working run waits on the user for. `command-approval` is an approval that holds a
- * command, so the transcript can say that the command has not started.
- */
-export type TranscriptWaitKind = "approval" | "command-approval" | "input";
+/** What a working run waits on the user for. */
+export type TranscriptWaitKind = "approval" | "input";
 
 export interface TranscriptWait {
   readonly kind: TranscriptWaitKind;
   readonly requestId: string;
 }
 
+export interface TranscriptHolds {
+  /** Secret cards their agents still wait on. They have no runtime request. */
+  readonly secretCards: ReadonlyArray<{ readonly id: string; readonly runId: RunId }>;
+  /** The command items a pending approval holds, whichever request the transcript announces. */
+  readonly heldCommandIds: ReadonlyArray<string>;
+}
+
+export const NO_TRANSCRIPT_HOLDS: TranscriptHolds = {
+  secretCards: [],
+  heldCommandIds: [],
+};
+
+/**
+ * What waiting cards say about other rows. Claude, Codex and ACP approvals carry the native id of
+ * the command they hold. The others carry only their own, so the command's text has to name it,
+ * and text that fits two running commands names neither.
+ */
+export function deriveTranscriptHolds(
+  projection: Pick<ThreadStructure, "runtimeRequests" | "turnItems">,
+): TranscriptHolds {
+  const secretCards = projection.turnItems.flatMap((item) =>
+    item.type === "secret_request" && item.status === "waiting" && item.runId !== null
+      ? [{ id: item.id, runId: item.runId }]
+      : [],
+  );
+  const pendingCommandIds = new Set(
+    projection.runtimeRequests.flatMap((request) =>
+      request.status === "pending" && request.kind === "command" ? [request.id] : [],
+    ),
+  );
+  const heldCommandIds: string[] = [];
+  if (pendingCommandIds.size > 0) {
+    const commands = projection.turnItems.flatMap((item) =>
+      item.type === "command_execution" &&
+      (item.status === "pending" || item.status === "running" || item.status === "waiting")
+        ? [item]
+        : [],
+    );
+    for (const card of projection.turnItems) {
+      if (card.type !== "approval_request" || !pendingCommandIds.has(card.requestId)) continue;
+      const nativeId = card.nativeItemRef?.nativeId;
+      const own = commands.find(
+        (command) => nativeId != null && command.nativeItemRef?.nativeId === nativeId,
+      );
+      const prompt = card.prompt?.trim();
+      const named =
+        own === undefined && prompt
+          ? commands.filter(
+              (command) => command.runId === card.runId && command.input.trim() === prompt,
+            )
+          : [];
+      const held = own ?? (named.length === 1 ? named[0] : undefined);
+      if (held && !heldCommandIds.includes(held.id)) heldCommandIds.push(held.id);
+    }
+  }
+  return secretCards.length === 0 && heldCommandIds.length === 0
+    ? NO_TRANSCRIPT_HOLDS
+    : { secretCards, heldCommandIds };
+}
+
 /**
  * The wait the transcript shows in place of the working timer. The inbox counts every open
  * request; this counts only one that stops `runId`: an approval that run asked for, a question
- * the agent waits on, or a private card such as a secret request, which has no runtime request
- * and reaches the client only through the shell.
+ * the agent waits on, or a secret card that run waits on. A link card never counts: its agent
+ * asked without waiting. Nor does an approval whose card is not loaded, since its run is unknown.
  */
 export function deriveTranscriptWait(input: {
   readonly requests: PendingThreadRequests | null | undefined;
   /** The run the transcript shows working. Null when the work has no run. */
   readonly runId: RunId | null | undefined;
-  readonly shellRequest:
-    | Pick<OrchestrationV2PendingRuntimeRequestSummary, "id" | "kind" | "blocking">
-    | null
-    | undefined;
+  readonly secretCards: TranscriptHolds["secretCards"];
 }): TranscriptWait | null {
-  const approvals = input.requests?.approvals ?? [];
-  const userInputs = input.requests?.userInputs ?? [];
-  const approval = approvals.find(
-    (request) =>
-      request.runId === undefined ||
-      (request.runId !== null && (input.runId == null || request.runId === input.runId)),
+  const approval = input.requests?.approvals.find(
+    (request) => request.runId != null && (input.runId == null || request.runId === input.runId),
   );
-  if (approval) {
-    return {
-      kind: approval.requestKind === "command" ? "command-approval" : "approval",
-      requestId: approval.requestId,
-    };
-  }
-  const question = userInputs.find(userInputBlocksRun);
+  if (approval) return { kind: "approval", requestId: approval.requestId };
+  const question = input.requests?.userInputs.find(userInputBlocksRun);
   if (question) return { kind: "input", requestId: question.requestId };
-  const shell = input.shellRequest;
-  if (
-    shell != null &&
-    shell.kind === "user_input" &&
-    shell.blocking !== false &&
-    !userInputs.some((request) => request.requestId === shell.id)
-  ) {
-    return { kind: "input", requestId: shell.id };
-  }
-  return null;
+  const card = input.secretCards.find(({ runId }) => runId === input.runId);
+  return card ? { kind: "input", requestId: card.id } : null;
 }
 
 export function questionAnswerModel(

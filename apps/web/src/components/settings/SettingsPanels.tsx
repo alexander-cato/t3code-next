@@ -2359,7 +2359,7 @@ export function ThreadsSettingsPanel() {
             serverScoped
             settingKeys={["sidebarAutoSettleOnMerge"]}
             {...setting("auto-settle-merged-threads")}
-            description={gt`Finish a thread when its pull request merges. A closed pull request still finishes its thread automatically.`}
+            description={gt`Finish a thread when its pull request merges. A pull request closed without merging keeps its thread open.`}
             resetAction={
               settings.sidebarAutoSettleOnMerge !==
               DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge ? (
@@ -2438,7 +2438,7 @@ export function ThreadsSettingsPanel() {
               serverScoped
               settingKeys={["sidebarAutoSettleKeepPullRequests"]}
               title={gt`Keep threads with a PR`}
-              description={gt`Inactivity does not finish threads with a pull request. Merge and close still do.`}
+              description={gt`Inactivity does not finish threads with a pull request. Merging still does.`}
               control={
                 <ScopedSwitch
                   settingKeys={["sidebarAutoSettleKeepPullRequests"]}
