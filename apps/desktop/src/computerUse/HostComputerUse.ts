@@ -130,6 +130,8 @@ interface SharedWindow {
   readonly id: string;
   readonly target: NativeTarget;
   readonly abort: AbortController;
+  /** Aborted once the window is no longer shared, alone or with its session. */
+  readonly lifetime: AbortSignal;
   /** The mentions whose approval shared it. */
   readonly mentionIds: ReadonlyArray<string>;
   lastPreviewAt: number;
@@ -141,6 +143,12 @@ interface SharedWindow {
 
 interface WantedWindow {
   readonly target: NativeTarget;
+  readonly mentionIds: ReadonlyArray<string>;
+}
+
+/** A window the chat already has, under the mentions of the message being sent. */
+interface KeptWindow {
+  readonly window: SharedWindow;
   readonly mentionIds: ReadonlyArray<string>;
 }
 
@@ -176,7 +184,8 @@ interface ActiveSession {
 
 export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge {
   let enabled = false;
-  let pending: AbortController | null = null;
+  /** The open question. `threadId` is set when it asks to share mentioned windows with a chat. */
+  let pending: { readonly approval: AbortController; readonly threadId?: string } | null = null;
   let active: ActiveSession | null = null;
   // Kept here and never in the renderer's draft or a message: an id alone names no window.
   const mentions = new Map<string, NativeTarget>();
@@ -354,7 +363,7 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
   };
 
   const stop = async () => {
-    pending?.abort();
+    pending?.approval.abort();
     await endActive();
   };
 
@@ -377,7 +386,10 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     }
   };
 
-  /** The window `windowId` names. Without one, only a session that never had a second can tell. */
+  /**
+   * The window `windowId` names. Without one, only a session that never had a second can tell. The
+   * server always names one for a chat's agent, so this is for copied instructions and Settings.
+   */
   const windowNamed = (current: ActiveSession, windowId: string | undefined) => {
     const window =
       windowId !== undefined
@@ -569,6 +581,7 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
       id: deps.windowId(),
       target,
       abort,
+      lifetime,
       mentionIds,
       lastPreviewAt: -Infinity,
       pointer: null,
@@ -645,7 +658,13 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
       revoke: async (windowId) => {
         if (active !== current) return;
         // The thread is finished or open to a guest, so nothing should outlive it here.
-        if (windowId === undefined) return endActive();
+        if (windowId === undefined) {
+          // A question from another chat is not this chat's to answer.
+          if (pending?.threadId !== undefined && pending.threadId === current.share?.threadId) {
+            pending.approval.abort();
+          }
+          return endActive();
+        }
         const window = current.windows.get(windowId);
         if (window) await endWindow(current, window);
       },
@@ -674,12 +693,42 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     return true;
   };
 
+  const endedMentions = (windows: ReadonlyArray<KeptWindow>) =>
+    windows.flatMap(({ window, mentionIds }) => (window.lifetime.aborted ? mentionIds : []));
+
+  /**
+   * Shares windows just added to a session. If one the message names closes meanwhile, none of them
+   * stays, so the message never goes out naming a window its chat does not have.
+   */
+  const publishAdded = async (
+    current: ActiveSession,
+    added: ReadonlyArray<SharedWindow>,
+    kept: ReadonlyArray<KeptWindow>,
+    approval: AbortController,
+    publish: () => Promise<void>,
+  ): Promise<HostComputerUseShareResult> => {
+    const thrown = await publish().then(
+      () => null,
+      (error: unknown) => ({ error }),
+    );
+    const failed = endedMentions([
+      ...kept,
+      ...added.map((window) => ({ window, mentionIds: window.mentionIds })),
+    ]);
+    if (thrown === null && failed.length === 0) return { status: "shared" };
+    // Together, so every one is cut off before any file is written.
+    await Promise.all(added.map((window) => endWindow(current, window)));
+    if (failed.length > 0 && !approval.signal.aborted) return { status: "window-gone", failed };
+    throw thrown === null ? new Error(SESSION_ENDED) : thrown.error;
+  };
+
   /**
    * One approval, then every window is shared with the thread, or none is. They join the windows the
    * thread has. A session it does not have ends, once that is approved.
    */
   const shareWindows = async (
     wanted: ReadonlyArray<WantedWindow>,
+    kept: ReadonlyArray<KeptWindow>,
     thread: { readonly threadId: string; readonly threadTitle: string },
     approval: AbortController,
   ): Promise<HostComputerUseShareResult> => {
@@ -729,7 +778,8 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     approval.signal.throwIfAborted();
     // The question can stay open for a while, so the windows are looked up again after it.
     const approved = await find();
-    if (approved.failed.length > 0) return { status: "window-gone", failed: approved.failed };
+    const gone = [...endedMentions(kept), ...approved.failed];
+    if (gone.length > 0) return { status: "window-gone", failed: gone };
     // The user approved what the question named: this session ending, or this thread having it.
     if (
       active !== null &&
@@ -742,32 +792,26 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     if (joins !== null && active === joins) {
       const { share } = joins;
       const added = approved.found.map((window) => addWindow(joins, window));
-      try {
+      return publishAdded(joins, added, kept, approval, async () => {
         await syncGrant();
         if (active !== joins || joins.share !== share) throw new Error(SESSION_ENDED);
-      } catch (error) {
-        for (const window of added) await endWindow(joins, window);
-        throw error;
-      }
-      announce();
-      return { status: "shared" };
+        announce();
+      });
     }
     await endActive();
     approval.signal.throwIfAborted();
     const started = await begin(id, approved.found);
     started.sharing = true;
     try {
-      started.agentSocket = await connect(started, openAgentSocket);
-      if (!(await publishToThread(started, started.agentSocket, thread))) {
-        throw new Error(SESSION_ENDED);
-      }
-    } catch (error) {
-      if (active === started) await endActive();
-      throw error;
+      return await publishAdded(started, windowsOf(started), [], approval, async () => {
+        started.agentSocket = await connect(started, openAgentSocket);
+        if (!(await publishToThread(started, started.agentSocket, thread))) {
+          throw new Error(SESSION_ENDED);
+        }
+      });
     } finally {
       started.sharing = false;
     }
-    return { status: "shared" };
   };
 
   /** Why no one can be asked, or null. Off and missing permissions have their own way forward. */
@@ -870,7 +914,7 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     async start(requested) {
       if (active || pending) throw new Error("Stop the current host computer use session first.");
       const approval = new AbortController();
-      pending = approval;
+      pending = { approval };
       deps.followPage(emergencyStop);
       try {
         await requireEnabledPermissions();
@@ -960,21 +1004,25 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
         throw new Error("A host computer use operation is already in progress.");
       }
       const approval = new AbortController();
-      pending = approval;
+      pending = { approval, threadId };
       deps.followPage(emergencyStop);
       try {
         const refused = await cannotAsk();
         if (refused) return refused;
         const has = active?.share?.threadId === threadId ? windowsOf(active) : [];
+        const kept: KeptWindow[] = [];
         const wanted: Array<{ target: NativeTarget; mentionIds: string[] }> = [];
         const failed: string[] = [];
         for (const mentionId of new Set(mentionIds)) {
           const target = mentions.get(mentionId);
           // The pick lasts until its message is sent, so a send that fails can be tried again.
-          const shared = has.some((window) =>
+          const shared = has.find((window) =>
             target ? isSameWindow(window.target, target) : window.mentionIds.includes(mentionId),
           );
-          if (shared) continue;
+          if (shared) {
+            kept.push({ window: shared, mentionIds: [mentionId] });
+            continue;
+          }
           if (!target) {
             failed.push(mentionId);
             continue;
@@ -985,7 +1033,7 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
         }
         if (failed.length > 0) return { status: "not-picked", failed };
         if (wanted.length === 0) return { status: "already-shared" };
-        const result = await shareWindows(wanted, { threadId, threadTitle }, approval);
+        const result = await shareWindows(wanted, kept, { threadId, threadTitle }, approval);
         if (result.status !== "shared") return result;
         for (const { target, mentionIds: ids } of wanted) {
           for (const id of ids) {
@@ -995,7 +1043,7 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
         }
         return result;
       } finally {
-        if (pending === approval) pending = null;
+        if (pending?.approval === approval) pending = null;
       }
     },
     async cancelMentions(ids) {

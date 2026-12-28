@@ -209,7 +209,7 @@
   "a4620bf76d66be52": "Permitir",
   "508f1bedf37dbccf": ["Isso para de compartilhar ", ["app"], " com “", ["title"], "”."],
   "babd8173b3b0095b": "Compartilhar janela",
-  "68baf627df1fc950": ["Compartilhar estas janelas com “", ["title"], "”?"],
+  "aac88a30f4111794": ["Compartilhar ", ["count"], " janelas com “", ["title"], "”?"],
   "330438a677301b84": "Qualquer pessoa nesta conversa pode pedir ao agente que veja, controle, mova ou redimensione estas janelas e use os menus dos apps delas. Em segundo plano, ele pode pressionar botões, ajustar controles deslizantes e enviar formulários. Para encerrar o compartilhamento, finalize a conversa, clique em Parar ou pressione Command+Shift+Escape.",
   "10775d4113cfa96c": "Compartilhar janelas"
 }

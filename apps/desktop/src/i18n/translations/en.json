@@ -209,7 +209,7 @@
   "a4620bf76d66be52": "Allow",
   "508f1bedf37dbccf": ["This stops sharing ", ["app"], " with “", ["title"], "”."],
   "babd8173b3b0095b": "Share window",
-  "68baf627df1fc950": ["Share these windows with “", ["title"], "”?"],
+  "aac88a30f4111794": ["Share ", ["count"], " windows with “", ["title"], "”?"],
   "330438a677301b84": "Anyone in this chat can ask the agent to view, control, move or resize these windows and use their apps' menus. It can press buttons, adjust sliders and submit forms in the background. Finish the chat, click Stop or press Command+Shift+Escape to end sharing.",
   "10775d4113cfa96c": "Share windows"
 }

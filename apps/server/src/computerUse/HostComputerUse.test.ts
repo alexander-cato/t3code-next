@@ -564,17 +564,3 @@ it.live("keeps each window's coordinates, calls and stops apart", () =>
     assert.strictEqual(socket.requests.findLast(({ path }) => path === "/act")?.window, "w-notes");
   }).pipe(Effect.scoped, Effect.provide(TestLayer)),
 );
-
-it.live("works with an older desktop app, whose one window has no id", () =>
-  Effect.gen(function* () {
-    const socket = yield* desktopSocket;
-    const thread = ThreadId.make("thread-granted");
-    yield* createThread(thread);
-    const { id: _, ...unnamed } = NOTES;
-    yield* writeGrant(thread, socket.socketPath, undefined, [unnamed]);
-    const computer = yield* HostComputerUse.HostComputerUse;
-    const { window } = yield* computer.screenshot(thread);
-    yield* computer.act(thread, { window: window.id, kind: "click", x: 1, y: 1 });
-    assert.isTrue(socket.requests.every((request) => request.window === undefined));
-  }).pipe(Effect.scoped, Effect.provide(TestLayer)),
-);

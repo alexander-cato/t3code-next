@@ -203,20 +203,14 @@ const invalid = (reason: string) => Effect.fail(new ComputerToolError({ reason }
 
 type SharedWindow = HostComputerUseGrant["targets"][number];
 
-/** An older desktop app shares one window without an id, so the share's own id stands for it. */
-const idOf = (grant: HostComputerUseGrant, window: SharedWindow) => window.id ?? grant.shareId;
-const windowIds = ({ grant }: OpenGrant) => grant.targets.map((window) => idOf(grant, window));
+const describeWindow = ({ id, name, title }: SharedWindow) => ({ id, app: name, title });
 
-const describeWindow = (grant: HostComputerUseGrant, window: SharedWindow) => ({
-  id: idOf(grant, window),
-  app: window.name,
-  title: window.title,
-});
+const listWindows = ({ grant }: OpenGrant) => JSON.stringify(grant.targets.map(describeWindow));
 
-const listWindows = ({ grant }: OpenGrant) =>
-  JSON.stringify(grant.targets.map((window) => describeWindow(grant, window)));
-
-/** The window a call names. It never falls back to another one. */
+/**
+ * The window a call names. It never falls back to another one. Only a screenshot can leave it out,
+ * while one window is shared, even if there were more before. Actions always name theirs.
+ */
 const findWindow = (open: OpenGrant, named: string | undefined) => {
   const { targets } = open.grant;
   if (named === undefined) {
@@ -226,7 +220,7 @@ const findWindow = (open: OpenGrant, named: string | undefined) => {
           `Several windows are shared. Call again with window set to an id: ${listWindows(open)}`,
         );
   }
-  const window = targets.find((target) => idOf(open.grant, target) === named);
+  const window = targets.find((target) => target.id === named);
   return window
     ? Effect.succeed(window)
     : invalid(
@@ -423,15 +417,10 @@ const make = Effect.gen(function* () {
       if (Option.isNone(opened) || opened.value.grant.shareId === endedShareId) return null;
       const { shareId, threadId, targets } = opened.value.grant;
       const [first, ...rest] = targets;
-      const window = ({ id, name, title }: typeof first) => ({
-        ...(id === undefined ? {} : { id }),
-        app: name,
-        title,
-      });
       return {
         shareId,
         threadId: ThreadId.make(threadId),
-        windows: [window(first), ...rest.map(window)],
+        windows: [describeWindow(first), ...rest.map(describeWindow)],
       };
     }),
   );
@@ -571,7 +560,7 @@ const make = Effect.gen(function* () {
       yield* revoke(threadId);
       return yield* refused;
     }
-    forgetFrames(windowIds(open.value));
+    forgetFrames(open.value.grant.targets.map(({ id }) => id));
     return open.value;
   });
 
@@ -581,8 +570,7 @@ const make = Effect.gen(function* () {
     region?: HostComputerUseRegion,
     query?: string,
   ) {
-    const { grant } = open;
-    const windowId = idOf(grant, window);
+    const windowId = window.id;
     frames.delete(windowId);
     const response = region
       ? yield* encodeRegion(region).pipe(
@@ -618,7 +606,7 @@ const make = Effect.gen(function* () {
         ? { windowSize: [fullWidth, fullHeight] as const }
         : {}),
     });
-    const others = grant.targets.filter((other) => other !== window);
+    const others = open.grant.targets.filter((other) => other !== window);
     const controls = listed.body.toString("utf8");
     return {
       ...(region
@@ -634,12 +622,10 @@ const make = Effect.gen(function* () {
             }
           : {}),
       window: {
-        ...describeWindow(grant, window),
+        ...describeWindow(window),
         ...(inFront === undefined ? {} : { inFront: inFront === "true" }),
       },
-      ...(others.length === 0
-        ? {}
-        : { otherWindows: others.map((other) => describeWindow(grant, other)) }),
+      ...(others.length === 0 ? {} : { otherWindows: others.map(describeWindow) }),
       screenshot: {
         mimeType: "image/jpeg" as const,
         data: response.body.toString("base64"),
@@ -655,7 +641,7 @@ const make = Effect.gen(function* () {
   ) {
     const open = yield* readGrant(threadId);
     const window = yield* findWindow(open, options.window);
-    const windowId = idOf(open.grant, window);
+    const windowId = window.id;
     const { zoom, waitMs } = options;
     const query = options.query?.trim().toLowerCase();
     if (query && zoom) return yield* invalid("Query controls in a full screenshot, without zoom.");
@@ -724,7 +710,7 @@ const make = Effect.gen(function* () {
     yield* Effect.annotateCurrentSpan("computerUse.action", input.kind);
     const open = yield* readGrant(threadId);
     const window = yield* findWindow(open, input.window);
-    const windowId = idOf(open.grant, window);
+    const windowId = window.id;
     const perform = Effect.gen(function* () {
       const frame = frames.get(windowId) ?? null;
       const steps = input.kind === "steps" ? input.steps : [input];

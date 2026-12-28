@@ -213,7 +213,7 @@
   "a4620bf76d66be52": "Autoriser",
   "508f1bedf37dbccf": ["Cela arrête le partage de ", ["app"], " avec « ", ["title"], " »."],
   "babd8173b3b0095b": "Partager la fenêtre",
-  "68baf627df1fc950": ["Partager ces fenêtres avec « ", ["title"], " » ?"],
+  "aac88a30f4111794": ["Partager ", ["count"], " fenêtres avec « ", ["title"], " » ?"],
   "330438a677301b84": "Tout le monde dans cette discussion peut demander à l’agent de voir, contrôler, déplacer ou redimensionner ces fenêtres et d’utiliser les menus de leurs apps. En arrière-plan, il peut actionner des boutons, régler des curseurs et envoyer des formulaires. Terminez la discussion, cliquez sur Arrêter ou appuyez sur Command+Shift+Escape pour mettre fin au partage.",
   "10775d4113cfa96c": "Partager les fenêtres"
 }

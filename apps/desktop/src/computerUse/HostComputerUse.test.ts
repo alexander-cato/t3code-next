@@ -162,6 +162,7 @@ const setup = () => {
     audit,
     approveAgent,
     openAgentSocket,
+    writeGrant,
     grants,
     lifetimes,
     closeWindow: (window = target) => closed.get(window.windowId)?.(),
@@ -296,6 +297,74 @@ describe("several shared windows", () => {
     await expect(f.service.shareMentions!({ mentionIds: [here], ...thread })).resolves.toEqual({
       status: "shared",
     });
+  });
+
+  it("shares none when one closes while it is being shared, and keeps what the chat had", async () => {
+    const f = setup();
+    await f.service.setEnabled(true);
+    const share = async (mentionIds: string[]) =>
+      f.service.shareMentions!({ mentionIds, ...thread });
+    const closeOnWrite = (window: NativeTarget) =>
+      f.writeGrant.mockImplementationOnce(async () => {
+        f.closeWindow(window);
+        await vi.waitFor(async () => {
+          const open = (await f.service.getState()).session?.targets ?? [];
+          expect(open.map(({ windowId }) => windowId)).not.toContain(window.windowId);
+        });
+      });
+    const here = await f.pick();
+    const gone = await f.pick("Other");
+
+    closeOnWrite(otherWindow);
+    await expect(share([here, gone])).resolves.toEqual({ status: "window-gone", failed: [gone] });
+    expect((await f.service.getState()).session).toBeNull();
+    closeOnWrite(target);
+    await expect(share([here])).resolves.toEqual({ status: "window-gone", failed: [here] });
+    expect(f.grants.at(-1)).toBeNull();
+
+    // The same picks can be asked for again, and only the one that is there stays.
+    await expect(share([here])).resolves.toEqual({ status: "shared" });
+    closeOnWrite(otherWindow);
+    await expect(share([here, gone])).resolves.toEqual({ status: "window-gone", failed: [gone] });
+    expect((await f.service.getState()).session?.targets).toMatchObject([{ windowId: 42 }]);
+    expect(f.grants.at(-1)?.targets).toHaveLength(1);
+
+    // A window the chat had, named again in the message, closes during the question.
+    f.approveMention.mockImplementationOnce(async () => {
+      f.closeWindow(target);
+      await vi.waitFor(async () => expect((await f.service.getState()).session).toBeNull());
+      return "approved";
+    });
+    await expect(share([here, gone])).resolves.toEqual({ status: "window-gone", failed: [here] });
+    expect((await f.service.getState()).session).toBeNull();
+  });
+
+  it("cancels the chat's open question when another client stops its share", async () => {
+    const f = setup();
+    await f.service.setEnabled(true);
+    await f.service.shareMentions!({ mentionIds: [await f.pick()], ...thread });
+    const more = await f.pick("Other");
+    const stopWhileAsked = () =>
+      f.approveMention.mockImplementationOnce(async () => {
+        await f.agent().revoke();
+        return "approved";
+      });
+
+    stopWhileAsked();
+    await expect(f.service.shareMentions!({ mentionIds: [more], ...thread })).resolves.toEqual({
+      status: "declined",
+    });
+    expect(f.approveMention.mock.lastCall?.[1].aborted).toBe(true);
+    expect((await f.service.getState()).session).toBeNull();
+    expect(f.grants.at(-1)).toBeNull();
+
+    // Stopping one chat's share does not answer for another chat.
+    await f.service.shareMentions!({ mentionIds: [more], ...thread });
+    stopWhileAsked();
+    const mentionIds = [await f.pick()];
+    await expect(
+      f.service.shareMentions!({ mentionIds, threadId: "thread-2", threadTitle: "Docs" }),
+    ).resolves.toEqual({ status: "shared" });
   });
 
   it.each([

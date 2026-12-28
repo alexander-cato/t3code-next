@@ -209,7 +209,7 @@
   "a4620bf76d66be52": "Tillåt",
   "508f1bedf37dbccf": ["Det slutar dela ", ["app"], " med ”", ["title"], "”."],
   "babd8173b3b0095b": "Dela fönster",
-  "68baf627df1fc950": ["Dela fönstren med ”", ["title"], "”?"],
+  "aac88a30f4111794": ["Dela ", ["count"], " fönster med ”", ["title"], "”?"],
   "330438a677301b84": "Alla i chatten kan be agenten att se, styra, flytta eller ändra storlek på de här fönstren och använda deras appars menyer. I bakgrunden kan agenten trycka på knappar, justera reglage och skicka formulär. Avsluta chatten, klicka på Stoppa eller tryck på Command+Shift+Escape för att sluta dela.",
   "10775d4113cfa96c": "Dela fönster"
 }

@@ -165,7 +165,9 @@ export const make = Effect.fn("desktop.hostComputerUse.make")(function* () {
   const shareQuestion = (targets: ReadonlyArray<HostComputerUseTarget>, threadTitle: string) =>
     targets.length === 1
       ? m(msg`Share this window with “${{ title: safeLabel(threadTitle) }}”?`)
-      : m(msg`Share these windows with “${{ title: safeLabel(threadTitle) }}”?`);
+      : m(
+          msg`Share ${{ count: String(targets.length) }} windows with “${{ title: safeLabel(threadTitle) }}”?`,
+        );
   const replacedApps = ({ names }: ReplacedSession) =>
     [...new Set(names.map(safeLabel))].join(", ");
   const chatShareTerms = (targets: ReadonlyArray<HostComputerUseTarget>) =>

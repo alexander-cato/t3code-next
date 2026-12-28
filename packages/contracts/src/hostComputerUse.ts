@@ -267,7 +267,11 @@ export interface HostComputerUseBridge {
   setEnabled(enabled: boolean): Promise<HostComputerUseState>;
   listTargets(): Promise<ReadonlyArray<HostComputerUseTarget>>;
   start(target: HostComputerUseTarget): Promise<HostComputerUseSession | null>;
-  /** Without a `windowId`, `act` and `preview` work only while the session never had a second window. */
+  /**
+   * Without a `windowId`, `act` and `preview` work only while the session never had a second window.
+   * An agent's tools differ: a screenshot without a window works whenever one is left, and an action
+   * always names its window.
+   */
   act(input: {
     sessionId: string;
     windowId?: string | undefined;
@@ -314,7 +318,7 @@ export const HostComputerUseGrant = Schema.Struct({
   threadId: Schema.String,
   socketPath: Schema.String,
   targets: Schema.NonEmptyArray(
-    Schema.Struct({ id: sharedWindowId, name: label, bundleId: label, title: label }),
+    Schema.Struct({ id: Schema.String, name: label, bundleId: label, title: label }),
   ),
 });
 export type HostComputerUseGrant = typeof HostComputerUseGrant.Type;
