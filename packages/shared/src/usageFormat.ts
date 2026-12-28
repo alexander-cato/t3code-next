@@ -100,11 +100,20 @@ export function formatCount(value: number, locale?: string): string {
 
 const TOKEN_SUFFIXES = ["K", "M", "B", "T"] as const;
 
-export function formatTokens(value: number, locale?: string): string {
+/** `down` never shows more than `value`, for a count that is a lower bound. */
+export function formatTokens(
+  value: number,
+  locale?: string,
+  rounding: "nearest" | "down" = "nearest",
+): string {
+  const round = rounding === "down" ? Math.floor : Math.round;
   if (Math.abs(Math.round(value)) < 1e3) return getIntegerFormatter().format(Math.round(value));
   let unit = 0;
   // Choose the unit after rounding, so 999,999 reads 1M rather than 1000K.
-  while (Math.abs(value) / 1e3 ** (unit + 1) >= 999.5 && unit < TOKEN_SUFFIXES.length - 1) {
+  while (
+    Math.abs(value) / 1e3 ** (unit + 1) >= (rounding === "down" ? 1e3 : 999.5) &&
+    unit < TOKEN_SUFFIXES.length - 1
+  ) {
     unit += 1;
   }
   const abs = Math.abs(value) / 1e3 ** (unit + 1);
@@ -112,8 +121,7 @@ export function formatTokens(value: number, locale?: string): string {
   // Round the count itself half-up: toFixed rounds the binary value, and Hermes on iOS
   // rounds Intl.NumberFormat half-even.
   const rounded =
-    (Math.sign(value) * Math.round(Math.abs(value) / 10 ** (3 * (unit + 1) - digits))) /
-    10 ** digits;
+    (Math.sign(value) * round(Math.abs(value) / 10 ** (3 * (unit + 1) - digits))) / 10 ** digits;
   return `${trim(rounded, digits, formatLocale(locale))}${TOKEN_SUFFIXES[unit]}`;
 }
 

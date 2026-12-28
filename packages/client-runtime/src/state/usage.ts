@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  TurnAccountingBy,
   UsageProviderKind,
   type UsageModelFilter,
   type UsageSummary,
@@ -117,6 +118,7 @@ export async function refreshUsageLimits<A>(
 /**
  * Rescans the window in each environment after asking it for new rates. Reads of that window
  * wait for the rates, so a view mounted meanwhile neither asks early nor reuses a recent scan.
+ * Turn counts on screen need no rates, so they are read again at once.
  */
 export async function refreshUsage({
   registry,
@@ -128,7 +130,11 @@ export async function refreshUsage({
   registry: AtomRegistry.AtomRegistry;
   server: Pick<
     ReturnType<typeof createServerEnvironmentAtoms>,
-    "usageSummary" | "holdUsageSummary" | "refreshUsageRates" | "usageModelFilterAtom"
+    | "usageSummary"
+    | "holdUsageSummary"
+    | "refreshUsageRates"
+    | "usageModelFilterAtom"
+    | "turnAccounting"
   >;
   presentations: {
     readonly presentationAtom: (
@@ -140,6 +146,10 @@ export async function refreshUsage({
 }): Promise<void> {
   await Promise.all(
     environmentIds.map((environmentId) => {
+      for (const by of TurnAccountingBy.literals) {
+        const turns = server.turnAccounting({ environmentId, input: { by } });
+        if (registry.getNodes().has(turns)) registry.refresh(turns);
+      }
       const target = {
         environmentId,
         input: usageSummaryInput(input, registry.get(server.usageModelFilterAtom(environmentId))),

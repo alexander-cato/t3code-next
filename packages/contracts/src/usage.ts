@@ -4,6 +4,7 @@ import {
   ForwardCompatibleArray,
   NonBlankString,
   NonNegativeInt,
+  ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
@@ -212,3 +213,47 @@ export class UsageReadError extends Schema.TaggedError<UsageReadError>()("UsageR
     return `Usage read failed (${this.reason}): ${this.detail}`;
   }
 }
+
+export const TurnAccountingBy = Schema.Literals(["thread", "project", "model", "role", "attempt"]);
+export type TurnAccountingBy = typeof TurnAccountingBy.Type;
+
+export const TurnAccountingInput = Schema.Struct({ by: TurnAccountingBy });
+
+/** `total` is null when no turn reported this count. `turns` reported all of theirs, so fewer than the group has means a lower bound. */
+export const TurnAccountingCount = Schema.Struct({
+  total: Schema.NullOr(NonNegativeInt),
+  turns: NonNegativeInt,
+});
+export type TurnAccountingCount = typeof TurnAccountingCount.Type;
+
+export const TurnAccountingGroup = Schema.Struct({
+  /** Null when the turns did not record it, or ran on several models. */
+  key: Schema.NullOr(Schema.String),
+  label: Schema.NullOr(Schema.String),
+  /** The chat with the group's most recent turn. */
+  threadId: ThreadId,
+  turns: NonNegativeInt,
+  complete: NonNegativeInt,
+  partial: NonNegativeInt,
+  /** Turns that failed, were interrupted or were cancelled. */
+  unfinished: NonNegativeInt,
+  retries: NonNegativeInt,
+  /** Every input token, cached or not. */
+  input: TurnAccountingCount,
+  /** Input less cache reads. Includes input written to the cache. */
+  uncached: TurnAccountingCount,
+  cached: TurnAccountingCount,
+  output: TurnAccountingCount,
+});
+export type TurnAccountingGroup = typeof TurnAccountingGroup.Type;
+
+/**
+ * Turns that ended in the last 24 hours, largest group first. A provider's own subagents count
+ * toward the thread that started them; a delegated task is its own thread. Grouped by model, a turn
+ * counts in each group its tokens fall in. Holds no prompts or replies.
+ */
+export const TurnAccounting = Schema.Struct({
+  groups: Schema.Array(TurnAccountingGroup),
+  hasMore: Schema.Boolean,
+});
+export type TurnAccounting = typeof TurnAccounting.Type;
