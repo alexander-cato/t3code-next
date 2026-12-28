@@ -479,7 +479,7 @@ describe("several shared windows", () => {
     await vi.waitFor(() => expect(f.grants.at(-1)?.threadId).not.toBe("thread-1"));
   });
 
-  it("copies instructions for one window, which end with it", async () => {
+  it("copies instructions for each window, which end with it alone", async () => {
     const f = await setupSeveral();
     await expect(f.service.agentInstructions!(f.sessionId)).rejects.toThrow(WINDOW_GONE);
     await f.service.agentInstructions!(f.sessionId, "w-1");
@@ -491,8 +491,12 @@ describe("several shared windows", () => {
     // Naming another window changes nothing: the approval was for this one.
     await f.press("w-2", "Bearer secret");
     expect(f.act.mock.lastCall?.[0]).toEqual(target);
+    await f.service.agentInstructions!(f.sessionId, "w-2");
+    await f.press("w-2", "Bearer secret");
+    expect(f.act.mock.lastCall?.[0]).toEqual(target);
     await f.service.stopWindow!({ sessionId: f.sessionId, windowId: "w-1" });
     expect(f.agent().access("Bearer secret")).toBeNull();
+    expect(f.agent().access("Bearer fresh")).toBe("instructions");
     expect(f.agent().access(f.bearer)).toBe("thread");
   });
 });

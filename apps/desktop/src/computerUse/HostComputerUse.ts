@@ -139,6 +139,13 @@ interface SharedWindow {
   readonly elements: WindowElementsHelper;
   /** Whose look the helper's control ids come from. Nobody else can use them. */
   elementsReader: string | null;
+  /** The copy of its instructions an agent outside CCode can use. */
+  instructions: {
+    readonly token: string;
+    readonly deadline: number;
+    readonly abort: AbortController;
+    readonly cancel: () => void;
+  } | null;
 }
 
 interface WantedWindow {
@@ -165,13 +172,6 @@ interface ActiveSession {
   queue: Promise<unknown>;
   sharing: boolean;
   agentSocket: AgentSocket | null;
-  instructions: {
-    readonly window: SharedWindow;
-    readonly token: string;
-    readonly deadline: number;
-    readonly abort: AbortController;
-    readonly cancel: () => void;
-  } | null;
   share: {
     readonly shareId: string;
     readonly threadId: string;
@@ -315,10 +315,10 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     return { shareId, threadId, socketPath: socket.path, targets };
   };
 
-  const endInstructions = (current: ActiveSession) => {
-    const instructions = current.instructions;
+  const endInstructions = (current: ActiveSession, window: SharedWindow) => {
+    const { instructions } = window;
     if (!instructions) return;
-    current.instructions = null;
+    window.instructions = null;
     instructions.cancel();
     instructions.abort.abort();
     closeElementsReadBy(current, instructions.token);
@@ -340,7 +340,7 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     active = null;
     previous.abort.abort();
     previous.limit?.cancel();
-    endInstructions(previous);
+    for (const window of previous.windows.values()) endInstructions(previous, window);
     previous.stopWatchingLock();
     previous.unregister();
     const revoked = revokeShare(previous);
@@ -355,7 +355,7 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     if (current.windows.size === 1) return endActive();
     current.windows.delete(window.id);
     window.abort.abort();
-    if (current.instructions?.window === window) endInstructions(current);
+    endInstructions(current, window);
     announce();
     // A list that cannot be corrected would show the window as shared, so nothing stays shared.
     if (current.share !== null) await syncGrant().catch(endActive);
@@ -401,6 +401,13 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     return window;
   };
 
+  /** The window whose copied instructions carry this authorization. */
+  const windowInstructedBy = (current: ActiveSession, authorization: string | undefined) =>
+    windowsOf(current).find(
+      ({ instructions }) =>
+        instructions !== null && authorization === "Bearer " + instructions.token,
+    );
+
   const run = async <A>(
     sessionId: string,
     windowId: string | undefined,
@@ -411,13 +418,11 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     const current = active;
     if (!current || current.id !== sessionId) throw new Error(SESSION_ENDED);
     if (current.sharing) throw new Error("A host computer use operation is already in progress.");
-    const instructions =
-      current.instructions && agent?.authorization === "Bearer " + current.instructions.token
-        ? current.instructions
-        : null;
-    const share = agent === undefined || instructions ? null : current.share;
     // Copied instructions are for the one window their approval named.
-    const window = instructions ? instructions.window : windowNamed(current, windowId);
+    const instructed = windowInstructedBy(current, agent?.authorization);
+    const instructions = instructed?.instructions ?? null;
+    const share = agent === undefined || instructions ? null : current.share;
+    const window = instructed ?? windowNamed(current, windowId);
     const { target } = window;
     const acts = operation !== "preview" && operation !== "look";
     const lock = new AbortController();
@@ -434,7 +439,7 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
         active !== current ||
         overdue(current) ||
         (instructions &&
-          (current.instructions !== instructions || deps.now() >= instructions.deadline))
+          (window.instructions !== instructions || deps.now() >= instructions.deadline))
       ) {
         throw new Error(SESSION_ENDED);
       }
@@ -587,6 +592,7 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
       pointer: null,
       elements: deps.openElements(target, lifetime),
       elementsReader: null,
+      instructions: null,
     };
     current.windows.set(window.id, window);
     if (current.windows.size > 1) current.several = true;
@@ -622,7 +628,6 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
       queue: Promise.resolve(),
       sharing: false,
       agentSocket: null,
-      instructions: null,
       share: null,
       stopWatchingLock: deps.onScreenLock(() => {
         for (const window of started.windows.values()) closeElements(window);
@@ -640,10 +645,8 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
       signal: current.abort.signal,
       access: (authorization) => {
         if (current.share && authorization === "Bearer " + current.share.token) return "thread";
-        const grant = current.instructions;
-        return grant && deps.now() < grant.deadline && authorization === "Bearer " + grant.token
-          ? "instructions"
-          : null;
+        const grant = windowInstructedBy(current, authorization)?.instructions;
+        return grant && deps.now() < grant.deadline ? "instructions" : null;
       },
       act: (action, agent) => act(current.id, agent.windowId, action, false, agent),
       look: (agent) => look(current.id, agent),
@@ -843,12 +846,7 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     const window =
       audience.kind === "instructions" ? windowNamed(current, audience.windowId) : null;
     // Copied instructions were already approved for anyone holding them; each thread asks again.
-    if (
-      window &&
-      current.instructions?.window === window &&
-      deps.now() < current.instructions.deadline &&
-      current.agentSocket
-    ) {
+    if (window?.instructions && deps.now() < window.instructions.deadline && current.agentSocket) {
       return current.agentSocket;
     }
     current.sharing = true;
@@ -872,13 +870,12 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
       current.agentSocket ??= await connect(current, openAgentSocket);
       if (window) {
         // Reusing the socket's path must not revive an expired copy of the instructions.
-        endInstructions(current);
-        current.instructions = {
-          window,
+        endInstructions(current, window);
+        window.instructions = {
           token: current.agentSocket.issueToken(),
           deadline: deps.now() + UNSHARED_DURATION_MS,
           abort: new AbortController(),
-          cancel: deps.expireAfter(UNSHARED_DURATION_MS, () => endInstructions(current)),
+          cancel: deps.expireAfter(UNSHARED_DURATION_MS, () => endInstructions(current, window)),
         };
       }
       if (publish && !(await publish(current.agentSocket))) return null;
@@ -961,8 +958,10 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     },
     async agentInstructions(sessionId, windowId) {
       const socket = await shareAgentSocket(sessionId, { kind: "instructions", windowId });
-      return socket && socket === active?.agentSocket && active.instructions
-        ? agentInstructions(socket.path, active.instructions.token)
+      if (!socket || socket !== active?.agentSocket) return null;
+      const window = windowId === undefined ? windowsOf(active)[0] : active.windows.get(windowId);
+      return window?.instructions
+        ? agentInstructions(socket.path, window.instructions.token)
         : null;
     },
     async shareWithThread({ sessionId, threadId, threadTitle }) {

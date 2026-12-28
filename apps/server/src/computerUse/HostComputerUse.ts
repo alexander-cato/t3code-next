@@ -229,6 +229,8 @@ const findWindow = (open: OpenGrant, named: string | undefined) => {
 };
 
 interface Frame {
+  /** A window keeps its id when its session moves to another thread, which has seen no picture. */
+  readonly shareId: string;
   readonly width: number;
   readonly height: number;
   readonly region: HostComputerUseRegion;
@@ -391,8 +393,12 @@ const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const grantPath = path.join(config.stateDir, HOST_COMPUTER_USE_GRANT_PATH);
   // Coordinates are pixels of a window's latest screenshot, so remember its size under the
-  // window's id. An id belongs to one share only.
+  // window's id.
   const frames = new Map<string, Frame>();
+  const frameOf = ({ grant }: OpenGrant, windowId: string) => {
+    const frame = frames.get(windowId);
+    return frame?.shareId === grant.shareId ? frame : null;
+  };
   const forgetFrames = (keep: ReadonlyArray<string>) => {
     for (const id of frames.keys()) if (!keep.includes(id)) frames.delete(id);
   };
@@ -596,6 +602,7 @@ const make = Effect.gen(function* () {
     const fullHeight = Number(response.headers["x-window-height"]);
     const inFront = response.headers["x-window-in-front"];
     frames.set(windowId, {
+      shareId: open.grant.shareId,
       width,
       height,
       region: region ?? wholeWindow,
@@ -661,7 +668,7 @@ const make = Effect.gen(function* () {
         }
       } else if (waitMs) yield* Effect.sleep(waitMs);
       if (!zoom) return yield* capture(open, window, undefined, query);
-      const frame = frames.get(windowId);
+      const frame = frameOf(open, windowId);
       if (!frame) return yield* invalid("Take a full screenshot of this window before zooming.");
       const [left, top, width, height] = zoom;
       if (
@@ -712,7 +719,7 @@ const make = Effect.gen(function* () {
     const window = yield* findWindow(open, input.window);
     const windowId = window.id;
     const perform = Effect.gen(function* () {
-      const frame = frames.get(windowId) ?? null;
+      const frame = frameOf(open, windowId);
       const steps = input.kind === "steps" ? input.steps : [input];
       if (!steps?.length) return yield* invalid("Provide 1–8 foreground steps.");
       if (input.kind !== "steps" && input.steps)

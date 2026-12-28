@@ -248,6 +248,14 @@ it.live("only the granted thread reaches the session, in screenshot pixels", () 
         element: "abcde-1",
       },
     );
+
+    const next = ThreadId.make("thread-next");
+    yield* createThread(next);
+    yield* writeGrant(next, socket.socketPath);
+    const unseen = yield* computer
+      .act(next, { window: "w-notes", kind: "click", x: 200, y: 300 })
+      .pipe(Effect.flip);
+    assert.include(unseen.message, "computer_screenshot for this window first");
   }).pipe(Effect.scoped, Effect.provide(TestLayer)),
 );
 
