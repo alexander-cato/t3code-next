@@ -164,7 +164,14 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
     }
   });
   const write = yield* QueueWrite;
-  const save = (next: State, onFull?: () => Promise<void>) =>
+  // Space for the durable handoff even if a build consumes the last free blocks.
+  const reserveFile = file + ".reserve";
+  const dropReserve = () =>
+    NodeFSP.unlink(reserveFile).catch((e) => {
+      if (!missing(e)) throw e;
+    });
+  /** On a full disk this spends the reserve and retries once, unless `keepReserve` is set. */
+  const save = (next: State, keepReserve = false) =>
     io(async () => {
       await NodeFSP.mkdir(config.stateDir, { recursive: true });
       const tmp = file + ".tmp";
@@ -185,9 +192,9 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
       try {
         await commit();
       } catch (error) {
-        if (!onFull || !(error instanceof Error && "code" in error && error.code === "ENOSPC"))
+        if (keepReserve || !(error instanceof Error && "code" in error && error.code === "ENOSPC"))
           throw error;
-        await onFull();
+        await dropReserve();
         await NodeFSP.unlink(tmp).catch((e) => {
           if (!missing(e)) throw e;
         });
@@ -195,12 +202,6 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
       }
       current = next;
       return next;
-    });
-  // Space for the durable handoff even if a build consumes the last free blocks.
-  const reserveFile = file + ".reserve";
-  const dropReserve = () =>
-    NodeFSP.unlink(reserveFile).catch((e) => {
-      if (!missing(e)) throw e;
     });
   const writeReserve = () =>
     NodeFSP.writeFile(reserveFile, new Uint8Array(1024 * 1024), { flag: "wx", mode: 0o600 });
@@ -334,16 +335,13 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
         const keep =
           (release && held.leaseId === input.leaseId ? input.keepOutput : undefined) ??
           held.keepOutput;
-        state = yield* save(
-          {
-            ...state,
-            held: state.held.filter((lease) => lease !== held),
-            pending: keep
-              ? state.pending
-              : [...state.pending, { folder: held.folder, identity: held.identity }],
-          },
-          dropReserve,
-        );
+        state = yield* save({
+          ...state,
+          held: state.held.filter((lease) => lease !== held),
+          pending: keep
+            ? state.pending
+            : [...state.pending, { folder: held.folder, identity: held.identity }],
+        });
         if (!state.held.length) yield* io(dropReserve);
       }
       const pending = state.pending[0];
@@ -413,7 +411,6 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
                   held: others,
                   pending: [...state.pending, { folder: lease.folder, identity: lease.identity }],
                 },
-            dropReserve,
           );
         } else if (lease) {
           if (request.native && !isNative(lease) && others.some(isNative))
@@ -439,12 +436,16 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
             ),
           });
         } else
-          state = yield* save({
-            ...state,
-            line: prior
-              ? state.line.map((r) => (r === prior ? request : r))
-              : [...state.line, request],
-          });
+          // A new request can be retried later. An active build's warning needs the reserve more.
+          state = yield* save(
+            {
+              ...state,
+              line: prior
+                ? state.line.map((r) => (r === prior ? request : r))
+                : [...state.line, request],
+            },
+            !prior,
+          );
       }
       const freeGiB = state.held.length || state.line.length ? yield* readDisk : null;
       // Only the head of the line is ever admitted, so a large request is not passed by small ones.

@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the simulated full disk checks the reserve file inside a promise.
+import * as NodeFS from "node:fs";
 import * as FileSystem from "effect/FileSystem";
 import { BuildDisk, QueueWrite, makeBuildQueue } from "../orchestrators/BuildQueue.ts";
 import { describe, expect, it } from "@effect/vitest";
@@ -1138,11 +1140,12 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
     const start = makeBuildQueue().pipe(
       Effect.provideService(BuildDisk, async () => free),
       Effect.provideService(QueueWrite, async (file, data) => {
-        if (full) {
-          full = false;
+        // Stays full until the queue gives up the space it holds in reserve.
+        if (full && NodeFS.existsSync(file.replace(/tmp$/, "reserve"))) {
           retries++;
           throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
         }
+        full = false;
         await write(file, data);
       }),
       Effect.provideService(ThreadManagementService.ThreadManagementService, {
@@ -1259,9 +1262,20 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
       leases: [{ leaseId: first.leaseId }],
       queue: [{ threadId: next }],
     });
+    const cancelled = reserve(ThreadId.make("cancelled-builder"));
+    const queued = yield* queue(cancelled);
+    if (queued.status !== "queued") throw new Error("Expected a queued request");
+    full = true;
+    // A new request leaves the reserve for the saves that active builds depend on.
+    expect(yield* Effect.isFailure(queue(reserve(ThreadId.make("late-builder"))))).toBe(true);
+    yield* queue({ ...cancelled, input: { action: "release", leaseId: queued.leaseId } });
+    expect(retries).toBe(2);
     free = 12;
+    // The disk can fill before the first warning, whose episode is saved before it is sent.
+    full = true;
     yield* queue(undefined);
     yield* queue(undefined);
+    expect(retries).toBe(3);
     expect(wakes).toEqual([threadId, threadId]);
     expect(modes).toEqual(["ready", "warning"]);
     stopped = true;
@@ -1280,7 +1294,7 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
           yield* fs.open(second.outputDir + "/artifact");
           full = true;
           yield* release(second.leaseId);
-          expect(retries).toBe(1);
+          expect(retries).toBe(4);
           expect(yield* fs.exists(second.outputDir)).toBe(true);
         }),
       );
@@ -1325,7 +1339,7 @@ it.effect("recovers the build line and cleans only closed, lease-owned output", 
       const fifth = yield* output(queue, next);
       full = true;
       yield* TestClock.adjust("61 minutes");
-      expect(retries).toBe(2);
+      expect(retries).toBe(5);
       yield* queue(undefined);
       expect(yield* fs.exists(fifth.outputDir)).toBe(false);
     }
