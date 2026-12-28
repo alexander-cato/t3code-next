@@ -2851,6 +2851,10 @@ export const make = Effect.gen(function* () {
           END AS coverage,
           json_extract(r.payload_json, '$.turnTokenUsage.inputTokens') AS input,
           json_extract(r.payload_json, '$.turnTokenUsage.cachedInputTokens') AS cached,
+          -- Only Claude reports this. It leaves out cache writes.
+          json_extract(r.payload_json, '$.turnTokenUsage.uncachedInputTokens')
+            + coalesce(json_extract(r.payload_json, '$.turnTokenUsage.cacheCreationTokens'), 0)
+            AS reported_uncached,
           json_extract(r.payload_json, '$.turnTokenUsage.outputTokens') AS output,
           json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.inputTokens') AS other_input,
           json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.outputTokens') AS other_output,
@@ -2864,7 +2868,10 @@ export const make = Effect.gen(function* () {
                 WHERE s.thread_id = r.thread_id AND s.origin = 'provider_native'
               ) OR EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_subagents s
-                WHERE s.thread_id = r.thread_id AND s.origin = 'provider_native' AND NOT EXISTS (
+                WHERE s.thread_id = r.thread_id AND s.origin = 'provider_native'
+                  AND (s.completed_at IS NULL OR r.started_at IS NULL OR s.updated_at >= r.started_at)
+                  AND (s.started_at IS NULL OR s.started_at <= r.completed_at)
+                  AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_provider_turns c
                   WHERE c.thread_id = s.child_thread_id
                 )
@@ -2897,17 +2904,19 @@ export const make = Effect.gen(function* () {
           attempt_id, attempt, coverage,
           CASE WHEN coverage <> 'unavailable' THEN input END AS input,
           CASE WHEN coverage <> 'unavailable' THEN cached END AS cached,
+          CASE WHEN coverage <> 'unavailable' THEN reported_uncached END AS reported_uncached,
           CASE WHEN coverage <> 'unavailable' THEN output END AS output,
           coverage <> 'complete' OR misses_other AS short
         FROM recent WHERE NOT local_command OR other_input IS NULL
         UNION ALL
         -- Work beyond the main agent has no reported model or cache split.
         SELECT turn_id, owner_id, thread, project_id, project, completed_at, status, NULL, role,
-          attempt_id, attempt, coverage, other_input, NULL, other_output,
+          attempt_id, attempt, coverage, other_input, NULL, NULL, other_output,
           coverage <> 'complete'
         FROM recent WHERE other_input + other_output > 0
       ), split AS (
-        SELECT *, CASE WHEN input >= cached THEN input - cached END AS uncached FROM counted
+        SELECT *, CASE WHEN input >= cached THEN input - cached ELSE reported_uncached END AS uncached
+        FROM counted
       )
       SELECT ${sql.literal(key)} AS "key", ${sql.literal(label)} AS "label",
         max(completed_at) AS "latestAt", owner_id AS "threadId",
@@ -2919,7 +2928,7 @@ export const make = Effect.gen(function* () {
         sum(input) AS "input",
         count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR input IS NULL THEN turn_id END) AS "inputTurns",
         sum(uncached) AS "uncached",
-        count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR uncached IS NULL THEN turn_id END) AS "uncachedTurns",
+        count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR cached IS NULL OR uncached IS NULL THEN turn_id END) AS "uncachedTurns",
         sum(cached) AS "cached",
         count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR cached IS NULL THEN turn_id END) AS "cachedTurns",
         sum(output) AS "output",

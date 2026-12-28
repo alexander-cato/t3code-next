@@ -638,7 +638,7 @@ describe("UsageService", () => {
               lineage: { parentThreadId, relationshipToParent: "subagent" },
             }),
           });
-        const nativeTask = (threadId: string, childThreadId: string) =>
+        const nativeTask = (threadId: string, childThreadId: string, row: object = {}) =>
           sql`INSERT INTO orchestration_v2_projection_subagents ${sql.insert({
             subagent_id: childThreadId,
             thread_id: threadId,
@@ -649,6 +649,7 @@ describe("UsageService", () => {
             status: "completed",
             updated_at: "2026-08-02T09:00:00.000Z",
             payload_json: "{}",
+            ...row,
           })}`;
         const { models: _, ...unnamedModel } = usage;
         yield* thread("codex");
@@ -709,6 +710,34 @@ describe("UsageService", () => {
         })}`;
         yield* localCommand("cost");
         yield* localCommand("rename", { inputTokens: 0, outputTokens: 0 });
+        // Claude can leave out the cache counts and still report uncached input.
+        yield* thread("no-cache-split");
+        yield* claude("no-cache-split", {
+          cachedInputTokens: undefined,
+          inputTokens: 7,
+          uncachedInputTokens: 5,
+          cacheCreationTokens: 2,
+          otherUsage: { inputTokens: 0, outputTokens: 0 },
+        });
+        // A subagent whose counts were lost touches only the turn it ran in.
+        yield* thread("lost-earlier");
+        yield* child("lost", "lost-earlier", "provider");
+        yield* child("found", "lost-earlier", "provider");
+        yield* nativeTask("lost-earlier", "lost", {
+          started_at: "2026-08-02T07:10:00.000Z",
+          completed_at: "2026-08-02T07:20:00.000Z",
+          updated_at: "2026-08-02T07:20:00.000Z",
+        });
+        yield* nativeTask("lost-earlier", "found", { started_at: "2026-08-02T08:10:00.000Z" });
+        const spawning = { ...usage, hasSubagents: true };
+        yield* turn("with-lost", "lost-earlier", spawning, {
+          started_at: "2026-08-02T07:00:00.000Z",
+          completed_at: "2026-08-02T07:30:00.000Z",
+        });
+        yield* turn("after-lost", "lost-earlier", spawning, {
+          started_at: "2026-08-02T08:00:00.000Z",
+        });
+        yield* turn("found", "found", usage);
         yield* thread("silent");
         yield* turn("silent", "silent", { ...usage, hasSubagents: true });
 
@@ -750,10 +779,12 @@ describe("UsageService", () => {
           compact: [1, 700, 1, null, 0, null, 0, 30, 1],
           "compact-unknown": [1, null, 0, null, 0, null, 0, null, 0],
           "claude-unknown": [1, 84, 0, 34, 0, 50, 0, 9, 0],
+          "no-cache-split": [1, 7, 1, 7, 0, null, 0, 9, 1],
+          "lost-earlier": [3, 252, 2, 102, 2, 150, 2, 27, 2],
           silent: [1, 84, 0, 34, 0, 50, 0, 9, 0],
         });
         assert.deepStrictEqual(yield* read("model"), {
-          one: [9, 672, 5, 272, 5, 400, 5, 72, 5],
+          one: [13, 931, 8, 381, 7, 550, 7, 108, 8],
           null: [7, 2_078, 4, 68, 2, 100, 2, 55, 4],
         });
         assert.deepStrictEqual(
@@ -762,15 +793,15 @@ describe("UsageService", () => {
             turns,
           ]),
           [
-            [null, 11],
-            ["subagent", 2],
+            [null, 14],
+            ["subagent", 3],
             ["retry", 1],
           ],
         );
         assert.deepStrictEqual(
           (yield* service.readTurnAccounting("role")).groups.map(({ key, turns }) => [key, turns]),
           [
-            [null, 13],
+            [null, 17],
             ["coordination", 1],
           ],
         );
