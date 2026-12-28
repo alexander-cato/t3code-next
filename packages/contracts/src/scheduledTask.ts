@@ -177,7 +177,7 @@ export const ScheduledTaskUpsertWebhookFilter = makeScheduledTaskWebhookFilter(W
 
 const makeScheduledTaskWebhookFilters = (filter: typeof ScheduledTaskWebhookFilter) =>
   Schema.Array(filter).check(Schema.isMaxLength(MAX_WEBHOOK_FILTERS)).annotate({
-    description: "All must match. Max 16. Omitted: keep stored. [] clears.",
+    description: "All must match. [] clears.",
   });
 
 const ScheduledTaskWebhookFilters = makeScheduledTaskWebhookFilters(ScheduledTaskWebhookFilter);
@@ -391,13 +391,12 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   /** Omitted: keep stored. Null clears. */
   stopWhen: Schema.optional(Schema.NullOr(ScheduledTaskStopWhen)),
   maxRuns: Schema.optional(Schema.NullOr(ScheduledTaskMaxRuns)).annotate({
-    description: "Turn off after this many runs in total. Omitted: keep stored. Null clears.",
+    description: "Turn off after this many runs in total. Null clears.",
   }),
   maxConsecutiveFailures: Schema.optional(
     Schema.NullOr(ScheduledTaskMaxConsecutiveFailures),
   ).annotate({
-    description:
-      "Turn off after this many failed runs in a row. Omitted: keep stored. Null clears.",
+    description: "Turn off after this many failed runs in a row. Null clears.",
   }),
   /** Kept from the save that creates the task; later saves do not change it. */
   createdFrom: Schema.optional(OrchestrationV2ThreadReference),

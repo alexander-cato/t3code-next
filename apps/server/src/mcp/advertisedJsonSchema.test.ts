@@ -149,6 +149,13 @@ it("advertises null for t3_queue beforeRunId, which moves a queued message to th
   });
 });
 
+it("advertises null for schedule_task gateScript, which clears a saved gate", () => {
+  const schema = advertisedJsonSchema(OrchestratorToolkit.tools.schedule_task) as {
+    properties: Record<string, { anyOf?: unknown }>;
+  };
+  expect(schema.properties.gateScript?.anyOf).toEqual([{ type: "string" }, { type: "null" }]);
+});
+
 it("advertises null for the nested model selection ids t3_thread_import accepts as null", () => {
   expect(
     advertisedOptions(ProjectToolkit.tools.t3_thread_import, ["modelSelection"]),
