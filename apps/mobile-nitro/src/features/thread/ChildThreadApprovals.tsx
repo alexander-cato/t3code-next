@@ -7,21 +7,30 @@ import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import { childThreadApprovalsAtom } from "../../state/threads.ts";
+import { childThreadApprovalsAtom, environmentThreadDetails } from "../../state/threads.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { PendingApprovalCard } from "./RequestCards.tsx";
 
-function ChildApproval(props: { readonly entry: ChildThreadApproval }) {
+export function ThreadApproval({
+  entry,
+  heading = true,
+}: {
+  entry: ChildThreadApproval;
+  heading?: boolean;
+}) {
   const theme = useTheme();
   const m = useMessages();
-  const { entry } = props;
+  const live = useAtomValue(environmentThreadDetails.statusAtom(entry.thread)) === "live";
   const canOperate = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   return (
     <View layout={{ gap: 6 }}>
-      <Text fontSize={13} fontWeight="bold" color={theme.foreground} layout={{ paddingLeft: 4 }}>
-        {m(msg`Approval from ${{ title: entry.title }}`)}
-      </Text>
+      {heading && (
+        <Text fontSize={13} fontWeight="bold" color={theme.foreground} layout={{ paddingLeft: 4 }}>
+          {m(msg`Approval from ${{ title: entry.title }}`)}
+        </Text>
+      )}
       <PendingApprovalCard
+        live={live}
         threadRef={entry.thread}
         approval={entry.approval}
         canOperate={canOperate}
@@ -39,7 +48,7 @@ export function ChildThreadApprovals(props: { readonly threadRef: ScopedThreadRe
   if (approvals.length === 0) return null;
   if (approvals.length === 1) {
     const only = approvals[0]!;
-    return <ChildApproval entry={only} />;
+    return <ThreadApproval entry={only} />;
   }
   return (
     <ScrollView
@@ -49,7 +58,7 @@ export function ChildThreadApprovals(props: { readonly threadRef: ScopedThreadRe
     >
       <ScrollViewContent layout={{ gap: 10 }}>
         {approvals.map((entry) => (
-          <ChildApproval
+          <ThreadApproval
             key={`${entry.thread.environmentId}:${entry.thread.threadId}:${entry.approval.requestId}`}
             entry={entry}
           />

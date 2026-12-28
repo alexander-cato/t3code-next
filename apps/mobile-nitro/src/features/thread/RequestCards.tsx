@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
 import {
-  accessRequestView,
+  APPROVAL_DETAILS_LOADING,
   approvalDetailNeedsExpansion,
   approvalDetailPreview,
   approvalTextParts,
@@ -34,7 +34,7 @@ import {
 } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { useEnvironmentScope, useEnvironmentScopes } from "../../state/server.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
 import { respondingRequestsAtom, respondToApproval } from "../../state/threadRequests.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
@@ -46,6 +46,7 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { useScreenSize } from "./embedWidth.ts";
+import { AccessRequestCard } from "./AccessRequestCard.tsx";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
 
 const NOOP_SELECT = () => {};
@@ -202,61 +203,49 @@ export function PendingApprovalCard(props: {
   const responding = useAtomValue(respondingRequestsAtom)[approval.requestId] === true;
   const [explanationOpen, setExplanationOpen] = useState(false);
   const [expandedDetail, setExpandedDetail] = useState<string | null>(null);
-  const canAllow = useEnvironmentScopes(
-    props.threadRef.environmentId,
-    approval.accessRequest?.scopes,
-  );
-  const access = accessRequestView(approval, canAllow, m);
-  const options: ReadonlyArray<ProviderApprovalOption> = access?.options ??
-    approval.options ?? [
-      { decision: "accept", label: m(msg("Allow once")) },
-      { decision: "acceptForSession", label: m(msg("Allow session")) },
-      {
-        decision: "decline",
-        label: m(msg({ context: "verb, rejects the approval request" })`Decline`),
-      },
-    ];
+  const options: ReadonlyArray<ProviderApprovalOption> = approval.options ?? [
+    { decision: "accept", label: m(msg("Allow once")) },
+    { decision: "acceptForSession", label: m(msg("Allow session")) },
+    {
+      decision: "decline",
+      label: m(msg({ context: "verb, rejects the approval request" })`Decline`),
+    },
+  ];
   const warning = options.find((option) => option.warning)?.warning;
   const canRespond = approval.responseCapability === "live";
   const { pushHooks } = approval;
-  const providerDetails = pushHooks || access ? undefined : providerApprovalRows(approval, m);
+  if (approval.responseCapability === "loading") {
+    return (
+      <Card>
+        <Text fontSize={14} color={theme.muted}>
+          {m(APPROVAL_DETAILS_LOADING)}
+        </Text>
+      </Card>
+    );
+  }
+  if (approval.accessRequest) {
+    return (
+      <Card>
+        <AccessRequestCard
+          key={approval.requestId}
+          approval={approval}
+          threadRef={props.threadRef}
+          canOperate={props.canOperate}
+          disabled={responding || props.live === false}
+        />
+      </Card>
+    );
+  }
+  const providerDetails = pushHooks ? undefined : providerApprovalRows(approval, m);
   const detail =
-    !pushHooks && !access && !providerDetails && approval.detail
-      ? approvalTextParts(approval.detail)
-      : null;
+    !pushHooks && !providerDetails && approval.detail ? approvalTextParts(approval.detail) : null;
   return (
     <Card>
       <Eyebrow>{m(msg("Approval needed"))}</Eyebrow>
       <Text fontSize={18} fontWeight="bold" color={theme.foreground}>
-        {access
-          ? access.question
-          : pushHooks
-            ? m(PUSH_HOOKS_APPROVAL_QUESTION)
-            : (approval.appName ?? approval.requestKind)}
+        {pushHooks ? m(PUSH_HOOKS_APPROVAL_QUESTION) : (approval.appName ?? approval.requestKind)}
       </Text>
-      {access ? (
-        <View layout={{ gap: 8 }}>
-          {access.rows.map((row, index) => {
-            const text = detailText(approvalTextParts(row.code).parts);
-            return (
-              // oxlint-disable-next-line react/no-array-index-key -- rows never reorder and two may read alike
-              <View key={index} layout={{ gap: 2 }}>
-                <Text fontSize={12} color={theme.muted}>
-                  {row.name ? `${row.label}  ${row.name}` : row.label}
-                </Text>
-                {approvalDetailNeedsExpansion(row.code) ? (
-                  <ApprovalTextScroll text={text} />
-                ) : (
-                  <Text fontSize={14} lineHeight={20} color={theme.secondary}>
-                    {text}
-                  </Text>
-                )}
-              </View>
-            );
-          })}
-          <RequestNote>{access.note}</RequestNote>
-        </View>
-      ) : pushHooks ? (
+      {pushHooks ? (
         <View layout={{ gap: 6 }}>
           {pushHooksApprovalRows(pushHooks, m).map((row) => (
             <View key={`${row.label}:${row.code}`} layout={{ gap: 2 }}>
@@ -343,7 +332,7 @@ export function PendingApprovalCard(props: {
                     ? "danger"
                     : "secondary"
               }
-              disabled={!canRespond || responding || !props.canOperate || props.live === false}
+              disabled={responding || props.live === false}
               onPress={() =>
                 void respondToApproval(props.threadRef, approval.requestId, option.decision)
               }

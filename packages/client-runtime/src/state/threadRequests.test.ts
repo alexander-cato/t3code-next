@@ -1,3 +1,4 @@
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -35,6 +36,7 @@ import {
 } from "./orchestrationV2Projection.ts";
 import { v2Now, v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import {
+  accessRequestLayout,
   accessRequestView,
   createQuestionHistoryProjector,
   createChildThreadApprovalsAtom,
@@ -60,6 +62,7 @@ import {
 
 const requestId = RuntimeRequestId.make("async-question");
 const nodeId = NodeId.make("async-question-node");
+const allowedAccess = { canOperate: true, canAllow: true, live: true };
 
 describe("declining approvals before sending", () => {
   const approval: ThreadPendingApproval = {
@@ -390,6 +393,55 @@ describe("pending v2 questions", () => {
     registry.set(local, { approvals: [], userInputs: [] });
     expect(registry.get(inbox.count)).toBe(1);
     expect(registry.get(inbox.sources)).toEqual([owners[1]]);
+    const permission: ThreadPendingApproval = {
+      requestId: RuntimeRequestId.make("permission"),
+      requestKind: "mcp-elicitation",
+      createdAt: "2026-06-20T23:59:00.000Z",
+      responseCapability: "live",
+      accessRequest: { action: "thread-send", scopes: [], values: [] },
+    };
+    const announced: ThreadPendingApproval = {
+      requestId: permission.requestId,
+      requestKind: "mcp-elicitation",
+      createdAt: permission.createdAt,
+      responseCapability: "loading",
+      options: [],
+    };
+    registry.set(remote, { approvals: [announced], userInputs: [] });
+    expect(registry.get(inbox.count)).toBe(1);
+    expect(registry.get(inbox.sources)).toEqual([owners[1]]);
+    expect(registry.get(inbox.decisions)).toMatchObject({
+      entries: [{ approval: announced }],
+      loading: true,
+    });
+    registry.set(remote, {
+      approvals: [{ ...announced, responseCapability: "live" }],
+      userInputs: [],
+    });
+    expect(registry.get(inbox.decisions)).toEqual({ entries: [], loading: false });
+    registry.set(remote, { approvals: [announced], userInputs: [] });
+    registry.set(remote, { approvals: [], userInputs: [] });
+    expect(registry.get(inbox.decisions)).toEqual({ entries: [], loading: false });
+    registry.set(remote, { approvals: [announced], userInputs: [] });
+    registry.set(remote, {
+      ...pending,
+      approvals: [
+        permission,
+        {
+          requestId: RuntimeRequestId.make("command"),
+          requestKind: "command",
+          createdAt: permission.createdAt,
+          responseCapability: "live",
+        },
+      ],
+    });
+    expect(registry.get(inbox.decisions).entries).toMatchObject([
+      { approval: permission, ref: { environmentId: owners[1]!.environmentId } },
+      { request: pending.userInputs[0] },
+    ]);
+    expect(registry.get(inbox.decisions).loading).toBe(false);
+    expect(registry.get(inbox.queue).entries).toHaveLength(1);
+    registry.set(remote, pending);
     registry.set(local, pending);
     const rows = registry.get(inbox.queue).entries;
     expect(rows).toHaveLength(2);
@@ -426,6 +478,115 @@ describe("pending v2 questions", () => {
       },
     });
     unmount();
+    inbox.dispose();
+    registry.dispose();
+  });
+
+  it("keeps a tap on its live permission when another environment's question replaces it", async () => {
+    const registry = AtomRegistry.make();
+    using now = vi.spyOn(performance, "now").mockReturnValue(0);
+    const local = { environmentId: EnvironmentId.make("local"), threadId: v2ThreadShell.id };
+    const remote = { ...local, environmentId: EnvironmentId.make("remote") };
+    const permission: ThreadPendingApproval = {
+      requestId,
+      requestKind: "mcp-elicitation",
+      createdAt: DateTime.formatIso(v2Now),
+      responseCapability: "live",
+      accessRequest: { action: "project-update", scopes: [AuthSettingsWriteScope], values: [] },
+    };
+    const pending = { approvals: [permission], userInputs: [] };
+    const other = Atom.make<PendingThreadRequests>(pending);
+    const questions = derivePendingThreadRequests(projection);
+    const status = Atom.make<"live" | "cached" | "synchronizing">("live");
+    const send = vi.fn(() => Effect.succeed({ sequence: 1 }));
+    let settings = false;
+    const inbox = createQuestionInbox(
+      registry,
+      {
+        quietThreadShellsAtom: Atom.make<EnvironmentThreadShell[]>([]),
+        childThreadInputsAtom: () => Atom.make<EnvironmentThreadShell[]>([]),
+      },
+      {
+        pendingRequestsAtom: (ref) =>
+          ref.environmentId === remote.environmentId ? other : Atom.make(questions),
+        quietThreadAtom: () => Atom.make(null),
+        statusAtom: (ref) =>
+          ref.environmentId === remote.environmentId ? status : Atom.make("live" as const),
+      },
+      {
+        respondToUserInput: { label: "answer", run: send },
+        dismissUserInput: { label: "dismiss", run: send },
+      },
+      (_, scope) => scope !== AuthSettingsWriteScope || settings,
+    );
+    const allow = () => inbox.beginAccessDecision(remote, permission, "accept");
+    expect(allow()).toBe(false);
+    expect(inbox.beginAccessDecision(remote, permission, "decline", false)).toBe(true);
+    settings = true;
+    for (const [escape, allowed] of [
+      ["\\u{0041}", true],
+      ["\\u{000a}", true],
+      ["\\u{000d}", false],
+      ["\\u{200b}", false],
+      ["👩\\u{200d}💻", true],
+      ["👩🏽\\u{200d}💻", true],
+      ["🏳️\\u{200d}🌈", true],
+      ["👩\\u{fe0f}", true],
+      ["1\\u{fe0f}\u20e3", true],
+      ["👩\\u{fe0e}", false],
+      ["1\\u{fe0f}", false],
+      ["👩\\u{200d}A", false],
+      ["A\\u{200d}💻", false],
+      ["👩\\u{200d}💻\\u{000d}", false],
+      ["\\u{e0041}", false],
+      ["\\u{00000d}", true],
+      ["\\u{ffffff}", true],
+    ] as const) {
+      for (const key of ["value", "name", "field"]) {
+        const legacy = {
+          ...permission,
+          accessRequest: {
+            ...permission.accessRequest!,
+            values: [{ field: "script", name: "Map", value: "echo map", [key]: escape }],
+          },
+        };
+        registry.set(other, { approvals: [legacy], userInputs: [] });
+        const view = accessRequestView(legacy, allowedAccess)!;
+        expect(view.options.some(({ decision }) => decision === "accept")).toBe(allowed);
+        if (key === "value") expect(Boolean(view.rows[0]?.copyHint)).toBe(!allowed);
+        expect(inbox.beginAccessDecision(remote, legacy, "accept", false)).toBe(allowed);
+        expect(inbox.beginAccessDecision(remote, legacy, "decline", false)).toBe(true);
+      }
+    }
+    registry.set(other, pending);
+    for (const phase of ["cached", "synchronizing"] as const) {
+      registry.set(status, phase);
+      expect(allow()).toBe(false);
+      expect(inbox.beginAccessDecision(remote, permission, "decline")).toBe(false);
+    }
+    registry.set(status, "live");
+    expect(inbox.beginAccessDecision(remote, permission, "acceptForSession")).toBe(false);
+    expect(allow()).toBe(true);
+    registry.set(other, { approvals: [], userInputs: [] });
+    expect(allow()).toBe(false);
+
+    const question = questions.userInputs[0]!;
+    const answer = () =>
+      inbox.actions(local, question).choose(question.questions[0]!, "  continue  ", true);
+    now.mockReturnValue(150);
+    await answer();
+    expect(send).not.toHaveBeenCalled();
+    now.mockReturnValue(500);
+    await answer();
+    expect(send).toHaveBeenCalledExactlyOnceWith(registry, {
+      environmentId: local.environmentId,
+      input: { threadId: local.threadId, requestId, answers: { next: "  continue  " } },
+    });
+    registry.set(other, pending);
+    now.mockReturnValue(650);
+    expect(allow()).toBe(false);
+    now.mockReturnValue(1000);
+    expect(allow()).toBe(true);
     inbox.dispose();
     registry.dispose();
   });
@@ -1005,6 +1166,234 @@ it("shows the beginning and the end of approval text that passes its limit", () 
   }
 });
 
+it("keeps JSON keys and types distinct through full review and copy", () => {
+  const review = (field: string, value: string) =>
+    accessRequestView(
+      {
+        requestId: RuntimeRequestId.make("schema"),
+        requestKind: "mcp-elicitation",
+        createdAt: DateTime.formatIso(v2Now),
+        responseCapability: "live",
+        accessRequest: { action: "thread-send", scopes: [], values: [{ field, value }] },
+      },
+      allowedAccess,
+    )!;
+  for (const schema of [
+    { properties: { item: { type: "object" }, "item.properties.code": { type: "string" } } },
+    { properties: { item: { type: "object", properties: { code: { type: "string" } } } } },
+    { "item code": false, "item\tcode": "false", enum: ["1", 1, null, "null"] },
+  ]) {
+    const json = JSON.stringify(schema);
+    const reader = accessRequestLayout(review("outputSchema", json), "reader");
+    expect(reader.rows).toMatchObject([{ kind: "code", text: json, raw: json }]);
+    expect(reader.options.map(({ decision }) => decision)).toEqual(["decline", "accept"]);
+  }
+  expect(review("outputSchema.type", "object").options).toHaveLength(2);
+  for (const [key, value] of [
+    ["properties.item.type", "object"],
+    ["const", "false"],
+  ] as const) {
+    const legacy = review("outputSchema." + key, value);
+    expect(legacy.options.map(({ decision }) => decision)).toEqual(["decline"]);
+    expect(legacy.rows[0]?.raw).toBe(value);
+  }
+});
+
+it("only offers Allow once with the whole handoff and keeps its destination and exact values", () => {
+  const handoff = (message: string, canAllow = true, originalValue?: string) =>
+    accessRequestView(
+      {
+        requestId: RuntimeRequestId.make("handoff"),
+        requestKind: "mcp-elicitation",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        responseCapability: "live",
+        accessRequest: {
+          action: "thread-send",
+          scopes: [],
+          values: [
+            { field: "thread", name: "Trail guide", value: "demo:chat:trail" },
+            { field: "runtimeMode", value: "full-access" },
+            {
+              field: "message",
+              value: message,
+              ...(originalValue === undefined ? {} : { originalValue }),
+            },
+            { field: "tool", value: "t3_thread_send" },
+          ],
+        },
+      },
+      { ...allowedAccess, canAllow },
+    )!;
+  const visible = "North\\u{000d}\nSouth";
+  const original = "North\r\nSouth";
+  expect(handoff(visible, true, original).rows[2]).toMatchObject({
+    text: "North⟦Hidden character U+000D⟧\nSouth",
+    raw: original,
+    copyHint: expect.stringContaining("original"),
+  });
+  expect(handoff(visible, true, visible).rows[2]).toMatchObject({ text: visible, raw: visible });
+  expect(handoff(visible).rows[2]).toMatchObject({
+    text: visible,
+    raw: visible,
+    copyHint: expect.stringContaining("displayed"),
+  });
+  expect(handoff(visible).note).toContain("cannot show the exact text");
+  expect(handoff(visible).options.map(({ decision }) => decision)).toEqual(["decline"]);
+  const text = "x".repeat(115) + "👋" + "y".repeat(18_000) + "\n\n[open](file:///demo)\u202eEnd";
+  const view = handoff(text);
+  expect(view.rows).toMatchObject([
+    { kind: "target", text: "Trail guide" },
+    { kind: "access", text: "The receiving chat can act on this message with full access." },
+    {
+      kind: "message",
+      raw: text,
+      text: expect.stringContaining("[open](file:///demo)⟦Hidden character U+202E⟧End"),
+    },
+  ]);
+  expect(view.details.map((row) => row.raw)).toEqual([
+    "demo:chat:trail",
+    "full-access",
+    "t3_thread_send",
+  ]);
+  for (const space of ["inline", "compact"] as const) {
+    const preview = accessRequestLayout(view, space);
+    expect(preview.reviewLabel).toBe("Review full message");
+    expect(preview.rows[2]?.text).not.toMatch(/\p{Cs}/u);
+    expect(preview.options.map((item) => item.decision)).toEqual(["decline"]);
+    expect(accessRequestLayout(handoff("Check the northern loop."), space).reviewLabel).toBeNull();
+  }
+  const reader = accessRequestLayout(view, "reader");
+  expect(reader.rows).toBe(view.rows);
+  expect(reader.options.map((item) => item.decision)).toEqual(["decline", "accept"]);
+  expect(
+    accessRequestLayout(handoff(text, false), "reader").options.map((item) => item.decision),
+  ).toEqual(["decline"]);
+});
+
+it("preserves duplicate, named, empty and unfamiliar values in the one-time request reader", () => {
+  const values = [
+    { field: "thread", value: "untitled-id" },
+    { field: "attachment", name: "route.pdf", value: "first" },
+    { field: "attachment", name: "route.pdf", value: "second" },
+    { field: "current.script", name: "Run", value: "echo hello" },
+    { field: "script.autoOpenPreview", value: "false" },
+    { field: "future.setting", value: "" },
+  ];
+  const view = accessRequestView(
+    {
+      requestId: RuntimeRequestId.make("mixed"),
+      requestKind: "mcp-elicitation",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      responseCapability: "live",
+      accessRequest: { action: "thread-send", scopes: [], values },
+    },
+    allowedAccess,
+  )!;
+  expect(view.question).toBe("Send attachments?");
+  expect(view.rows.map(({ raw }) => raw)).toEqual(values.map(({ value }) => value));
+  expect(view.rows).toMatchObject([
+    { kind: "code", label: "Chat ID" },
+    { name: "route.pdf" },
+    { name: "route.pdf" },
+    { kind: "code", name: "Run" },
+    { text: "No" },
+    { label: "future.setting", text: "⟦Empty text⟧" },
+  ]);
+  expect(view.details).toMatchObject([{ text: "false" }]);
+  expect(accessRequestLayout(view, "compact").reviewLabel).toBe("Review full request");
+});
+
+it.each([
+  {
+    field: "message",
+    action: "thread-send",
+    control: "\r",
+    literal: "\\u{000d}",
+    marker: "⟦Hidden character U+000D⟧",
+  },
+  {
+    field: "script",
+    action: "project-update",
+    control: "\u200b",
+    literal: "\\u{200b}",
+    marker: "⟦Hidden character U+200B⟧",
+  },
+])(
+  "distinguishes a real control from a literal escape at either position in a $field",
+  ({ field, action, control, literal, marker }) => {
+    const prefix = field === "message" ? "North" : "echo North";
+    const show = (originalValue: string, value = prefix + literal + "A" + literal + "B") =>
+      accessRequestView(
+        {
+          requestId: RuntimeRequestId.make("mixed"),
+          requestKind: "mcp-elicitation",
+          createdAt: DateTime.formatIso(v2Now),
+          responseCapability: "live",
+          accessRequest: { action, scopes: [], values: [{ field, value, originalValue }] },
+        },
+        allowedAccess,
+      )!;
+    for (const [raw, text] of [
+      [prefix + control + "A" + literal + "B", prefix + marker + "A" + literal + "B"],
+      [prefix + literal + "A" + control + "B", prefix + literal + "A" + marker + "B"],
+    ] as const) {
+      const view = show(raw);
+      for (const space of ["compact", "inline", "reader"] as const) {
+        const layout = accessRequestLayout(view, space);
+        expect(layout.rows[0]).toMatchObject({ raw, text });
+        expect(layout.options.map(({ decision }) => decision)).toContain("accept");
+      }
+    }
+    expect(show(marker + control, marker + literal).rows[0]?.text).toBe(
+      "⟦U+27E6⟧" + marker.slice(1) + marker,
+    );
+  },
+);
+
+it("separates hidden names and keys, blank text and literal marker text", () => {
+  const shown = "Build\\u{200b}A\\u{200b}B";
+  const before = "Build\u200bA\\u{200b}B";
+  const after = "Build\\u{200b}A\u200bB";
+  const marker = "⟦Hidden character U+200B⟧";
+  const present = (original?: string) =>
+    accessRequestView(
+      {
+        requestId: RuntimeRequestId.make("names"),
+        requestKind: "mcp-elicitation",
+        createdAt: DateTime.formatIso(v2Now),
+        responseCapability: "live",
+        accessRequest: {
+          action: "project-update",
+          scopes: [],
+          values: [
+            {
+              field: "script",
+              name: shown,
+              value: "echo hello",
+              ...(original && { originalName: original }),
+            },
+            { field: shown, value: "\n", ...(original && { originalField: original }) },
+            { field: "description", value: '"\\n"' },
+            { field: "literal", value: marker },
+          ],
+        },
+      },
+      allowedAccess,
+    )!;
+  const first = present(before);
+  const second = present(after);
+  expect(first.rows[0]?.name).toBe("Build" + marker + "A\\u{200b}B");
+  expect(second.rows[0]?.name).toBe("Build\\u{200b}A" + marker + "B");
+  expect(first.rows[1]?.label).toBe(first.rows[0]?.name);
+  expect(second.rows[1]?.label).toBe(second.rows[0]?.name);
+  expect(first.details.map(({ raw }) => raw)).toEqual([before, before]);
+  expect(second.details.map(({ raw }) => raw)).toEqual([after, after]);
+  expect(first.rows[1]).toMatchObject({ raw: "\n", text: "⟦Whitespace U+000A⟧" });
+  expect(first.rows[2]).toMatchObject({ raw: '"\\n"', text: '"\\n"' });
+  expect(first.rows[3]?.text).not.toBe(marker);
+  expect(present().options.map(({ decision }) => decision)).toEqual(["decline"]);
+});
+
 it("offers an access request to a session with its permissions, in words it knows", () => {
   const approval = (action: string, field: string) => ({
     requestId: RuntimeRequestId.make("access"),
@@ -1014,20 +1403,38 @@ it("offers an access request to a session with its permissions, in words it know
     accessRequest: { action, scopes: [], values: [{ field, value: "full-access" }] },
     responseCapability: "live" as const,
   });
-  const allowed = accessRequestView(approval("thread-send", "runtimeMode"), true)!;
-  expect(allowed.rows).toEqual([{ label: "Access mode", code: "Full access" }]);
+  const allowed = accessRequestView(approval("thread-send", "runtimeMode"), allowedAccess)!;
+  expect(allowed.rows).toMatchObject([
+    { kind: "access", text: "The receiving chat has broader access (Full access)." },
+  ]);
+  expect(allowed.details).toMatchObject([{ label: "Access mode", raw: "full-access" }]);
   expect(allowed.options.map(({ decision }) => decision)).toEqual(["decline", "accept"]);
+  const readOnly = accessRequestView(approval("thread-send", "runtimeMode"), {
+    ...allowedAccess,
+    canOperate: false,
+  })!;
+  expect(readOnly.note).toBe("This connection cannot respond to approvals.");
+  expect(readOnly.options).toEqual([]);
+  const cached = accessRequestView(approval("thread-send", "runtimeMode"), {
+    ...allowedAccess,
+    live: false,
+  })!;
+  expect(cached.disabled).toBe(true);
+  expect(cached.note).toContain("syncing");
   const replaced = accessRequestView(
     approval("project-update", "current.script.runOnSettle"),
-    true,
+    allowedAccess,
   )!;
   expect(replaced.rows[0]?.label).toBe(
     "Current value: Run in the thread's worktree when the thread is finished",
   );
   // From a newer server. An inherited property is not a name this client knows.
-  const unknown = accessRequestView(approval("constructor", "toString"), false)!;
+  const unknown = accessRequestView(approval("constructor", "toString"), {
+    ...allowedAccess,
+    canAllow: false,
+  })!;
   expect(unknown.question).toBe("Allow the agent to water the plants, once?");
-  expect(unknown.rows).toEqual([{ label: "toString", code: "full-access" }]);
+  expect(unknown.rows).toMatchObject([{ label: "toString", text: "full-access" }]);
   expect(unknown.options.map(({ decision }) => decision)).toEqual(["decline"]);
 });
 

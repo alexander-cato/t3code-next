@@ -8,6 +8,7 @@ import type {
   EnvironmentId,
   MessageId,
   ProjectId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -252,6 +253,13 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly confirmAction: DefaultBranchConfirmableAction;
+  };
+  /** One pending one-time permission in full, with its exact values and both choices. */
+  AccessRequest: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly requestId: RuntimeRequestId;
+    readonly details: boolean;
   };
   /** apps/mobile's thread sheets, pushed: this turn's agents, background work, linked PRs, guest link. */
   ThreadAgents: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };

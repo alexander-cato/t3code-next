@@ -54,6 +54,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { OrchestratorOwnershipMark, useOrchestratorOwnership } from "./OrchestratorOwnershipMark";
+import { InboxAccessRequest } from "../chat/ChildThreadApprovals";
 import { QuestionAnswer } from "./NextActions";
 import { ChatTaskStage } from "./TaskStage";
 import {
@@ -793,6 +794,15 @@ export function OrchestratorRequestDetails({
               <span className="font-medium text-warning-foreground">{kind}</span>
               {count && <span className="text-muted-foreground">{count}</span>}
             </div>
+            {request.approvals.map(
+              (approval) =>
+                approval.accessRequest && (
+                  <InboxAccessRequest
+                    key={approval.requestId}
+                    entry={{ thread: ref, title: source.title, approval }}
+                  />
+                ),
+            )}
             {request.questions.map((prompt) => (
               <QuestionAnswer key={prompt.requestId} threadRef={ref} request={prompt} />
             ))}
@@ -807,7 +817,12 @@ export function OrchestratorRequestDetails({
               chat={chat}
               request={request}
               onOpen={onOpen}
-              primary={primary && index === 0 && !request.questions.length}
+              primary={
+                primary &&
+                index === 0 &&
+                !request.questions.length &&
+                !request.approvals.some((item) => item.accessRequest)
+              }
             />
           </li>
         );

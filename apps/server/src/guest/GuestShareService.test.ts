@@ -726,7 +726,16 @@ it.effect("keeps a one-time access request's values and prompt out of every gues
         accessRequest: {
           action: "thread-send",
           scopes: [],
-          values: [{ field: "message", value: hidden }],
+          values: [
+            { field: "message", value: hidden + "\\u{000d}end", originalValue: hidden + "\rend" },
+            {
+              field: hidden + "\\u{200b}key",
+              originalField: hidden + "\u200bkey",
+              name: hidden + "\\u{200b}name",
+              originalName: hidden + "\u200bname",
+              value: hidden,
+            },
+          ],
         },
       });
     const before = yield* ask("item:access-before");

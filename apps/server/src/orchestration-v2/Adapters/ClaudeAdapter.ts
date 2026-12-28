@@ -7388,7 +7388,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     ? serverSettings.value.getSettings.pipe(Effect.orElseSucceed(() => undefined))
     : Effect.undefined;
   // `onElicitation` shows T3 Code's own requests and passes on the person's answer to each.
-  yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
+  yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId, { oneTimeAccess: true });
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const mcpStartup = makeClaudeMcpStartup({
     currentSettings,

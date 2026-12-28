@@ -766,6 +766,7 @@ it.effect(
           }),
         );
         let runs = 0;
+        let oneTime = false;
         const layerServer = McpHttpServer.layerMcpTransport(
           McpHttpServer.toolkitRegistration(
             AskToolkit,
@@ -777,6 +778,15 @@ it.effect(
                       key: "go",
                       state: "state-1",
                       message: "Run it?",
+                      ...(oneTime
+                        ? {
+                            accessRequest: {
+                              action: "thread-send",
+                              scopes: ["orchestration:operate"],
+                              values: [],
+                            },
+                          }
+                        : {}),
                     }),
                   ),
                   Effect.map((answer) => ({ answer })),
@@ -859,7 +869,12 @@ it.effect(
         expect(yield* call({ elicitation: { url: {} } })).toMatchObject({
           structuredContent: { answer: "unavailable" },
         });
-        expect(runs).toBe(6);
+        oneTime = true;
+        expect(yield* call(canAsk)).toMatchObject({ structuredContent: { answer: "unavailable" } });
+        expect(yield* answer("accept", "state-1")).toMatchObject({
+          structuredContent: { answer: "unavailable" },
+        });
+        expect(runs).toBe(8);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

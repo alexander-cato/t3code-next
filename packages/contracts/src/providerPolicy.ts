@@ -103,10 +103,34 @@ export const ProviderApprovalAccessRequest = Schema.Struct({
       field: Schema.String,
       name: Schema.optional(Schema.String),
       value: Schema.String,
+      /** Originals accompany visible escapes, including literal look-alikes. */
+      originalField: Schema.optional(Schema.String),
+      originalName: Schema.optional(Schema.String),
+      originalValue: Schema.optional(Schema.String),
     }),
   ),
 });
 export type ProviderApprovalAccessRequest = typeof ProviderApprovalAccessRequest.Type;
+
+export const ACCESS_HIDDEN_CHARACTER =
+  /[\0-\x08\x0B-\x1F\x7F-\x9F\p{Zl}\p{Zp}\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+
+/** Older servers escaped these characters except where they formed part of an emoji. */
+export function hasAccessEscape(
+  text: string,
+  preserved?: (text: string, start: number, point: number, end: number) => boolean,
+) {
+  for (const match of text.matchAll(/\\u\{([0-9a-f]{4}|[1-9a-f][0-9a-f]{4,5})\}/gu)) {
+    const point = Number.parseInt(match[1]!, 16);
+    if (
+      point <= 0x10ffff &&
+      ACCESS_HIDDEN_CHARACTER.test(String.fromCodePoint(point)) &&
+      !preserved?.(text, match.index, point, match.index + match[0].length)
+    )
+      return true;
+  }
+  return false;
+}
 
 export const ProviderUserInputAnswers = Schema.Record(Schema.String, Schema.Unknown);
 export type ProviderUserInputAnswers = typeof ProviderUserInputAnswers.Type;

@@ -783,7 +783,20 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             accessRequest: {
               action: "thread-send",
               scopes: [],
-              values: [{ field: "message", value: "private-value" }],
+              values: [
+                {
+                  field: "message",
+                  value: "private-value\\u{200b}end",
+                  originalValue: "private-value\u200bend",
+                },
+                {
+                  field: "private-value\\u{200b}key",
+                  originalField: "private-value\u200bkey",
+                  name: "private-value\\u{200b}name",
+                  originalName: "private-value\u200bname",
+                  value: "private-value",
+                },
+              ],
             },
           },
         }),

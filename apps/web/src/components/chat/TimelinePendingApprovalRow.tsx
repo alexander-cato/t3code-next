@@ -1,6 +1,5 @@
 import {
-  ACCESS_REQUEST_LABEL,
-  accessRequestView,
+  APPROVAL_DETAILS_LOADING,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   providerApprovalRows,
@@ -11,7 +10,6 @@ import { msg, T, useMessages, type Msg } from "gt-react";
 import { ShieldIcon } from "lucide-react";
 import { memo, use } from "react";
 import { type PendingApproval } from "../../session-logic";
-import { useEnvironmentScopes } from "../../state/session";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { AccessRequestDetails } from "./AccessRequestDetails";
@@ -38,20 +36,45 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
 }: {
   approval: PendingApproval;
 }) {
-  const { respondingRequestIds, canOperateThread, onRespondToApproval, activeThreadEnvironmentId } =
-    use(TimelineRowCtx);
+  const {
+    threadRef,
+    respondingRequestIds,
+    canOperateThread,
+    onRespondToApproval,
+    activeThreadEnvironmentId,
+  } = use(TimelineRowCtx);
   const m = useMessages();
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
-  // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks, accessRequest } = approval;
-  const canAllow = useEnvironmentScopes(activeThreadEnvironmentId, accessRequest?.scopes);
-  const access = accessRequestView(approval, canAllow, m);
-  const providerDetails = pushHooks || access ? undefined : providerApprovalRows(approval, m);
-  const label = access
-    ? ACCESS_REQUEST_LABEL
-    : pushHooks
-      ? PUSH_HOOKS_APPROVAL_LABEL
-      : presentation.label;
+  if (approval.responseCapability === "loading") {
+    return (
+      <p role="status" className="my-1.5 text-sm text-muted-foreground">
+        {m(APPROVAL_DETAILS_LOADING)}
+      </p>
+    );
+  }
+  if (accessRequest) {
+    return (
+      <div
+        data-v2-item-type="approval_request"
+        className="my-1.5 min-w-0 rounded-xl border border-border/60 bg-card p-4"
+      >
+        <AccessRequestDetails
+          key={approval.requestId}
+          threadRef={threadRef}
+          canOperate={canOperateThread}
+          approval={approval}
+          placement="timeline"
+          disabled={respondingRequestIds.includes(approval.requestId)}
+          onRespond={
+            onRespondToApproval && ((decision) => onRespondToApproval(approval.requestId, decision))
+          }
+        />
+      </div>
+    );
+  }
+  const providerDetails = pushHooks ? undefined : providerApprovalRows(approval, m);
+  const label = pushHooks ? PUSH_HOOKS_APPROVAL_LABEL : presentation.label;
   const canRespond = approval.responseCapability === "live";
   return (
     <div
@@ -91,9 +114,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
         ) : null}
       </div>
       <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-background px-2.5 py-2">
-        {access ? (
-          <AccessRequestDetails view={access} />
-        ) : pushHooks ? (
+        {pushHooks ? (
           <>
             <span className="block min-w-0 text-foreground select-text! wrap-anywhere">
               {m(PUSH_HOOKS_APPROVAL_QUESTION)}
@@ -124,7 +145,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
               disabled={!canOperateThread}
               isResponding={respondingRequestIds.includes(approval.requestId)}
               canRespond={canRespond}
-              options={access?.options ?? approval.options}
+              options={approval.options}
               onRespondToApproval={onRespondToApproval}
             />
           </div>

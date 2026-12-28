@@ -1,3 +1,4 @@
+import { ThreadApproval } from "../thread/ChildThreadApprovals.tsx";
 import { QuestionAnswer } from "../thread/NextActions.tsx";
 import { ThreadAgentFamily } from "../thread/ThreadAgentsScreen.tsx";
 import { useAtom, useAtomRefresh, useAtomValue } from "@effect/atom-react";
@@ -634,6 +635,24 @@ function Requests({
                   });
               }}
             />
+            {request.approvals.map(
+              (approval) =>
+                approval.accessRequest && (
+                  <View
+                    key={approval.requestId}
+                    layout={{ paddingLeft: 12, paddingRight: 12, paddingBottom: 8 }}
+                  >
+                    <ThreadApproval
+                      heading={false}
+                      entry={{
+                        thread: { environmentId, threadId: source.id },
+                        title: source.title,
+                        approval,
+                      }}
+                    />
+                  </View>
+                ),
+            )}
             {request.questions.map((prompt) => (
               <QuestionAnswer
                 key={prompt.requestId}

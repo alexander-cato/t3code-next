@@ -2658,7 +2658,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   // The elicitation handler shows T3 Code's own requests and passes on the person's answer to each.
-  yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
+  yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId, { oneTimeAccess: true });
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
     mcpSessions
       .read(threadId)

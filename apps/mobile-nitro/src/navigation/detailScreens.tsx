@@ -1,3 +1,4 @@
+import { ACCESS_REQUEST_LABEL } from "@t3tools/client-runtime/state/thread-requests";
 import { msg } from "gt-i18n";
 import { createStackNavigator } from "nitro-ui-navigation";
 
@@ -47,6 +48,7 @@ import {
   ThreadAgentsScreen,
 } from "../features/orchestrators/OrchestratorsScreen.tsx";
 import { ProjectTasksScreen } from "../features/orchestrators/ProjectWork.tsx";
+import { AccessRequestScreen } from "../features/thread/AccessRequestCard.tsx";
 import { LinkedThreadScreen } from "../features/thread/LinkedThreadScreen.tsx";
 import { McpAppScreen } from "../features/thread/McpApp.tsx";
 
@@ -286,6 +288,11 @@ export function detailScreens(m: MessageResolver) {
         name="GitConfirm"
         component={GitConfirmScreen}
         options={{ title: m(msg("Confirm action")) }}
+      />
+      <DetailStack.Screen
+        name="AccessRequest"
+        component={AccessRequestScreen}
+        options={{ title: m(ACCESS_REQUEST_LABEL) }}
       />
       <DetailStack.Screen
         name="ThreadAgents"

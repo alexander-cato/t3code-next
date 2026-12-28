@@ -1,3 +1,4 @@
+import { ThreadApproval } from "../threads/ChildThreadApprovals";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { Menu } from "../../components/ui/Menu";
 import { RowPressable } from "../../components/ui/RowPressable";
@@ -476,6 +477,17 @@ export function RequestChatRows({
               onPress={() => openRequest(request)}
               action={index === 0 && action !== null ? { ...action, chatTitle: chat.title } : null}
             />
+            {request.approvals.map(
+              (approval) =>
+                approval.accessRequest && (
+                  <View key={approval.requestId} className="px-3 pb-2">
+                    <ThreadApproval
+                      heading={false}
+                      entry={{ thread: ref, title: source.title, approval }}
+                    />
+                  </View>
+                ),
+            )}
             {request.questions.map((prompt) => (
               <QuestionAnswer key={prompt.requestId} threadRef={ref} request={prompt} />
             ))}

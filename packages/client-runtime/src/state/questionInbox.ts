@@ -1,8 +1,9 @@
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
 import { idleCompactionOf } from "@t3tools/contracts/orchestrationV2";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
+  ProviderApprovalDecision,
   ProviderUserInputAnswers,
   UserInputAttachments,
 } from "@t3tools/contracts/providerPolicy";
@@ -21,6 +22,7 @@ import {
   togglePendingUserInputOptionSelection,
 } from "./pendingUserInput.ts";
 import {
+  hasAmbiguousAccessRequest,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
   seedUserInputDraftAnswers,
@@ -175,9 +177,9 @@ export function createQuestionInbox(
     ReturnType<typeof createThreadEnvironmentAtoms>,
     "respondToUserInput" | "dismissUserInput"
   >,
-  canOperate: (
+  hasScope: (
     environmentId: ScopedThreadRef["environmentId"],
-    scope: typeof AuthOrchestrationOperateScope,
+    scope: AuthEnvironmentScope,
   ) => boolean,
   editing: QuestionEditing = {},
 ) {
@@ -249,7 +251,6 @@ export function createQuestionInbox(
     };
   }).pipe(Atom.setIdleTTL(0));
 
-  const count = Atom.make((get) => get(queue).entries.length);
   const approvals = Atom.make((get) =>
     get(candidates)
       .flatMap((source): InboxApproval[] => {
@@ -339,10 +340,63 @@ export function createQuestionInbox(
     }
     return result;
   });
-  const sources = Atom.make((get) => get(queue).entries.map((entry) => entry.source));
+  // The mobile Decisions panel shares the same pending requests as the desktop inbox.
+  const decisions = Atom.make((get) => {
+    const questions = get(queue);
+    const permissions = get(approvals).filter(
+      ({ approval }) => approval.accessRequest || approval.responseCapability === "loading",
+    );
+    return {
+      entries: [...permissions, ...questions.entries],
+      loading:
+        questions.loading ||
+        permissions.some(({ approval }) => approval.responseCapability === "loading"),
+    };
+  });
+  const count = Atom.make((get) => get(decisions).entries.length);
+  const sources = Atom.make((get) => get(decisions).entries.map((entry) => entry.source));
 
   // Do not retarget the second tap of a double tap when the next card moves under it.
   let lastTap: { key: string; at: number } | undefined;
+  function takeTap(key: string) {
+    const at = performance.now();
+    if (lastTap && lastTap.key !== key && at - lastTap.at < 350) return false;
+    lastTap = { key, at };
+    return true;
+  }
+  // An environment can still be connected while only the asking thread is resynchronizing.
+  function beginAccessDecision(
+    ref: ScopedThreadRef,
+    approval: ThreadPendingApproval,
+    decision: ProviderApprovalDecision,
+    tap = true,
+  ) {
+    if (
+      (decision !== "accept" && decision !== "decline") ||
+      !approval.accessRequest ||
+      registry.get(details.statusAtom(ref)) !== "live" ||
+      !hasScope(ref.environmentId, AuthOrchestrationOperateScope)
+    )
+      return false;
+    const pending = registry
+      .get(details.pendingRequestsAtom(ref))
+      ?.approvals.find(
+        (item) => item.requestId === approval.requestId && item.createdAt === approval.createdAt,
+      );
+    if (
+      pending?.responseCapability !== "live" ||
+      !pending.accessRequest ||
+      (pending.accessRequest !== approval.accessRequest &&
+        JSON.stringify(pending.accessRequest) !== JSON.stringify(approval.accessRequest)) ||
+      (decision === "accept" && hasAmbiguousAccessRequest(pending.accessRequest)) ||
+      (decision === "accept" &&
+        !pending.accessRequest.scopes.every((scope) =>
+          hasScope(ref.environmentId, scope as AuthEnvironmentScope),
+        ))
+    )
+      return false;
+    return !tap || takeTap(questionKey(ref, approval));
+  }
   function actions(
     ref: ScopedThreadRef,
     request: ThreadPendingUserInput,
@@ -359,7 +413,7 @@ export function createQuestionInbox(
       live();
     const live = () =>
       registry.get(details.statusAtom(ref)) === "live" &&
-      canOperate(ref.environmentId, AuthOrchestrationOperateScope) &&
+      hasScope(ref.environmentId, AuthOrchestrationOperateScope) &&
       registry
         .get(details.pendingRequestsAtom(ref))
         ?.userInputs.some(
@@ -398,14 +452,13 @@ export function createQuestionInbox(
       choice?: { question: ThreadUserInputQuestion; selected: PendingUserInputDraftAnswer },
     ) => {
       if (!current() || answer === null || (answer === undefined && !request.dismissible)) return;
-      if (tap && lastTap && lastTap.key !== key && performance.now() - lastTap.at < 350) return;
+      if (tap && !takeTap(key)) return;
       if (
         choice &&
         (editing.setAside || editing.recoverText) &&
         !select(choice.question, choice.selected)
       )
         return;
-      if (tap) lastTap = { key, at: performance.now() };
       const modelSelection =
         answer !== undefined && request.responseCapability === "message"
           ? prepared?.model
@@ -506,5 +559,17 @@ export function createQuestionInbox(
       dismiss: (tap = true) => submit(undefined, tap),
     };
   }
-  return { sources, count, queue, approvals, held, answerAtom, actions, dispose, draftsAtom };
+  return {
+    sources,
+    count,
+    queue,
+    decisions,
+    approvals,
+    held,
+    answerAtom,
+    actions,
+    beginAccessDecision,
+    dispose,
+    draftsAtom,
+  };
 }

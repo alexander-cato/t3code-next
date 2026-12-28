@@ -3,7 +3,8 @@ import { delegatedWorkerAttentionTitle } from "@t3tools/client-runtime/state/del
 import { reconcileQuestionQueue } from "@t3tools/client-runtime/state/question-inbox";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useThreadRouteRef } from "../../hooks/useThreadRouteTarget";
 import { isEditableFocused } from "../../lib/editableFocus";
@@ -20,6 +21,7 @@ import { QuestionAnswer } from "../orchestrator/NextActions";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Kbd } from "../ui/kbd";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { type NeedsYouItem, useNeedsYouInbox } from "./useNeedsYouInbox";
 
 export function DecisionInbox() {
@@ -127,14 +129,22 @@ function chatReason(entry: NeedsYouEntry, messages: ReturnType<typeof useMessage
     : messages(NEEDS_YOU_REASON_LABELS[entry.reason]);
 }
 
-function InboxApprovalCard({ item }: { item: Extract<NeedsYouItem, { kind: "approval" }> }) {
+function InboxApprovalCard({
+  item,
+  header,
+}: {
+  item: Extract<NeedsYouItem, { kind: "approval" }>;
+  header?: ReactNode;
+}) {
   const live = useAtomValue(environmentThreadDetails.statusAtom(item.ref)) === "live";
   const container = useRef<HTMLDivElement>(null);
   return (
-    <div ref={container}>
+    <div ref={container} className={header ? "flex min-h-0 flex-col" : undefined}>
       <ApprovalCard
         entry={{ thread: item.ref, title: item.source.title, approval: item.approval }}
         live={live}
+        heading={!header}
+        inboxHeader={header}
         onResponding={() => {
           if (container.current) recoverInboxFocus(container.current);
         }}
@@ -233,6 +243,26 @@ function DecisionQueue({
     if (current.kind === "chat") openNeedsYouEntry(router, current.entry);
     else openThread(router, current.ref);
   };
+  const permission =
+    current?.kind === "approval" && current.approval.accessRequest ? current : null;
+  // The full permission reader supplies its own scrollable panel and fixed footer.
+  const Panel = permission ? Fragment : DialogPanel;
+  const origin = current && ref && (
+    <div className="flex min-w-0 items-start justify-between gap-2">
+      <div className="min-w-0 wrap-anywhere text-xs text-muted-foreground">
+        {[
+          environment?.label ?? ref.environmentId,
+          project?.title ?? source?.projectId,
+          current.kind === "chat" ? current.entry.title : current.source.title,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </div>
+      <Button size="xs" variant="outline" onClick={openChat}>
+        <T>Open chat</T>
+      </Button>
+    </div>
+  );
   const rowText = (item: NeedsYouItem) =>
     item.kind === "question"
       ? item.request.questions[0]?.question
@@ -243,6 +273,7 @@ function DecisionQueue({
     <DialogPopup
       ref={holdInboxFocus}
       data-decision-inbox
+      className={permission ? "max-w-2xl" : undefined}
       onPointerDownCapture={(event) => {
         gesture.current.touch = event.pointerType === "touch";
       }}
@@ -296,12 +327,73 @@ function DecisionQueue({
       }}
     >
       <DialogHeader>
-        <DialogTitle>
-          {gt({ context: "list of threads waiting on the user" })`Needs you`} · {items.length}
-        </DialogTitle>
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-1 pe-7">
+          <DialogTitle>
+            {gt({ context: "list of threads waiting on the user" })`Needs you`} · {items.length}
+          </DialogTitle>
+          {permission && items.length > 1 && (
+            <div className="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={gt`Previous`}
+                onClick={() => move(-1)}
+              >
+                <ChevronLeftIcon />
+              </Button>
+              <Select
+                value={permission.key}
+                onValueChange={(key) => {
+                  if (key !== null) select(key);
+                }}
+              >
+                <SelectTrigger
+                  variant="ghost"
+                  size="xs"
+                  aria-label={gt({ context: "list of threads waiting on the user" })`Needs you`}
+                >
+                  <SelectValue>
+                    {index + 1} / {items.length}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {queue.keys.map((key) => {
+                    const item = byKey.get(key)!;
+                    return (
+                      <SelectItem key={key} value={key}>
+                        <span className="block max-w-[min(26rem,65vw)] truncate">
+                          {item.kind === "chat" ? item.entry.title : item.source.title} ·{" "}
+                          {rowText(item)}
+                        </span>
+                      </SelectItem>
+                    );
+                  })}
+                </SelectPopup>
+              </Select>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={gt`Skip for now`}
+                onClick={() => move(1)}
+              >
+                <ChevronRightIcon />
+              </Button>
+            </div>
+          )}
+        </div>
       </DialogHeader>
-      <DialogPanel>
-        {current && ref ? (
+      <Panel>
+        {permission ? (
+          <div
+            key={permission.key}
+            ref={retainInboxFocus}
+            data-inbox-item
+            className="flex min-h-0 flex-col"
+            aria-live="polite"
+          >
+            <InboxApprovalCard item={permission} header={origin} />
+          </div>
+        ) : current && ref ? (
           <div className="grid min-w-0 gap-4">
             {items.length > 1 && (
               <div className="grid max-h-[22dvh] min-w-0 gap-0.5 overflow-y-auto overscroll-contain">
@@ -338,20 +430,7 @@ function DecisionQueue({
               className="grid min-w-0 gap-2"
               aria-live="polite"
             >
-              <div className="flex min-w-0 items-start justify-between gap-2">
-                <div className="min-w-0 wrap-anywhere text-xs text-muted-foreground">
-                  {[
-                    environment?.label ?? ref.environmentId,
-                    project?.title ?? source?.projectId,
-                    current.kind === "chat" ? current.entry.title : current.source.title,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </div>
-                <Button size="xs" variant="outline" onClick={openChat}>
-                  <T>Open chat</T>
-                </Button>
-              </div>
+              {origin}
               {current.kind === "question" ? (
                 <QuestionAnswer
                   threadRef={current.ref}
@@ -405,7 +484,7 @@ function DecisionQueue({
             {loading ? gt`Loading…` : gt`Nothing needs you right now.`}
           </p>
         )}
-      </DialogPanel>
+      </Panel>
     </DialogPopup>
   );
 }
