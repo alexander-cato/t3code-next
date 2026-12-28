@@ -1,5 +1,11 @@
 import "~/index.css";
-import { EnvironmentId, NodeId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  NodeId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import { EMPTY_TERMINAL_OUTPUT } from "@t3tools/shared/terminalOutput";
@@ -143,6 +149,12 @@ it("opens each watched pull request from the status line and Details", async () 
   }
 });
 
+const shellRef = {
+  driver: ProviderDriverKind.make("opencode"),
+  nativeId: "shell-task",
+  strength: "strong" as const,
+};
+
 it("offers Details for a task the line already shows only when the line is cut off", async () => {
   const view = (width: number) => (
     <div style={{ width }}>
@@ -157,7 +169,6 @@ it("offers Details for a task the line already shows only when the line is cut o
             tasks: [
               {
                 taskId: "shell-task",
-                itemId: TurnItemId.make("shell-item"),
                 kind: "command",
                 description: "sleep 600 && echo done",
                 command: "sleep 600 && echo done",
@@ -173,7 +184,7 @@ it("offers Details for a task the line already shows only when the line is cut o
                 nodeId: null,
                 providerThreadId: null,
                 providerTurnId: null,
-                nativeItemRef: null,
+                nativeItemRef: shellRef,
                 parentItemId: null,
                 ordinal: 1,
                 status: "running",
@@ -183,6 +194,26 @@ it("offers Details for a task the line already shows only when the line is cut o
                 updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
                 type: "command_execution",
                 input: "sleep 600 && echo done",
+              },
+              // The approval that held it comes later and names it by the same native id.
+              {
+                id: TurnItemId.make("shell-approval"),
+                threadId: ThreadId.make("thread"),
+                runId: null,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: shellRef,
+                parentItemId: null,
+                ordinal: 2,
+                status: "completed",
+                title: null,
+                startedAt: null,
+                completedAt: null,
+                updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
+                type: "approval_request",
+                requestId: RuntimeRequestId.make("shell-request"),
+                requestKind: "command",
               },
             ],
             stopDisabled: false,

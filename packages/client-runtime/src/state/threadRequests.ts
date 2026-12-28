@@ -584,9 +584,9 @@ export const NO_TRANSCRIPT_HOLDS: TranscriptHolds = {
 
 /**
  * What waiting cards say about other rows. An approval carries the native id of the command it
- * holds. Muse and Pi send only the request's own id, so there the command's text has to name it,
- * and text that fits two running commands names neither. ACP also repeats one id on both, but that
- * one is the tool call's, which its weak ref tells apart.
+ * holds. When it has only the request's own id, as Muse's and Pi's always do, the command's text
+ * has to name it, and text that fits two running commands names neither. ACP also repeats one id
+ * on both, but that one is the tool call's, which its weak ref tells apart.
  */
 export function deriveTranscriptHolds(
   projection: Pick<ThreadStructure, "runtimeRequests" | "turnItems">,
