@@ -719,6 +719,13 @@ describe("UsageService", () => {
           cacheCreationTokens: 2,
           otherUsage: { inputTokens: 0, outputTokens: 0 },
         });
+        yield* thread("no-cache-writes");
+        yield* claude("no-cache-writes", {
+          cachedInputTokens: 2,
+          inputTokens: 7,
+          uncachedInputTokens: 5,
+          otherUsage: { inputTokens: 0, outputTokens: 0 },
+        });
         // A subagent whose counts were lost touches only the turn it ran in.
         yield* thread("lost-earlier");
         yield* child("lost", "lost-earlier", "provider");
@@ -738,6 +745,31 @@ describe("UsageService", () => {
           started_at: "2026-08-02T08:00:00.000Z",
         });
         yield* turn("found", "found", usage);
+        const early = {
+          started_at: "2026-08-02T07:00:00.000Z",
+          completed_at: "2026-08-02T07:10:00.000Z",
+          updated_at: "2026-08-02T07:10:00.000Z",
+        };
+        const { updated_at: _updated, ...earlyTurn } = early;
+        const middleTurn = {
+          started_at: "2026-08-02T07:30:00.000Z",
+          completed_at: "2026-08-02T08:00:00.000Z",
+        };
+        const afterMiddle = { started_at: "2026-08-02T08:30:00.000Z" };
+        // Its subagent was saved only after it ended. An earlier subagent's counts are not its own.
+        yield* thread("saved-late");
+        yield* child("late", "saved-late", "provider");
+        yield* child("earlier", "saved-late", "provider");
+        yield* nativeTask("saved-late", "late", afterMiddle);
+        yield* nativeTask("saved-late", "earlier", early);
+        yield* turn("saved-late", "saved-late", spawning, middleTurn);
+        yield* turn("earlier", "earlier", usage, earlyTurn);
+        // Reopening a subagent moves its start past the turn that first ran it.
+        yield* thread("reopened");
+        yield* child("again", "reopened", "provider");
+        yield* nativeTask("reopened", "again", afterMiddle);
+        yield* turn("reopened", "reopened", spawning, middleTurn);
+        yield* turn("again", "again", usage, middleTurn);
         yield* thread("silent");
         yield* turn("silent", "silent", { ...usage, hasSubagents: true });
 
@@ -779,12 +811,15 @@ describe("UsageService", () => {
           compact: [1, 700, 1, null, 0, null, 0, 30, 1],
           "compact-unknown": [1, null, 0, null, 0, null, 0, null, 0],
           "claude-unknown": [1, 84, 0, 34, 0, 50, 0, 9, 0],
-          "no-cache-split": [1, 7, 1, 7, 0, null, 0, 9, 1],
+          "no-cache-split": [1, 7, 0, 7, 0, null, 0, 9, 1],
+          "no-cache-writes": [1, 7, 0, 5, 0, 2, 1, 9, 1],
           "lost-earlier": [3, 252, 2, 102, 2, 150, 2, 27, 2],
+          "saved-late": [2, 168, 1, 68, 1, 100, 1, 18, 1],
+          reopened: [2, 168, 2, 68, 2, 100, 2, 18, 2],
           silent: [1, 84, 0, 34, 0, 50, 0, 9, 0],
         });
         assert.deepStrictEqual(yield* read("model"), {
-          one: [13, 931, 8, 381, 7, 550, 7, 108, 8],
+          one: [18, 1_274, 10, 522, 10, 752, 11, 153, 12],
           null: [7, 2_078, 4, 68, 2, 100, 2, 55, 4],
         });
         assert.deepStrictEqual(
@@ -793,15 +828,15 @@ describe("UsageService", () => {
             turns,
           ]),
           [
-            [null, 14],
-            ["subagent", 3],
+            [null, 17],
+            ["subagent", 5],
             ["retry", 1],
           ],
         );
         assert.deepStrictEqual(
           (yield* service.readTurnAccounting("role")).groups.map(({ key, turns }) => [key, turns]),
           [
-            [null, 17],
+            [null, 22],
             ["coordination", 1],
           ],
         );

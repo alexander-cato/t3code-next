@@ -2817,6 +2817,9 @@ export const make = Effect.gen(function* () {
       WHEN json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
         AND json_extract(t.payload_json, '$.creationSource') = 'provider'
       THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END`);
+    const ranDuringTurn =
+      sql.literal(`(s.completed_at IS NULL OR r.started_at IS NULL OR s.updated_at >= r.started_at)
+      AND (s.started_at IS NULL OR s.started_at <= r.completed_at)`);
     const rows = yield* sql<TurnAccountingRow>`
       WITH RECURSIVE ancestors(thread_id, owner_id, parent_id) AS (
         SELECT t.thread_id, t.thread_id, ${nativeParent}
@@ -2855,6 +2858,11 @@ export const make = Effect.gen(function* () {
           json_extract(r.payload_json, '$.turnTokenUsage.uncachedInputTokens')
             + coalesce(json_extract(r.payload_json, '$.turnTokenUsage.cacheCreationTokens'), 0)
             AS reported_uncached,
+          -- Claude's input total leaves out a cache count it did not report.
+          json_extract(r.payload_json, '$.turnTokenUsage.uncachedInputTokens') IS NOT NULL AND (
+            json_extract(r.payload_json, '$.turnTokenUsage.cachedInputTokens') IS NULL
+            OR json_extract(r.payload_json, '$.turnTokenUsage.cacheCreationTokens') IS NULL
+          ) AS misses_cache,
           json_extract(r.payload_json, '$.turnTokenUsage.outputTokens') AS output,
           json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.inputTokens') AS other_input,
           json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.outputTokens') AS other_output,
@@ -2866,11 +2874,17 @@ export const make = Effect.gen(function* () {
               NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_subagents s
                 WHERE s.thread_id = r.thread_id AND s.origin = 'provider_native'
+                  -- Reopening a subagent moves its start, so its own turns can place it here too.
+                  AND (${ranDuringTurn} OR EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_provider_turns c
+                    WHERE c.thread_id = s.child_thread_id
+                      AND (c.completed_at IS NULL OR r.started_at IS NULL OR c.completed_at >= r.started_at)
+                      AND (c.started_at IS NULL OR c.started_at <= r.completed_at)
+                  ))
               ) OR EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_subagents s
                 WHERE s.thread_id = r.thread_id AND s.origin = 'provider_native'
-                  AND (s.completed_at IS NULL OR r.started_at IS NULL OR s.updated_at >= r.started_at)
-                  AND (s.started_at IS NULL OR s.started_at <= r.completed_at)
+                  AND ${ranDuringTurn}
                   AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_provider_turns c
                   WHERE c.thread_id = s.child_thread_id
@@ -2906,13 +2920,13 @@ export const make = Effect.gen(function* () {
           CASE WHEN coverage <> 'unavailable' THEN cached END AS cached,
           CASE WHEN coverage <> 'unavailable' THEN reported_uncached END AS reported_uncached,
           CASE WHEN coverage <> 'unavailable' THEN output END AS output,
-          coverage <> 'complete' OR misses_other AS short
+          coverage <> 'complete' OR misses_other AS short, misses_cache
         FROM recent WHERE NOT local_command OR other_input IS NULL
         UNION ALL
         -- Work beyond the main agent has no reported model or cache split.
         SELECT turn_id, owner_id, thread, project_id, project, completed_at, status, NULL, role,
           attempt_id, attempt, coverage, other_input, NULL, NULL, other_output,
-          coverage <> 'complete'
+          coverage <> 'complete', 0
         FROM recent WHERE other_input + other_output > 0
       ), split AS (
         SELECT *, CASE WHEN input >= cached THEN input - cached ELSE reported_uncached END AS uncached
@@ -2926,9 +2940,9 @@ export const make = Effect.gen(function* () {
         count(DISTINCT CASE WHEN status <> 'completed' THEN turn_id END) AS "unfinished",
         count(DISTINCT CASE WHEN attempt = 'retry' THEN attempt_id END) AS "retries",
         sum(input) AS "input",
-        count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR input IS NULL THEN turn_id END) AS "inputTurns",
+        count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR misses_cache OR input IS NULL THEN turn_id END) AS "inputTurns",
         sum(uncached) AS "uncached",
-        count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR cached IS NULL OR uncached IS NULL THEN turn_id END) AS "uncachedTurns",
+        count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR misses_cache OR cached IS NULL OR uncached IS NULL THEN turn_id END) AS "uncachedTurns",
         sum(cached) AS "cached",
         count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR cached IS NULL THEN turn_id END) AS "cachedTurns",
         sum(output) AS "output",
