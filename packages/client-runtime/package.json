@@ -180,6 +180,7 @@
     "./state/relay": "./src/state/relayDiscovery.ts",
     "./state/review": "./src/state/review.ts",
     "./state/runtime": "./src/state/runtime.ts",
+    "./state/turn-accounting-copy": "./src/state/turnAccountingCopy.ts",
     "./state/usage": "./src/state/usage.ts",
     "./state/usage-selection": "./src/state/usageSelection.ts",
     "./state/usage-progress": "./src/state/usageProgress.ts",
