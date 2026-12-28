@@ -2579,6 +2579,9 @@ it.effect(
 
         const plan = { outcome: "verified", nextAction: "Run the integration checks" } as const;
         yield* orchestrators.updateTask(lead, bob, { plan: { ...plan, waitFor: "approval" } });
+        expect(yield* store.turnNote(lead)).toContain(
+          `"Fix thread:bob" ${bob}: queued, no chat yet, held for approval`,
+        );
         yield* change(ann, finished("run:1"));
         yield* TestClock.adjust("1 minute");
         expect(yield* Queue.size(started)).toBe(0);
@@ -4125,7 +4128,22 @@ it.effect("Global can read and acknowledge a report the thread reader withholds"
     const { layer, put } = fixture;
     yield* Effect.gen(function* () {
       const { sql, host, assign, start, item, finish, mailbox } = yield* reportFixture(fixture);
+      // The lead's note carries the handoff protocol only while Global has a request unread.
+      const note = OrchestratorStore.OrchestratorStore.pipe(
+        Effect.flatMap((store) => store.turnNote(lead)),
+      );
+      const protocol = "check for open Global handoffs";
+      expect(yield* note).not.toContain(protocol);
       const { key } = yield* assign("dialog");
+      expect(yield* note).toContain(protocol);
+      // A request from a peer lead or a replaced Global can never be read, so it is not owed.
+      const sentBy = (sender: ThreadId) =>
+        sql`UPDATE orchestration_v2_projection_messages
+          SET payload_json=json_set(payload_json,'$.senderThreadId',${sender}) WHERE message_id=${key}`;
+      yield* sentBy(ThreadId.make("orchestrator:peer"));
+      expect(yield* note).not.toContain(protocol);
+      yield* sentBy(host.id);
+      expect(yield* note).toContain(protocol);
       yield* mailbox.report(yield* start("return"), key);
       const secret = "Verified the dialog with computer_screenshot";
       const itemId = yield* item("return", secret, undefined, "final_answer");
@@ -4160,6 +4178,9 @@ it.effect("Global can read and acknowledge a report the thread reader withholds"
       expect((yield* mailbox.acknowledge(host, key, last.receiptToken)).reports[0]?.read).toBe(
         true,
       );
+      expect(yield* note).not.toContain(protocol);
+      yield* assign("second");
+      expect(yield* note).toContain(protocol);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(layerPlatform)),
 );

@@ -530,8 +530,15 @@ export const make = Effect.fnUntraced(function* (
       Effect.map((limits) => limits.get(projectId) ?? ORCHESTRATOR_DEFAULT_AGENT_LIMIT),
     );
 
-  const describeQueued = (row: QueueRow) =>
-    `- ${JSON.stringify(row.title)} ${row.threadId}: queued, no chat until an agent finishes`;
+  const describeQueued = ({ title, threadId, task }: QueueRow) => {
+    const holds = [
+      ...(task?.dependsOn?.length ? [`after ${task.dependsOn.join(", ")}`] : []),
+      ...(task?.waitFor === "approval" || task?.waitFor === "external"
+        ? [`held for ${task.waitFor}`]
+        : []),
+    ];
+    return `- ${JSON.stringify(title)} ${threadId}: queued, no chat yet${holds.length ? `, ${holds.join(", ")}` : ""}`;
+  };
 
   const describeChat = (shell: OrchestrationV2ThreadShell) =>
     `- ${JSON.stringify(shell.title)} ${shell.id}: ${chatState(shell)}`;
@@ -607,6 +614,8 @@ export const make = Effect.fnUntraced(function* (
       ),
     ),
   );
+
+  const handoffReports = yield* OrchestratorReports.make(projections, global, orchestrators);
 
   return OrchestratorStore.of({
     global,
@@ -760,7 +769,7 @@ export const make = Effect.fnUntraced(function* (
       };
     }),
     orchestrators,
-    handoffReports: yield* OrchestratorReports.make(projections, global, orchestrators),
+    handoffReports,
     hasOrchestratorHistory: Effect.fn("OrchestratorStore.hasOrchestratorHistory")(
       function* (projectId) {
         const rows = yield* sql`
@@ -927,6 +936,8 @@ export const make = Effect.fnUntraced(function* (
               yield* agentLimit(orchestrator.projectId),
               yield* roster(threadId),
               yield* otherChats(orchestrator.projectId),
+              // Unknown counts as owed: a lead without the protocol cannot answer Global.
+              yield* handoffReports.owed(threadId).pipe(Effect.orElseSucceed(() => true)),
             )
           : agentNote(
               orchestrator,
