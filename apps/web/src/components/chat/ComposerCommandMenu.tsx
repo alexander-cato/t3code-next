@@ -113,10 +113,7 @@ export type ComposerCommandItem =
       description: string;
       modelSearchText: string;
     }
-  | (ComposerWindowItem & {
-      /** The message already mentions a window. */
-      unavailable: boolean;
-    })
+  | ComposerWindowItem
   | {
       id: string;
       type: "window-setup";
@@ -357,7 +354,6 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     <CommandItem
       render={<div id={props.optionId} />}
       aria-selected={props.isActive}
-      aria-disabled={props.item.type === "window" && props.item.unavailable ? true : undefined}
       value={props.item.id}
       data-composer-item-id={props.item.id}
       active={props.isActive}
@@ -417,12 +413,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         />
       ) : null}
       <span className="flex min-w-0 flex-1 items-center gap-2">
-        <span
-          className={cn(
-            "min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium",
-            props.item.type === "window" && props.item.unavailable && "text-muted-foreground",
-          )}
-        >
+        <span className="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium">
           {isSlashSkill ? (
             <>
               <span className="text-secondary-label">/skill:</span>

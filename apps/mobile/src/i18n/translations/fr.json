@@ -8830,5 +8830,8 @@
   "b1a508fb843dfe45": "Objectif suspendu car un autre fournisseur a son propre objectif ici",
   "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " tour automatique"], "other": [["count"], " tours automatiques"] }]],
   "fbaf54bd2e9604ee": "Mettre l'objectif en pause",
-  "5b7b15cba30c0188": "Rapport de l'agent"
+  "5b7b15cba30c0188": "Rapport de l'agent",
+  "6a39051696f42b38": "Arrêter le partage de toutes les fenêtres",
+  "1314d970a09ef930": "Fenêtres partagées",
+  "005c7440a9cbd87e": "Fenêtres"
 }

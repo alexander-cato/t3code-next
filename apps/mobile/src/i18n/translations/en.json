@@ -8314,5 +8314,8 @@
   "b1a508fb843dfe45": "Goal paused because another provider has its own goal here",
   "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " automatic turn"], "other": [["count"], " automatic turns"] }]],
   "fbaf54bd2e9604ee": "Pause goal",
-  "5b7b15cba30c0188": "Agent's report"
+  "5b7b15cba30c0188": "Agent's report",
+  "6a39051696f42b38": "Stop sharing all windows",
+  "1314d970a09ef930": "Shared windows",
+  "005c7440a9cbd87e": "Windows"
 }

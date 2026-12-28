@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { HOST_COMPUTER_USE_UNSHARED_MINUTES } from "@t3tools/contracts/hostComputerUse";
@@ -16,6 +17,7 @@ import type {
 } from "@t3tools/contracts/hostComputerUse";
 import {
   agentInstructions,
+  type AgentCaller,
   type AgentSocket,
   type AgentSocketInput,
 } from "./HostComputerUseAgent.ts";
@@ -26,9 +28,9 @@ export type NativeTarget = HostComputerUseTarget & { readonly launchedAt: number
 /** Actions that need the window in front. The others go through the session's elements helper. */
 export type FrontAction = Exclude<HostComputerUseAction, { readonly element: string }>;
 
-/** The session a mentioned window would replace, as its approval names it. */
+/** The session mentioned windows would replace, as their approval names it. */
 export interface ReplacedSession {
-  readonly name: string;
+  readonly names: ReadonlyArray<string>;
   readonly threadTitle: string | null;
 }
 
@@ -39,10 +41,10 @@ interface Dependencies {
   readonly listTargets: () => Promise<ReadonlyArray<NativeTarget & { readonly icon?: string }>>;
   readonly approveFocus: (target: HostComputerUseTarget, signal: AbortSignal) => Promise<boolean>;
   readonly approve: (target: HostComputerUseTarget, signal: AbortSignal) => Promise<boolean>;
-  /** One question that covers starting a session and sharing it with the thread. */
+  /** One question that covers every window and sharing them with the thread. */
   readonly approveMention?: (
     request: {
-      readonly target: NativeTarget;
+      readonly targets: ReadonlyArray<NativeTarget>;
       readonly threadTitle: string;
       readonly replaces: ReplacedSession | null;
     },
@@ -69,7 +71,7 @@ interface Dependencies {
   readonly appendAudit: (entry: HostComputerUseAuditEntry) => Promise<void>;
   /** Asks the user, natively, before an agent may use the session. */
   readonly approveAgent?: (
-    target: NativeTarget,
+    targets: ReadonlyArray<NativeTarget>,
     audience:
       | { readonly kind: "instructions" }
       | { readonly kind: "thread"; readonly title: string },
@@ -93,16 +95,21 @@ interface Dependencies {
   readonly openPermissions: HostComputerUseBridge["openPermissions"];
   readonly now: () => number;
   readonly id: () => string;
+  /** A shared window's id, short enough for an agent to repeat and never given out twice. */
+  readonly windowId: () => string;
   readonly expireAfter: (milliseconds: number, stop: () => void) => () => void;
 }
 
 const UNSHARED_DURATION_MS = HOST_COMPUTER_USE_UNSHARED_MINUTES * 60 * 1000;
 const PREVIEW_INTERVAL_MS = 750;
 const MAX_MENTIONS = 10_000;
+const SESSION_ENDED = "The host computer use session has ended.";
 const SCREEN_LOCKED =
   "The Mac's screen is locked, so the shared window can't be used until it is unlocked.";
 const MAY_HAVE_HAPPENED =
   "This was stopped while it was under way, so it may have happened. Look before you try again.";
+const WINDOW_NOT_SHARED =
+  "That window is closed or was taken out of this share, so nothing was done in it.";
 const LOOK_AGAIN =
   "That control's id no longer works, so nothing was done. Look again and use a control from the new list.";
 
@@ -119,9 +126,30 @@ const isSameWindow = (left: NativeTarget, right: NativeTarget) =>
   left.bundleId === right.bundleId &&
   left.launchedAt === right.launchedAt;
 
-interface ActiveSession {
+interface SharedWindow {
   readonly id: string;
   readonly target: NativeTarget;
+  readonly abort: AbortController;
+  /** The mentions whose approval shared it. */
+  readonly mentionIds: ReadonlyArray<string>;
+  lastPreviewAt: number;
+  pointer: { x: number; y: number; until: number } | null;
+  readonly elements: WindowElementsHelper;
+  /** Whose look the helper's control ids come from. Nobody else can use them. */
+  elementsReader: string | null;
+}
+
+interface WantedWindow {
+  readonly target: NativeTarget;
+  readonly mentionIds: ReadonlyArray<string>;
+}
+
+interface ActiveSession {
+  readonly id: string;
+  /** Never empty while the session is active. */
+  readonly windows: Map<string, SharedWindow>;
+  /** Whether a second window ever joined. From then on nothing may leave out which one it means. */
+  several: boolean;
   /** When the session ends unless a thread has it by then; null while one does. */
   limit: { readonly deadline: number; readonly cancel: () => void } | null;
   readonly abort: AbortController;
@@ -130,24 +158,19 @@ interface ActiveSession {
   sharing: boolean;
   agentSocket: AgentSocket | null;
   instructions: {
+    readonly window: SharedWindow;
     readonly token: string;
     readonly deadline: number;
     readonly abort: AbortController;
     readonly cancel: () => void;
   } | null;
-  /** The mention whose approval started this session. */
-  readonly mentionId: string | null;
   share: {
+    readonly shareId: string;
     readonly threadId: string;
     readonly threadTitle: string;
     readonly token: string;
     readonly abort: AbortController;
   } | null;
-  lastPreviewAt: number;
-  pointer: { x: number; y: number; until: number } | null;
-  readonly elements: WindowElementsHelper;
-  /** Whose look the helper's control ids come from. Nobody else can use them. */
-  elementsReader: string | null;
   readonly stopWatchingLock: () => void;
 }
 
@@ -157,22 +180,27 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
   let active: ActiveSession | null = null;
   // Kept here and never in the renderer's draft or a message: an id alone names no window.
   const mentions = new Map<string, NativeTarget>();
-  /** Mentions whose approval began a session, kept until their message is sent or given up. */
+  /** Mentions whose approval shared a window, kept until their message is sent or given up. */
   const unsent = new Map<string, NativeTarget>();
 
   const visible = ({ launchedAt: _, ...target }: NativeTarget): HostComputerUseTarget => target;
 
-  const currentSession = (): HostComputerUseSession | null =>
-    active === null
-      ? null
-      : {
-          id: active.id,
-          targets: [visible(active.target)],
-          ...(active.limit === null
-            ? {}
-            : { expiresAt: DateTime.formatIso(DateTime.makeUnsafe(active.limit.deadline)) }),
-          ...(active.share === null ? {} : { threadId: active.share.threadId }),
-        };
+  const windowsOf = (current: ActiveSession) => [...current.windows.values()];
+  const targetsOf = (current: ActiveSession) => windowsOf(current).map(({ target }) => target);
+
+  const currentSession = (): HostComputerUseSession | null => {
+    if (active === null) return null;
+    const targets = windowsOf(active).map(({ id, target }) => ({ ...visible(target), id }));
+    if (!Arr.isArrayNonEmpty(targets)) return null;
+    return {
+      id: active.id,
+      targets,
+      ...(active.limit === null
+        ? {}
+        : { expiresAt: DateTime.formatIso(DateTime.makeUnsafe(active.limit.deadline)) }),
+      ...(active.share === null ? {} : { threadId: active.share.threadId }),
+    };
+  };
   const announce = () => deps.sessionChanged?.(currentSession());
 
   /** Every way of finding a permission missing ends the session, so giving it back revives none. */
@@ -196,18 +224,26 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     (await listTargets()).map(({ icon: _, ...target }) => target);
 
   const audit = (
-    { id, target }: Pick<ActiveSession, "id" | "target">,
+    sessionId: string,
+    target: NativeTarget,
     operation: HostComputerUseAuditEntry["operation"],
     outcome: HostComputerUseAuditEntry["outcome"],
   ) =>
     deps.appendAudit({
       at: DateTime.formatIso(DateTime.makeUnsafe(deps.now())),
-      sessionId: id,
+      sessionId,
       bundleId: target.bundleId,
       windowId: target.windowId,
       operation,
       outcome,
     });
+  const auditAll = async (
+    sessionId: string,
+    targets: ReadonlyArray<NativeTarget>,
+    ...entry: [HostComputerUseAuditEntry["operation"], HostComputerUseAuditEntry["outcome"]]
+  ) => {
+    for (const target of targets) await audit(sessionId, target, ...entry);
+  };
 
   /** Limits the session while no thread has it, and lifts the limit while one does. */
   const setLimit = (current: ActiveSession, limited: boolean) => {
@@ -225,13 +261,49 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     current.limit !== null && deps.now() >= current.limit.deadline;
 
   /** Ends the elements helper, so no control id given out so far can be used again. */
-  const closeElements = (current: ActiveSession) => {
-    current.elementsReader = null;
-    current.elements.close();
+  const closeElements = (window: SharedWindow) => {
+    window.elementsReader = null;
+    window.elements.close();
   };
-  /** Ends it when this access read the ids in use, and leaves another access's ids alone. */
-  const closeElementsReadBy = (current: ActiveSession, token: string | undefined) => {
-    if (token !== undefined && current.elementsReader === "Bearer " + token) closeElements(current);
+  /** Ends those whose ids in use this access read, and leaves another access's ids alone. */
+  const closeElementsReadBy = (current: ActiveSession, token: string) => {
+    for (const window of current.windows.values()) {
+      if (window.elementsReader === "Bearer " + token) closeElements(window);
+    }
+  };
+
+  let grantWork: Promise<void> = Promise.resolve();
+  /**
+   * Writes the grant for whatever is shared once earlier writes are done, so the last write always
+   * matches the last change. It never carries access: the desktop checks each bearer and window.
+   */
+  const syncGrant = (): Promise<void> => {
+    const { sealGrant, writeGrant } = deps;
+    if (!sealGrant || !writeGrant) return Promise.resolve();
+    grantWork = grantWork
+      .catch(() => undefined)
+      .then(async () => {
+        const current = active;
+        const share = current?.share;
+        if (!current || !share || !current.agentSocket) return writeGrant(null);
+        const { text } = await sealGrant(grantFor(current, current.agentSocket, share));
+        if (active === current && current.share === share) await writeGrant(text);
+      });
+    return grantWork;
+  };
+  const grantFor = (
+    current: ActiveSession,
+    socket: AgentSocket,
+    { shareId, threadId }: { readonly shareId: string; readonly threadId: string },
+  ): HostComputerUseGrant => {
+    const targets = windowsOf(current).map(({ id, target: { name, bundleId, title } }) => ({
+      id,
+      name,
+      bundleId,
+      title,
+    }));
+    if (!Arr.isArrayNonEmpty(targets)) throw new Error(SESSION_ENDED);
+    return { shareId, threadId, socketPath: socket.path, targets };
   };
 
   const endInstructions = (current: ActiveSession) => {
@@ -250,7 +322,7 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     share.abort.abort();
     closeElementsReadBy(current, share.token);
     // The bearer is already dead, so a file that cannot be removed grants nothing.
-    await deps.writeGrant?.(null).catch(() => undefined);
+    await syncGrant().catch(() => undefined);
   };
 
   const endActive = async () => {
@@ -265,7 +337,20 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     const revoked = revokeShare(previous);
     announce();
     await revoked;
-    await audit(previous, "stop", "stopped");
+    await auditAll(previous.id, targetsOf(previous), "stop", "stopped");
+  };
+
+  /** Ends access to one window at once, queued work included. The last one ends the session. */
+  const endWindow = async (current: ActiveSession, window: SharedWindow) => {
+    if (active !== current || current.windows.get(window.id) !== window) return;
+    if (current.windows.size === 1) return endActive();
+    current.windows.delete(window.id);
+    window.abort.abort();
+    if (current.instructions?.window === window) endInstructions(current);
+    announce();
+    // A list that cannot be corrected would show the window as shared, so nothing stays shared.
+    if (current.share !== null) await syncGrant().catch(endActive);
+    await audit(current.id, window.target, "stop", "stopped");
   };
 
   const stop = async () => {
@@ -292,26 +377,41 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     }
   };
 
+  /** The window `windowId` names. Without one, only a session that never had a second can tell. */
+  const windowNamed = (current: ActiveSession, windowId: string | undefined) => {
+    const window =
+      windowId !== undefined
+        ? current.windows.get(windowId)
+        : current.several
+          ? undefined
+          : current.windows.values().next().value;
+    if (!window) throw new Error(WINDOW_NOT_SHARED);
+    return window;
+  };
+
   const run = async <A>(
     sessionId: string,
+    windowId: string | undefined,
     operation: Exclude<HostComputerUseAuditEntry["operation"], "start" | "stop">,
-    perform: (target: NativeTarget, signal: AbortSignal, session: ActiveSession) => Promise<A>,
-    agent?: { readonly authorization: string; readonly signal: AbortSignal },
+    perform: (window: SharedWindow, signal: AbortSignal) => Promise<A>,
+    agent?: AgentCaller,
   ): Promise<A> => {
     const current = active;
-    if (!current || current.id !== sessionId) {
-      throw new Error("The host computer use session has ended.");
-    }
+    if (!current || current.id !== sessionId) throw new Error(SESSION_ENDED);
     if (current.sharing) throw new Error("A host computer use operation is already in progress.");
     const instructions =
       current.instructions && agent?.authorization === "Bearer " + current.instructions.token
         ? current.instructions
         : null;
     const share = agent === undefined || instructions ? null : current.share;
+    // Copied instructions are for the one window their approval named.
+    const window = instructions ? instructions.window : windowNamed(current, windowId);
+    const { target } = window;
     const acts = operation !== "preview" && operation !== "look";
     const lock = new AbortController();
     const signal = AbortSignal.any([
       current.abort.signal,
+      window.abort.signal,
       ...(agent === undefined ? [] : [agent.signal]),
       ...(share === null ? [] : [share.abort.signal]),
       ...(instructions === null ? [] : [instructions.abort.signal]),
@@ -324,8 +424,9 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
         (instructions &&
           (current.instructions !== instructions || deps.now() >= instructions.deadline))
       ) {
-        throw new Error("The host computer use session has ended.");
+        throw new Error(SESSION_ENDED);
       }
+      if (current.windows.get(window.id) !== window) throw new Error(WINDOW_NOT_SHARED);
       // A share can outlast the user's attention, but nothing runs while nobody could see it.
       if (lock.signal.aborted || deps.screenLocked()) throw new Error(SCREEN_LOCKED);
       if (agent?.signal.aborted) throw new Error("The agent stopped waiting for this operation.");
@@ -340,7 +441,7 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
         throw new Error("This session is no longer shared with this thread.");
       }
     };
-    // The live view and an agent share one window, so their operations take turns.
+    // The Mac has one keyboard and one window in front, so every window's operations take turns.
     const previous = current.queue;
     const turn = Promise.withResolvers<void>();
     current.queue = turn.promise;
@@ -348,17 +449,17 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     try {
       await previous.catch(() => undefined);
       verify();
-      const wait = current.lastPreviewAt + PREVIEW_INTERVAL_MS - deps.now();
+      const wait = window.lastPreviewAt + PREVIEW_INTERVAL_MS - deps.now();
       if (operation === "preview" && wait > 0) await deps.sleep(wait);
       verify();
       await requireEnabledPermissions();
       verify();
-      await audit(current, operation, "attempted");
+      await audit(current.id, target, operation, "attempted");
       verify();
       if (operation === "focus" && agent) {
-        const approved = await deps.approveFocus(current.target, signal);
+        const approved = await deps.approveFocus(target, signal);
         verify();
-        await audit(current, operation, approved ? "approved" : "denied");
+        await audit(current.id, target, operation, approved ? "approved" : "denied");
         if (!approved)
           throw new Error(
             "The user did not approve bringing this window forward. Leave it in the background.",
@@ -366,12 +467,12 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
         await requireEnabledPermissions();
         verify();
       }
-      if (operation === "preview") current.lastPreviewAt = deps.now();
+      if (operation === "preview") window.lastPreviewAt = deps.now();
       let result: A;
       try {
-        result = await endOnMissingPermission(perform(current.target, signal, current));
+        result = await endOnMissingPermission(perform(window, signal));
       } catch (error) {
-        await audit(current, operation, "failed");
+        await audit(current.id, target, operation, "failed");
         // Killing the helper does not take back what the app was already asked.
         if (acts && signal.aborted && !isMissingPermission(error)) {
           throw new Error(
@@ -381,7 +482,7 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
         }
         throw lock.signal.aborted ? new Error(SCREEN_LOCKED) : error;
       }
-      await audit(current, operation, "completed");
+      await audit(current.id, target, operation, "completed");
       // An action that is done is reported as done. A picture or list is not handed over any more.
       if (!acts) verify();
       return result;
@@ -391,31 +492,33 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     }
   };
 
-  const readerOf = (agent: Parameters<typeof run>[3]) => agent?.authorization ?? null;
+  const readerOf = (agent: AgentCaller | undefined) => agent?.authorization ?? null;
 
   const act = (
     sessionId: string,
+    windowId: string | undefined,
     action: HostComputerUseAction,
     focus: boolean,
-    agent?: Parameters<typeof run>[3],
+    agent?: AgentCaller,
   ) =>
     run(
       sessionId,
+      windowId,
       action.kind,
-      async (target, signal, current): Promise<HostComputerUseActOutcome> => {
-        current.pointer = null;
+      async (window, signal): Promise<HostComputerUseActOutcome> => {
+        window.pointer = null;
         if (!("element" in action)) {
           // First, so an action that fails halfway also leaves no id from before it.
-          closeElements(current);
-          await deps.act(target, action, signal, focus || action.kind === "focus");
+          closeElements(window);
+          await deps.act(window.target, action, signal, focus || action.kind === "focus");
           if ("x" in action) {
             const [x, y] = action.kind === "drag" ? action.points.at(-1)! : [action.x, action.y];
-            current.pointer = { x, y, until: deps.now() + 3500 };
+            window.pointer = { x, y, until: deps.now() + 3500 };
           }
           return "in-front";
         }
-        if (current.elementsReader !== readerOf(agent)) throw new Error(LOOK_AGAIN);
-        const reply = await current.elements.request(
+        if (window.elementsReader !== readerOf(agent)) throw new Error(LOOK_AGAIN);
+        const reply = await window.elements.request(
           action.kind === "set"
             ? { operation: "set", element: action.element, text: action.text }
             : action.kind === "adjust"
@@ -432,13 +535,14 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     );
 
   /** The window's controls, or why none can be used in the background. */
-  const look = (sessionId: string, agent: Parameters<typeof run>[3]) =>
+  const look = (sessionId: string, agent: AgentCaller) =>
     run(
       sessionId,
+      agent.windowId,
       "look",
-      async (_target, signal, current) => {
-        current.elementsReader = readerOf(agent);
-        const reply = await current.elements.request({ operation: "look" }, signal);
+      async (window, signal) => {
+        window.elementsReader = readerOf(agent);
+        const reply = await window.elements.request({ operation: "look" }, signal);
         return (
           reply.controls ??
           `No controls can be used in the background: ${reply.error ?? "the window could not be read."} Other actions need the window in front.`
@@ -455,50 +559,66 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
       announce();
     }
     await revoked;
-    await audit(current, "agent-access", "stopped");
+    await auditAll(current.id, targetsOf(current), "agent-access", "stopped");
+  };
+
+  const addWindow = (current: ActiveSession, { target, mentionIds }: WantedWindow) => {
+    const abort = new AbortController();
+    const lifetime = AbortSignal.any([current.abort.signal, abort.signal]);
+    const window: SharedWindow = {
+      id: deps.windowId(),
+      target,
+      abort,
+      mentionIds,
+      lastPreviewAt: -Infinity,
+      pointer: null,
+      elements: deps.openElements(target, lifetime),
+      elementsReader: null,
+    };
+    current.windows.set(window.id, window);
+    if (current.windows.size > 1) current.several = true;
+    // An app can show a closed window again with new content, so closing it ends access to it.
+    // A watcher that fails ends it too: nothing would notice the window closing.
+    void deps
+      .windowClosed(target, lifetime)
+      .catch(() => undefined)
+      .then(() => endWindow(current, window))
+      .catch(() => undefined);
+    return window;
   };
 
   /** Starts the session its caller has just had approved, in place of any other. */
-  const begin = async (
-    id: string,
-    target: NativeTarget,
-    mentionId: string | null,
-  ): Promise<ActiveSession> => {
+  const begin = async (id: string, wanted: ReadonlyArray<WantedWindow>): Promise<ActiveSession> => {
     const unregister = deps.registerStop(emergencyStop);
     if (!unregister) {
-      await audit({ id, target }, "start", "failed");
+      await auditAll(
+        id,
+        wanted.map(({ target }) => target),
+        "start",
+        "failed",
+      );
       throw new Error("The emergency stop shortcut is unavailable.");
     }
-    const abort = new AbortController();
-    const elements = deps.openElements(target, abort.signal);
     const started: ActiveSession = {
       id,
-      target,
+      windows: new Map(),
+      several: false,
       limit: null,
-      abort,
+      abort: new AbortController(),
       unregister,
       queue: Promise.resolve(),
       sharing: false,
       agentSocket: null,
       instructions: null,
-      mentionId,
       share: null,
-      lastPreviewAt: -Infinity,
-      pointer: null,
-      elements,
-      elementsReader: null,
-      stopWatchingLock: deps.onScreenLock(() => closeElements(started)),
+      stopWatchingLock: deps.onScreenLock(() => {
+        for (const window of started.windows.values()) closeElements(window);
+      }),
     };
     active = started;
+    for (const window of wanted) addWindow(started, window);
     setLimit(started, true);
     announce();
-    // An app can show a closed window again with new content, so closing it ends the session.
-    // A watcher that fails ends it too: nothing would notice the window closing.
-    void deps
-      .windowClosed(target, started.abort.signal)
-      .catch(() => undefined)
-      .then(() => (active === started ? stop() : undefined))
-      .catch(() => undefined);
     return started;
   };
 
@@ -512,13 +632,22 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
           ? "instructions"
           : null;
       },
-      act: (action, agent) => act(current.id, action, false, agent),
+      act: (action, agent) => act(current.id, agent.windowId, action, false, agent),
       look: (agent) => look(current.id, agent),
       preview: (agent, region) =>
-        run(current.id, "preview", (target, signal) => deps.preview(target, signal, region), agent),
-      // The thread is finished or open to a guest, so nothing should outlive it here.
-      revoke: async () => {
-        if (active === current) await endActive();
+        run(
+          current.id,
+          agent.windowId,
+          "preview",
+          ({ target }, signal) => deps.preview(target, signal, region),
+          agent,
+        ),
+      revoke: async (windowId) => {
+        if (active !== current) return;
+        // The thread is finished or open to a guest, so nothing should outlive it here.
+        if (windowId === undefined) return endActive();
+        const window = current.windows.get(windowId);
+        if (window) await endWindow(current, window);
       },
     });
 
@@ -527,91 +656,110 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     socket: AgentSocket,
     { threadId, threadTitle }: { readonly threadId: string; readonly threadTitle: string },
   ) => {
-    const { writeGrant, sealGrant } = deps;
-    if (!writeGrant || !sealGrant) return false;
+    const { sealGrant } = deps;
+    if (!deps.writeGrant || !sealGrant) return false;
     // Cut off the previous thread and let its admitted work drain before publishing.
     if (current.share !== null) setLimit(current, true);
     await revokeShare(current);
     await current.queue.catch(() => undefined);
-    const { text, token } = await sealGrant({
-      shareId: deps.id(),
-      threadId,
-      socketPath: socket.path,
-      targets: [
-        {
-          name: current.target.name,
-          bundleId: current.target.bundleId,
-          title: current.target.title,
-        },
-      ],
-    });
+    const shareId = deps.id();
+    const { token } = await sealGrant(grantFor(current, socket, { shareId, threadId }));
     if (active !== current) return false;
-    const share = { threadId, threadTitle, token, abort: new AbortController() };
+    const share = { shareId, threadId, threadTitle, token, abort: new AbortController() };
     current.share = share;
-    await writeGrant(text);
-    if (active === current && current.share === share) {
-      setLimit(current, false);
-      announce();
-      return true;
-    }
-    await writeGrant(null);
-    return false;
+    await syncGrant();
+    if (active !== current || current.share !== share) return false;
+    setLimit(current, false);
+    announce();
+    return true;
   };
 
-  /** One approval, then a new session shared with the thread. Any other session ends only then. */
-  const shareWindow = async (
-    wanted: NativeTarget,
-    mentionId: string | null,
+  /**
+   * One approval, then every window is shared with the thread, or none is. They join the windows the
+   * thread has. A session it does not have ends, once that is approved.
+   */
+  const shareWindows = async (
+    wanted: ReadonlyArray<WantedWindow>,
     thread: { readonly threadId: string; readonly threadTitle: string },
     approval: AbortController,
   ): Promise<HostComputerUseShareResult> => {
     const { approveMention, openAgentSocket } = deps;
     if (!approveMention || !openAgentSocket) return { status: "off" };
     const find = async () => {
-      const found = (await discover()).find((candidate) => isSameWindow(candidate, wanted));
+      const candidates = await discover();
       approval.signal.throwIfAborted();
-      return found;
+      const found: WantedWindow[] = [];
+      const failed: string[] = [];
+      for (const { target, mentionIds } of wanted) {
+        const now = candidates.find((candidate) => isSameWindow(candidate, target));
+        if (now) found.push({ target: now, mentionIds });
+        else failed.push(...mentionIds);
+      }
+      return { found, failed };
     };
-    const target = await find();
-    if (!target) return { status: "window-gone" };
+    const before = await find();
+    if (before.failed.length > 0) return { status: "window-gone", failed: before.failed };
+    const targets = before.found.map(({ target }) => target);
     const id = deps.id();
-    const replaced = active;
+    const previous = active;
+    const joins = previous?.share?.threadId === thread.threadId ? previous : null;
     const answer = await approveMention(
       {
-        target,
+        targets,
         threadTitle: thread.threadTitle,
-        replaces: replaced && {
-          name: replaced.target.name,
-          threadTitle: replaced.share?.threadTitle ?? null,
-        },
+        replaces:
+          previous && !joins
+            ? {
+                names: targetsOf(previous).map(({ name }) => name),
+                threadTitle: previous.share?.threadTitle ?? null,
+              }
+            : null,
       },
       approval.signal,
     );
     if (answer === "not-asked") return { status: "not-asked" };
-    const asked = { id, target };
+    const sessionId = joins?.id ?? id;
     if (answer !== "approved" || approval.signal.aborted) {
-      await audit(asked, "start", "denied");
+      await auditAll(sessionId, targets, "start", "denied");
       return { status: "declined" };
     }
-    await audit(asked, "start", "approved");
-    await audit(asked, "agent-access", "approved");
+    await auditAll(sessionId, targets, "start", "approved");
+    await auditAll(sessionId, targets, "agent-access", "approved");
     await requireEnabledPermissions();
     approval.signal.throwIfAborted();
-    // The question can stay open for a while, so the window is looked up again after it.
+    // The question can stay open for a while, so the windows are looked up again after it.
     const approved = await find();
-    if (!approved) return { status: "window-gone" };
-    // The user approved ending the session the question named, not one started since.
-    if (active !== null && active !== replaced) {
+    if (approved.failed.length > 0) return { status: "window-gone", failed: approved.failed };
+    // The user approved what the question named: this session ending, or this thread having it.
+    if (
+      active !== null &&
+      (active !== previous ||
+        active.sharing ||
+        (joins !== null && joins.share?.threadId !== thread.threadId))
+    ) {
       throw new Error("Stop the current host computer use session first.");
+    }
+    if (joins !== null && active === joins) {
+      const { share } = joins;
+      const added = approved.found.map((window) => addWindow(joins, window));
+      try {
+        await syncGrant();
+        if (active !== joins || joins.share !== share) throw new Error(SESSION_ENDED);
+      } catch (error) {
+        for (const window of added) await endWindow(joins, window);
+        throw error;
+      }
+      announce();
+      return { status: "shared" };
     }
     await endActive();
     approval.signal.throwIfAborted();
-    const started = await begin(id, approved, mentionId);
+    const started = await begin(id, approved.found);
     started.sharing = true;
     try {
       started.agentSocket = await connect(started, openAgentSocket);
       if (!(await publishToThread(started, started.agentSocket, thread))) {
-        throw new Error("The host computer use session has ended.");
+        throw new Error(SESSION_ENDED);
       }
     } catch (error) {
       if (active === started) await endActive();
@@ -619,7 +767,6 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     } finally {
       started.sharing = false;
     }
-    if (mentionId !== null) mentions.delete(mentionId);
     return { status: "shared" };
   };
 
@@ -632,7 +779,9 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
 
   const shareAgentSocket = async (
     sessionId: string,
-    audience: Parameters<NonNullable<Dependencies["approveAgent"]>>[1],
+    audience:
+      | { readonly kind: "instructions"; readonly windowId: string | undefined }
+      | { readonly kind: "thread"; readonly title: string },
     // Runs under the same lock as the approval, so handoffs never interleave.
     publish?: (socket: AgentSocket) => Promise<boolean>,
   ): Promise<AgentSocket | null> => {
@@ -645,13 +794,15 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
       current.id !== sessionId ||
       overdue(current)
     ) {
-      throw new Error("The host computer use session has ended.");
+      throw new Error(SESSION_ENDED);
     }
     if (current.sharing) throw new Error("A host computer use operation is already in progress.");
+    const window =
+      audience.kind === "instructions" ? windowNamed(current, audience.windowId) : null;
     // Copied instructions were already approved for anyone holding them; each thread asks again.
     if (
-      audience.kind === "instructions" &&
-      current.instructions &&
+      window &&
+      current.instructions?.window === window &&
       deps.now() < current.instructions.deadline &&
       current.agentSocket
     ) {
@@ -661,17 +812,26 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     try {
       await requireEnabledPermissions();
       current.abort.signal.throwIfAborted();
-      await audit(current, "agent-access", "attempted");
+      // Nothing joins the session while `sharing`, so this names every window the thread would get.
+      const targets = window ? [window.target] : targetsOf(current);
+      await auditAll(current.id, targets, "agent-access", "attempted");
       current.abort.signal.throwIfAborted();
-      const approved = await approveAgent(current.target, audience, current.abort.signal);
-      await audit(current, "agent-access", approved ? "approved" : "denied");
+      const approved = await approveAgent(
+        targets,
+        audience.kind === "thread" ? audience : { kind: "instructions" },
+        window
+          ? AbortSignal.any([current.abort.signal, window.abort.signal])
+          : current.abort.signal,
+      );
+      await auditAll(current.id, targets, "agent-access", approved ? "approved" : "denied");
       current.abort.signal.throwIfAborted();
-      if (!approved) return null;
+      if (!approved || window?.abort.signal.aborted) return null;
       current.agentSocket ??= await connect(current, openAgentSocket);
-      if (audience.kind === "instructions") {
+      if (window) {
         // Reusing the socket's path must not revive an expired copy of the instructions.
         endInstructions(current);
         current.instructions = {
+          window,
           token: current.agentSocket.issueToken(),
           deadline: deps.now() + UNSHARED_DURATION_MS,
           abort: new AbortController(),
@@ -724,35 +884,40 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
         );
         if (!target) throw new Error("The selected app window is no longer available.");
         approval.signal.throwIfAborted();
-        const session = { id: deps.id(), target };
+        const sessionId = deps.id();
         const approved = await deps.approve(visible(target), approval.signal);
         if (!approved || approval.signal.aborted) {
-          await audit(session, "start", "denied");
+          await audit(sessionId, target, "start", "denied");
           return null;
         }
-        await audit(session, "start", "approved");
+        await audit(sessionId, target, "start", "approved");
         await requireEnabledPermissions();
         approval.signal.throwIfAborted();
-        await begin(session.id, target, null);
+        await begin(sessionId, [{ target, mentionIds: [] }]);
         return currentSession();
       } finally {
         pending = null;
       }
     },
-    act: async ({ sessionId, action }) => {
-      await act(sessionId, action, true);
+    act: async ({ sessionId, windowId, action }) => {
+      await act(sessionId, windowId, action, true);
     },
-    preview: (sessionId) =>
-      run(sessionId, "preview", async (target, signal, current) => {
-        const frame = await deps.preview(target, signal);
-        const point = current.pointer;
+    preview: (sessionId, windowId) =>
+      run(sessionId, windowId, "preview", async (window, signal) => {
+        const frame = await deps.preview(window.target, signal);
+        const point = window.pointer;
         return point && point.until > deps.now()
           ? { ...frame, pointer: { x: point.x, y: point.y } }
           : frame;
       }),
     stop,
-    async agentInstructions(sessionId) {
-      const socket = await shareAgentSocket(sessionId, { kind: "instructions" });
+    async stopWindow({ sessionId, windowId }) {
+      const current = active;
+      const window = current?.id === sessionId ? current.windows.get(windowId) : undefined;
+      if (current && window) await endWindow(current, window);
+    },
+    async agentInstructions(sessionId, windowId) {
+      const socket = await shareAgentSocket(sessionId, { kind: "instructions", windowId });
       return socket && socket === active?.agentSocket && active.instructions
         ? agentInstructions(socket.path, active.instructions.token)
         : null;
@@ -760,7 +925,7 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
     async shareWithThread({ sessionId, threadId, threadTitle }) {
       const current = active;
       if (current?.id === sessionId && current.share?.threadId === threadId) return true;
-      if (!current) throw new Error("The host computer use session has ended.");
+      if (!current) throw new Error(SESSION_ENDED);
       if (!deps.writeGrant || !deps.sealGrant) return false;
       const socket = await shareAgentSocket(
         sessionId,
@@ -790,9 +955,7 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
       return [...apps.values()];
     },
     async shareMentions({ mentionIds, threadId, threadTitle }) {
-      const [mentionId] = mentionIds;
-      if (mentionId === undefined) return { status: "not-picked" };
-      if (mentionIds.length > 1) return { status: "too-many" };
+      if (mentionIds.length === 0) return { status: "not-picked" };
       if (pending || active?.sharing) {
         throw new Error("A host computer use operation is already in progress.");
       }
@@ -802,19 +965,34 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
       try {
         const refused = await cannotAsk();
         if (refused) return refused;
-        const wanted = mentions.get(mentionId);
-        const current = active;
-        if (
-          current?.share?.threadId === threadId &&
-          (wanted ? isSameWindow(current.target, wanted) : current.mentionId === mentionId)
-        ) {
+        const has = active?.share?.threadId === threadId ? windowsOf(active) : [];
+        const wanted: Array<{ target: NativeTarget; mentionIds: string[] }> = [];
+        const failed: string[] = [];
+        for (const mentionId of new Set(mentionIds)) {
+          const target = mentions.get(mentionId);
           // The pick lasts until its message is sent, so a send that fails can be tried again.
-          return { status: "already-shared" };
+          const shared = has.some((window) =>
+            target ? isSameWindow(window.target, target) : window.mentionIds.includes(mentionId),
+          );
+          if (shared) continue;
+          if (!target) {
+            failed.push(mentionId);
+            continue;
+          }
+          const same = wanted.find((other) => isSameWindow(other.target, target));
+          if (same) same.mentionIds.push(mentionId);
+          else wanted.push({ target, mentionIds: [mentionId] });
         }
-        if (!wanted) return { status: "not-picked" };
-        const thread = { threadId, threadTitle };
-        const result = await shareWindow(wanted, mentionId, thread, approval);
-        if (result.status === "shared") unsent.set(mentionId, wanted);
+        if (failed.length > 0) return { status: "not-picked", failed };
+        if (wanted.length === 0) return { status: "already-shared" };
+        const result = await shareWindows(wanted, { threadId, threadTitle }, approval);
+        if (result.status !== "shared") return result;
+        for (const { target, mentionIds: ids } of wanted) {
+          for (const id of ids) {
+            mentions.delete(id);
+            unsent.set(id, target);
+          }
+        }
         return result;
       } finally {
         if (pending === approval) pending = null;
@@ -826,7 +1004,10 @@ export function createHostComputerUse(deps: Dependencies): HostComputerUseBridge
         unsent.delete(id);
         if (!wanted) continue;
         mentions.set(id, wanted);
-        if (active?.mentionId === id) await endActive();
+        const current = active;
+        const added =
+          current && windowsOf(current).find((window) => window.mentionIds.includes(id));
+        if (added) await endWindow(current, added);
       }
     },
     async dropMentions(ids) {

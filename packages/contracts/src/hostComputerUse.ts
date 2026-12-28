@@ -59,7 +59,7 @@ const count = Schema.optionalKey(Schema.Literals([1, 2, 3]));
 const durationMs = Schema.optionalKey(
   Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3000 })),
 );
-const gesturePoints = (coordinate: typeof unit) =>
+const gesturePoints = (coordinate: typeof Schema.Finite) =>
   Schema.Array(Schema.Tuple([coordinate, coordinate])).check(
     Schema.isMinLength(1),
     Schema.isMaxLength(64),
@@ -163,10 +163,14 @@ export const HostComputerUsePermissions = Schema.Struct({
 });
 export type HostComputerUsePermissions = typeof HostComputerUsePermissions.Type;
 
+/** Names one shared window for as long as it is shared. Never reused, so an old id reaches nothing. */
+const sharedWindowId = Schema.optionalKey(Schema.String);
+
 export const HostComputerUseSession = Schema.Struct({
   id: Schema.String,
-  /** One window today. Read it as a list, so that several can follow. */
-  targets: Schema.NonEmptyArray(HostComputerUseTarget),
+  targets: Schema.NonEmptyArray(
+    HostComputerUseTarget.mapFields((fields) => ({ ...fields, id: sharedWindowId })),
+  ),
   /** Only while no thread has the session. A thread's share lasts until someone or something ends it. */
   expiresAt: Schema.optionalKey(Schema.String),
   /** The thread whose agent can use this session through CCode's computer_* tools. */
@@ -207,11 +211,13 @@ export const HostComputerUseShareResult = Schema.Struct({
     "window-gone",
     /** Nothing was picked under this id, or its message was already sent. */
     "not-picked",
-    /** A session holds one window for now, and the message mentioned more. */
+    /** Only from an older desktop app, whose session holds one window. */
     "too-many",
     "off",
     "permissions",
   ]),
+  /** The mentions behind the refusal, when it is about some windows and not the whole message. */
+  failed: Schema.optionalKey(Schema.Array(HostComputerUseMentionId)),
 });
 export type HostComputerUseShareResult = typeof HostComputerUseShareResult.Type;
 
@@ -261,10 +267,17 @@ export interface HostComputerUseBridge {
   setEnabled(enabled: boolean): Promise<HostComputerUseState>;
   listTargets(): Promise<ReadonlyArray<HostComputerUseTarget>>;
   start(target: HostComputerUseTarget): Promise<HostComputerUseSession | null>;
-  act(input: { sessionId: string; action: HostComputerUseAction }): Promise<void>;
-  preview(sessionId: string): Promise<HostComputerUsePreview>;
+  /** Without a `windowId`, `act` and `preview` work only while the session never had a second window. */
+  act(input: {
+    sessionId: string;
+    windowId?: string | undefined;
+    action: HostComputerUseAction;
+  }): Promise<void>;
+  preview(sessionId: string, windowId?: string): Promise<HostComputerUsePreview>;
   stop(): Promise<void>;
-  agentInstructions?(sessionId: string): Promise<string | null>;
+  /** Ends access to one window and keeps the others. The last one ends the session. */
+  stopWindow?(input: { sessionId: string; windowId: string }): Promise<void>;
+  agentInstructions?(sessionId: string, windowId?: string): Promise<string | null>;
   /** Lets one thread's agent use the session through MCP tools. False when the user declines. */
   shareWithThread?(input: {
     sessionId: string;
@@ -274,13 +287,16 @@ export interface HostComputerUseBridge {
   /** Ends the thread's access at once and keeps the session. */
   stopSharing?(sessionId: string): Promise<void>;
   listMentionApps?(): Promise<ReadonlyArray<HostComputerUseMentionApp>>;
-  /** Asks once, then starts a session with what was mentioned and shares it with the thread. */
+  /**
+   * Asks once for every window mentioned, then shares them all with the thread or none. Windows the
+   * thread already has stay shared. A session another thread has ends.
+   */
   shareMentions?(input: {
     mentionIds: ReadonlyArray<string>;
     threadId: string;
     threadTitle: string;
   }): Promise<HostComputerUseShareResult>;
-  /** The message was not sent: ends the session its approval started, and lets it ask again. */
+  /** The message was not sent: ends access to the windows it added, and lets it ask again. */
   cancelMentions?(mentionIds: ReadonlyArray<string>): Promise<void>;
   /** The message was sent without sharing, so its ids must not ask later. */
   dropMentions?(mentionIds: ReadonlyArray<string>): Promise<void>;
@@ -297,20 +313,30 @@ export const HostComputerUseGrant = Schema.Struct({
   shareId: Schema.String,
   threadId: Schema.String,
   socketPath: Schema.String,
-  targets: Schema.NonEmptyArray(Schema.Struct({ name: label, bundleId: label, title: label })),
+  targets: Schema.NonEmptyArray(
+    Schema.Struct({ id: sharedWindowId, name: label, bundleId: label, title: label }),
+  ),
 });
 export type HostComputerUseGrant = typeof HostComputerUseGrant.Type;
+
+/** The header naming the window a request on the session's socket is for. */
+export const HOST_COMPUTER_USE_WINDOW_HEADER = "x-window-id";
 
 /** What every client shows in the thread that has a share. */
 export const ComputerUseShare = Schema.Struct({
   shareId: Schema.String,
   threadId: ThreadId,
-  windows: Schema.NonEmptyArray(Schema.Struct({ app: Schema.String, title: Schema.String })),
+  windows: Schema.NonEmptyArray(
+    /** Without an `id`, a window can only be stopped with the whole share. */
+    Schema.Struct({ id: sharedWindowId, app: Schema.String, title: Schema.String }),
+  ),
 });
 export type ComputerUseShare = typeof ComputerUseShare.Type;
 
-const pixel = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+/** The server checks it against the window's latest screenshot, which also refuses a negative one. */
+const pixel = Schema.Finite;
 export const ComputerToolScreenshotInput = Schema.Struct({
+  window: Schema.optionalKey(Schema.String),
   zoom: Schema.optionalKey(Schema.Tuple([pixel, pixel, pixel, pixel])),
   waitMs: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5000 }))),
   query: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(120))),
@@ -337,6 +363,7 @@ const step = Schema.Struct({
 });
 
 export const ComputerToolActInput = Schema.Struct({
+  window: Schema.String,
   kind: Schema.Literals([
     ...foregroundKinds,
     "focus",
@@ -369,10 +396,15 @@ export type ComputerToolActInput = typeof ComputerToolActInput.Type;
 
 export const ComputerToolResult = Schema.Struct({
   window: Schema.Struct({
+    id: Schema.String,
     app: Schema.String,
     title: Schema.String,
     inFront: Schema.optionalKey(Schema.Boolean),
   }),
+  /** The thread's other shared windows, while it has any. */
+  otherWindows: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ id: Schema.String, app: Schema.String, title: Schema.String })),
+  ),
   screenshot: Schema.Struct({
     mimeType: Schema.Literal("image/jpeg"),
     data: Schema.String,

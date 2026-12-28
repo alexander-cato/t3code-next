@@ -208,5 +208,8 @@
   "0e60bbdfafce1e99": ["Dieses Fenster mit „", ["title"], "“ teilen?"],
   "a4620bf76d66be52": "Erlauben",
   "508f1bedf37dbccf": ["Damit wird ", ["app"], " nicht mehr mit „", ["title"], "“ geteilt."],
-  "babd8173b3b0095b": "Fenster teilen"
+  "babd8173b3b0095b": "Fenster teilen",
+  "68baf627df1fc950": ["Diese Fenster mit „", ["title"], "“ teilen?"],
+  "330438a677301b84": "Alle in diesem Chat können den Agenten bitten, diese Fenster anzusehen, zu steuern, zu verschieben, ihre Größe zu ändern und die Menüs ihrer Apps zu verwenden. Im Hintergrund kann er Tasten drücken, Regler einstellen und Formulare absenden. Beende den Chat, klicke auf „Stopp“ oder drücke Command+Shift+Escape, um die Freigabe zu beenden.",
+  "10775d4113cfa96c": "Fenster teilen"
 }

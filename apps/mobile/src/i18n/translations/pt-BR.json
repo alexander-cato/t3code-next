@@ -8788,5 +8788,8 @@
   "b1a508fb843dfe45": "Objetivo pausado porque outro provedor tem seu próprio objetivo aqui",
   "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " turno automático"], "other": [["count"], " turnos automáticos"] }]],
   "fbaf54bd2e9604ee": "Pausar meta",
-  "5b7b15cba30c0188": "Relatório do agente"
+  "5b7b15cba30c0188": "Relatório do agente",
+  "6a39051696f42b38": "Parar de compartilhar todas as janelas",
+  "1314d970a09ef930": "Janelas compartilhadas",
+  "005c7440a9cbd87e": "Janelas"
 }

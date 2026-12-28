@@ -15,6 +15,7 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
@@ -25,6 +26,7 @@ import {
   type ComputerUseShare,
   ComputerToolError,
   HOST_COMPUTER_USE_GRANT_PATH,
+  HOST_COMPUTER_USE_WINDOW_HEADER,
   type ComputerToolActInput,
   type ComputerToolScreenshotInput,
   HostComputerUseRegion,
@@ -54,8 +56,11 @@ export class HostComputerUse extends Context.Service<
       threadId: ThreadId,
       input: ComputerToolActInput,
     ) => Effect.Effect<ComputerToolResult, ComputerToolError>;
-    /** Ends the current share, or only `threadId`'s. The desktop drops its bearer at once. */
-    readonly revoke: (threadId?: ThreadId) => Effect.Effect<void>;
+    /**
+     * Ends the current share, or only `threadId`'s. The desktop drops its bearer at once. With a
+     * `windowId`, only that window leaves the share.
+     */
+    readonly revoke: (threadId?: ThreadId, windowId?: string) => Effect.Effect<void>;
     /** The current share, then every change to it. */
     readonly shares: Stream.Stream<ComputerUseShare | null>;
     /** Ends each new share whose thread may not have one, which can change while the user is asked. */
@@ -106,6 +111,15 @@ const refusal = (
   return null;
 };
 
+const windowStopped = new ComputerToolError({
+  reason:
+    "The user stopped sharing this window. An action that was under way may still have happened. Other shared windows still work.",
+});
+
+/** Changes whenever a window joins or leaves. */
+const shareKey = (share: ComputerUseShare | null) =>
+  share && [share.shareId, ...share.windows.map(({ id }) => id)].join(" ");
+
 interface OpenGrant {
   readonly grant: HostComputerUseGrant;
   readonly token: string;
@@ -127,6 +141,7 @@ interface SocketResponse {
 
 const request = (
   { grant, token }: OpenGrant,
+  windowId: string | undefined,
   method: "GET" | "POST" | "DELETE",
   path: "/preview" | "/controls" | "/act" | "/share",
   body?: string,
@@ -140,6 +155,7 @@ const request = (
         timeout: REQUEST_TIMEOUT_MS,
         headers: {
           authorization: "Bearer " + token,
+          ...(windowId === undefined ? {} : { [HOST_COMPUTER_USE_WINDOW_HEADER]: windowId }),
           ...(body === undefined ? {} : { "content-type": "application/json" }),
         },
       },
@@ -185,8 +201,40 @@ const failure = (response: SocketResponse) => {
 
 const invalid = (reason: string) => Effect.fail(new ComputerToolError({ reason }));
 
+type SharedWindow = HostComputerUseGrant["targets"][number];
+
+/** An older desktop app shares one window without an id, so the share's own id stands for it. */
+const idOf = (grant: HostComputerUseGrant, window: SharedWindow) => window.id ?? grant.shareId;
+const windowIds = ({ grant }: OpenGrant) => grant.targets.map((window) => idOf(grant, window));
+
+const describeWindow = (grant: HostComputerUseGrant, window: SharedWindow) => ({
+  id: idOf(grant, window),
+  app: window.name,
+  title: window.title,
+});
+
+const listWindows = ({ grant }: OpenGrant) =>
+  JSON.stringify(grant.targets.map((window) => describeWindow(grant, window)));
+
+/** The window a call names. It never falls back to another one. */
+const findWindow = (open: OpenGrant, named: string | undefined) => {
+  const { targets } = open.grant;
+  if (named === undefined) {
+    return targets.length === 1
+      ? Effect.succeed(targets[0])
+      : invalid(
+          `Several windows are shared. Call again with window set to an id: ${listWindows(open)}`,
+        );
+  }
+  const window = targets.find((target) => idOf(open.grant, target) === named);
+  return window
+    ? Effect.succeed(window)
+    : invalid(
+        `Window ${JSON.stringify(named.slice(0, 80))} is not shared with this thread, so nothing was done. Shared now: ${listWindows(open)}`,
+      );
+};
+
 interface Frame {
-  readonly shareId: string;
   readonly width: number;
   readonly height: number;
   readonly region: HostComputerUseRegion;
@@ -218,7 +266,7 @@ const position = (frame: Frame, x: number, y: number) =>
   ] as const;
 
 const toNativeAction = (
-  input: ComputerToolActInput,
+  input: Omit<ComputerToolActInput, "window">,
   size: Frame | null,
 ): Effect.Effect<HostComputerUseAction, ComputerToolError> => {
   const modifiers = input.modifiers === undefined ? {} : { modifiers: input.modifiers };
@@ -274,11 +322,15 @@ const toNativeAction = (
     case "drag":
     case "scroll": {
       if (input.x === undefined || input.y === undefined) {
-        return invalid(`${input.kind} needs x and y.`);
+        return invalid(
+          input.kind === "drag"
+            ? "drag needs x and y for its start, then points for where it goes."
+            : `${input.kind} needs x and y.`,
+        );
       }
       if (size === null) {
         return invalid(
-          "Call computer_screenshot first; x and y are pixels in the latest screenshot.",
+          "Call computer_screenshot for this window first; x and y are pixels in its latest screenshot.",
         );
       }
       const outside = () =>
@@ -344,8 +396,12 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const scope = yield* Effect.scope;
   const grantPath = path.join(config.stateDir, HOST_COMPUTER_USE_GRANT_PATH);
-  // Coordinates are pixels of the latest screenshot, so remember its size for that share.
-  let lastFrame: Frame | null = null;
+  // Coordinates are pixels of a window's latest screenshot, so remember its size under the
+  // window's id. An id belongs to one share only.
+  const frames = new Map<string, Frame>();
+  const forgetFrames = (keep: ReadonlyArray<string>) => {
+    for (const id of frames.keys()) if (!keep.includes(id)) frames.delete(id);
+  };
 
   const openGrant = Effect.gen(function* () {
     // Only a server the desktop app launched has the secret; no other can use a share.
@@ -367,7 +423,11 @@ const make = Effect.gen(function* () {
       if (Option.isNone(opened) || opened.value.grant.shareId === endedShareId) return null;
       const { shareId, threadId, targets } = opened.value.grant;
       const [first, ...rest] = targets;
-      const window = ({ name, title }: typeof first) => ({ app: name, title });
+      const window = ({ id, name, title }: typeof first) => ({
+        ...(id === undefined ? {} : { id }),
+        app: name,
+        title,
+      });
       return {
         shareId,
         threadId: ThreadId.make(threadId),
@@ -407,45 +467,70 @@ const make = Effect.gen(function* () {
         ).pipe(
           Stream.scoped,
           Stream.mapEffect(() => currentShare),
-          Stream.changesWith((previous, next) => previous?.shareId === next?.shareId),
+          Stream.changesWith((previous, next) => shareKey(previous) === shareKey(next)),
         );
 
-  const running = new Map<ThreadId, Deferred.Deferred<never, ComputerToolError>>();
+  /** Calls under way, by the id of their window. */
+  const running = new Map<
+    string,
+    { readonly threadId: ThreadId; readonly cut: Deferred.Deferred<never, ComputerToolError> }
+  >();
+  // The desktop runs one operation at a time anyway, and refuses more than a few at once.
+  const turns = yield* Semaphore.make(1);
 
-  /** Runs a thread's calls to the window, which ending its share interrupts. */
-  const whileShared = <A>(threadId: ThreadId, call: Effect.Effect<A, ComputerToolError>) =>
+  /** Runs a thread's call to a window, which ending the share or the window's part interrupts. */
+  const whileShared = <A>(
+    threadId: ThreadId,
+    windowId: string,
+    call: Effect.Effect<A, ComputerToolError>,
+  ) =>
     Effect.suspend(() => {
       // An action and the picture it returns must agree on one coordinate system.
-      if (running.has(threadId))
-        return invalid("Wait for the current computer use call to finish.");
+      if (running.has(windowId)) {
+        return invalid("Wait for the current computer use call to this window to finish.");
+      }
       const cut = Deferred.makeUnsafe<never, ComputerToolError>();
-      running.set(threadId, cut);
-      return Effect.raceFirst(call, Deferred.await(cut)).pipe(
+      running.set(windowId, { threadId, cut });
+      return Effect.raceFirst(turns.withPermits(1)(call), Deferred.await(cut)).pipe(
         Effect.ensuring(
           Effect.sync(() => {
-            running.delete(threadId);
+            running.delete(windowId);
           }),
         ),
       );
     });
 
-  const endShare = Effect.fn("HostComputerUse.endShare")(function* (threadId?: ThreadId) {
-    for (const [id, cut] of running) {
-      if (threadId !== undefined && id !== threadId) continue;
-      yield* Deferred.fail(cut, ended);
+  const endShare = Effect.fn("HostComputerUse.endShare")(function* (
+    threadId?: ThreadId,
+    windowId?: string,
+  ) {
+    for (const [id, call] of running) {
+      if (threadId !== undefined && call.threadId !== threadId) continue;
+      if (windowId !== undefined && id !== windowId) continue;
+      yield* Deferred.fail(call.cut, windowId === undefined ? ended : windowStopped);
     }
     const opened = yield* openGrant;
     if (Option.isNone(opened)) return;
     const open = opened.value;
     if (threadId !== undefined && open.grant.threadId !== threadId) return;
+    if (windowId !== undefined && !open.grant.targets.some(({ id }) => id === windowId)) return;
     // Any answer but these leaves the share in place, so ask until the desktop has dropped it.
     while (true) {
-      const dropped = yield* request(open, "DELETE", "/share").pipe(
-        Effect.map(({ status }) => status === 204 || status === 403),
-        Effect.catchTags({ SocketFailure: ({ gone }) => Effect.succeed(gone) }),
+      const answer = yield* request(open, windowId, "DELETE", "/share").pipe(
+        Effect.map(({ status }) =>
+          status === 403 ? "share-gone" : status === 204 ? "dropped" : null,
+        ),
+        Effect.catchTags({
+          SocketFailure: ({ gone }) => Effect.succeed(gone ? "share-gone" : null),
+        }),
       );
-      if (dropped) {
-        endedShareId = open.grant.shareId;
+      if (answer !== null) {
+        if (windowId === undefined || answer === "share-gone") {
+          endedShareId = open.grant.shareId;
+          frames.clear();
+        } else {
+          frames.delete(windowId);
+        }
         yield* PubSub.publish(changed, undefined);
         return;
       }
@@ -454,8 +539,8 @@ const make = Effect.gen(function* () {
   });
 
   // Runs on past its caller, so a client that disconnects after Stop still ends the share.
-  const revoke = Effect.fn("HostComputerUse.revoke")((threadId?: ThreadId) =>
-    endShare(threadId).pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join)),
+  const revoke = Effect.fn("HostComputerUse.revoke")((threadId?: ThreadId, windowId?: string) =>
+    endShare(threadId, windowId).pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join)),
   );
 
   const endRefusedShares = shares.pipe(
@@ -486,26 +571,28 @@ const make = Effect.gen(function* () {
       yield* revoke(threadId);
       return yield* refused;
     }
+    forgetFrames(windowIds(open.value));
     return open.value;
   });
 
   const capture = Effect.fn("HostComputerUse.capture")(function* (
     open: OpenGrant,
+    window: SharedWindow,
     region?: HostComputerUseRegion,
     query?: string,
   ) {
     const { grant } = open;
-    const [window] = grant.targets;
-    lastFrame = null;
+    const windowId = idOf(grant, window);
+    frames.delete(windowId);
     const response = region
       ? yield* encodeRegion(region).pipe(
           Effect.tapError((cause) =>
             Effect.logWarning("encoding a window region failed", { cause }),
           ),
           Effect.mapError(() => new ComputerToolError({ reason: "Invalid zoom region." })),
-          Effect.flatMap((body) => send(open, "POST", "/preview", body)),
+          Effect.flatMap((body) => send(open, window.id, "POST", "/preview", body)),
         )
-      : yield* send(open, "GET", "/preview");
+      : yield* send(open, window.id, "GET", "/preview");
     if (response.status !== 200) return yield* failure(response);
     const width = Number(response.headers["x-image-width"]);
     const height = Number(response.headers["x-image-height"]);
@@ -514,14 +601,13 @@ const make = Effect.gen(function* () {
         reason: "Update the desktop app to let agents use computer use.",
       });
     }
-    const listed = yield* send(open, "GET", "/controls");
+    const listed = yield* send(open, window.id, "GET", "/controls");
     // Older desktops have no controls endpoint. Any other refusal also withholds the preview.
     if (listed.status !== 200 && listed.status !== 404) return yield* failure(listed);
     const fullWidth = Number(response.headers["x-window-width"]);
     const fullHeight = Number(response.headers["x-window-height"]);
     const inFront = response.headers["x-window-in-front"];
-    lastFrame = {
-      shareId: grant.shareId,
+    frames.set(windowId, {
       width,
       height,
       region: region ?? wholeWindow,
@@ -531,7 +617,8 @@ const make = Effect.gen(function* () {
       fullHeight > 0
         ? { windowSize: [fullWidth, fullHeight] as const }
         : {}),
-    };
+    });
+    const others = grant.targets.filter((other) => other !== window);
     const controls = listed.body.toString("utf8");
     return {
       ...(region
@@ -547,10 +634,12 @@ const make = Effect.gen(function* () {
             }
           : {}),
       window: {
-        app: window.name,
-        title: window.title,
+        ...describeWindow(grant, window),
         ...(inFront === undefined ? {} : { inFront: inFront === "true" }),
       },
+      ...(others.length === 0
+        ? {}
+        : { otherWindows: others.map((other) => describeWindow(grant, other)) }),
       screenshot: {
         mimeType: "image/jpeg" as const,
         data: response.body.toString("base64"),
@@ -565,16 +654,18 @@ const make = Effect.gen(function* () {
     options: ComputerToolScreenshotInput = {},
   ) {
     const open = yield* readGrant(threadId);
+    const window = yield* findWindow(open, options.window);
+    const windowId = idOf(open.grant, window);
     const { zoom, waitMs } = options;
     const query = options.query?.trim().toLowerCase();
     if (query && zoom) return yield* invalid("Query controls in a full screenshot, without zoom.");
     const look = Effect.gen(function* () {
       if (waitMs && query) {
         // Wait on the bounded native list, not a stream of images. The final capture issues fresh ids.
-        lastFrame = null;
+        frames.delete(windowId);
         const until = (yield* Clock.currentTimeMillis) + waitMs;
         while (true) {
-          const listed = yield* send(open, "GET", "/controls");
+          const listed = yield* send(open, window.id, "GET", "/controls");
           if (listed.status === 404) break;
           if (listed.status !== 200) return yield* failure(listed);
           const left = until - (yield* Clock.currentTimeMillis);
@@ -583,10 +674,9 @@ const make = Effect.gen(function* () {
           if ((yield* Clock.currentTimeMillis) >= until) break;
         }
       } else if (waitMs) yield* Effect.sleep(waitMs);
-      if (!zoom) return yield* capture(open, undefined, query);
-      const frame = lastFrame;
-      if (!frame || frame.shareId !== open.grant.shareId)
-        return yield* invalid("Take a full screenshot before zooming.");
+      if (!zoom) return yield* capture(open, window, undefined, query);
+      const frame = frames.get(windowId);
+      if (!frame) return yield* invalid("Take a full screenshot of this window before zooming.");
       const [left, top, width, height] = zoom;
       if (
         !inFrame(frame, left, top) ||
@@ -595,25 +685,26 @@ const make = Effect.gen(function* () {
         left + width > frame.width ||
         top + height > frame.height
       ) {
-        return yield* invalid("Zoom must fit inside the latest screenshot.");
+        return yield* invalid("Zoom must fit inside this window's latest screenshot.");
       }
       const [x, y] = position(frame, left, top);
       const [right, bottom] = position(frame, left + width, top + height);
-      return yield* capture(open, {
+      return yield* capture(open, window, {
         x,
         y,
         width: Math.min(1, right) - x,
         height: Math.min(1, bottom) - y,
       });
     });
-    return yield* whileShared(threadId, look);
+    return yield* whileShared(threadId, windowId, look);
   });
 
   const sendAction = Effect.fn("HostComputerUse.sendAction")(function* (
     open: OpenGrant,
+    window: SharedWindow,
     body: string,
   ) {
-    const response = yield* send(open, "POST", "/act", body);
+    const response = yield* send(open, window.id, "POST", "/act", body);
     if (response.status !== 200) return yield* failure(response);
     const { outcome } = yield* decodeActResult(response.body.toString("utf8")).pipe(
       Effect.tapError((cause) =>
@@ -632,8 +723,10 @@ const make = Effect.gen(function* () {
   ) {
     yield* Effect.annotateCurrentSpan("computerUse.action", input.kind);
     const open = yield* readGrant(threadId);
+    const window = yield* findWindow(open, input.window);
+    const windowId = idOf(open.grant, window);
     const perform = Effect.gen(function* () {
-      const frame = lastFrame?.shareId === open.grant.shareId ? lastFrame : null;
+      const frame = frames.get(windowId) ?? null;
       const steps = input.kind === "steps" ? input.steps : [input];
       if (!steps?.length) return yield* invalid("Provide 1–8 foreground steps.");
       if (input.kind !== "steps" && input.steps)
@@ -655,14 +748,14 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
-      lastFrame = null;
+      frames.delete(windowId);
       let outcome = "";
       for (const [index, body] of bodies.entries()) {
         if (index > 0) {
           const next = yield* readGrant(threadId);
           if (next.grant.shareId !== open.grant.shareId) return yield* ended;
         }
-        outcome = yield* sendAction(open, body).pipe(
+        outcome = yield* sendAction(open, window, body).pipe(
           Effect.mapError((error) =>
             input.kind === "steps"
               ? new ComputerToolError({
@@ -673,7 +766,7 @@ const make = Effect.gen(function* () {
         );
       }
       yield* Effect.sleep(SETTLE);
-      return yield* capture(open).pipe(
+      return yield* capture(open, window).pipe(
         Effect.map((result) => ({
           ...result,
           action: input.kind === "steps" ? `Sent ${bodies.length} steps in front.` : outcome,
@@ -686,7 +779,7 @@ const make = Effect.gen(function* () {
         ),
       );
     });
-    return yield* whileShared(threadId, perform);
+    return yield* whileShared(threadId, windowId, perform);
   });
 
   return HostComputerUse.of({ screenshot, act, revoke, shares, endRefusedShares });

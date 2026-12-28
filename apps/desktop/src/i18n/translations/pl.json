@@ -208,5 +208,8 @@
   "0e60bbdfafce1e99": ["Udostępnić to okno w „", ["title"], "”?"],
   "a4620bf76d66be52": "Zezwól",
   "508f1bedf37dbccf": ["Zakończy to udostępnianie ", ["app"], " w „", ["title"], "”."],
-  "babd8173b3b0095b": "Udostępnij okno"
+  "babd8173b3b0095b": "Udostępnij okno",
+  "68baf627df1fc950": ["Udostępnić te okna w „", ["title"], "”?"],
+  "330438a677301b84": "Każda osoba na tym czacie może poprosić agenta o podgląd, obsługę, przesunięcie lub zmianę rozmiaru tych okien i korzystanie z menu ich aplikacji. W tle agent może naciskać przyciski, ustawiać suwaki i wysyłać formularze. Aby zakończyć udostępnianie, zakończ czat, kliknij Zatrzymaj lub naciśnij Command+Shift+Escape.",
+  "10775d4113cfa96c": "Udostępnij okna"
 }

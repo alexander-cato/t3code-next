@@ -72,7 +72,7 @@ CCode is an open-source control plane for coding agents. It gives the coding age
 - [Visual replies and MCP apps](./html-renders.md) — Inline HTML charts/diagrams/mockups and interactive MCP Apps.
 - [Designs](./designs.md) — A per-project design canvas you and your agents edit together, with PNG export.
 - [SnapShots](./snap-shot.md) — Desktop window capture with accessibility text attached to drafts.
-- [Computer use on your Mac](./computer-use.md) — Letting an agent click, type and use menus in one approved Mac window, with a live view, activity log and emergency stop.
+- [Computer use on your Mac](./computer-use.md) — Letting an agent click, type and use menus in Mac windows you approve, with a live view, activity log and emergency stop.
 - [Voice input](./voice-input.md) — On-device, environment, and cloud speech-to-text dictation and transcript cleanup.
 - [Prompt links](./prompt-links.md) — Shareable prefilled draft links and thread links.
 

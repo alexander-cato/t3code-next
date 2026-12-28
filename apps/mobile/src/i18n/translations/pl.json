@@ -9493,5 +9493,8 @@
   "b1a508fb843dfe45": "Cel wstrzymany, ponieważ inny dostawca ma tu własny cel",
   "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " automatyczna tura"], "few": [["count"], " automatyczne tury"], "many": [["count"], " automatycznych tur"], "other": [["count"], " automatycznej tury"] }]],
   "fbaf54bd2e9604ee": "Wstrzymaj cel",
-  "5b7b15cba30c0188": "Raport agenta"
+  "5b7b15cba30c0188": "Raport agenta",
+  "6a39051696f42b38": "Przestań udostępniać wszystkie okna",
+  "1314d970a09ef930": "Udostępnione okna",
+  "005c7440a9cbd87e": "Okna"
 }

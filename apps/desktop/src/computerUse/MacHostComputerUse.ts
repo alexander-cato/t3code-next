@@ -37,6 +37,7 @@ import {
   MissingPermissionError,
   type FrontAction,
   type NativeTarget,
+  type ReplacedSession,
 } from "./HostComputerUse.ts";
 import { openWindowElements } from "./WindowElementsHelper.ts";
 import { askWhileOpen, onPageGone, windowToAskIn } from "./HostComputerUsePage.ts";
@@ -156,12 +157,29 @@ export const make = Effect.fn("desktop.hostComputerUse.make")(function* () {
     safeLabel(target.name) + " (" + safeLabel(target.bundleId) + ")",
     safeLabel(target.title),
   ];
-  const chatShareTerms = () =>
-    m(
-      msg(
-        "Anyone in this chat can ask the agent to view, control, move or resize this window and use app menus. It can press buttons, adjust sliders and submit forms in the background. Finish the chat, click Stop or press Command+Shift+Escape to end sharing.",
-      ),
-    );
+  /** Names every window. Several take a line each, so a long list stays readable. */
+  const allWindowLines = (targets: ReadonlyArray<HostComputerUseTarget>) =>
+    targets.length === 1
+      ? targets.flatMap(windowLines)
+      : targets.map((target) => "• " + windowLines(target).filter(Boolean).join(" – "));
+  const shareQuestion = (targets: ReadonlyArray<HostComputerUseTarget>, threadTitle: string) =>
+    targets.length === 1
+      ? m(msg`Share this window with “${{ title: safeLabel(threadTitle) }}”?`)
+      : m(msg`Share these windows with “${{ title: safeLabel(threadTitle) }}”?`);
+  const replacedApps = ({ names }: ReplacedSession) =>
+    [...new Set(names.map(safeLabel))].join(", ");
+  const chatShareTerms = (targets: ReadonlyArray<HostComputerUseTarget>) =>
+    targets.length > 1
+      ? m(
+          msg(
+            "Anyone in this chat can ask the agent to view, control, move or resize these windows and use their apps' menus. It can press buttons, adjust sliders and submit forms in the background. Finish the chat, click Stop or press Command+Shift+Escape to end sharing.",
+          ),
+        )
+      : m(
+          msg(
+            "Anyone in this chat can ask the agent to view, control, move or resize this window and use app menus. It can press buttons, adjust sliders and submit forms in the background. Finish the chat, click Stop or press Command+Shift+Escape to end sharing.",
+          ),
+        );
 
   const invoke = (
     command: "permissions" | "request-permission" | "list" | "act" | "preview" | "watch",
@@ -276,26 +294,29 @@ export const make = Effect.fn("desktop.hostComputerUse.make")(function* () {
       });
       return response === 1;
     },
-    async approveMention({ target, threadTitle, replaces }, signal) {
+    async approveMention({ targets, threadTitle, replaces }, signal) {
       const owner = await askingWindow(signal);
       if (!owner) return "not-asked";
       const response = await answerTo(owner, {
         type: "warning",
-        buttons: [m(msg("Cancel")), m(msg("Share window"))],
+        buttons: [
+          m(msg("Cancel")),
+          targets.length === 1 ? m(msg("Share window")) : m(msg("Share windows")),
+        ],
         defaultId: 0,
         cancelId: 0,
         signal,
-        message: m(msg`Share this window with “${{ title: safeLabel(threadTitle) }}”?`),
+        message: shareQuestion(targets, threadTitle),
         detail: [
-          ...windowLines(target),
-          chatShareTerms(),
+          ...allWindowLines(targets),
+          chatShareTerms(targets),
           ...(replaces === null
             ? []
             : [
                 replaces.threadTitle === null
-                  ? m(msg`This ends the current session with ${{ app: safeLabel(replaces.name) }}.`)
+                  ? m(msg`This ends the current session with ${{ app: replacedApps(replaces) }}.`)
                   : m(
-                      msg`This stops sharing ${{ app: safeLabel(replaces.name) }} with “${{ title: safeLabel(replaces.threadTitle) }}”.`,
+                      msg`This stops sharing ${{ app: replacedApps(replaces) }} with “${{ title: safeLabel(replaces.threadTitle) }}”.`,
                     ),
               ]),
         ].join("\n"),
@@ -342,7 +363,7 @@ export const make = Effect.fn("desktop.hostComputerUse.make")(function* () {
     async preview(target, signal, region) {
       return decodePreview(await invoke("preview", { target, region }, signal));
     },
-    async approveAgent(target, audience, signal) {
+    async approveAgent(targets, audience, signal) {
       const owner = await askingWindow(signal);
       if (!owner) return false;
       const response = await answerTo(owner, {
@@ -353,12 +374,12 @@ export const make = Effect.fn("desktop.hostComputerUse.make")(function* () {
         signal,
         message:
           audience.kind === "thread"
-            ? m(msg`Share this window with “${{ title: safeLabel(audience.title) }}”?`)
+            ? shareQuestion(targets, audience.title)
             : m(msg("Share this session with an agent?")),
         detail: [
-          ...windowLines(target),
+          ...allWindowLines(targets),
           audience.kind === "thread"
-            ? chatShareTerms()
+            ? chatShareTerms(targets)
             : m(
                 msg`Anyone running on this Mac with the copied instructions can control this app window for up to ${{ minutes: HOST_COMPUTER_USE_UNSHARED_MINUTES }} minutes.`,
               ),
@@ -415,6 +436,7 @@ export const make = Effect.fn("desktop.hostComputerUse.make")(function* () {
     },
     now: () => runSync(Clock.currentTimeMillis),
     id: NodeCrypto.randomUUID,
+    windowId: () => `w-${NodeCrypto.randomBytes(5).toString("hex")}`,
     expireAfter(milliseconds, stop) {
       const timer = runFork(Effect.sleep(milliseconds).pipe(Effect.andThen(Effect.sync(stop))));
       return () => timer.interruptUnsafe();

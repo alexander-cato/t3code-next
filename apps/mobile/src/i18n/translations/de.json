@@ -8994,5 +8994,8 @@
   "b1a508fb843dfe45": "Ziel pausiert, weil ein anderer Anbieter hier ein eigenes Ziel hat",
   "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " automatische Runde"], "other": [["count"], " automatische Runden"] }]],
   "fbaf54bd2e9604ee": "Ziel pausieren",
-  "5b7b15cba30c0188": "Bericht des Agenten"
+  "5b7b15cba30c0188": "Bericht des Agenten",
+  "6a39051696f42b38": "Freigabe aller Fenster beenden",
+  "1314d970a09ef930": "Geteilte Fenster",
+  "005c7440a9cbd87e": "Fenster"
 }

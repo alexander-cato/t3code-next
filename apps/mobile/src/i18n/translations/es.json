@@ -8820,5 +8820,8 @@
   "b1a508fb843dfe45": "Objetivo en pausa porque otro proveedor tiene su propio objetivo aquí",
   "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " turno automático"], "other": [["count"], " turnos automáticos"] }]],
   "fbaf54bd2e9604ee": "Pausar objetivo",
-  "5b7b15cba30c0188": "Informe del agente"
+  "5b7b15cba30c0188": "Informe del agente",
+  "6a39051696f42b38": "Dejar de compartir todas las ventanas",
+  "1314d970a09ef930": "Ventanas compartidas",
+  "005c7440a9cbd87e": "Ventanas"
 }

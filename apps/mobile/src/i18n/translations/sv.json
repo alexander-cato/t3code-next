@@ -8569,5 +8569,8 @@
   "b1a508fb843dfe45": "Målet pausades eftersom en annan leverantör har ett eget mål här",
   "ce1b8e590b3071fc": [["count", "plural", { "one": [["count"], " automatisk tur"], "other": [["count"], " automatiska turer"] }]],
   "fbaf54bd2e9604ee": "Pausa mål",
-  "5b7b15cba30c0188": "Agentens rapport"
+  "5b7b15cba30c0188": "Agentens rapport",
+  "6a39051696f42b38": "Sluta dela alla fönster",
+  "1314d970a09ef930": "Delade fönster",
+  "005c7440a9cbd87e": "Fönster"
 }
