@@ -1315,8 +1315,8 @@ importers:
         specifier: 3.7.0
         version: 3.7.0
       tar:
-        specifier: 8.1.8
-        version: 8.1.8
+        specifier: 8.2.2
+        version: 8.2.2
       tldts:
         specifier: 'catalog:'
         version: 7.4.2
@@ -15535,6 +15535,10 @@ packages:
 
   tar@8.1.8:
     resolution: {integrity: sha512-VXHSeNtzzt82VTI7WeGKcCtH1KiYYYcGk6aghfJpVlIlqxzM6TV9oI7cgJede3gEOkUMDHXBQZ8vnvr7ztvSLw==}
+    engines: {node: '>=22'}
+
+  tar@8.2.2:
+    resolution: {integrity: sha512-SD0n5qq4mQyn/g6I2TpxzUPzMiCquZOH2E6dRmJ/E9PfV6XFz9Al2lKnGjFIBEVG69k8xnkBCmw+RmD1y7M90w==}
     engines: {node: '>=22'}
 
   temp-file@3.4.0:
@@ -30030,6 +30034,8 @@ snapshots:
   tapable@2.3.3: {}
 
   tar@8.1.8: {}
+
+  tar@8.2.2: {}
 
   temp-file@3.4.0:
     dependencies:

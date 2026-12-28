@@ -2192,6 +2192,32 @@ it.effect(
         });
         expect(yield* store.turnNote(global)).not.toContain("Run all integration tests");
         expect(yield* store.turnNote(ann)).toContain("Run all integration tests");
+        const preferencesFile = `${store.directory(projectId)}/preferences.md`;
+        const limits =
+          "(apply only within the user's authorization, more specific instructions take precedence)";
+        let { version } = yield* service.readFile(lead, "preferences.md");
+        const savePreferences = Effect.fnUntraced(function* (text: string) {
+          const saved = yield* service.writeFile({
+            orchestratorThreadId: lead,
+            path: "preferences.md",
+            expectedVersion: version,
+            text,
+          });
+          version = saved.version ?? version;
+          return yield* store.turnNote(lead);
+        });
+        expect(yield* savePreferences(`${"x".repeat(20_001)}\n- two\n- three`)).toContain(
+          `Project preferences ${limits} are in ${preferencesFile}. None of its 3 lines are shown here, because its first line is over 20,000 characters. Read the file before you start work. If the read fails, say in your reply that some of these preferences were not applied.`,
+        );
+        const long = yield* savePreferences(
+          [...Array.from({ length: 300 }, () => `- ${"x".repeat(98)}`), "- Last rule"].join("\n"),
+        );
+        expect(long).toContain(`- ${"x".repeat(98)}\\n- ${"x".repeat(98)}"`);
+        expect(long).toContain(`the last 103 lines of ${preferencesFile} did not fit here`);
+        expect(long).not.toContain("- Last rule");
+        expect(yield* savePreferences("not\0text")).toContain(
+          `Project preferences ${limits} are in ${preferencesFile}. None of them are shown here, because the file is not text.`,
+        );
         put(global, working("global", { runtimeMode: "approval-required" }));
         expect(yield* store.turnNote(lead)).not.toContain("Keep updates concise");
         const restricted = yield* Effect.flip(
@@ -2553,6 +2579,9 @@ it.effect(
 
         const plan = { outcome: "verified", nextAction: "Run the integration checks" } as const;
         yield* orchestrators.updateTask(lead, bob, { plan: { ...plan, waitFor: "approval" } });
+        expect(yield* store.turnNote(lead)).toContain(
+          `"Fix thread:bob" ${bob}: queued, no chat yet, held for approval`,
+        );
         yield* change(ann, finished("run:1"));
         yield* TestClock.adjust("1 minute");
         expect(yield* Queue.size(started)).toBe(0);
@@ -4099,7 +4128,22 @@ it.effect("Global can read and acknowledge a report the thread reader withholds"
     const { layer, put } = fixture;
     yield* Effect.gen(function* () {
       const { sql, host, assign, start, item, finish, mailbox } = yield* reportFixture(fixture);
+      // The lead's note carries the handoff protocol only while Global has a request unread.
+      const note = OrchestratorStore.OrchestratorStore.pipe(
+        Effect.flatMap((store) => store.turnNote(lead)),
+      );
+      const protocol = "check for open Global handoffs";
+      expect(yield* note).not.toContain(protocol);
       const { key } = yield* assign("dialog");
+      expect(yield* note).toContain(protocol);
+      // A request from a peer lead or a replaced Global can never be read, so it is not owed.
+      const sentBy = (sender: ThreadId) =>
+        sql`UPDATE orchestration_v2_projection_messages
+          SET payload_json=json_set(payload_json,'$.senderThreadId',${sender}) WHERE message_id=${key}`;
+      yield* sentBy(ThreadId.make("orchestrator:peer"));
+      expect(yield* note).not.toContain(protocol);
+      yield* sentBy(host.id);
+      expect(yield* note).toContain(protocol);
       yield* mailbox.report(yield* start("return"), key);
       const secret = "Verified the dialog with computer_screenshot";
       const itemId = yield* item("return", secret, undefined, "final_answer");
@@ -4134,6 +4178,9 @@ it.effect("Global can read and acknowledge a report the thread reader withholds"
       expect((yield* mailbox.acknowledge(host, key, last.receiptToken)).reports[0]?.read).toBe(
         true,
       );
+      expect(yield* note).not.toContain(protocol);
+      yield* assign("second");
+      expect(yield* note).toContain(protocol);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(layerPlatform)),
 );

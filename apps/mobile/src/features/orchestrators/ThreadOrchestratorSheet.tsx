@@ -87,6 +87,7 @@ import {
 } from "./TaskRow";
 import { useFocusedFieldAnchor } from "./useFocusedFieldAnchor";
 import { canBeAgent, useSetOrchestratorAgent } from "./useOrchestratorActions";
+import { unsentLabel } from "./OrchestratorFileSheet";
 import { useOrchestratorSubscriptions } from "./useOrchestratorSubscriptions";
 
 type Tab = "chats" | "history" | "listening" | "context";
@@ -792,6 +793,7 @@ function ContextFiles({ orchestrator }: { readonly orchestrator: EnvironmentOrch
           icon="doc.text"
           label={file.path}
           description={formatCompactRelativeTime(file.updatedAt, m)}
+          problem={unsentLabel(gt, file) ?? undefined}
           onPress={() =>
             navigation.navigate("OrchestratorFile", { environmentId, threadId, path: file.path })
           }
