@@ -137,6 +137,7 @@ const setup = Effect.gen(function* () {
   const timeline = new Map<TurnItemId, OrchestrationV2TurnItem>();
   const shells = new Map<ThreadId, OrchestrationV2ThreadShell>();
   const revisions = new Map<ThreadId, number>();
+  const projectNames = new Map<ProjectId, string>();
   const input = {
     receipts: undefined as
       | {
@@ -566,7 +567,24 @@ const setup = Effect.gen(function* () {
       },
       projects: {
         withProjectLock: (_projectId, effect) => effect,
-        listShells: () => Effect.succeed([]),
+        listShells: (options) =>
+          Effect.succeed(
+            [...projectNames].flatMap(([id, title]) =>
+              options?.projectIds && !options.projectIds.includes(id)
+                ? []
+                : [
+                    {
+                      id,
+                      title,
+                      workspaceRoot: "/projects/acme",
+                      defaultModelSelection: null,
+                      scripts: [],
+                      createdAt: "2026-01-01T00:00:00.000Z",
+                      updatedAt: "2026-01-01T00:00:00.000Z",
+                    },
+                  ],
+            ),
+          ),
         getById: (id) =>
           Effect.succeedSome({
             id,
@@ -593,6 +611,7 @@ const setup = Effect.gen(function* () {
   return {
     layer,
     timeline,
+    projectNames,
     deleteWorker,
     put,
     change,
@@ -1628,10 +1647,11 @@ it.effect(
   "searches every project task without a lead, skips unrelated chats and pages past equal timestamps",
   () =>
     Effect.gen(function* () {
-      const { layer, put } = yield* setup;
+      const { layer, put, projectNames } = yield* setup;
       yield* Effect.gen(function* () {
         const service = yield* Orchestrators.OrchestratorService;
         const projectId = liveThreadShell(lead).projectId;
+        projectNames.set(projectId, "Main");
         for (let i = 0; i < 127; i++) {
           const id = ThreadId.make(`thread:${String(i).padStart(3, "0")}`);
           yield* insertThread(id, { projectId, title: `Migration ${i}`, archived: i === 126 });
@@ -1647,7 +1667,11 @@ it.effect(
         yield* insertThread(cleaned, { projectId, title: "Cleaned up" });
         put(cleaned, finished("run:cleaned"));
         yield* insertThread(lead, { projectId });
-        yield* insertThread(ann, { projectId, title: "Migration in progress" });
+        yield* insertThread(ann, {
+          projectId,
+          title: "Migration in progress",
+          payload: { stageStartedAt: "1970-01-01T00:01:00.000Z" },
+        });
         put(ann, working("run:active", { stage: "testing" }));
         const sql = yield* SqlClient.SqlClient;
         for (const [ordinal, agent] of ["codex", "devin", "codex", "claudeAgent"].entries()) {
@@ -1705,17 +1729,18 @@ it.effect(
             {
               threadId: ann,
               agents: ["claudeAgent", "codex", "devin"],
-              since: "1970-01-01T00:00:00.000Z",
+              since: "1970-01-01T00:01:00.000Z",
             },
           ],
           nextCursor: null,
-          // One batch of 120 rows bounds the count, and one of them never reported done.
-          shipped: 119,
+          shipped: 0,
         });
         const overview = yield* service.workOverview({ shippedSince: "2099-01-01T00:00:00.000Z" });
-        expect(overview.projects).toMatchObject([
-          { projectId, items: [{ threadId: ann }], more: false, shipped: 0 },
-        ]);
+        expect(overview).toMatchObject({
+          projects: [{ projectId, shipped: 0 }],
+          items: [{ threadId: ann }],
+          nextCursor: null,
+        });
         const closed = yield* service.projectTasks({ ...input, group: "finished" });
         expect(closed.items).toHaveLength(40);
         expect(closed.items.some((item) => item.threadId === ann)).toBe(false);
@@ -1754,6 +1779,119 @@ const link = (checksState: string, state = "open", watch?: object, number = 7) =
     },
     watch,
   }) as ThreadPullRequestLink;
+
+it.effect(
+  "counts dated shipments across all pages, including work still awaiting installation",
+  () =>
+    Effect.gen(function* () {
+      const { layer, put, projectNames } = yield* setup;
+      yield* Effect.gen(function* () {
+        const service = yield* Orchestrators.OrchestratorService;
+        const store = yield* OrchestratorStore.OrchestratorStore;
+        const { projectId } = liveThreadShell(lead);
+        const other = ProjectId.make("unled");
+        projectNames.set(projectId, "Main");
+        projectNames.set(other, "Other");
+        yield* insertThread(lead, { projectId });
+        const today = "2026-01-01T00:00:00.000Z";
+        const yesterday = "2025-12-31T22:59:00.000Z";
+        for (let i = 0; i < 123; i++) {
+          const threadId = ThreadId.make("thread:delivered-" + i);
+          yield* insertThread(threadId, { projectId });
+          put(threadId, finished("delivered-" + i));
+          yield* store.add({
+            threadId,
+            orchestratorThreadId: lead,
+            addedBy: "orchestrator",
+            reported: null,
+            task: {
+              outcome: "installed",
+              target: "Test device",
+              waitFor: "install",
+              nextAction: "Install",
+              attempts: 0,
+              updatedAt: today,
+              evidence: [{ stage: "released", detail: "Released today", at: today }],
+            },
+          });
+        }
+        for (const [threadId, mergedAt] of [
+          [ann, today],
+          [bob, yesterday],
+        ] as const) {
+          const pr: ThreadPullRequestLink = {
+            ...link("passing", "merged"),
+            linkedAt: yesterday,
+            stack: null,
+            snapshot: {
+              state: "merged",
+              title: "Merge",
+              headBranch: "feature",
+              baseBranch: "main",
+              updatedAt: today,
+              syncedAt: today,
+              isDraft: false,
+              mergedAt,
+            },
+          };
+          yield* insertThread(threadId, { projectId, payload: { pullRequests: [pr] } });
+          put(threadId, finished(threadId, { pullRequests: [pr] }));
+        }
+        const global = ThreadId.make("orchestrator:global:work");
+        const unled = ThreadId.make("thread:unled");
+        for (const [threadId, project] of [
+          [global, projectId],
+          [unled, other],
+        ] as const) {
+          yield* insertThread(threadId, { projectId: project });
+          put(threadId, working(threadId, { projectId: project, pendingDecisionCount: 1 }));
+        }
+        const input = { projectId, query: "", shippedSince: today, deliveredSince: today };
+        const page = yield* service.projectTasks(input);
+        expect(page.shipped).toBe(124);
+        expect(page.items).toHaveLength(40);
+        expect(page.items.find((item) => item.threadId === ann)).toMatchObject({
+          deliveredAt: today,
+        });
+        expect(page.items.some((item) => item.threadId === bob)).toBe(false);
+        expect(page.items[1]).toMatchObject({
+          state: "ready",
+          reason: "install",
+          delivery: "released",
+        });
+        expect((yield* service.projectTasks({ ...input, cursor: page.nextCursor! })).shipped).toBe(
+          124,
+        );
+        expect((yield* service.projectTasks({ ...input, query: "no match" })).shipped).toBe(124);
+        expect(
+          (yield* service.workOverview({ shippedSince: "2026-01-02T00:00:00.000Z" })).projects[0]
+            ?.shipped,
+        ).toBe(0);
+        const result = yield* service.workOverview({ shippedSince: today });
+        expect(result.projects).toEqual([
+          { projectId, shipped: 124 },
+          { projectId: other, shipped: 0 },
+        ]);
+        expect(result.items[0]).toMatchObject({ state: "needs-you", threadId: global });
+        expect(result.nextCursor).not.toBeNull();
+        const found = yield* service.workOverview({ shippedSince: today, query: "unled" });
+        expect(found.items).toMatchObject([
+          { threadId: unled, state: "needs-you", projectId: other },
+        ]);
+        const seen = result.items.map(({ threadId }) => threadId);
+        let cursor = result.nextCursor;
+        for (let i = 0; cursor && i < 4; i++) {
+          const next = yield* service.workOverview({ shippedSince: today, cursor });
+          seen.push(...next.items.map(({ threadId }) => threadId));
+          cursor = next.nextCursor;
+        }
+        expect(new Set(seen).size).toBe(125);
+        expect(seen).toHaveLength(125);
+        expect(seen.at(-1)).toBe(unled);
+        expect(cursor).toBeNull();
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
 
 it.effect("a recovery report keeps a merge observed by another agent in the same sweep", () =>
   Effect.gen(function* () {
@@ -1874,7 +2012,7 @@ it.effect("keeps Work prerequisites consistent with the project task page", () =
           expect(offline.items.find((row) => row.threadId === ann)?.state).toBe(expected.state);
           const [parent] = orchestratorWork(host, chats, arrangement, canWrite);
           expect(parent?.section === "ready" ? "ready" : parent?.state).toBe(expected.state);
-          const wait = { environmentId, threadId: bob, task: root?.task };
+          const wait = { environmentId, threadId: bob, task: root?.task, waitsOn: root?.waitsOn };
           expect(workBranches(index, wait, [], canWrite)).toMatchObject([
             {
               target: { environmentId, threadId: ann },
@@ -1985,6 +2123,52 @@ it.effect("keeps Work prerequisites consistent with the project task page", () =
       const verified = { ...stale, checksUpdatedAt: after, passed: true };
       yield* compare([{ ...review, endedWatch: verified }], "ready", "review");
       yield* compare([green], "ready", "merge");
+      const pending = {
+        ...green,
+        number: 8,
+        repository: "other/repo",
+        url: "https://example.com/other/repo/pull/8",
+        snapshot: { ...green.snapshot, checksState: "pending" as const },
+        watch: { ...watch, checksPending: true, totalCheckCount: 5, pendingCheckCount: 2 },
+      };
+      put(ann, finished("run:gate", { pullRequests: [green, pending] }));
+      const current = service.projectTasks({ ...input, query: ann });
+      expect((yield* current).items[0]).toMatchObject({
+        reason: "checks",
+        pullRequest: {
+          host: pending.host,
+          repository: pending.repository,
+          number: 8,
+          url: pending.url,
+          checksDone: 3,
+          checksTotal: 5,
+        },
+      });
+      put(
+        ann,
+        finished("run:gate", {
+          pullRequests: [
+            green,
+            { ...pending, watch: { ...pending.watch, readIssue: "unavailable" } },
+          ],
+        }),
+      );
+      expect((yield* current).items[0]?.pullRequest?.checksDone).toBeUndefined();
+      put(
+        ann,
+        finished("run:gate", {
+          pullRequests: [
+            { ...green, snapshot: { ...green.snapshot, state: "closed" } },
+            { ...pending, snapshot: { ...pending.snapshot, state: "merged", mergedAt: after } },
+          ],
+        }),
+      );
+      expect((yield* current).items[0]).toMatchObject({
+        state: "complete",
+        delivery: "merged",
+        deliveredAt: after,
+        pullRequest: { number: 8, url: pending.url },
+      });
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(layerPlatform)),
 );
@@ -2177,6 +2361,8 @@ it.effect(
         expect(yield* store.sharedRoots(lead)).not.toContain(store.globalDirectory);
         const index = yield* service.list;
         expect(index.global?.threadId).toBe(global);
+        expect(index.global?.workOverview).toBe(true);
+        expect(index.global?.agentLimit).toBeUndefined();
         expect(index.orchestrators.map((item) => item.threadId)).toEqual([lead]);
         expect(index.orchestrators[0]?.agents[0]?.task?.instructions).toBeUndefined();
         const query = { query: "Release", offset: 0 };
@@ -2429,6 +2615,205 @@ const launchOf = (
     },
     sourceThreadIds,
   );
+
+it.effect(
+  "binds a dedicated review once and never transfers delivery, authority or a replacement assignment",
+  () =>
+    Effect.gen(function* () {
+      const { layer, put } = yield* setup;
+      yield* Effect.gen(function* () {
+        const service = yield* Orchestrators.OrchestratorService;
+        const store = yield* OrchestratorStore.OrchestratorStore;
+        const { projectId } = liveThreadShell(lead);
+        yield* insertThread(lead, { projectId });
+        const pr = link("passing");
+        const { host, repository, number, url } = pr;
+        const reviewPullRequest = { host, repository, number, url };
+        const reviewLink = { ...pr, source: "agent" as const, reviewTarget: true };
+        const reviewPlan = { outcome: "verified", nextAction: "Review the diff" } as const;
+        const launch = (threadId: ThreadId) =>
+          service.launchAgent(
+            { threadId, orchestratorThreadId: lead },
+            Effect.sync(() => put(threadId, working(threadId, { pullRequests: [reviewLink] }))),
+            { ...launchOf(threadId)!, reviewPullRequest },
+            true,
+            reviewPlan,
+          );
+        const addAuthor = Effect.fnUntraced(function* (threadId: ThreadId) {
+          yield* insertThread(threadId, { projectId, payload: { pullRequests: [pr] } });
+          put(threadId, working(threadId));
+          yield* launched(threadId);
+          yield* service.updateTask(lead, threadId, {
+            plan: { outcome: "merged", nextAction: "Deliver the change" },
+          });
+          put(threadId, working(threadId, { pullRequests: [pr] }));
+        });
+        const page = service.projectTasks({ projectId, query: "" });
+        const check = Effect.fnUntraced(function* (threadId: ThreadId) {
+          return (yield* page).items.find((item) => item.threadId === threadId);
+        });
+        const orphan = ThreadId.make("thread:orphan");
+        yield* insertThread(orphan, { projectId });
+        yield* launch(orphan);
+        yield* addAuthor(ann);
+        expect((yield* check(orphan))?.reviewOf).toBeUndefined();
+        yield* insertThread(bob, { projectId });
+        yield* launch(bob);
+        expect(yield* check(bob)).toMatchObject({ reviewOf: ann, state: "working" });
+        expect(
+          (yield* service.projectTasks({ projectId, query: bob })).items[0]?.reviewOf,
+        ).toBeUndefined();
+        yield* Effect.flip(
+          service.updateTask(bob, ann, { evidence: { stage: "verified", detail: "Unrelated" } }),
+        );
+        yield* service.updateTask(bob, bob, {
+          evidence: { stage: "implemented", detail: "Reviewed changes" },
+        });
+        const previous = (yield* store.task(bob))!;
+        yield* store.saveTask(bob, { ...previous, attempts: 1 });
+        const before = (yield* store.agents).find((agent) => agent.threadId === bob)!;
+        expect(before.assignmentId).toBeTruthy();
+        yield* launch(bob);
+        yield* service.updateTask(lead, bob, { plan: reviewPlan });
+        expect((yield* store.agents).find((agent) => agent.threadId === bob)).toEqual(before);
+        expect((yield* check(ann))?.task?.evidence).toEqual([]);
+        expect(JSON.stringify(yield* page)).not.toContain(before.assignmentId);
+        const other = ThreadId.make("thread:other");
+        yield* addAuthor(other);
+        expect((yield* check(bob))?.reviewOf).toBeUndefined();
+        const ambiguous = ThreadId.make("thread:ambiguous");
+        yield* insertThread(ambiguous, { projectId });
+        yield* launch(ambiguous);
+        yield* service.updateTask(lead, other, { plan: null });
+        expect((yield* check(ambiguous))?.reviewOf).toBeUndefined();
+        expect((yield* check(bob))?.reviewOf).toBe(ann);
+        const authorId = (yield* store.agents).find(
+          (agent) => agent.threadId === ann,
+        )?.assignmentId;
+        yield* service.updateTask(lead, ann, { plan: null });
+        put(ann, working(ann));
+        yield* service.updateTask(lead, ann, {
+          plan: { outcome: "merged", nextAction: "New assignment" },
+        });
+        put(ann, working(ann, { pullRequests: [pr] }));
+        expect(
+          (yield* store.agents).find((agent) => agent.threadId === ann)?.assignmentId,
+        ).not.toBe(authorId);
+        expect((yield* check(bob))?.reviewOf).toBeUndefined();
+        put(
+          bob,
+          finished("ended", {
+            branch: "feature",
+            pullRequests: [
+              {
+                ...reviewLink,
+                snapshot: { ...reviewLink.snapshot!, state: "merged", headBranch: "feature" },
+              },
+            ],
+          }),
+        );
+        expect((yield* check(bob))?.delivery).toBe("implemented");
+        yield* Effect.flip(
+          service.updateTask(bob, bob, { evidence: { stage: "merged", detail: url } }),
+        );
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect(
+  "keeps a queued review's approval and cross-project dependency separate across readmission",
+  () =>
+    Effect.gen(function* () {
+      const { layer, put, started, projectNames } = yield* setup;
+      yield* Effect.gen(function* () {
+        const service = yield* Orchestrators.OrchestratorService;
+        const store = yield* OrchestratorStore.OrchestratorStore;
+        const { projectId } = liveThreadShell(lead);
+        const other = ProjectId.make("other");
+        const otherLead = ThreadId.make("orchestrator:other");
+        const blocker = ThreadId.make("thread:blocker");
+        projectNames.set(other, "Library");
+        yield* insertThread(lead, { projectId });
+        yield* insertThread(otherLead, { projectId: other });
+        put(otherLead, finished("lead", { projectId: other }));
+        const pr = link("passing");
+        yield* insertThread(ann, { projectId, payload: { pullRequests: [pr] } });
+        put(ann, working("author"));
+        yield* launched(ann);
+        yield* service.updateTask(lead, ann, { plan: { outcome: "merged", nextAction: "Merge" } });
+        put(ann, working("author", { pullRequests: [pr] }));
+        const author = (yield* store.agents).find((agent) => agent.threadId === ann)!;
+        const plan = { outcome: "verified", nextAction: "Review" } as const;
+        yield* service.launchAgent(
+          { threadId: blocker, orchestratorThreadId: otherLead },
+          Effect.die("blocked"),
+          { ...launchOf(blocker)!, projectId: other, title: "Check library" },
+          false,
+          { ...plan, waitFor: "external" },
+        );
+        const { host, repository, url, number } = pr;
+        const review = { ...launchOf(bob)!, reviewPullRequest: { host, repository, url, number } };
+        const launch = service.launchAgent(
+          { threadId: bob, orchestratorThreadId: lead },
+          Effect.die("blocked"),
+          review,
+          false,
+          { ...plan, waitFor: "approval", dependsOn: [blocker] },
+        );
+        yield* launch;
+        yield* launch;
+        const page = service.projectTasks({ projectId, query: bob });
+        const queued = (yield* page).items[0]!;
+        expect(queued).toMatchObject({
+          reason: "approval",
+          queuedLaunch: true,
+          ownerThreadId: lead,
+          waitsOn: [
+            {
+              state: "queued",
+              title: "Check library",
+              threadId: blocker,
+              projectId: other,
+              projectTitle: "Library",
+              ownerThreadId: otherLead,
+            },
+          ],
+        });
+        expect(queued.reviewOf).toBeUndefined();
+        const environmentId = EnvironmentId.make("local");
+        const branches = workBranches(
+          workDependencyIndex(environmentId, [], arrangeOrchestrators([])),
+          { ...queued, task: queued.task, environmentId },
+          [],
+          false,
+        );
+        expect(branches).toMatchObject([
+          { target: { environmentId, threadId: otherLead }, title: "Library · Check library" },
+        ]);
+        const [entry] = (yield* store.queue).filter((item) => item.threadId === bob);
+        expect((yield* store.queuedAssignment(entry!.id))?.reviewOf).toBe(author.assignmentId);
+        yield* service.updateTask(lead, bob, { plan: { ...plan, waitFor: "approval" } });
+        yield* launch;
+        expect((yield* store.queuedAssignment(entry!.id))?.task).toMatchObject({
+          waitFor: "approval",
+        });
+        expect((yield* store.queuedAssignment(entry!.id))?.task?.dependsOn).toBeUndefined();
+        expect(yield* Queue.size(started)).toBe(0);
+        yield* service.updateTask(lead, bob, { plan });
+        expect(yield* Queue.take(started)).toMatchObject({
+          threadId: bob,
+          reviewPullRequest: review.reviewPullRequest,
+        });
+        put(
+          bob,
+          working("review", { pullRequests: [{ ...pr, source: "agent", reviewTarget: true }] }),
+        );
+        const result = yield* service.projectTasks({ projectId, query: "" });
+        expect(result.items.find((row) => row.threadId === bob)?.reviewOf).toBe(ann);
+        expect(yield* Queue.size(started)).toBe(0);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
 
 it.effect(
   "a combined check waits for both tracked outcomes even when bypassing the concurrency limit",

@@ -9,6 +9,7 @@ import {
 } from "./baseSchemas.ts";
 import type { OrchestrationV2ConversationMessage } from "./orchestrationV2.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
+import { ThreadPullRequestKey } from "./threadPullRequest.ts";
 
 const ORCHESTRATOR_THREAD_PREFIX = "orchestrator:";
 const GLOBAL_ORCHESTRATOR_PREFIX = "orchestrator:global:";
@@ -64,10 +65,6 @@ export const OrchestratorTaskPlan = Schema.Struct({
     Schema.Literals(["external", "approval", "review", "release", "install"]),
   ),
   instructions: Schema.optionalKey(TaskDetail),
-  /** Work lists show a task with `helps` as an agent of the task it names. */
-  helps: Schema.optionalKey(
-    ThreadId.annotate({ description: "The tracked thread this one reviews or checks." }),
-  ),
 });
 export type OrchestratorTaskPlan = typeof OrchestratorTaskPlan.Type;
 
@@ -139,6 +136,8 @@ export const Orchestrator = Schema.Struct({
   contextUpdatedAt: Schema.NullOr(IsoDateTime),
   /** How many of its agents may work at once. Absent from servers without a queue. */
   agentLimit: Schema.optional(OrchestratorAgentLimit),
+  /** Global advertises the paged overview only on servers that implement it. */
+  workOverview: Schema.optionalKey(Schema.Literal(true)),
   /** Launches waiting to start, oldest first. */
   queue: Schema.optional(Schema.Array(OrchestratorQueuedAgent)),
   /** The soonest run of an enabled scheduled task bound to its chat. Absent when none is due. */
@@ -210,8 +209,11 @@ export const ProjectTasksInput = Schema.Struct({
   /** Older servers ignore it and page every task, so clients still check each row. */
   group: Schema.optionalKey(ProjectTaskGroup),
   cursor: Schema.optionalKey(ProjectTaskCursor),
-  /** The start of the viewer's day. Asks the first page to count what shipped since. */
+  /** The start of the viewer's day, independent of search and pagination. */
   shippedSince: Schema.optionalKey(IsoDateTime),
+  /** Only show work with a dated delivery since the supplied boundary. */
+  deliveredSince: Schema.optionalKey(IsoDateTime),
+  finishedSince: Schema.optionalKey(IsoDateTime),
 });
 export type ProjectTasksInput = typeof ProjectTasksInput.Type;
 
@@ -240,6 +242,10 @@ export const ProjectTask = Schema.Struct({
       "dependency-missing",
       "usage-reset",
       "provider",
+      "restart",
+      "closed",
+      "cancelled",
+      "interrupted",
       "recovery",
       "failed",
       "agents",
@@ -258,12 +264,17 @@ export const ProjectTask = Schema.Struct({
     ]),
   ),
   snoozedUntil: Schema.optionalKey(IsoDateTime),
-  /** When the turn it is working on began. */
+  /** When the reported stage began. Absent for inferred stages and older threads. */
   since: Schema.optionalKey(IsoDateTime),
+  deliveredAt: Schema.optionalKey(IsoDateTime),
+  finishedAt: Schema.optionalKey(IsoDateTime),
+  /** A dedicated reviewer bound to a current assignment by its launch. */
+  reviewOf: Schema.optionalKey(ThreadId),
   /** The pull request its state is about, with check progress while a watch reports it. */
   pullRequest: Schema.optionalKey(
     Schema.Struct({
-      number: PositiveInt,
+      ...ThreadPullRequestKey.fields,
+      url: TrimmedNonEmptyString,
       checksDone: Schema.optionalKey(NonNegativeInt),
       checksTotal: Schema.optionalKey(PositiveInt),
     }),
@@ -272,7 +283,17 @@ export const ProjectTask = Schema.Struct({
   resetAt: Schema.optionalKey(IsoDateTime),
   /** The unfinished prerequisites in `task.dependsOn` that still exist, named for the row. */
   waitsOn: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ threadId: ThreadId, title: Schema.String, projectId: ProjectId })),
+    Schema.Array(
+      Schema.Struct({
+        threadId: ThreadId,
+        title: Schema.String,
+        projectId: ProjectId,
+        projectTitle: Schema.optionalKey(Schema.String),
+        state: ProjectTaskState,
+        /** Queued work has no chat. */
+        ownerThreadId: Schema.optionalKey(ThreadId),
+      }),
+    ),
   ),
 });
 export type ProjectTask = typeof ProjectTask.Type;
@@ -284,19 +305,20 @@ export const ProjectTaskPage = Schema.Struct({
 });
 export type ProjectTaskPage = typeof ProjectTaskPage.Type;
 
-/** Open work in every project with an orchestrator, for the Global orchestrator's list. */
-export const WorkOverviewInput = Schema.Struct({ shippedSince: IsoDateTime });
+/** Global also covers projects without a lead and the Global chat's own requests. */
+export const WorkOverviewInput = Schema.Struct({
+  shippedSince: IsoDateTime,
+  state: Schema.optionalKey(ProjectTaskState),
+  query: Schema.optionalKey(OrchestratorHistoryInput.fields.query),
+  cursor: Schema.optionalKey(ProjectTaskCursor),
+  deliveredSince: Schema.optionalKey(IsoDateTime),
+  finishedSince: Schema.optionalKey(IsoDateTime),
+});
 export type WorkOverviewInput = typeof WorkOverviewInput.Type;
 export const WorkOverview = Schema.Struct({
-  projects: Schema.Array(
-    Schema.Struct({
-      projectId: ProjectId,
-      /** Open tasks, newest first, up to one page. */
-      items: Schema.Array(ProjectTask),
-      more: Schema.Boolean,
-      shipped: NonNegativeInt,
-    }),
-  ),
+  items: ProjectTaskPage.fields.items,
+  nextCursor: ProjectTaskPage.fields.nextCursor,
+  projects: Schema.Array(Schema.Struct({ projectId: ProjectId, shipped: NonNegativeInt })),
 });
 export type WorkOverview = typeof WorkOverview.Type;
 

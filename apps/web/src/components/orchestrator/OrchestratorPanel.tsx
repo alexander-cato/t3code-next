@@ -192,7 +192,7 @@ function WorkMenu({
           </MenuItemDetail>
         </MenuItem>
         <MenuSeparator />
-        {limit === undefined ? null : (
+        {limit === undefined || isGlobalOrchestratorThreadId(threadRef.threadId) ? null : (
           <div
             role="group"
             aria-label={gt`Agents at once`}

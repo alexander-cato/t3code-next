@@ -57,7 +57,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
+import { ThreadPullRequestKey, ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 
 /** Marks an agent whose past the orchestrator never asked about: only later news is reported. */
@@ -72,6 +72,8 @@ export interface AgentRow {
   readonly reportDigest?: string | null;
   /** Private to the delivery ledger. Older assignments retain their existing report keys. */
   readonly assignmentId?: string | null;
+  /** The assignment, never just the thread, that owned a dedicated review's PR at launch. */
+  readonly reviewOf?: string | null;
   readonly handoffKey?: string | null;
   readonly retryAt?: number | null;
   readonly awaitingNotice?: number;
@@ -231,8 +233,24 @@ export interface ProjectTaskRow extends OrchestratorHistoryItem {
   readonly queuedRun: number;
   readonly held: number;
   readonly hasWork: number;
+  readonly stageStartedAt: string | null;
+  readonly assignmentId: string | null;
+  readonly reviewOf: string | null;
   readonly agents: ReadonlyArray<ProviderInstanceId>;
 }
+export type WorkQuery = Omit<ProjectTasksInput, "projectId"> & {
+  readonly projectIds: readonly ProjectId[];
+  readonly includeGlobal: boolean;
+};
+const ReviewLookup = Schema.Struct({
+  owner: ThreadId,
+  reviewer: ThreadId,
+  target: ThreadPullRequestKey,
+});
+const encodeReviewLookups = Schema.encodeSync(Schema.fromJsonString(Schema.Array(ReviewLookup)));
+const decodeLinks = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(ThreadPullRequestLink)),
+);
 const encodeText = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 const taskJson = Schema.fromJsonString(OrchestratorTask);
 const decodeTask = Schema.decodeUnknownOption(taskJson);
@@ -259,9 +277,24 @@ export class OrchestratorStore extends Context.Service<
     readonly globalDirectory: string;
     readonly handoffReports: Effect.Success<ReturnType<typeof OrchestratorReports.make>>;
     readonly projectTaskRows: (
-      input: ProjectTasksInput,
+      input: WorkQuery | { readonly threadIds: ReadonlyArray<ThreadId> },
       limit: number,
     ) => Effect.Effect<ReadonlyArray<ProjectTaskRow>>;
+    readonly deliveries: (
+      projectIds: readonly ProjectId[],
+      since: string,
+      includeGlobal: boolean,
+    ) => Effect.Effect<
+      ReadonlyArray<{
+        readonly projectId: ProjectId;
+        readonly task?: OrchestratorTask;
+        readonly branch: string | null;
+        readonly pullRequests: readonly ThreadPullRequestLink[];
+      }>
+    >;
+    readonly reviewCandidates: (
+      lookups: ReadonlyArray<typeof ReviewLookup.Type>,
+    ) => Effect.Effect<ReadonlyMap<ThreadId, { threadId: ThreadId; assignmentId: string }>>;
     readonly workPage: (
       input: Pick<OrchestratorHistoryInput, "query" | "offset">,
       projectId: ProjectId | null,
@@ -306,12 +339,16 @@ export class OrchestratorStore extends Context.Service<
     readonly queuedThreadIds: (
       orchestratorThreadId: ThreadId,
     ) => Effect.Effect<readonly ThreadId[]>;
-    readonly queuedAssignment: (id: number) => Effect.Effect<Pick<QueueRow, "task"> | null>;
+    readonly queuedAssignment: (id: number) => Effect.Effect<{
+      readonly task?: OrchestratorTask;
+      readonly reviewOf: string | null;
+    } | null>;
     /** Keeps the first launch queued under its thread id, so a retried launch queues once. */
     readonly enqueue: (
       orchestratorThreadId: ThreadId,
       launch: QueuedLaunch,
       task?: OrchestratorTask,
+      reviewOf?: string,
     ) => Effect.Effect<void>;
     readonly dequeue: (threadId: ThreadId) => Effect.Effect<boolean>;
     /** How many of the project's orchestrator agents may work at once. */
@@ -569,6 +606,21 @@ export const make = Effect.fnUntraced(function* (
     ),
   );
 
+  const deliveryCandidates = (since: string) => sql`(
+    EXISTS (SELECT 1 FROM json_each(agent.task,'$.evidence') e
+      WHERE json_extract(e.value,'$.stage') IN ('released','installed','confirmed')
+        AND julianday(json_extract(e.value,'$.at')) >= julianday(${since}))
+    OR EXISTS (SELECT 1 FROM json_each(t.payload_json,'$.pullRequests') pr
+      WHERE json_extract(pr.value,'$.snapshot.state')='merged'
+        AND julianday(json_extract(pr.value,'$.snapshot.mergedAt')) >= julianday(${since})))`;
+  const listed = sql`t.deleted_at IS NULL
+    AND json_extract(t.payload_json,'$.lineage.relationshipToParent') IS NOT 'subagent'
+    AND json_extract(t.payload_json,'$.lineage.sideChat') IS NOT 1
+    AND json_extract(t.payload_json,'$.lineage.workflowStep') IS NOT 1
+    AND (json_extract(t.payload_json,'$.linkOrigin') IS NULL
+      OR json_extract(t.payload_json,'$.linkOrigin.adopted')=1
+      OR json_extract(t.payload_json,'$.linkOrigin.access')='full-access')`;
+
   return OrchestratorStore.of({
     global,
     globalDirectory,
@@ -581,7 +633,11 @@ export const make = Effect.fnUntraced(function* (
       // The public task codec omits this private key. Preserve it on evidence, holds and charges.
       const encoded = task === null ? null : encodeTask(task);
       yield* sql`
-        UPDATE orchestrator_agents SET task = CASE
+        UPDATE orchestrator_agents SET review_of = CASE
+          WHEN ${newAssignment ? 1 : 0} OR ${encoded} IS NULL
+            OR json_extract(task, '$.nextAction') IS NOT json_extract(${encoded}, '$.nextAction')
+            OR json_extract(task, '$.instructions') IS NOT json_extract(${encoded}, '$.instructions')
+          THEN NULL ELSE review_of END, task = CASE
           WHEN ${encoded} IS NULL THEN NULL
           WHEN ${newAssignment ? 1 : 0} OR task IS NULL
             THEN json_set(${encoded}, '$.assignmentId', lower(hex(randomblob(16))))
@@ -592,15 +648,69 @@ export const make = Effect.fnUntraced(function* (
       `.pipe(Effect.orDie);
     }),
     saveQueuedTask: Effect.fn("OrchestratorStore.saveQueuedTask")(function* (id, task) {
-      yield* sql`UPDATE orchestrator_queue SET task=${task === null ? null : encodeTask(task)} WHERE id=${id}`.pipe(
-        Effect.orDie,
-      );
+      const encoded = task === null ? null : encodeTask(task);
+      yield* sql`UPDATE orchestrator_queue SET review_of = CASE
+        WHEN json_extract(task, '$.nextAction') IS NOT json_extract(${encoded}, '$.nextAction')
+          OR json_extract(task, '$.instructions') IS NOT json_extract(${encoded}, '$.instructions')
+          OR json_extract(task, '$.outcome') IS NOT json_extract(${encoded}, '$.outcome')
+          OR json_extract(task, '$.target') IS NOT json_extract(${encoded}, '$.target')
+        THEN NULL ELSE review_of END, task=${encoded} WHERE id=${id}`.pipe(Effect.orDie);
     }),
-    projectTaskRows: Effect.fn("OrchestratorStore.projectTaskRows")(function* (
-      { projectId, query, state, group, cursor },
-      limit,
-    ) {
-      const term = query.trim();
+    deliveries: Effect.fn("OrchestratorStore.deliveries")(function* (ids, since, includeGlobal) {
+      const rows = yield* sql<{
+        projectId: ProjectId;
+        task: string | null;
+        branch: string | null;
+        links: string | null;
+      }>`
+        SELECT COALESCE(owner.project_id,t.project_id) AS projectId, agent.task,
+          json_extract(t.payload_json,'$.branch') AS branch,
+          json_extract(t.payload_json,'$.pullRequests') AS links
+        FROM orchestration_v2_projection_threads t
+        LEFT JOIN orchestrator_agents agent ON agent.thread_id=t.thread_id
+        LEFT JOIN orchestration_v2_projection_threads owner ON owner.thread_id=agent.orchestrator_thread_id AND owner.deleted_at IS NULL
+        WHERE COALESCE(owner.project_id,t.project_id) IN ${sql.in(ids)}
+          AND (${includeGlobal ? 1 : 0} OR t.thread_id NOT GLOB 'orchestrator:global:*')
+          AND ${listed} AND ${deliveryCandidates(since)}
+      `.pipe(NodeSqliteClient.readOnly, Effect.orDie);
+      return rows.map(({ task, links, ...row }) => ({
+        ...row,
+        ...taskOf(task),
+        pullRequests: Option.getOrElse(decodeLinks(links), () => []),
+      }));
+    }),
+    reviewCandidates: Effect.fn("OrchestratorStore.reviewCandidates")(function* (lookups) {
+      if (!lookups.length) return new Map<ThreadId, { threadId: ThreadId; assignmentId: string }>();
+      // Count across the owner's entire roster, even when one possible author is off the page.
+      const rows = yield* sql<{ reviewer: ThreadId; threadId: ThreadId; assignmentId: string }>`
+        SELECT json_extract(w.value,'$.reviewer') AS reviewer, a.thread_id AS threadId,
+          json_extract(a.task, '$.assignmentId') AS assignmentId
+        FROM json_each(${encodeReviewLookups(lookups)}) w
+        JOIN orchestrator_agents a ON a.orchestrator_thread_id=json_extract(w.value,'$.owner')
+        JOIN orchestration_v2_projection_threads t ON t.thread_id=a.thread_id
+        WHERE a.review_of IS NULL AND json_type(a.task, '$.assignmentId')='text'
+          AND t.archived_at IS NULL AND ${listed}
+          AND EXISTS (SELECT 1 FROM json_each(t.payload_json, '$.pullRequests') pr
+            WHERE json_extract(pr.value,'$.source')='created'
+              AND json_extract(pr.value,'$.host')=json_extract(w.value,'$.target.host')
+              AND json_extract(pr.value,'$.repository')=json_extract(w.value,'$.target.repository')
+              AND json_extract(pr.value,'$.number')=json_extract(w.value,'$.target.number'))
+        GROUP BY w.key HAVING count(*)=1
+      `.pipe(NodeSqliteClient.readOnly, Effect.orDie);
+      return new Map(rows.map((row) => [row.reviewer, row]));
+    }),
+    projectTaskRows: Effect.fn("OrchestratorStore.projectTaskRows")(function* (input, limit) {
+      const { state, group, cursor, deliveredSince } = "projectIds" in input ? input : {};
+      const term = "projectIds" in input ? input.query.trim() : "";
+      const scope =
+        "threadIds" in input
+          ? sql`t.thread_id IN ${sql.in(input.threadIds)}`
+          : sql`COALESCE(owner.project_id,t.project_id) IN ${sql.in(input.projectIds)}`;
+      const queuedScope =
+        "threadIds" in input
+          ? sql`q.thread_id IN ${sql.in(input.threadIds)}`
+          : sql`owner.project_id IN ${sql.in(input.projectIds)}`;
+      const includeGlobal = "includeGlobal" in input && input.includeGlobal === true;
       const location =
         state === undefined
           ? sql``
@@ -624,6 +734,9 @@ export const make = Effect.fnUntraced(function* (
       >`
         WITH candidates AS (
           SELECT t.thread_id AS threadId,t.title,agent.task,
+            COALESCE(owner.project_id,t.project_id) AS projectId,
+            json_extract(t.payload_json,'$.stageStartedAt') AS stageStartedAt,
+            json_extract(agent.task,'$.assignmentId') AS assignmentId, agent.review_of AS reviewOf,
             max(t.updated_at,coalesce(json_extract(agent.task,'$.updatedAt'),'')) AS updatedAt,
             owner.thread_id AS ownerThreadId,owner.title AS ownerTitle,0 AS queuedLaunch,
             json_extract(t.payload_json,'$.branch') AS branch,
@@ -631,23 +744,25 @@ export const make = Effect.fnUntraced(function* (
           FROM orchestration_v2_projection_threads t
           LEFT JOIN orchestrator_agents agent ON agent.thread_id=t.thread_id
           LEFT JOIN orchestration_v2_projection_threads owner ON owner.thread_id=agent.orchestrator_thread_id AND owner.deleted_at IS NULL
-          WHERE (t.project_id=${projectId} OR owner.project_id=${projectId})
-            AND t.deleted_at IS NULL AND t.thread_id NOT GLOB 'orchestrator:global:*'
-            AND json_extract(t.payload_json,'$.lineage.relationshipToParent') IS NOT 'subagent'
-            AND json_extract(t.payload_json,'$.lineage.sideChat') IS NOT 1
-            AND json_extract(t.payload_json,'$.lineage.workflowStep') IS NOT 1
+          WHERE ${scope}
+            AND ${listed} AND (${includeGlobal ? 1 : 0} OR t.thread_id NOT GLOB 'orchestrator:global:*')
+            ${deliveredSince ? sql`AND ${deliveryCandidates(deliveredSince)}` : sql``}
             ${location}
             ${unfinished}
           UNION ALL
-          SELECT q.thread_id,q.title,q.task,max(q.queued_at,coalesce(json_extract(q.task,'$.updatedAt'),'')),
+          SELECT q.thread_id,q.title,q.task,owner.project_id,NULL,NULL,NULL,max(q.queued_at,coalesce(json_extract(q.task,'$.updatedAt'),'')),
             owner.thread_id,owner.title,1,NULL,NULL
           FROM orchestrator_queue q
           JOIN orchestration_v2_projection_threads owner ON owner.thread_id=q.orchestrator_thread_id
-          WHERE ${group !== "finished" && (!state || state === "queued" || state === "blocked") ? 1 : 0} AND owner.deleted_at IS NULL AND owner.archived_at IS NULL
-            AND (owner.project_id=${projectId} OR json_extract(q.launch,'$.projectId')=${projectId})
+          WHERE ${!deliveredSince && group !== "finished" && (!state || state === "queued" || state === "blocked") ? 1 : 0} AND owner.deleted_at IS NULL AND owner.archived_at IS NULL
+            AND ${queuedScope}
+            AND (json_extract(owner.payload_json,'$.linkOrigin') IS NULL
+              OR json_extract(owner.payload_json,'$.linkOrigin.adopted')=1
+              OR json_extract(owner.payload_json,'$.linkOrigin.access')='full-access')
             AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_threads t WHERE t.thread_id=q.thread_id)
         ), page AS MATERIALIZED (
-          SELECT threadId,title,updatedAt,ownerThreadId,ownerTitle,queuedLaunch,task
+          SELECT threadId,projectId,title,updatedAt,ownerThreadId,ownerTitle,queuedLaunch,task,
+            stageStartedAt,assignmentId,reviewOf
           FROM candidates WHERE (${term}='' OR instr(lower(title),lower(${term}))
             OR instr(lower(ownerTitle),lower(${term})) OR instr(lower(branch),lower(${term}))
             OR instr(lower(pullRequests),lower(${term}))
@@ -655,7 +770,7 @@ export const make = Effect.fnUntraced(function* (
           ${below}
           ORDER BY updatedAt DESC,threadId LIMIT ${limit}
         )
-        SELECT page.*,${projectId} AS projectId,
+        SELECT page.*,
           EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id=page.threadId AND r.status='queued') AS queuedRun,
           EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id=page.threadId AND r.status='queued'
             AND json_extract(r.payload_json,'$.queueHeld')=1) AS held,
@@ -751,7 +866,7 @@ export const make = Effect.fnUntraced(function* (
     ownerOf,
     adopt: Effect.fnUntraced(function* (id, projectId) {
       yield* sql`
-        UPDATE orchestrator_agents SET orchestrator_thread_id = ${id}, reported = ${BASELINE}
+        UPDATE orchestrator_agents SET orchestrator_thread_id = ${id}, reported = ${BASELINE}, review_of = NULL
         WHERE orchestrator_thread_id IN (
           SELECT thread_id FROM orchestration_v2_projection_threads
           WHERE project_id = ${projectId} AND thread_id LIKE 'orchestrator:%'
@@ -759,7 +874,7 @@ export const make = Effect.fnUntraced(function* (
         )
       `;
       yield* sql`
-        UPDATE orchestrator_queue SET orchestrator_thread_id = ${id}
+        UPDATE orchestrator_queue SET orchestrator_thread_id = ${id}, review_of = NULL
         WHERE orchestrator_thread_id IN (
           SELECT thread_id FROM orchestration_v2_projection_threads
           WHERE project_id = ${projectId} AND thread_id LIKE 'orchestrator:%'
@@ -776,13 +891,13 @@ export const make = Effect.fnUntraced(function* (
       const now = DateTime.formatIso(yield* DateTime.now);
       yield* sql`
         INSERT INTO orchestrator_agents
-          (thread_id, orchestrator_thread_id, added_by, added_at, reported, task)
-        VALUES (${row.threadId}, ${row.orchestratorThreadId}, ${row.addedBy}, ${now}, ${row.reported},
+          (thread_id, orchestrator_thread_id, added_by, added_at, reported, review_of, task)
+        VALUES (${row.threadId}, ${row.orchestratorThreadId}, ${row.addedBy}, ${now}, ${row.reported}, ${row.reviewOf ?? null},
           json_set(${row.task ? encodeTask(row.task) : null}, '$.assignmentId', lower(hex(randomblob(16)))))
         ON CONFLICT(thread_id) DO UPDATE SET
           orchestrator_thread_id=excluded.orchestrator_thread_id, added_by=excluded.added_by,
           added_at=excluded.added_at, reported=excluded.reported, report_digest=NULL,
-          task=excluded.task
+          task=excluded.task, review_of=excluded.review_of
         WHERE orchestrator_agents.orchestrator_thread_id <> excluded.orchestrator_thread_id
       `.pipe(Effect.orDie);
     }),
@@ -811,19 +926,20 @@ export const make = Effect.fnUntraced(function* (
     queuedAssignment: Effect.fnUntraced(function* (id) {
       const [entry] = yield* sql<{
         task: string | null;
-      }>`SELECT task FROM orchestrator_queue WHERE id = ${id}`.pipe(
+        reviewOf: string | null;
+      }>`SELECT task, review_of AS reviewOf FROM orchestrator_queue WHERE id = ${id}`.pipe(
         NodeSqliteClient.readOnly,
         Effect.orDie,
       );
-      return entry ? taskOf(entry.task) : null;
+      return entry ? { ...taskOf(entry.task), reviewOf: entry.reviewOf } : null;
     }),
-    enqueue: Effect.fnUntraced(function* (orchestratorThreadId, launch, assignment) {
+    enqueue: Effect.fnUntraced(function* (orchestratorThreadId, launch, assignment, reviewOf) {
       const now = DateTime.formatIso(yield* DateTime.now);
       const encoded = yield* writeQueuedLaunch(launch);
       yield* sql`
         INSERT OR IGNORE INTO orchestrator_queue
-          (thread_id, orchestrator_thread_id, title, launch, queued_at, task)
-        VALUES (${launch.threadId}, ${orchestratorThreadId}, ${launch.title}, ${encoded}, ${now}, ${assignment ? encodeTask(assignment) : null})
+          (thread_id, orchestrator_thread_id, title, launch, queued_at, task, review_of)
+        VALUES (${launch.threadId}, ${orchestratorThreadId}, ${launch.title}, ${encoded}, ${now}, ${assignment ? encodeTask(assignment) : null}, ${reviewOf ?? null})
       `;
     }, Effect.orDie),
     dequeue: Effect.fnUntraced(function* (threadId) {

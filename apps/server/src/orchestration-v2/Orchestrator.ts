@@ -6693,7 +6693,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 updatedAt: now,
               };
         case "thread.stage.set":
-          return { ...thread, stage: command.stage };
+          return {
+            ...thread,
+            stage: command.stage,
+            stageStartedAt: command.stage ? DateTime.formatIso(now) : null,
+          };
         case "thread.tag.set": {
           const current = thread.tags ?? [];
           return {

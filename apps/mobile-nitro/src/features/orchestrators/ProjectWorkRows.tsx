@@ -1,12 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   orchestratorRequestRowCopy,
-  assignmentChat,
-  ownThreadPullRequests,
   type ProjectWorkRow,
   taskStageName,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import {
+  successful,
   taskStageMark,
   type TaskStageMark,
   type WorkAnswer,
@@ -15,10 +14,12 @@ import {
   type WorkFactContext,
   type WorkNode,
   type WorkPrompt,
+  workProgress,
+  workPullRequest,
   workSummary,
+  workTaskAction,
 } from "@t3tools/client-runtime/project-work";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
-import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -53,6 +54,7 @@ import {
   Delivery,
   description,
   useOpenWorkThread,
+  useSettleTask,
   useUnarchiveTask,
   WorkDependencies,
 } from "./WorkDetails.tsx";
@@ -60,7 +62,7 @@ import {
 /** Each group's color. The circle's fill is the task's stage. */
 export type WorkTone = "need" | "working" | "waiting" | "blocked" | "finished";
 
-const toneColor = (theme: Theme, tone: WorkTone) =>
+export const toneColor = (theme: Theme, tone: WorkTone) =>
   ({
     need: theme.warningForeground,
     working: theme.working,
@@ -196,11 +198,21 @@ const TONE_BY_STATE = {
   "needs-you": "need",
   blocked: "blocked",
   working: "working",
-  complete: "finished",
 } as const satisfies Partial<Record<ProjectWorkRow["state"], WorkTone>>;
 
-const rowTone = (row: ProjectWorkRow): WorkTone =>
-  row.state in TONE_BY_STATE ? TONE_BY_STATE[row.state as keyof typeof TONE_BY_STATE] : "waiting";
+export const rowTone = (row: ProjectWorkRow): WorkTone =>
+  successful(row)
+    ? "finished"
+    : row.state in TONE_BY_STATE
+      ? TONE_BY_STATE[row.state as keyof typeof TONE_BY_STATE]
+      : "waiting";
+
+function useTaskStages(environmentId: EnvironmentId, row: ProjectWorkRow) {
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  return resolveTaskStages(
+    resolveProjectSettings(settings ?? DEFAULT_SERVER_SETTINGS, row.projectId).settings.taskStages,
+  );
+}
 
 /** One task: its stage, its title, the one fact about it and its agents. Chains hang under it. */
 export function WorkRow({
@@ -219,15 +231,15 @@ export function WorkRow({
   const [opened, setOpened] = useState(false);
   const { row } = node;
   const { environmentId, select } = context;
-  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-  const stages = resolveTaskStages(
-    resolveProjectSettings(settings ?? DEFAULT_SERVER_SETTINGS, row.projectId).settings.taskStages,
-  );
+  const stages = useTaskStages(environmentId, row);
   const fact = workFact(node, useWorkFactContext(environmentId));
-  const stage = row.stage
-    ? (row.stageLabel ?? taskStageName({ key: row.stage }, m, row.delivery === "merged"))
-    : undefined;
-  const agents = workAgents(node, m);
+  const stage =
+    row.stage && !stages.some(({ key, hidden }) => key === row.stage && hidden)
+      ? (row.stageLabel ?? taskStageName({ key: row.stage }, m, row.delivery === "merged"))
+      : m(msg("No stage reported"));
+  const agents = workAgents(node, m).flatMap((agent) =>
+    agent.agent === undefined ? [] : [{ ...agent, agent: agent.agent }],
+  );
   const lively = tone === "working" || tone === "need" || tone === "blocked";
   const selected = select !== undefined && context.selectedThreadId === row.threadId;
   const open = !select && opened;
@@ -272,21 +284,32 @@ export function WorkRow({
           ) : null}
         </View>
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 4, paddingTop: 3 }}>
-          {agents.map((agent) =>
-            agent.agent === undefined ? null : (
-              <Agent
-                key={agent.key}
-                environmentId={environmentId}
-                instanceId={agent.agent}
-                opacity={lively || agent.active ? 1 : 0.6}
-              />
-            ),
-          )}
+          {agents.slice(0, 2).map((agent) => (
+            <Agent
+              key={agent.key}
+              environmentId={environmentId}
+              instanceId={agent.agent}
+              opacity={lively || agent.active ? 1 : 0.6}
+            />
+          ))}
+          {agents.length > 2 ? (
+            <Text fontSize={size("footnote")} color={theme.muted}>
+              {`+${agents.length - 2}`}
+            </Text>
+          ) : null}
         </View>
         <MenuOverlay
           accessibilityTitle={description(
             row.title,
-            under || (stage ?? m(msg("No stage reported"))),
+            fact?.text.startsWith(stage) ? null : stage,
+            under,
+            select
+              ? selected
+                ? m(msg("Selected"))
+                : null
+              : open
+                ? m(msg("Expanded"))
+                : m(msg("Collapsed")),
           )}
           items={[]}
           onSelect={() => {}}
@@ -308,9 +331,55 @@ export function WorkRow({
   );
 }
 
+/** The path a task takes, with the stage it has reached. Hidden until one is reported. */
+function StageTrack({
+  environmentId,
+  row,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly row: ProjectWorkRow;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const size = useTextRoles();
+  const steps = workProgress(row, useTaskStages(environmentId, row), m);
+  if (!steps.length) return null;
+  return (
+    <View layout={{ gap: 6, paddingVertical: 4 }}>
+      <Text fontSize={size("footnote")} fontWeight="medium" color={theme.muted}>
+        {m(msg("Progress"))}
+      </Text>
+      <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+        {steps.map(({ key, label, reached, current }) => {
+          const color = current ? theme.working : reached ? theme.muted : theme.separator;
+          return (
+            <View key={key} layout={{ minWidth: 56, flex: 1, alignItems: "center", gap: 4 }}>
+              <View layout={{ height: 10, alignSelf: "stretch", justifyContent: "center" }}>
+                <View layout={{ height: 1 }} style={{ background: color }} />
+                <View
+                  layout={{ position: "absolute", width: 10, height: 10, alignSelf: "center" }}
+                  style={{ background: color, cornerRadius: 5 }}
+                />
+              </View>
+              <Text
+                fontSize={size("footnote")}
+                fontWeight={current ? "medium" : "regular"}
+                color={current ? theme.working : theme.muted}
+                numberOfLines={1}
+              >
+                {label}
+              </Text>
+            </View>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 /**
- * Everything about one task that its row leaves out: where it stands in a sentence, the agents on
- * it and the ways into its chat. Under the row on a phone, in the pane beside a wide list.
+ * Everything about one task that its row leaves out: where it stands in a sentence, its stages, the
+ * agents on it and the ways into its chat. Under the row on a phone, in the pane beside a wide list.
  */
 export function WorkDetail({
   context,
@@ -332,9 +401,10 @@ export function WorkDetail({
   const shell = useAtomValue(
     environmentThreadShells.quietThreadShellAtom({ environmentId, threadId: row.threadId }),
   );
-  const pr = shell
-    ? resolveThreadCurrentPullRequestLink(ownThreadPullRequests(assignmentChat(shell, row.task)))
-    : null;
+  const settle = useSettleTask(environmentId);
+  const live = row.queuedLaunch || row.archived ? null : shell;
+  const pr = workPullRequest(row, live);
+  const change = settle ? workTaskAction(node, live) : null;
   const summary = workSummary(node, useWorkFactContext(environmentId));
   const agents = workAgents(node, m);
   const earlier = (row.agents ?? []).slice(1);
@@ -359,6 +429,7 @@ export function WorkDetail({
             {summary}
           </Text>
         ) : null}
+        <StageTrack environmentId={environmentId} row={row} />
         {agents.map((agent) =>
           agent.agent === undefined ? null : (
             <View key={agent.key} layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -376,6 +447,7 @@ export function WorkDetail({
                   compact
                   tone="text"
                   label={m(msg("Open chat"))}
+                  accessibilityTitle={m(msg`Open reviewer chat for ${{ title: agent.what }}`)}
                   onPress={() =>
                     openThread({
                       environmentId,
@@ -399,22 +471,28 @@ export function WorkDetail({
             ))}
           </View>
         ) : null}
-        {owner ? (
-          <Text fontSize={size("footnote")} color={theme.muted} numberOfLines={0}>
-            {owner}
-          </Text>
-        ) : null}
       </View>
       <View
         layout={{ flexDirection: "row", flexWrap: "wrap", paddingLeft: Math.max(indent - 20, 0) }}
       >
         {!row.archived ? (
-          <Button compact tone="text" label={m(msg("Open chat"))} onPress={onOpen} />
+          <Button
+            compact
+            tone="text"
+            label={row.queuedLaunch ? m(msg("Open owner")) : m(msg("Open chat"))}
+            accessibilityTitle={
+              row.queuedLaunch
+                ? m(msg`Open owner of ${{ title: row.title }}`)
+                : m(msg`Open chat for ${{ title: row.title }}`)
+            }
+            onPress={onOpen}
+          />
         ) : unarchive ? (
           <Button
             compact
             tone="text"
             label={m(msg({ context: "verb, swipe action" })`Unarchive`)}
+            accessibilityTitle={m(msg`Unarchive ${{ title: row.title }}`)}
             onPress={() => void unarchive(row, onOpen)}
           />
         ) : null}
@@ -423,15 +501,62 @@ export function WorkDetail({
             compact
             tone="text"
             label={`#${pr.number}`}
+            accessibilityTitle={m(msg`Open pull request #${{ number: String(pr.number) }}`)}
             onPress={() =>
-              openThreadPullRequest(navigation, { environmentId, projectId: row.projectId }, pr.url)
+              openThreadPullRequest(
+                navigation,
+                { environmentId, projectId: row.projectId },
+                pr.target.url,
+              )
+            }
+          />
+        ) : null}
+        {settle && change ? (
+          <Button
+            compact
+            tone="text"
+            label={
+              change === "finish"
+                ? m(msg("Finish"))
+                : change === "reopen"
+                  ? m(msg("Reopen"))
+                  : m(msg("Wake"))
+            }
+            accessibilityTitle={
+              change === "finish"
+                ? m(msg`Finish ${{ title: row.title }}`)
+                : change === "reopen"
+                  ? m(msg`Reopen ${{ title: row.title }}`)
+                  : m(msg`Wake ${{ title: row.title }}`)
+            }
+            onPress={() => void settle(row.threadId, change)}
+          />
+        ) : null}
+        {owner && !row.queuedLaunch ? (
+          <Button
+            compact
+            tone="text"
+            label={owner}
+            accessibilityTitle={m(msg`Open owner of ${{ title: row.title }}`)}
+            onPress={() =>
+              openThread({
+                environmentId,
+                threadId: row.ownerThreadId,
+                title: row.ownerTitle ?? m(msg("Orchestrator")),
+                subtitle: context.project,
+              })
             }
           />
         ) : null}
       </View>
       {row.task ? <Delivery task={row.task} label={null} /> : null}
       {finished ? null : (
-        <WorkDependencies environmentId={environmentId} threadId={row.threadId} task={row.task} />
+        <WorkDependencies
+          environmentId={environmentId}
+          threadId={row.threadId}
+          task={row.task}
+          waitsOn={row.waitsOn}
+        />
       )}
       {row.queuedLaunch && !finished ? (
         <CancelLaunch environmentId={environmentId} threadId={row.threadId} title={row.title} />
@@ -546,6 +671,7 @@ export function AnswerBlock({
             compact
             tone="text"
             label={m(msg("Open chat"))}
+            accessibilityTitle={m(msg`Open request in ${{ title: task.title }}`)}
             onPress={() =>
               openThread({
                 environmentId: context.environmentId,
@@ -561,28 +687,27 @@ export function AnswerBlock({
   );
 }
 
-/** Collapsed until opened. A search or a state filter shows its rows, then it collapses again. */
+/** A group that folds. Closed, it still says what its tasks wait on. */
 export function FoldGroup({
   label,
   count,
+  digest,
   finished = false,
-  expanded,
-  onExpandedChange,
-  reveal,
+  open,
+  onOpenChange,
   children,
 }: {
   readonly label: string;
   readonly count: string;
+  readonly digest?: string;
   readonly finished?: boolean;
-  readonly expanded: boolean;
-  readonly onExpandedChange: (expanded: boolean) => void;
-  readonly reveal: boolean;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
   readonly children: ReactNode;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const size = useTextRoles();
-  const [hidden, setHidden] = useState(false);
-  const open = reveal ? !hidden : expanded;
   return (
     <WorkCard>
       <View
@@ -600,23 +725,30 @@ export function FoldGroup({
           size={20}
           color={toneColor(theme, finished ? "finished" : "waiting")}
         />
-        <Text
-          fontSize={size("body")}
-          fontWeight="medium"
-          color={theme.muted}
-          layout={{ flexShrink: 1 }}
-        >
+        <Text fontSize={size("body")} fontWeight="medium" color={theme.muted}>
           {label}
         </Text>
-        <Text fontSize={size("body")} color={theme.muted} layout={{ flex: 1 }}>
+        <Text fontSize={size("body")} color={theme.muted}>
           {count}
+        </Text>
+        <Text
+          fontSize={size("footnote")}
+          color={theme.muted}
+          numberOfLines={1}
+          layout={{ flex: 1 }}
+        >
+          {open ? "" : (digest ?? "")}
         </Text>
         <Icon name={open ? "chevron.down" : "chevron.right"} size={14} color={theme.chevron} />
         <MenuOverlay
-          accessibilityTitle={`${label} ${count}`}
+          accessibilityTitle={description(
+            `${label} ${count}`,
+            open ? null : digest,
+            open ? m(msg("Expanded")) : m(msg("Collapsed")),
+          )}
           items={[]}
           onSelect={() => {}}
-          onPress={() => (reveal ? setHidden(open) : onExpandedChange(!open))}
+          onPress={() => onOpenChange(!open)}
         />
       </View>
       {open ? children : null}

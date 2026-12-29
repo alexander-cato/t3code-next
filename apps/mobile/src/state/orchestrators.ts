@@ -1,10 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { orchestratorQueue } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import {
-  createEnvironmentPromptsAtom,
-  createProjectPromptsAtom,
-} from "@t3tools/client-runtime/project-work";
+import { createProjectPromptsAtom } from "@t3tools/client-runtime/project-work";
 import { createOrchestratorEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestrators";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
@@ -50,16 +47,15 @@ export const orchestratorEnvironment = createOrchestratorEnvironmentAtoms(connec
 
 /** Every open request in a project, with the tasks each is about. */
 export const projectPromptsAtom = createProjectPromptsAtom({
+  arrangementAtom: orchestratorEnvironment.arrangementAtom,
+  workAtom: orchestratorEnvironment.workAtom,
   projectStandingsAtom: orchestratorEnvironment.projectStandingsAtom,
   quietThreadShellAtom: environmentThreadShells.quietThreadShellAtom,
   requestRowsAtom: orchestratorRequestRowsAtom,
 });
 
-/** The open requests of every project with an orchestrator there, for the Global list. */
-export const environmentPromptsAtom = createEnvironmentPromptsAtom({
-  arrangementAtom: orchestratorEnvironment.arrangementAtom,
-  projectPromptsAtom,
-});
+export const environmentPromptsAtom = (environmentId: EnvironmentId, canWrite: boolean) =>
+  projectPromptsAtom({ environmentId }, canWrite);
 
 /** A global chat stays accessible without permission to create another one. */
 export const globalOrchestratorHostsAtom = Atom.make((get) => {

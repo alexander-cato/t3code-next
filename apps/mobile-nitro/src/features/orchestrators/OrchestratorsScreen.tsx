@@ -31,6 +31,7 @@ import { AuthOrchestrationReadScope, AuthSourceControlWriteScope } from "@t3tool
 import { type EnvironmentId, type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isGlobalOrchestratorThreadId,
+  ORCHESTRATOR_MAX_AGENT_LIMIT,
   type OrchestratorHistoryItem,
 } from "@t3tools/contracts/orchestrators";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -80,6 +81,7 @@ import {
 } from "./WorkDetails.tsx";
 import { GlobalWork } from "./GlobalWork.tsx";
 import { ProjectWork } from "./ProjectWork.tsx";
+import { SharedFiles } from "./SharedFiles.tsx";
 
 export function OrchestratorsScreen() {
   const ref = useRoute().params as DetailRoutes["Orchestrators"];
@@ -332,7 +334,10 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ScopedThreadRe
   if (!read) return <Note text={m(msg("Not available on this environment"))} />;
   if (!projectId) return <ThreadAgentFamily inspector={props?.inspector} />;
   return (
-    <ProjectWork projectRef={{ environmentId: thread.environmentId, projectId }}>
+    <ProjectWork
+      projectRef={{ environmentId: thread.environmentId, projectId }}
+      column={props?.inspector !== undefined}
+    >
       <ThreadAgentFamily key={threadKey(thread)} inspector={props?.inspector} embedded />
     </ProjectWork>
   );
@@ -371,6 +376,8 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
             work.some((item) => item.section === key) || (key === "progress" && queue.length > 0),
         ) ?? "inbox"),
   );
+  const [files, setFiles] = useState(false);
+  const canSetLimit = useAtomValue(orchestrators.setAgentLimit.permissionAtom(environmentId));
   const [search, setSearch] = useState("");
   const query = section === "history" ? search.trim().slice(0, 256) : "";
   const connected = useAtomValue(
@@ -397,6 +404,19 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
     setSearch("");
     setSection(next);
   };
+  if (files) return <SharedFiles thread={thread} onBack={() => setFiles(false)} />;
+  const agentLimit = global ? undefined : lead.agentLimit;
+  const changeLimit = async (next: number) => {
+    const result = await runAtomCommand(appAtomRegistry, orchestrators.setAgentLimit, {
+      environmentId,
+      input: { orchestratorThreadId: threadId, agentLimit: next },
+    });
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    void showAlert(
+      m(msg("Could not change how many agents work at once")),
+      errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("Try again.")),
+    );
+  };
   const activity: MenuItem = {
     id: "activity",
     title: m(msg("Show background activity")),
@@ -413,6 +433,31 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
           icon: "clock.arrow.circlepath",
           onPress: () => show("history"),
         },
+    {
+      id: "files",
+      title: m(msg({ context: "files an orchestrator shares with its agents" })`Shared files`),
+      icon: "folder",
+      onPress: () => setFiles(true),
+    },
+    ...(agentLimit === undefined
+      ? []
+      : [
+          {
+            id: "more",
+            title: m(msg("More agents at once")),
+            subtitle: m(msg`Agents at once: ${{ count: agentLimit }}`),
+            icon: "plus",
+            disabled: !connected || !canSetLimit || agentLimit >= ORCHESTRATOR_MAX_AGENT_LIMIT,
+            onPress: () => void changeLimit(agentLimit + 1),
+          },
+          {
+            id: "fewer",
+            title: m(msg("Fewer agents at once")),
+            icon: "minus",
+            disabled: !connected || !canSetLimit || agentLimit <= 1,
+            onPress: () => void changeLimit(agentLimit - 1),
+          },
+        ]),
     activity,
   ];
   // An older server has no project tasks, so its work stays in the sections it reports.
@@ -431,7 +476,7 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
   );
   if (supported && section !== "history")
     return global ? (
-      <GlobalWork environmentId={environmentId} menu={menu} onHistory={() => show("history")}>
+      <GlobalWork environmentId={environmentId} menu={menu}>
         <ThreadAgentFamily inspector={thread} embedded />
       </GlobalWork>
     ) : (

@@ -2,7 +2,13 @@ import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/base
 import {
   isOrchestratorThreadId,
   type ProjectTask,
+  type ProjectTaskCursor,
+  type ProjectTasksInput,
+  type ProjectTaskGroup,
+  projectTaskGroup,
   type ProjectTaskState,
+  type WorkOverview,
+  type WorkOverviewInput,
 } from "@t3tools/contracts/orchestrators";
 import {
   isWellKnownTaskStageKey,
@@ -12,19 +18,31 @@ import {
 
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
+import { isListedThreadLineage, linkOriginIsFenced } from "@t3tools/contracts/orchestrationV2";
+import { effectiveSnoozed } from "./state/threadSettled.ts";
+import { isWebUrl } from "@t3tools/shared/url";
+import { isThreadWorking } from "./state/threadInbox.ts";
+import { threadPullRequestKeysEqual } from "./threadPullRequests.ts";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural, type M } from "gt-i18n";
 
 import {
+  assignmentChat,
   orchestratorEvidenceLabel,
   orchestratorHubChats,
   type OrchestratorRequestRow,
+  type OrchestratorArrangement,
+  type OrchestratorWorkItem,
+  projectWorkPage,
+  sliceWorkPage,
   ownThreadPullRequests,
   type ProjectStanding,
   projectStandingKey,
   projectTaskReasonLabel,
+  projectTaskStateLabel,
   projectWorkStateLabel,
   type ProjectWorkRow,
   taskStageName,
@@ -54,6 +72,16 @@ export type WorkPrompt = WorkPromptSource &
 const pageUrl = (url: string) => url.replace(/[?#].*$/, "").replace(/\/+$/, "");
 
 /** Only links the decision carries relate it to a task. Nothing is read from its wording. */
+function eligible(chat: EnvironmentThreadShell, environmentId: EnvironmentId) {
+  return (
+    chat.environmentId === environmentId &&
+    chat.deletedAt === null &&
+    chat.archivedAt === null &&
+    !(chat.linkOrigin && linkOriginIsFenced(chat.linkOrigin)) &&
+    !effectiveSnoozed(chat, { now: DateTime.formatIso(DateTime.nowUnsafe()) })
+  );
+}
+
 function linkedTasks(
   links: ReadonlyArray<{ readonly url: string }>,
   environmentId: EnvironmentId,
@@ -68,7 +96,12 @@ function linkedTasks(
         thread.environmentId === null || thread.environmentId === environmentId
           ? shell(thread.threadId)
           : null;
-      if (chat && chat.deletedAt === null && !isOrchestratorThreadId(chat.id))
+      if (
+        chat &&
+        eligible(chat, environmentId) &&
+        isListedThreadLineage(chat.lineage) &&
+        !isOrchestratorThreadId(chat.id)
+      )
         found.set(chat.id, chat);
       continue;
     }
@@ -87,6 +120,11 @@ function linkedTasks(
 }
 
 export function createProjectPromptsAtom(input: {
+  readonly arrangementAtom: Atom.Atom<OrchestratorArrangement>;
+  readonly workAtom: (
+    ref: ScopedThreadRef,
+    canWrite: boolean,
+  ) => Atom.Atom<ReadonlyArray<OrchestratorWorkItem>>;
   readonly projectStandingsAtom: Atom.Atom<ReadonlyMap<string, ProjectStanding>>;
   readonly quietThreadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadShell | null>;
   readonly requestRowsAtom: (
@@ -96,33 +134,40 @@ export function createProjectPromptsAtom(input: {
   const family = Atom.family((key: string) => {
     const [environmentId, projectId, canWriteSourceControl] = JSON.parse(key) as [
       EnvironmentId,
-      ProjectId,
+      ProjectId | null,
       boolean,
     ];
     return Atom.make((get): ReadonlyArray<WorkPrompt> => {
-      const standing = get(input.projectStandingsAtom).get(
-        projectStandingKey({ environmentId, projectId }),
-      );
-      if (!standing) return [];
-      const asking = orchestratorHubChats(
-        standing,
-        standing.leadRequest ?? null,
-        canWriteSourceControl,
-      )["needs-you"];
-      const chats = Object.values(standing.chats).flat();
+      const host =
+        !projectId && get(input.arrangementAtom).globalByEnvironmentId.get(environmentId);
+      const global = host ? get(input.workAtom(host, canWriteSourceControl)) : [];
+      const standing = projectId
+        ? get(input.projectStandingsAtom).get(projectStandingKey({ environmentId, projectId }))
+        : undefined;
+      const asking = standing
+        ? orchestratorHubChats(standing, standing.leadRequest ?? null, canWriteSourceControl)[
+            "needs-you"
+          ]
+        : global.filter((item) => item.section === "inbox").map(({ chat }) => chat);
+      const chats = (
+        standing ? Object.values(standing.chats).flat() : global.map(({ chat }) => chat)
+      ).filter((chat) => eligible(chat, environmentId));
       const shell = (threadId: ThreadId) =>
         get(input.quietThreadShellAtom({ environmentId, threadId }));
       const prompts = new Map<string, WorkPrompt>();
       for (const chat of asking) {
+        if (!eligible(chat, environmentId)) continue;
         for (const request of get(input.requestRowsAtom(chat))) {
+          if (!eligible(request.source, environmentId)) continue;
           const ref = {
             environmentId: request.source.environmentId,
             threadId: request.source.id,
           };
-          const key = (id: string) => JSON.stringify([ref.environmentId, ref.threadId, id]);
+          const key = (kind: WorkPrompt["kind"], id: string) =>
+            JSON.stringify([ref.environmentId, ref.threadId, kind, id]);
           const own = [chat];
           for (const approval of request.approvals) {
-            const id = key(approval.requestId);
+            const id = key("approval", approval.requestId);
             prompts.set(id, {
               key: id,
               kind: "approval",
@@ -134,7 +179,7 @@ export function createProjectPromptsAtom(input: {
             });
           }
           for (const question of request.questions) {
-            const id = key(question.requestId);
+            const id = key("question", question.requestId);
             const linked = linkedTasks(
               question.decisionCard?.links ?? [],
               environmentId,
@@ -145,7 +190,7 @@ export function createProjectPromptsAtom(input: {
             prompts.set(id, { key: id, kind: "question", ref, chat, request, tasks, question });
           }
           if (request.requestCount > request.approvals.length + request.questions.length) {
-            const id = key(`open:${request.status.phase}`);
+            const id = key("open", request.status.phase);
             prompts.set(id, { key: id, kind: "open", ref, chat, request, tasks: own });
           }
         }
@@ -154,37 +199,9 @@ export function createProjectPromptsAtom(input: {
     }).pipe(Atom.setIdleTTL(0));
   });
   return (
-    project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
+    project: { readonly environmentId: EnvironmentId; readonly projectId?: ProjectId },
     canWriteSourceControl: boolean,
   ) => family(JSON.stringify([project.environmentId, project.projectId, canWriteSourceControl]));
-}
-
-/** The open requests of every project with an orchestrator in an environment, for the Global list. */
-export function createEnvironmentPromptsAtom(input: {
-  readonly arrangementAtom: Atom.Atom<{
-    readonly orchestrators: ReadonlyArray<{
-      readonly environmentId: EnvironmentId;
-      readonly projectId: ProjectId;
-    }>;
-  }>;
-  readonly projectPromptsAtom: ReturnType<typeof createProjectPromptsAtom>;
-}) {
-  const family = Atom.family((key: string) => {
-    const [environmentId, canWrite] = JSON.parse(key) as [EnvironmentId, boolean];
-    return Atom.make((get) => {
-      const prompts = new Map<ProjectId, ReadonlyArray<WorkPrompt>>();
-      for (const lead of get(input.arrangementAtom).orchestrators) {
-        if (lead.environmentId !== environmentId) continue;
-        prompts.set(
-          lead.projectId,
-          get(input.projectPromptsAtom({ environmentId, projectId: lead.projectId }, canWrite)),
-        );
-      }
-      return prompts;
-    }).pipe(Atom.setIdleTTL(0));
-  });
-  return (environmentId: EnvironmentId, canWrite: boolean) =>
-    family(JSON.stringify([environmentId, canWrite]));
 }
 
 const askedAt = (prompt: WorkPrompt) =>
@@ -287,7 +304,7 @@ function projectWorkSections(
   const term = query.trim().toLowerCase();
   const answers = new Map<string, { tasks: ProjectWorkRow[]; prompts: WorkPrompt[] }>();
   const asked = new Set<ThreadId>();
-  const asking = new Set<ThreadId>();
+  const seenRequests = new Set<string>();
   if (filter === "all" || filter === "needs-you") {
     for (const prompt of [...prompts].sort((a, b) => askedAt(a).localeCompare(askedAt(b)))) {
       if (
@@ -296,19 +313,27 @@ function projectWorkSections(
         ![prompt.chat, ...prompt.tasks].some(({ id }) => byId.has(id))
       )
         continue;
-      asking.add(prompt.chat.id);
+      if (seenRequests.has(prompt.key)) continue;
+      seenRequests.add(prompt.key);
+      const tasks = [...prompt.tasks];
+      if (
+        !tasks.length ||
+        (!isOrchestratorThreadId(prompt.chat.id) &&
+          !tasks.some((task) => task.id === prompt.chat.id))
+      )
+        tasks.unshift(prompt.chat);
       // Requests that share a task share a block, so the task has one row.
-      const ids = new Set(prompt.tasks.map((task) => task.id));
+      const ids = new Set(tasks.map((task) => task.id));
       const shared = [...answers].filter(([, { tasks }]) =>
         tasks.some(({ threadId }) => ids.has(threadId)),
       );
-      const [key, block] = shared[0] ?? [JSON.stringify([...ids]), { tasks: [], prompts: [] }];
+      const [key, block] = shared[0] ?? [prompt.key, { tasks: [], prompts: [] }];
       for (const [other, { tasks, prompts: earlier }] of shared.slice(1)) {
         block.tasks.push(...tasks);
         block.prompts.push(...earlier);
         answers.delete(other);
       }
-      for (const task of prompt.tasks) {
+      for (const task of tasks) {
         if (!asked.has(task.id)) block.tasks.push(promptTask(task, byId));
         asked.add(task.id);
       }
@@ -324,7 +349,13 @@ function projectWorkSections(
     if (asked.has(row.threadId)) continue;
     switch (row.state) {
       case "needs-you":
-        if (!asking.has(row.threadId)) answers.set(row.threadId, { tasks: [row], prompts: [] });
+        if (
+          !isOrchestratorThreadId(row.threadId) ||
+          ![...answers.values()].some((answer) =>
+            answer.prompts.some(({ chat }) => chat.id === row.threadId),
+          )
+        )
+          answers.set(JSON.stringify(["task", row.threadId]), { tasks: [row], prompts: [] });
         break;
       case "blocked":
         blocked.push(row);
@@ -395,8 +426,16 @@ export function taskStageMark(
   item: Pick<ProjectTask, "stage" | "state">,
   stages: ReadonlyArray<TaskStage>,
 ): TaskStageMark {
-  if (item.stage === undefined) return "none";
-  if (isWellKnownTaskStageKey(item.stage)) return STAGE_MARK[item.stage];
+  if (
+    (item.state === "archived" || item.state === "stopped") &&
+    (item.stage === "done" || item.stage === "released")
+  )
+    return "none";
+  if (!item.stage || stages.some(({ key, hidden }) => key === item.stage && hidden)) return "none";
+  if (isWellKnownTaskStageKey(item.stage))
+    return STAGE_MARK[item.stage] === "done" && item.state !== "complete"
+      ? "full"
+      : STAGE_MARK[item.stage];
   const before = stages
     .slice(
       0,
@@ -406,17 +445,44 @@ export function taskStageMark(
       ),
     )
     .findLast(({ key }) => isWellKnownTaskStageKey(key));
-  return before ? STAGE_MARK[before.key as WellKnownTaskStageKey] : "start";
+  return before && !before.hidden ? STAGE_MARK[before.key as WellKnownTaskStageKey] : "start";
 }
 
-/** A task in the list, with the agents that check it and the tasks that start when it finishes. */
+/** The track shows only visible steps. Stopping or archiving a task never completes a step. */
+export function workProgress(row: ProjectWorkRow, stages: readonly TaskStage[], m: M) {
+  const visible = stages.filter(
+    ({ key, hidden }) => !hidden && (key === row.stage || (key !== "queued" && key !== "released")),
+  );
+  const at = visible.findIndex(({ key }) => key === row.stage);
+  if (at < 0) return [];
+  const complete = successful(row);
+  return visible.map((stage, index) => ({
+    key: stage.key,
+    label: taskStageName(stage, m, stage.key === "done" && row.delivery === "merged"),
+    reached: index < at || (complete && index === at),
+    current: index === at && !complete,
+  }));
+}
+
+export function successful(row: ProjectWorkRow) {
+  return (
+    row.state === "complete" &&
+    row.reason !== "turn-ended" &&
+    !row.chatOnly &&
+    (!!row.delivery || row.stage === "done" || row.stage === "released")
+  );
+}
+
+/** A task with its dedicated reviewers and immediate dependents. */
 export interface WorkNode {
   readonly row: ProjectWorkRow;
-  /** Tasks whose plan says they review or check this one. They read as its agents, not as rows. */
+  /** Active dedicated reviews whose original assignment is still visible. */
   readonly helpers: ReadonlyArray<ProjectWorkRow>;
   readonly kids: ReadonlyArray<WorkNode>;
   /** How it follows the row it hangs under. */
-  readonly follows?: "next" | "then" | "answer";
+  readonly follows?: "next" | "then" | "dependency";
+  readonly directDependents?: number;
+  readonly needsYou?: true;
 }
 
 const isFinished = ({ state }: ProjectWorkRow) =>
@@ -437,21 +503,56 @@ export function workTree(
   );
   const helpers = new Map<ThreadId, ProjectWorkRow[]>();
   const helping = new Set<ThreadId>();
-  for (const row of rows) {
-    const target = row.task?.helps;
-    if (!target || target === row.threadId || !open.has(target)) continue;
-    if (pinned.has(row.threadId) || isLoud(row)) continue;
+  const dependencies = new Map<ThreadId, number>();
+  for (const row of open.values()) {
+    for (const id of new Set(row.task?.dependsOn)) {
+      if (id !== row.threadId) dependencies.set(id, (dependencies.get(id) ?? 0) + 1);
+    }
+  }
+  const reviewers = new Set(rows.flatMap((row) => row.reviewOf ?? []));
+  for (const row of open.values()) {
+    const target = row.reviewOf && open.get(row.reviewOf);
+    if (
+      !target ||
+      target.reviewOf ||
+      !target.task ||
+      target.queuedLaunch ||
+      target.threadId === row.threadId ||
+      target.projectId !== row.projectId ||
+      target.ownerThreadId !== row.ownerThreadId ||
+      target.ownerThreadId === target.threadId ||
+      pinned.has(target.threadId) ||
+      pinned.has(row.threadId) ||
+      row.state !== "working" ||
+      row.queuedLaunch ||
+      !row.agents?.length ||
+      row.task?.dependsOn?.length ||
+      row.task?.waitFor ||
+      row.task?.missingDependency ||
+      dependencies.has(row.threadId) ||
+      reviewers.has(row.threadId) ||
+      !(
+        target.state === "working" ||
+        ((target.state === "waiting" || target.state === "ready") && target.reason === "review")
+      )
+    )
+      continue;
     helping.add(row.threadId);
-    helpers.set(target, [...(helpers.get(target) ?? []), row]);
+    helpers.set(target.threadId, [...(helpers.get(target.threadId) ?? []), row]);
   }
   const parent = new Map<ThreadId, ThreadId>();
   for (const row of open.values()) {
     if (helping.has(row.threadId) || pinned.has(row.threadId) || isLoud(row)) continue;
-    if (row.reason !== "dependencies") continue;
-    const on = row.task?.dependsOn?.find(
-      (id) => id !== row.threadId && open.has(id) && !helping.has(id),
-    );
-    if (on) parent.set(row.threadId, on);
+    if (row.reason !== "dependencies" || row.task?.waitFor || row.task?.missingDependency) continue;
+    const ids = [...new Set(row.task?.dependsOn)];
+    const on = ids.length === 1 && ids[0] ? open.get(ids[0]) : undefined;
+    if (
+      on &&
+      on.projectId === row.projectId &&
+      on.threadId !== row.threadId &&
+      !helping.has(on.threadId)
+    )
+      parent.set(row.threadId, on.threadId);
   }
   // A cycle has no top row, so its members stay flat.
   for (const id of Array.from(parent.keys())) {
@@ -469,23 +570,25 @@ export function workTree(
     const on = parent.get(row.threadId);
     if (on) children.set(on, [...(children.get(on) ?? []), row]);
   }
-  const build = (row: ProjectWorkRow, depth: number, answer: boolean): WorkNode[] => {
-    const below = (children.get(row.threadId) ?? []).flatMap((kid) => build(kid, depth + 1, false));
+  const build = (row: ProjectWorkRow, depth: number): WorkNode[] => {
+    const below = (children.get(row.threadId) ?? []).flatMap((kid) => build(kid, depth + 1));
     const node: WorkNode = {
       row,
       helpers: helpers.get(row.threadId) ?? [],
       kids: depth < 2 ? below : [],
-      ...(depth === 0 ? {} : { follows: answer ? "answer" : depth === 1 ? "next" : "then" }),
+      directDependents: dependencies.get(row.threadId) ?? 0,
+      ...(pinned.has(row.threadId) ? { needsYou: true as const } : {}),
+      ...(depth === 0 ? {} : { follows: depth > 2 ? "dependency" : depth === 1 ? "next" : "then" }),
     };
     return depth < 2 ? [node] : [node, ...below];
   };
   return rows
     .filter((row) => !helping.has(row.threadId) && !parent.has(row.threadId))
     .map((row) => {
-      const [node] = build(row, 0, false);
+      const [node] = build(row, 0);
       const asks = row.state === "needs-you" || pinned.has(row.threadId);
       return asks
-        ? { ...node!, kids: node!.kids.map((kid) => ({ ...kid, follows: "answer" as const })) }
+        ? { ...node!, kids: node!.kids.map((kid) => ({ ...kid, follows: "dependency" as const })) }
         : node!;
     });
 }
@@ -501,7 +604,8 @@ const WAITING_ON = {
   dependencies: msg({ context: "what tasks wait on, in a list" })`another task`,
   "usage-reset": msg({ context: "what tasks wait on, in a list" })`a usage reset`,
   agents: msg({ context: "what tasks wait on, in a list" })`another chat`,
-  queued: msg({ context: "what tasks wait on, in a list" })`a free agent`,
+  queued: msg("Queued"),
+  held: msg("Queue paused"),
   snoozed: msg({ context: "what tasks wait on, in a list" })`a snooze`,
 } as const;
 
@@ -509,7 +613,10 @@ const WAITING_ON = {
 function waitingDigest(nodes: ReadonlyArray<WorkNode>, m: M) {
   const counts = new Map<keyof typeof WAITING_ON, number>();
   for (const { row } of nodes) {
-    const key = row.state === "queued" || row.state === "snoozed" ? row.state : row.reason;
+    const key =
+      row.state === "snoozed"
+        ? row.state
+        : (row.reason ?? (row.state === "queued" ? row.state : null));
     if (key && key in WAITING_ON) {
       const known = key as keyof typeof WAITING_ON;
       counts.set(known, (counts.get(known) ?? 0) + 1);
@@ -539,11 +646,21 @@ export function workView(
   const asked = new Set(
     sections.answers.flatMap(({ tasks }) => tasks.map((task) => task.threadId)),
   );
-  const nodes = new Map(workTree(rows, asked).map((node) => [node.row.threadId, node] as const));
+  const visibleRows = [
+    ...sections.answers.flatMap(({ tasks }) => tasks),
+    ...sections.blocked,
+    ...sections.working,
+    ...sections.waiting.flatMap(({ rows }) => rows),
+    ...sections.finished,
+  ];
+  const nodes = new Map(
+    workTree(visibleRows, asked).map((node) => [node.row.threadId, node] as const),
+  );
   const top = (group: ReadonlyArray<ProjectWorkRow>) =>
     group.flatMap((row) => nodes.get(row.threadId) ?? []);
   const leaf = (row: ProjectWorkRow): WorkNode => ({ row, helpers: [], kids: [] });
-  const waiting = top(sections.waiting.flatMap((group) => group.rows));
+  const idle = top(sections.waiting.flatMap((group) => group.rows));
+  const waiting = idle.filter((node) => !node.helpers.length);
   const size = (list: ReadonlyArray<WorkNode>): number =>
     list.reduce((sum, node) => sum + 1 + size(node.kids), 0);
   const finished = sections.finished;
@@ -554,39 +671,46 @@ export function workView(
     })),
     answerCount: sections.answerCount,
     blocked: top(sections.blocked),
-    working: top(sections.working),
+    working: [...top(sections.working), ...idle.filter((node) => node.helpers.length)],
     waiting,
     waitingCount: size(waiting),
     waitingDigest: waitingDigest(waiting, m),
     waitingOpen: sections.answers.length === 0 && size(waiting) <= WAITING_OPEN_LIMIT,
-    done: finished.filter((row) => row.state === "complete").map(leaf),
-    otherOutcomes: finished.filter((row) => row.state !== "complete").map(leaf),
+    done: finished.filter(successful).map(leaf),
+    otherOutcomes: finished.filter((row) => !successful(row)).map(leaf),
     empty: rows.length === 0 && sections.answers.length === 0,
   };
 }
 
 export type WorkView = ReturnType<typeof workView>;
 
+function flattenNodes(list: ReadonlyArray<WorkNode>): WorkNode[] {
+  return list.flatMap((node) => [node, ...flattenNodes(node.kids)]);
+}
+
 /** Every row in the order it is drawn, for keyboard movement and for finding the selected task. */
-export function workViewNodes(view: WorkView): ReadonlyArray<WorkNode> {
-  const flat = (list: ReadonlyArray<WorkNode>): WorkNode[] =>
-    list.flatMap((node) => [node, ...flat(node.kids)]);
-  return flat([
+export function workViewNodes(
+  view: WorkView,
+  waitingOpen = true,
+  finishedOpen = true,
+): ReadonlyArray<WorkNode> {
+  return flattenNodes([
     ...view.answers.flatMap(({ nodes }) => nodes),
     ...view.blocked,
     ...view.working,
-    ...view.waiting,
-    ...view.done,
-    ...view.otherOutcomes,
+    ...(waitingOpen ? view.waiting : []),
+    ...(finishedOpen ? [...view.done, ...view.otherOutcomes] : []),
   ]);
 }
 
 /** The header's standing line: "2 need you" and, once something shipped, "3 shipped today". */
-export function workStanding(need: number, shipped: number | undefined, m: M) {
+export function workStanding(need: number, shipped: number | undefined, m: M, complete = true) {
   return {
     need:
       need === 0
-        ? m(msg("Nothing needs you"))
+        ? complete
+          ? m(msg("Nothing needs you"))
+          : ""
         : m(
             msg`${plural({ count: need }, { one: part`${{ count: need }} needs you`, other: part`${{ count: need }} need you` })}`,
           ),
@@ -635,7 +759,7 @@ function helperLabel(node: WorkNode, { m, agentName }: WorkFactContext) {
   const helper = node.helpers.find((row) => !isFinished(row));
   if (!helper) return null;
   const agent = helper.agents?.[0] && agentName(helper.agents[0]);
-  return agent ? m(msg`Review by ${{ agent }}`) : helper.title;
+  return agent ? m(msg`Review by ${{ agent }}`) : m(msg("Review in progress"));
 }
 
 /** A row sits under "Waiting" already, so its fact names only what it waits on. */
@@ -663,8 +787,9 @@ export function workFact(node: WorkNode, context: WorkFactContext): WorkFact | n
     return { text: m(msg({ context: "the task that starts next" })`Next`) };
   if (node.follows === "then")
     return { text: m(msg({ context: "the task after the next" })`Then`) };
-  if (node.follows === "answer") return { text: m(msg("After your answer")) };
-  const ago = formatRelativeTimeLabel(row.updatedAt, m, now);
+  if (node.follows === "dependency" && !row.waitsOn?.length)
+    return { text: m(msg("Another task")) };
+  const ago = row.deliveredAt ? formatRelativeTimeLabel(row.deliveredAt, m, now) : null;
   const dated = (text: string) => (ago ? `${text} · ${ago}` : text);
   switch (row.state) {
     case "needs-you":
@@ -690,22 +815,29 @@ export function workFact(node: WorkNode, context: WorkFactContext): WorkFact | n
       const helper = helperLabel(node, context);
       if (helper && row.stage === "review") return { text: helper };
       const stage = stageLabel(row, m) ?? projectWorkStateLabel(row, m);
-      const elapsed = row.since ? formatCompactRelativeTime(row.since, m, now) : "";
+      const elapsed =
+        row.since && Date.parse(row.since) <= now
+          ? formatCompactRelativeTime(row.since, m, now)
+          : "";
       return { text: elapsed ? `${stage} · ${elapsed}` : stage };
     }
     case "complete":
+      if (row.reason === "turn-ended" || row.chatOnly)
+        return { text: projectTaskReasonLabel("turn-ended", m) };
       return {
         text: dated(
           row.delivery === "merged" && number !== undefined
             ? m(msg`Merged #${{ number }}`)
             : row.delivery
               ? orchestratorEvidenceLabel(row.delivery, m)
-              : m(msg({ context: "a finished task" })`Done`),
+              : (stageLabel(row, m) ?? projectWorkStateLabel(row, m)),
         ),
       };
     case "stopped":
     case "archived":
-      return { text: dated(projectWorkStateLabel(row, m)) };
+      return {
+        text: row.reason ? projectTaskReasonLabel(row.reason, m) : projectWorkStateLabel(row, m),
+      };
     case "snoozed":
       return {
         text: row.snoozedUntil
@@ -735,7 +867,7 @@ export function workFact(node: WorkNode, context: WorkFactContext): WorkFact | n
     case "merge":
       return {
         text:
-          number === undefined ? m(msg("Ready to merge")) : m(msg`Ready to merge #${{ number }}`),
+          number === undefined ? m(msg("Awaiting merge")) : m(msg`Awaiting merge #${{ number }}`),
       };
     case "usage-reset":
       if (!row.resetAt) break;
@@ -743,26 +875,65 @@ export function workFact(node: WorkNode, context: WorkFactContext): WorkFact | n
     case "dependencies": {
       const first = row.waitsOn?.[0];
       if (!first) break;
-      const more = (row.waitsOn?.length ?? 1) - 1;
+      const title = first.projectTitle ? `${first.projectTitle} · ${first.title}` : first.title;
+      const more = (row.task?.dependsOn?.length ?? row.waitsOn?.length ?? 1) - 1;
       return {
         text: more
-          ? m(msg`After ${{ title: first.title }} and ${{ count: more }} more`)
-          : m(msg`After ${{ title: first.title }}`),
+          ? m(msg`Depends on ${{ title }} and ${{ count: more }} more`)
+          : m(msg`Depends on ${{ title }}`),
       };
     }
     default:
       break;
   }
-  const helper = helperLabel(node, context);
-  if (helper) return { text: helper };
   if (row.reason && row.reason in SHORT_REASON)
     return { text: m(SHORT_REASON[row.reason as keyof typeof SHORT_REASON]) };
   return {
-    text:
-      row.reason && row.reason !== "turn-ended"
-        ? projectTaskReasonLabel(row.reason, m)
-        : (stageLabel(row, m) ?? projectWorkStateLabel(row, m)),
+    text: row.reason
+      ? projectTaskReasonLabel(row.reason, m)
+      : (stageLabel(row, m) ?? projectWorkStateLabel(row, m)),
   };
+}
+
+/** A fact and its action name the same PR even if the chat has several. */
+export function workPullRequest(row: ProjectWorkRow, chat: EnvironmentThreadShell | null) {
+  const links = chat ? ownThreadPullRequests(assignmentChat(chat, row.task)) : [];
+  const target = row.pullRequest ?? (links.length === 1 ? links[0] : undefined);
+  if (!target || !isWebUrl(target.url)) return null;
+  const { host, repository, number, url } = target;
+  const snapshot = links.find((link) => threadPullRequestKeysEqual(link, target))?.snapshot;
+  return {
+    number,
+    title: snapshot?.title ?? null,
+    state: snapshot?.state ?? null,
+    isDraft: snapshot?.isDraft ?? false,
+    target: { projectId: row.projectId, host, repository, number, url },
+  };
+}
+
+export function workTaskAction(node: WorkNode, chat: EnvironmentThreadShell | null) {
+  const { row } = node;
+  if (
+    node.needsYou ||
+    row.state === "needs-you" ||
+    row.archived ||
+    row.queuedLaunch ||
+    row.creation ||
+    isOrchestratorThreadId(row.threadId) ||
+    row.state === "working" ||
+    row.state === "queued" ||
+    (chat &&
+      (isThreadWorking(chat) ||
+        chat.hasPendingApprovals ||
+        chat.hasPendingUserInput ||
+        chat.pendingSubagentRequest ||
+        chat.pendingGuestMessageCount ||
+        (chat.linkOrigin && linkOriginIsFenced(chat.linkOrigin))))
+  )
+    return null;
+  if (row.state === "snoozed") return "wake";
+  if (isFinished(row)) return "reopen";
+  return chat ? "finish" : null;
 }
 
 /** The agents on a task: whoever works in its chat, then the ones that check it. */
@@ -783,7 +954,10 @@ export function workAgents(node: WorkNode, m: M): ReadonlyArray<WorkAgent> {
     key: row.threadId,
     threadId: row.queuedLaunch ? row.ownerThreadId : row.threadId,
     agent: row.agents?.[0],
-    what: stageLabel(row, m) ?? projectWorkStateLabel(row, m),
+    what:
+      row.state === "working"
+        ? (stageLabel(row, m) ?? projectWorkStateLabel(row, m))
+        : projectWorkStateLabel(row, m),
     active: row.state === "working",
     queued: row.queuedLaunch === true,
   };
@@ -800,7 +974,7 @@ export function workAgents(node: WorkNode, m: M): ReadonlyArray<WorkAgent> {
   ];
 }
 
-/** One or two sentences for the selected task: where it stands, then what starts when it is done. */
+/** State and remaining gates, independent of the row's place in a dependency chain. */
 export function workSummary(node: WorkNode, context: WorkFactContext) {
   const { m, now } = context;
   const { row } = node;
@@ -808,18 +982,21 @@ export function workSummary(node: WorkNode, context: WorkFactContext) {
   if (row.state === "working" && row.since) {
     const stage = stageLabel(row, m) ?? projectWorkStateLabel(row, m);
     const elapsed = formatCompactRelativeTime(row.since, m, now);
-    parts.push(m(msg`${{ stage }} for ${{ elapsed }}.`));
+    parts.push(elapsed ? m(msg`${{ stage }} for ${{ elapsed }}.`) : stage);
   } else if (row.state === "needs-you") {
-    parts.push(m(msg("It continues once you answer.")));
+    parts.push(row.reason ? projectTaskReasonLabel(row.reason, m) : projectWorkStateLabel(row, m));
   } else {
-    const fact = workFact({ ...node, kids: [] }, context);
+    const { follows: _, ...detail } = node;
+    const fact = workFact(detail, context);
     if (fact) parts.push(`${fact.text}.`);
   }
-  const count = node.kids.reduce((sum, kid) => sum + 1 + kid.kids.length, 0);
+  const wait = row.task?.waitFor;
+  if (wait && row.reason !== wait && !isFinished(row)) parts.push(projectTaskReasonLabel(wait, m));
+  const count = node.directDependents ?? node.kids.length;
   if (count)
     parts.push(
       m(
-        msg`${plural({ count }, { one: part`${{ count }} task starts when it finishes.`, other: part`${{ count }} tasks start when it finishes.` })}`,
+        msg`${plural({ count }, { one: part`${{ count }} task depends on this.`, other: part`${{ count }} tasks depend on this.` })}`,
       ),
     );
   return parts.join(" ");
@@ -833,52 +1010,243 @@ export interface GlobalWorkProject {
   readonly waiting: ReadonlyArray<WorkNode>;
   readonly waitingCount: number;
   readonly waitingDigest: string;
-  /** The server holds more open tasks than it sent. */
-  readonly more: boolean;
+  readonly finished: ReadonlyArray<WorkNode>;
 }
 
-/**
- * Global Work, in the project view's words: everything that needs the user first, then each
- * project with its blocked and working tasks, and the projects where nothing moves last.
- */
-export function globalWork(
-  projects: ReadonlyArray<{
-    readonly projectId: ProjectId;
-    readonly rows: ReadonlyArray<ProjectWorkRow>;
-    readonly prompts: ReadonlyArray<WorkPrompt>;
-    readonly shipped: number;
-    readonly more: boolean;
-  }>,
+export type WorkFilter = "all" | ProjectTaskState | "shipped" | "finished" | "finished-today";
+
+export function workFilterLabel(filter: WorkFilter, m: M) {
+  switch (filter) {
+    case "all":
+      return "";
+    case "shipped":
+      return m(msg("Shipped today"));
+    case "finished":
+      return m(msg("Finished"));
+    case "finished-today":
+      return m(msg("Finished today"));
+    default:
+      return projectTaskStateLabel(filter, m);
+  }
+}
+
+export interface WorkBrowse {
+  readonly query: string;
+  readonly filter: WorkFilter;
+  readonly pages: readonly ProjectTaskCursor[];
+}
+export const initialWorkBrowse: WorkBrowse = { query: "", filter: "all", pages: [] };
+
+function workFilterInput(filter: WorkFilter, since: string) {
+  switch (filter) {
+    case "all":
+    case "finished":
+      return {};
+    case "shipped":
+      return { deliveredSince: since };
+    case "finished-today":
+      return { finishedSince: since };
+    default:
+      return { state: filter };
+  }
+}
+
+export function projectWorkInput(
+  projectId: ProjectId,
+  group: ProjectTaskGroup,
+  browse: WorkBrowse,
+  today: string,
+) {
+  const { filter, query, pages } = browse;
+  const cursor = pages.at(-1);
+  const selection = workFilterInput(filter, today);
+  const matches =
+    filter === "all" ||
+    (selection.state
+      ? projectTaskGroup(selection.state) === group
+      : filter === "shipped"
+        ? group === "open"
+        : group === "finished");
+  const input: ProjectTasksInput = {
+    projectId,
+    query: query.trim().slice(0, 256),
+    ...(cursor ? { cursor } : {}),
+    ...(group === "open" || filter !== "all" ? { shippedSince: today } : {}),
+    ...(filter !== "shipped" ? { group } : {}),
+    ...selection,
+  };
+  return { matches, input };
+}
+
+export function projectWorkView(
+  current: readonly ProjectWorkRow[],
+  closed: readonly ProjectWorkRow[],
+  prompts: readonly WorkPrompt[],
+  query: string,
+  filter: WorkFilter,
   m: M,
 ) {
-  const answers: (WorkView["answers"][number] & { readonly projectId: ProjectId })[] = [];
-  const active: GlobalWorkProject[] = [];
+  const seen = new Set(current.map((row) => row.threadId));
+  const rows = [...current, ...closed.filter((row) => !seen.has(row.threadId))];
+  return workView(
+    rows,
+    promptsForRows(prompts, rows, filter === "all" || filter === "needs-you"),
+    query,
+    m,
+  );
+}
+
+function promptsForRows(
+  prompts: readonly WorkPrompt[],
+  rows: readonly ProjectWorkRow[],
+  all: boolean,
+) {
+  if (all) return prompts;
+  const ids = new Set(rows.map((row) => row.threadId));
+  return prompts.filter(
+    (prompt) => ids.has(prompt.chat.id) || prompt.tasks.some((task) => ids.has(task.id)),
+  );
+}
+
+export function overviewInput(browse: WorkBrowse, shippedSince: string): WorkOverviewInput {
+  const cursor = browse.pages.at(-1);
+  return {
+    query: browse.query.trim().slice(0, 256),
+    shippedSince,
+    ...workFilterInput(browse.filter, shippedSince),
+    ...(cursor ? { cursor } : {}),
+  };
+}
+
+export function globalWork(
+  {
+    environmentId,
+    input,
+    projectIds,
+    data,
+    standings,
+    arrangement,
+    canWrite,
+    prompts,
+  }: {
+    readonly environmentId: EnvironmentId;
+    readonly input: WorkOverviewInput;
+    readonly projectIds: readonly ProjectId[];
+    readonly data: WorkOverview | null;
+    readonly standings: ReadonlyMap<string, ProjectStanding>;
+    readonly arrangement: OrchestratorArrangement;
+    readonly canWrite: boolean;
+    readonly prompts: readonly WorkPrompt[];
+  },
+  m: M,
+) {
+  const counts = new Map(
+    data?.projects.map(({ projectId, shipped }) => [projectId, shipped] as const),
+  );
+  const ids = new Set(data ? counts.keys() : projectIds);
+  if (!data) {
+    for (const lead of arrangement.orchestrators)
+      if (lead.environmentId === environmentId) ids.add(lead.projectId);
+  }
+  const rows = new Map<ThreadId, ProjectWorkRow>();
+  const query = input.query ?? "";
+  const filtered = !!query || !!input.deliveredSince || !!input.finishedSince || !!input.state;
+  const byProject = Arr.groupBy(data?.items ?? [], (row) => row.projectId);
+  const leads = Arr.groupBy(arrangement.orchestrators, (lead) => lead.projectId);
+  for (const projectId of ids) {
+    const page = projectWorkPage(
+      environmentId,
+      {
+        ...input,
+        projectId,
+        query,
+        ...(input.finishedSince
+          ? { group: "finished" as const }
+          : !filtered
+            ? { group: "open" as const }
+            : {}),
+      },
+      data ? { items: byProject[projectId] ?? [], nextCursor: data.nextCursor } : null,
+      standings,
+      arrangement,
+      canWrite,
+      [],
+      undefined,
+      undefined,
+      leads[projectId] ?? [],
+    );
+    for (const row of page.items) {
+      if (!rows.has(row.threadId) || !row.queuedLaunch) rows.set(row.threadId, row);
+    }
+  }
+  // Blend live chats before slicing. A local row can move even a full server page's tail.
+  const { items, nextCursor } = sliceWorkPage([...rows.values()], data?.nextCursor ?? null);
+  const includeAll =
+    !input.deliveredSince && !input.finishedSince && (!input.state || input.state === "needs-you");
+  const view = workView(items, promptsForRows(prompts, items, includeAll), query, m);
+  const grouped = (nodes: readonly WorkNode[]) => Arr.groupBy(nodes, (node) => node.row.projectId);
+  const visibleWait = ({ row }: WorkNode) =>
+    filtered || row.waitsOn?.some((task) => task.projectId !== row.projectId);
+  const movingByProject = grouped([
+    ...view.blocked,
+    ...view.working,
+    ...view.waiting.filter(visibleWait),
+  ]);
+  const waitingByProject = grouped(view.waiting.filter((node) => !visibleWait(node)));
+  const finishedByProject = grouped([...view.done, ...view.otherOutcomes]);
+  const asked = new Set(
+    view.answers.flatMap((answer) => answer.tasks.map(({ projectId }) => projectId)),
+  );
+  const complete = !!data && !filtered && !nextCursor && !input.cursor;
+  const projects: GlobalWorkProject[] = [];
   const quiet: ProjectId[] = [];
-  let answerCount = 0;
-  let shipped = 0;
-  for (const project of projects) {
-    const view = workView(project.rows, project.prompts, "", m);
-    for (const answer of view.answers) answers.push({ ...answer, projectId: project.projectId });
-    answerCount += view.answerCount;
-    shipped += project.shipped;
-    const moving = [...view.blocked, ...view.working];
-    if (!moving.length && !view.waiting.length && !view.answers.length && !project.shipped) {
-      quiet.push(project.projectId);
+  for (const projectId of ids) {
+    const moving = movingByProject[projectId] ?? [];
+    const waiting = waitingByProject[projectId] ?? [];
+    const finished = finishedByProject[projectId] ?? [];
+    const shipped = counts.get(projectId) ?? 0;
+    if (!moving.length && !waiting.length && !finished.length && !(complete && shipped)) {
+      if (complete && !asked.has(projectId)) quiet.push(projectId);
       continue;
     }
-    active.push({
-      projectId: project.projectId,
-      shipped: project.shipped,
+    projects.push({
+      projectId,
+      shipped,
       moving,
-      waiting: view.waiting,
-      waitingCount: view.waitingCount,
-      waitingDigest: view.waitingDigest,
-      more: project.more,
+      waiting,
+      finished,
+      waitingCount: flattenNodes(waiting).length,
+      waitingDigest: waitingDigest(waiting, m),
     });
   }
-  // Projects with something moving come before ones that only wait.
-  active.sort((a, b) => Number(b.moving.length > 0) - Number(a.moving.length > 0));
-  return { answers, answerCount, projects: active, quiet, shipped };
+  projects.sort((a, b) => Number(b.moving.length > 0) - Number(a.moving.length > 0));
+  return {
+    answers: view.answers,
+    answerCount: view.answerCount,
+    projects,
+    quiet,
+    shipped: data ? [...counts.values()].reduce((sum, count) => sum + count, 0) : undefined,
+    nextCursor,
+    complete,
+  };
 }
 
 export type GlobalWork = ReturnType<typeof globalWork>;
+
+export function globalWorkNodes(work: GlobalWork, expanded: ReadonlySet<ProjectId>) {
+  return flattenNodes([
+    ...work.answers.flatMap(({ nodes }) => nodes),
+    ...work.projects.flatMap(({ projectId, moving, waiting, finished }) => [
+      ...moving,
+      ...(expanded.has(projectId) ? waiting : []),
+      ...finished,
+    ]),
+  ]);
+}
+
+export function toggleWorkProject(expanded: ReadonlySet<ProjectId>, id: ProjectId) {
+  const next = new Set(expanded);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  return next;
+}

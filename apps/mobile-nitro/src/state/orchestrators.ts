@@ -3,17 +3,14 @@ import {
   chatTaskStage,
   createOrchestratorRequestRowsAtom,
 } from "@t3tools/client-runtime/orchestrator-presentation";
-import {
-  createEnvironmentPromptsAtom,
-  createProjectPromptsAtom,
-} from "@t3tools/client-runtime/project-work";
+import { createProjectPromptsAtom } from "@t3tools/client-runtime/project-work";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { createOrchestratorEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestrators";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { isGlobalOrchestratorThreadId } from "@t3tools/contracts/orchestrators";
-import { type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveTaskStages } from "@t3tools/shared/taskStages";
@@ -59,16 +56,15 @@ export const orchestratorRequestRowsAtom = createOrchestratorRequestRowsAtom({
 
 /** Every open request in a project, with the tasks each is about. */
 export const projectPromptsAtom = createProjectPromptsAtom({
+  arrangementAtom: orchestrators.arrangementAtom,
+  workAtom: orchestrators.workAtom,
   projectStandingsAtom: orchestrators.projectStandingsAtom,
   quietThreadShellAtom: environmentThreadShells.quietThreadShellAtom,
   requestRowsAtom: orchestratorRequestRowsAtom,
 });
 
-/** The open requests of every project with an orchestrator there, for the Global list. */
-export const environmentPromptsAtom = createEnvironmentPromptsAtom({
-  arrangementAtom: orchestrators.arrangementAtom,
-  projectPromptsAtom,
-});
+export const environmentPromptsAtom = (environmentId: EnvironmentId, canWrite: boolean) =>
+  projectPromptsAtom({ environmentId }, canWrite);
 
 export function useOrchestratorOwnedThreadTitle(ref: ScopedThreadRef) {
   return useAtomValue(orchestrators.arrangementAtom, ({ ownedThreadTitleByKey }) =>

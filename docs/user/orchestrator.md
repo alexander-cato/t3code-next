@@ -20,7 +20,7 @@ Open **Work** in the global or project orchestrator to see what needs attention.
 
 The global orchestrator lists every project with the same rows. Requests from all projects come first, each with its project's name. Each project then shows its blocked and working tasks, and one line for what waits there. Projects where nothing moves are named in a line at the end.
 
-The **⋯** menu holds the rest. **Finished work and history** searches past work, and recently delivered items highlight outcomes with evidence. **Shared files** opens the orchestrator's Context folder. **Agents at once** and **Show background activity** are there too.
+The **⋯** menu holds the rest. **Finished work and history** searches past work, and recently delivered items highlight outcomes with evidence. **Shared files** opens the orchestrator's Context folder. **Show background activity** is there too, and a project orchestrator also has **Agents at once**.
 
 ### Web and desktop
 

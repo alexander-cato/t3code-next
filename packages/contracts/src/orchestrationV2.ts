@@ -691,6 +691,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** The lifecycle stage its agent or the user last reported. Clients derive the rest from facts. */
   stage: Schema.optional(Schema.NullOr(TaskStageKey)),
+  stageStartedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   /** When the last result before the latest quiet scheduled runs came in. Read only while `latestRunQuiet`. */

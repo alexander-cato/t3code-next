@@ -1,58 +1,71 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused } from "@react-navigation/native";
-import { projectWorkPage } from "@t3tools/client-runtime/orchestrator-presentation";
 import {
   globalWork,
+  globalWorkNodes,
   type GlobalWorkProject,
+  initialWorkBrowse,
+  overviewInput,
   startOfToday,
-  type WorkNode,
+  toggleWorkProject,
+  type WorkFilter,
   workStanding,
 } from "@t3tools/client-runtime/project-work";
 import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProjectTaskState } from "@t3tools/contracts/orchestrators";
 import { useGT, useMessages } from "gt-react-native";
-import { type ReactNode, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { type ReactNode, useRef, useState } from "react";
+import { Pressable, ScrollView, type TextInputInstance, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListSection } from "../../components/ui/ListSection";
+import { SearchField } from "../../components/ui/SearchField";
 import { useAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
 import { useProjects } from "../../state/entities";
 import { environmentPromptsAtom, orchestratorEnvironment } from "../../state/orchestrators";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
+import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
 import {
   LIST_WIDTH,
+  LoadError,
   NeedsYou,
+  Pager,
   Standing,
   TWO_PANES,
   WorkEmpty,
   WorkPane,
 } from "./ProjectTasksSheet";
 import { WorkRow, type WorkRowContext } from "./ProjectWorkRows";
+import { useFocusedFieldAnchor } from "./useFocusedFieldAnchor";
 
 /**
- * Work across every project that has an orchestrator, in the project view's rows and words: what
- * needs the user first, then each project with what moves there.
+ * Work across every project on the environment, in the project view's rows and words: what needs the
+ * user first, then each project with what moves there.
  */
 export function GlobalWork({
   environmentId,
-  onHistory,
+  initialState,
   children,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly onHistory: () => void;
+  readonly initialState?: ProjectTaskState | undefined;
   readonly children?: ReactNode;
 }) {
   const gt = useGT();
   const m = useMessages();
   const insets = useSafeAreaInsets();
+  const fieldAnchor = useFocusedFieldAnchor();
+  const searchRef = useRef<TextInputInstance>(null);
   const focused = useIsFocused();
   const active = useAppActive();
   const connected = useAtomValue(connectedEnvironmentIdsAtom, (ids) => ids.includes(environmentId));
@@ -66,35 +79,38 @@ export function GlobalWork({
   const wide = width >= TWO_PANES;
   const [selected, setSelected] = useState<ThreadId | null>(null);
   const shippedSince = startOfToday(useNowMinuteMs());
-  const { data, error } = useEnvironmentQuery(
-    connected && focused && active
-      ? orchestratorEnvironment.workOverview({ environmentId, input: { shippedSince } })
+  const [browse, setBrowse] = useState({
+    ...initialWorkBrowse,
+    filter: (initialState ?? "all") as WorkFilter,
+  });
+  const [expanded, setExpanded] = useState<ReadonlySet<ProjectId>>(() => new Set());
+  const query = useDebouncedValue(browse.query.trim(), 180);
+  const input = overviewInput({ ...browse, query }, shippedSince);
+  const supported = arrangement.globalByEnvironmentId.get(environmentId)?.workOverview === true;
+  const { data, error, refresh, isPending } = useEnvironmentQuery(
+    connected && supported && focused && active
+      ? orchestratorEnvironment.workOverview({ environmentId, input })
       : null,
   );
   const leads = arrangement.orchestrators.filter((lead) => lead.environmentId === environmentId);
-  const sent = new Map(data?.projects.map((project) => [project.projectId, project]));
-  // Without the overview, as on an older server, each project still lists what this device knows.
   const work = globalWork(
-    leads.map(({ projectId }) => {
-      const overview = sent.get(projectId);
-      const input = { projectId, query: "", group: "open" as const };
-      const page = overview ? { items: overview.items, nextCursor: null } : null;
-      return {
-        projectId,
-        rows: projectWorkPage(environmentId, input, page, standings, arrangement, canWrite).items,
-        prompts: prompts.get(projectId) ?? [],
-        shipped: overview?.shipped ?? 0,
-        more: overview?.more ?? false,
-      };
-    }),
+    {
+      environmentId,
+      input,
+      projectIds: projects.map(({ id }) => id),
+      data: data ?? null,
+      standings,
+      arrangement,
+      canWrite,
+      prompts,
+    },
     m,
   );
-  const flat = (nodes: ReadonlyArray<WorkNode>): WorkNode[] =>
-    nodes.flatMap((node) => [node, ...flat(node.kids)]);
-  const nodes = flat([
-    ...work.answers.flatMap((answer) => answer.nodes),
-    ...work.projects.flatMap((project) => [...project.moving, ...project.waiting]),
-  ]);
+  const reset = (filter: WorkFilter, query = "") => {
+    setBrowse({ filter, query, pages: [] });
+    setSelected(null);
+  };
+  const nodes = globalWorkNodes(work, expanded);
   const shown = wide
     ? (nodes.find((node) => node.row.threadId === selected) ?? nodes[0] ?? null)
     : null;
@@ -109,7 +125,12 @@ export function GlobalWork({
     select: wide ? setSelected : undefined,
     projectTitle: tagged ? (row) => title(row.projectId) : undefined,
   });
-  const nothing = work.answers.length === 0 && work.projects.length === 0;
+  const nothing =
+    work.answers.length === 0 &&
+    work.projects.length === 0 &&
+    !work.nextCursor &&
+    !browse.pages.length;
+  const filtered = query !== "" || browse.filter !== "all";
   const quiet = work.quiet.flatMap((projectId) => title(projectId) ?? []).join(", ");
   return (
     <View
@@ -117,6 +138,8 @@ export function GlobalWork({
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
     >
       <ScrollView
+        {...fieldAnchor}
+        automaticallyAdjustKeyboardInsets
         accessibilityLabel={gt`Work in all projects`}
         keyboardShouldPersistTaps="handled"
         style={wide ? { flexGrow: 0, width: LIST_WIDTH } : undefined}
@@ -126,12 +149,34 @@ export function GlobalWork({
         {!connected ? (
           <Text className="px-2 text-foreground-muted">{gt`Environment offline`}</Text>
         ) : null}
-        {nothing ? null : (
-          <Standing
-            standing={workStanding(work.answerCount, work.shipped, m)}
-            onShipped={onHistory}
+        {connected && !supported ? (
+          <Text className="px-2 text-foreground-muted">
+            {gt`This server only shows work available on this device. Update the server to see all work.`}
+          </Text>
+        ) : null}
+        <View className="flex-row">
+          <SearchField
+            inputRef={searchRef}
+            autoFocus={false}
+            maxLength={256}
+            accessibilityLabel={gt`Search tasks`}
+            placeholder={gt`Search tasks`}
+            clearAccessibilityLabel={gt`Clear search`}
+            value={browse.query}
+            onChangeText={(value) => reset(browse.filter, value)}
           />
-        )}
+        </View>
+        <Standing
+          standing={workStanding(
+            work.answerCount,
+            work.shipped,
+            m,
+            connected && work.complete && !error,
+          )}
+          filter={browse.filter}
+          onFilter={reset}
+        />
+        {error ? <LoadError error={error} retry={refresh} /> : null}
         <NeedsYou
           view={work}
           context={contextFor(undefined, true)}
@@ -142,18 +187,44 @@ export function GlobalWork({
             key={project.projectId}
             project={project}
             title={title(project.projectId) ?? project.projectId}
+            waitingOpen={expanded.has(project.projectId)}
+            onToggle={() => setExpanded(toggleWorkProject(expanded, project.projectId))}
             context={contextFor(project.projectId)}
           />
         ))}
+        <Pager
+          page={{
+            pages: browse.pages,
+            next: work.nextCursor,
+            isPending,
+            setPages: (pages) => {
+              setBrowse({ ...browse, pages });
+              setSelected(null);
+            },
+          }}
+        />
         {quiet && !nothing ? (
           <Text textRole="footnote" className="px-2 text-foreground-muted">
             {gt`Nothing moving in ${{ projects: quiet }}`}
           </Text>
         ) : null}
-        {connected && !data && !error && nothing ? (
+        {!filtered && data && !error && !nothing ? (
+          <ListSection>
+            <ListActionRow
+              icon="checkmark.circle"
+              label={gt`Finished today`}
+              onPress={() => reset("finished-today")}
+            />
+          </ListSection>
+        ) : null}
+        {connected && supported && !data && !error && nothing ? (
           <AppActivityIndicator />
-        ) : nothing ? (
-          <WorkEmpty />
+        ) : nothing && data && !error ? (
+          filtered ? (
+            <Text className="px-2 text-sm text-foreground-muted">{gt`No results found.`}</Text>
+          ) : (
+            <WorkEmpty />
+          )
         ) : null}
         {children}
       </ScrollView>
@@ -167,14 +238,17 @@ export function GlobalWork({
 function ProjectBlock({
   project,
   title,
+  waitingOpen,
+  onToggle,
   context,
 }: {
   readonly project: GlobalWorkProject;
+  readonly waitingOpen: boolean;
+  readonly onToggle: () => void;
   readonly title: string;
   readonly context: WorkRowContext;
 }) {
   const gt = useGT();
-  const [waitingOpen, setWaitingOpen] = useState(false);
   const { environmentId, leadThreadId } = context;
   const openLead = leadThreadId
     ? () => context.onOpen({ environmentId, threadId: leadThreadId }, leadThreadId)
@@ -205,7 +279,7 @@ function ProjectBlock({
             accessibilityRole="button"
             accessibilityState={{ expanded: waitingOpen }}
             className="min-h-11 flex-row items-center gap-1.5 pe-4 ps-12 active:opacity-60"
-            onPress={() => setWaitingOpen(!waitingOpen)}
+            onPress={onToggle}
           >
             <Text
               textRole="footnote"
@@ -229,17 +303,9 @@ function ProjectBlock({
             : null}
         </>
       ) : null}
-      {project.more && openLead ? (
-        <Pressable
-          accessibilityRole="link"
-          className="min-h-11 justify-center pe-4 ps-12 active:opacity-60"
-          onPress={openLead}
-        >
-          <Text textRole="footnote" className="font-t3-medium text-primary-text">
-            {gt`More in this project`}
-          </Text>
-        </Pressable>
-      ) : null}
+      {project.finished.map((node) => (
+        <WorkRow key={node.row.threadId} context={context} node={node} />
+      ))}
     </View>
   );
 }

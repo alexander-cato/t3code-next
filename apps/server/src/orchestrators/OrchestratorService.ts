@@ -44,12 +44,15 @@ import { NO_RETURN } from "./OrchestratorReports.ts";
 import {
   changeAssignment,
   observeTaskLinks,
+  ownsReviewTarget,
+  latestDelivery,
   taskStatus,
   publicTask,
   projectTask,
 } from "./OrchestratorTasks.ts";
 import {
   type AgentRow,
+  type WorkQuery,
   PAGE_SIZE,
   BASELINE,
   isAgentBusy,
@@ -457,7 +460,11 @@ export const make = Effect.fnUntraced(function* ({
         return {
           ...orchestrator,
           ...(wakeAt === undefined ? {} : { nextWakeAt: wakeAt }),
-          agentLimit: limits.get(orchestrator.projectId) ?? ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
+          ...(orchestrator.threadId === global?.threadId
+            ? { workOverview: true as const }
+            : {
+                agentLimit: limits.get(orchestrator.projectId) ?? ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
+              }),
           queue: queue.flatMap(({ orchestratorThreadId, threadId, title, queuedAt, task }) =>
             orchestratorThreadId === orchestrator.threadId
               ? [{ threadId, title, queuedAt, ...(task ? { task: publicTask(task) } : {}) }]
@@ -1505,6 +1512,7 @@ export const make = Effect.fnUntraced(function* ({
     launch: Effect.Effect<A, E, R>,
     cleanupOnFailure = true,
     assignment?: OrchestratorTask,
+    reviewOf?: string | null,
   ) {
     // A retried launch keeps its row, and what was already reported.
     const joined = (yield* store.ownerOf(agent.threadId)) !== null;
@@ -1514,6 +1522,7 @@ export const make = Effect.fnUntraced(function* ({
         addedBy: "orchestrator",
         reported: null,
         ...(assignment ? { task: assignment } : {}),
+        ...(reviewOf ? { reviewOf } : {}),
       });
     const result = yield* launch.pipe(
       Effect.tapError(() =>
@@ -1537,6 +1546,7 @@ export const make = Effect.fnUntraced(function* ({
     {
       readonly owner: ThreadId;
       readonly newMembership: boolean;
+      readonly reviewOf?: string;
       /** Still in the queue, while its files are copied. */
       readonly queued?: true;
       attempts: number;
@@ -1590,6 +1600,28 @@ export const make = Effect.fnUntraced(function* ({
         });
       pending.push(...(dependency.dependsOn ?? []));
     }
+  });
+
+  const reviewAssignment = Effect.fn("OrchestratorService.reviewAssignment")(function* (
+    owner: OrchestrationV2ThreadShell,
+    reviewer: ThreadId,
+    review: NonNullable<QueuedLaunch["reviewPullRequest"]>,
+  ) {
+    const candidate = (yield* store.reviewCandidates([
+      { owner: owner.id, reviewer, target: review },
+    ])).get(reviewer);
+    if (!candidate || candidate.threadId === reviewer) return;
+    const target = yield* liveShell(candidate.threadId).pipe(Effect.orDie);
+    if (
+      !target ||
+      target.projectId !== owner.projectId ||
+      isFenced(target) ||
+      target.settledOverride === "settled" ||
+      exceededDispatchModeLimit(owner, target)
+    )
+      return;
+    const task = yield* store.task(candidate.threadId);
+    if (task && ownsReviewTarget(target, task, review)) return candidate.assignmentId;
   });
 
   const launchAgent = Effect.fn("OrchestratorService.launchAgent")(function* <A, E, R>(
@@ -1659,6 +1691,9 @@ export const make = Effect.fnUntraced(function* ({
         if (agent.origin?.id === orchestrator.id && agent.origin.activeRunId)
           yield* store.handoffReports.linkLaunch(agent.origin, agent.threadId);
         if (queued === undefined) return "direct" as const;
+        const reviewOf = queued.reviewPullRequest
+          ? yield* reviewAssignment(orchestrator, agent.threadId, queued.reviewPullRequest)
+          : undefined;
         // Behind what already waits, so the queue keeps its order. A reservation left here belongs
         // to a removed launch of this thread that is still copying.
         if (
@@ -1670,13 +1705,14 @@ export const make = Effect.fnUntraced(function* ({
               (yield* workingAgents(agent.orchestratorThreadId).pipe(Effect.orDie)) >=
                 (yield* store.agentLimit(orchestrator.projectId))))
         ) {
-          yield* store.enqueue(agent.orchestratorThreadId, queued, assigned ?? undefined);
+          yield* store.enqueue(agent.orchestratorThreadId, queued, assigned ?? undefined, reviewOf);
           yield* Queue.offer(wake, undefined);
           return "queued" as const;
         }
         starting.set(agent.threadId, {
           owner: agent.orchestratorThreadId,
           newMembership: (yield* store.ownerOf(agent.threadId)) === null,
+          ...(reviewOf ? { reviewOf } : {}),
           attempts: 1,
         });
         return "reserved" as const;
@@ -1684,7 +1720,13 @@ export const make = Effect.fnUntraced(function* ({
       (admission) =>
         admission === "queued"
           ? publish.pipe(Effect.ignore, Effect.as(null))
-          : startAgent(agent, launch, admission !== "reserved", assigned ?? undefined),
+          : startAgent(
+              agent,
+              launch,
+              admission !== "reserved",
+              assigned ?? undefined,
+              admission === "reserved" ? starting.get(agent.threadId)?.reviewOf : undefined,
+            ),
       (admission) =>
         Effect.gen(function* () {
           if (admission !== "reserved") return;
@@ -1795,7 +1837,7 @@ export const make = Effect.fnUntraced(function* ({
       assignment = resolved;
       if (assignment.dependsOn?.length) return "next" as const;
     }
-    return { assignment };
+    return { assignment, reviewOf: currentRow.reviewOf };
   });
 
   const failQueued = Effect.fnUntraced(function* (row: QueueRow, cause: Cause.Cause<unknown>) {
@@ -1814,7 +1856,10 @@ export const make = Effect.fnUntraced(function* ({
   const startQueued = Effect.fnUntraced(function* (
     row: QueueRow,
     claimed: ClaimedLaunch,
-    assignment: OrchestratorTask | undefined,
+    admission: {
+      readonly assignment: OrchestratorTask | undefined;
+      readonly reviewOf: string | null | undefined;
+    },
   ) {
     // A start cut short can leave a membership with no chat, which would look like a retry.
     if ((yield* threads.getThreadShell(row.threadId)) === null)
@@ -1823,7 +1868,8 @@ export const make = Effect.fnUntraced(function* ({
       { threadId: row.threadId, orchestratorThreadId: row.orchestratorThreadId },
       intake.launch(claimed),
       true,
-      assignment,
+      admission.assignment,
+      admission.reviewOf,
     ).pipe(
       Effect.matchCauseEffect({
         onSuccess: () => store.dequeue(row.threadId),
@@ -1850,8 +1896,7 @@ export const make = Effect.fnUntraced(function* ({
       );
       if (Exit.isSuccess(copied)) {
         const admission = yield* admit(row);
-        if (typeof admission !== "string")
-          return yield* startQueued(row, copied.value, admission.assignment);
+        if (typeof admission !== "string") return yield* startQueued(row, copied.value, admission);
         // Removed, or no longer allowed to start, while its files were copied.
         return yield* release;
       }
@@ -1926,7 +1971,7 @@ export const make = Effect.fnUntraced(function* ({
         initialMessage: { ...initialMessage, attachments: accepted.value.attachments },
       };
     }
-    yield* startQueued(row, { input, claimedPaths: [] }, admission.assignment);
+    yield* startQueued(row, { input, claimedPaths: [] }, admission);
     return true;
   }, lock.withPermits(1));
 
@@ -1949,124 +1994,217 @@ export const make = Effect.fnUntraced(function* ({
     return shells;
   });
 
-  /** Rows name what they wait on, so no client needs the other chat loaded to say it. */
-  const namePrerequisites = Effect.fnUntraced(function* (items: ReadonlyArray<ProjectTask>) {
+  const namePrerequisites = Effect.fn("OrchestratorService.namePrerequisites")(function* (
+    items: ReadonlyArray<ProjectTask>,
+    canWriteSourceControl: boolean,
+  ) {
     const known = new Map(items.map((item) => [item.threadId, item]));
-    const missing = new Set<ThreadId>();
-    for (const item of items)
-      for (const id of item.task?.dependsOn ?? []) if (!known.has(id)) missing.add(id);
-    const shells = yield* pageShells([...missing]);
+    const ids = new Set(items.flatMap((item) => item.task?.dependsOn ?? []));
+    if (!ids.size) return items;
+    const missing = [...ids].filter((id) => !known.has(id));
+    if (missing.length) {
+      const rows = yield* store.projectTaskRows({ threadIds: missing }, missing.length);
+      const shells = yield* pageShells(
+        rows.filter((row) => !row.queuedLaunch).map((row) => row.threadId),
+      );
+      const stages = resolveTaskStages([]);
+      const now = yield* Clock.currentTimeMillis;
+      for (const row of rows) {
+        const item = projectTask(row, shells.get(row.threadId), stages, now, canWriteSourceControl);
+        if (item) known.set(row.threadId, item);
+      }
+    }
+    const crossProject = new Set<ProjectId>();
+    for (const item of items) {
+      for (const id of item.task?.dependsOn ?? []) {
+        const other = known.get(id);
+        if (other && other.projectId !== item.projectId) crossProject.add(other.projectId);
+      }
+    }
+    const names = new Map(
+      crossProject.size
+        ? (yield* projects.listShells({ projectIds: [...crossProject] })).map(
+            ({ id, title }) => [id, title] as const,
+          )
+        : [],
+    );
     return items.map((item) => {
-      const waitsOn = (item.task?.dependsOn ?? []).flatMap((threadId) => {
-        const other = known.get(threadId) ?? shells.get(threadId);
-        if (!other || ("deletedAt" in other && (other.deletedAt !== null || isFenced(other))))
+      const waitsOn = [...new Set(item.task?.dependsOn)].flatMap((threadId) => {
+        const other = known.get(threadId);
+        if (
+          !other?.task ||
+          other.archived ||
+          other.state === "snoozed" ||
+          other.threadId === item.threadId
+        )
           return [];
-        return [{ threadId, title: other.title, projectId: other.projectId }];
+        const projectTitle =
+          other.projectId !== item.projectId ? names.get(other.projectId) : undefined;
+        if (other.projectId !== item.projectId && !projectTitle) return [];
+        return [
+          {
+            threadId,
+            title: other.title,
+            projectId: other.projectId,
+            state: other.state,
+            ...(projectTitle ? { projectTitle } : {}),
+            ...(other.queuedLaunch ? { ownerThreadId: other.ownerThreadId } : {}),
+          },
+        ];
       });
-      return waitsOn.length ? { ...item, waitsOn } : item;
+      return item.task?.dependsOn?.length ? { ...item, waitsOn } : item;
     });
   });
 
-  /** Counts tasks merged, released or reported done since the viewer's day began. One batch bounds the scan. */
-  const shippedSince = Effect.fnUntraced(function* (projectId: ProjectId, since: string) {
-    const stages = resolveTaskStages([]);
-    const rows = (yield* store.projectTaskRows(
-      { projectId, query: "", group: "finished" },
-      PAGE_SIZE * 3,
-    )).filter((row) => !row.queuedLaunch && row.updatedAt >= since);
-    const shells = yield* pageShells(rows.map((row) => row.threadId));
-    const now = yield* Clock.currentTimeMillis;
-    let shipped = 0;
-    for (const row of rows) {
-      const item = projectTask(row, shells.get(row.threadId), stages, now, false);
-      if (item?.state !== "complete" && item?.state !== "archived") continue;
-      const delivered =
-        item.delivery !== undefined &&
-        item.delivery !== "implemented" &&
-        item.delivery !== "verified";
-      if (delivered || item.stage === "done" || item.stage === "released") shipped += 1;
+  const deliveredCounts = Effect.fn("OrchestratorService.deliveredCounts")(function* (
+    ids: readonly ProjectId[],
+    since: string,
+    includeGlobal: boolean,
+  ) {
+    const counts = new Map<ProjectId, number>();
+    if (!ids.length) return counts;
+    for (const candidate of yield* store.deliveries(ids, since, includeGlobal)) {
+      const at = latestDelivery(candidate.task, taskPullRequests(candidate, candidate.task));
+      if (at && at >= since)
+        counts.set(candidate.projectId, (counts.get(candidate.projectId) ?? 0) + 1);
     }
-    return shipped;
+    return counts;
   });
 
-  const projectTaskPage = Effect.fnUntraced(function* (
-    input: ProjectTasksInput,
+  const taskPage = Effect.fn("OrchestratorService.taskPage")(function* (
+    input: WorkQuery,
     canWriteSourceControl: boolean,
   ) {
-    const project = yield* projects.getById(input.projectId);
-    if (Option.isNone(project))
-      return yield* new OrchestratorError({ message: "This project is no longer available." });
-    const settings = resolveProjectSettings(
-      yield* serverSettings.getSettings,
-      input.projectId,
-      project.value,
-    ).settings;
-    const stages = resolveTaskStages(settings.taskStages);
+    if (!input.projectIds.length) return { items: [], nextCursor: null };
+    const settings = yield* serverSettings.getSettings;
+    const stages = new Map<ProjectId, ReturnType<typeof resolveTaskStages>>();
     const now = yield* Clock.currentTimeMillis;
     const items: ProjectTask[] = [];
-    let page = input;
-    // Hydrate in batches. A sparse state filter can skip whole pages of older work.
-    const limit = input.state ? PAGE_SIZE * 3 : PAGE_SIZE + 1;
-    for (;;) {
-      const rows = yield* store.projectTaskRows(page, limit);
-      const threadIds = rows.filter((row) => !row.queuedLaunch).map((row) => row.threadId);
-      const shells = yield* pageShells(threadIds);
-      for (const row of rows) {
-        const item = projectTask(row, shells.get(row.threadId), stages, now, canWriteSourceControl);
-        if (
-          item === null ||
-          (input.state && input.state !== item.state) ||
-          (input.group && input.group !== projectTaskGroup(item.state))
-        )
-          continue;
-        if (items.length === PAGE_SIZE) {
-          const { updatedAt, threadId } = items[items.length - 1]!;
-          return { items, nextCursor: { updatedAt, threadId } };
-        }
-        items.push(item);
+    // A sparse page may be empty. The cursor is the last inspected position, even then.
+    const limit = PAGE_SIZE * 4;
+    const rows = yield* store.projectTaskRows(input, limit + 1);
+    const candidates = rows.slice(0, limit);
+    const ids = new Set(candidates.filter((row) => !row.queuedLaunch).map((row) => row.threadId));
+    for (const row of candidates) if (row.reviewOf && row.ownerThreadId) ids.add(row.ownerThreadId);
+    const shells = yield* pageShells([...ids]);
+    const reviews = candidates.flatMap(({ threadId, reviewOf, ownerThreadId }) => {
+      if (!reviewOf || !ownerThreadId) return [];
+      const links = shells
+        .get(threadId)
+        ?.pullRequests?.filter((pr) => pr.reviewTarget && pr.source === "agent");
+      return links?.length === 1
+        ? [{ owner: ownerThreadId, reviewer: threadId, target: links[0]! }]
+        : [];
+    });
+    const authors = yield* store.reviewCandidates(reviews);
+    const byId = new Map(candidates.map((row) => [row.threadId, row] as const));
+    let nextCursor: ProjectTaskPage["nextCursor"] = null;
+    for (const row of candidates) {
+      const shell = shells.get(row.threadId);
+      let configured = stages.get(row.projectId);
+      if (!configured) {
+        configured = resolveTaskStages(
+          resolveProjectSettings(settings, row.projectId).settings.taskStages,
+        );
+        stages.set(row.projectId, configured);
       }
-      const last = rows.at(-1);
-      if (!last || rows.length < limit) return { items, nextCursor: null };
-      page = { ...input, cursor: { updatedAt: last.updatedAt, threadId: last.threadId } };
+      const item = projectTask(row, shell, configured, now, canWriteSourceControl);
+      if (
+        !item ||
+        (input.state && input.state !== item.state) ||
+        (input.group && input.group !== projectTaskGroup(item.state)) ||
+        (input.deliveredSince && (!item.deliveredAt || item.deliveredAt < input.deliveredSince)) ||
+        (input.finishedSince && (!item.finishedAt || item.finishedAt < input.finishedSince))
+      )
+        continue;
+      if (items.length === PAGE_SIZE) {
+        const { updatedAt, threadId } = items[items.length - 1]!;
+        nextCursor = { updatedAt, threadId };
+        break;
+      }
+      const match = authors.get(row.threadId);
+      const target =
+        match && match.assignmentId === row.reviewOf ? byId.get(match.threadId) : undefined;
+      const author = target && shells.get(target.threadId);
+      const owner = row.ownerThreadId && shells.get(row.ownerThreadId);
+      const review = match && reviews.find(({ reviewer }) => reviewer === row.threadId)?.target;
+      if (
+        review &&
+        shell &&
+        target &&
+        author &&
+        target.task &&
+        !target.reviewOf &&
+        owner &&
+        target.threadId !== row.threadId &&
+        target.ownerThreadId === owner.id &&
+        target.projectId === row.projectId &&
+        shell.projectId === row.projectId &&
+        author.projectId === row.projectId &&
+        owner.projectId === row.projectId &&
+        !owner.deletedAt &&
+        !owner.archivedAt &&
+        !isFenced(owner) &&
+        !exceededDispatchModeLimit(owner, author) &&
+        !exceededDispatchModeLimit(owner, shell) &&
+        !author.deletedAt &&
+        !author.archivedAt &&
+        !isFenced(author) &&
+        author.settledOverride !== "settled" &&
+        ownsReviewTarget(author, target.task, review)
+      ) {
+        items.push({ ...item, reviewOf: target.threadId });
+      } else items.push(item);
     }
+    if (!nextCursor && rows.length > limit) {
+      const { updatedAt, threadId } = candidates[limit - 1]!;
+      nextCursor = { updatedAt, threadId };
+    }
+    return { items: yield* namePrerequisites(items, canWriteSourceControl), nextCursor };
   });
 
   const projectTasks = Effect.fn("OrchestratorService.projectTasks")(function* (
     input: ProjectTasksInput,
     canWriteSourceControl = false,
   ) {
-    const page = yield* projectTaskPage(input, canWriteSourceControl);
-    const items = yield* namePrerequisites(page.items);
-    if (input.shippedSince === undefined || input.cursor) return { ...page, items };
-    return { ...page, items, shipped: yield* shippedSince(input.projectId, input.shippedSince) };
+    if (Option.isNone(yield* projects.getById(input.projectId)))
+      return yield* new OrchestratorError({ message: "This project is no longer available." });
+    const projectIds = [input.projectId];
+    const page = yield* taskPage(
+      { ...input, projectIds, includeGlobal: false },
+      canWriteSourceControl,
+    );
+    if (input.shippedSince === undefined) return page;
+    const counts = yield* deliveredCounts(projectIds, input.shippedSince, false);
+    return { ...page, shipped: counts.get(input.projectId) ?? 0 };
   }, publicError("Could not load project tasks."));
 
   const workOverview = Effect.fn("OrchestratorService.workOverview")(function* (
     input: WorkOverviewInput,
     canWriteSourceControl = false,
   ) {
-    const leads = yield* store.orchestrators;
-    const pages = yield* Effect.forEach(
-      leads,
-      ({ projectId }) =>
-        projectTaskPage({ projectId, query: "", group: "open" }, canWriteSourceControl).pipe(
-          Effect.zip(shippedSince(projectId, input.shippedSince)),
-          Effect.map(([page, shipped]) => ({ projectId, page, shipped })),
-          // A project removed since the list was read drops out of the overview.
-          Effect.catchTags({ OrchestratorError: () => Effect.succeed(null) }),
-        ),
-      { concurrency: 4 },
+    const projectIds = (yield* projects.listShells())
+      .filter((project) => !project.archivedAt)
+      .map(({ id }) => id);
+    const query = input.query?.trim() ?? "";
+    const page = yield* taskPage(
+      {
+        ...input,
+        query,
+        projectIds,
+        includeGlobal: true,
+        ...(input.finishedSince
+          ? { group: "finished" as const }
+          : !query && !input.deliveredSince && !input.state
+            ? { group: "open" as const }
+            : {}),
+      },
+      canWriteSourceControl,
     );
-    const found = pages.filter((entry) => entry !== null);
-    const items = yield* namePrerequisites(found.flatMap(({ page }) => page.items));
-    const named = new Map(items.map((item) => [item.threadId, item]));
+    const counts = yield* deliveredCounts(projectIds, input.shippedSince, true);
     return {
-      projects: found.map(({ projectId, page, shipped }) => ({
-        projectId,
-        items: page.items.map((item) => named.get(item.threadId) ?? item),
-        more: page.nextCursor !== null,
-        shipped,
-      })),
+      ...page,
+      projects: projectIds.map((projectId) => ({ projectId, shipped: counts.get(projectId) ?? 0 })),
     };
   }, publicError("Could not load work."));
 

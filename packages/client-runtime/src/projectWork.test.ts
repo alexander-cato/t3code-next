@@ -1,11 +1,27 @@
-import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { mSource } from "gt-i18n";
 import { expect, it } from "vite-plus/test";
 
-import type { ProjectWorkRow } from "./orchestratorPresentation.ts";
+import {
+  EMPTY_ORCHESTRATOR_ARRANGEMENT,
+  type ProjectWorkRow,
+  projectStandings,
+} from "./orchestratorPresentation.ts";
+import { presentThreadShell } from "./state/models.ts";
+import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 import {
   globalWork,
+  globalWorkNodes,
+  workViewNodes,
+  type WorkPrompt,
+  workProgress,
   workFact,
   workStanding,
   workSummary,
@@ -13,6 +29,7 @@ import {
   workView,
 } from "./projectWork.ts";
 
+const environmentId = EnvironmentId.make("environment");
 const projectId = ProjectId.make("project:trailhead");
 const now = Date.parse("2026-12-27T15:00:00.000Z");
 const id = (name: string) => ThreadId.make(`thread:${name}`);
@@ -75,10 +92,10 @@ it("draws a chain under its first task and continues a long one at the second le
   expect(tree[0]!.kids.map((kid) => [kid.row.title, kid.follows])).toEqual([["docs", "next"]]);
   expect(tree[0]!.kids[0]!.kids.map((kid) => [kid.row.title, kid.follows])).toEqual([
     ["release", "then"],
-    ["announce", "then"],
+    ["announce", "dependency"],
   ]);
   expect(fact(rows, "docs")).toBe("Next");
-  expect(fact(rows, "announce")).toBe("Then");
+  expect(fact(rows, "announce")).toBe("Another task");
 });
 
 it("keeps a cycle, a blocked task and a task with a question out of chains", () => {
@@ -99,9 +116,9 @@ it("keeps a cycle, a blocked task and a task with a question out of chains", () 
 });
 
 it("folds a reviewer into the task it checks, unless the reviewer itself needs attention", () => {
-  const review = { task: plan({ helps: id("build") }), agents: [codex] };
+  const review = { reviewOf: id("build"), agents: [codex] };
   const rows = [
-    row("build", { state: "working", stage: "review" }),
+    row("build", { state: "working", task: plan({}), stage: "review" }),
     row("Review the build", { ...review, state: "working" }),
   ];
   const [node, ...rest] = workTree(rows);
@@ -115,7 +132,13 @@ it("folds a reviewer into the task it checks, unless the reviewer itself needs a
 });
 
 it("states one fact from recorded state and never the plan's text", () => {
-  const pr = { number: 312 };
+  const pull = (number: number) => ({
+    host: "example.com",
+    repository: "org/repo",
+    url: `https://example.com/org/repo/pull/${number}`,
+    number,
+  });
+  const pr = pull(312);
   const rows = [
     row("build", { state: "working", stage: "building", since: "2026-12-27T14:48:00.000Z" }),
     row("checks", { reason: "checks", pullRequest: { ...pr, checksDone: 3, checksTotal: 5 } }),
@@ -123,10 +146,24 @@ it("states one fact from recorded state and never the plan's text", () => {
     row("limit", { reason: "usage-reset", resetAt: "2026-12-27T21:00:00.000Z" }),
     row("other", {
       ...after("gone"),
-      waitsOn: [{ threadId: id("gone"), title: "Export a trip", projectId }],
+      waitsOn: [
+        {
+          threadId: id("gone"),
+          title: "Export a trip",
+          projectId: ProjectId.make("other"),
+          projectTitle: "Trips",
+          state: "working",
+        },
+      ],
     }),
-    row("failed", { state: "blocked", reason: "checks-failed", pullRequest: { number: 88 } }),
-    row("merged", { state: "complete", delivery: "merged", pullRequest: { number: 305 } }),
+    row("failed", { state: "blocked", reason: "checks-failed", pullRequest: pull(88) }),
+    row("merged", {
+      state: "complete",
+      delivery: "merged",
+      pullRequest: pull(305),
+      deliveredAt: "2026-12-27T13:00:00.000Z",
+      updatedAt: "2026-12-27T14:40:00.000Z",
+    }),
     row("asked", { state: "needs-you", reason: "question", task: plan({}) }),
     row("plain", { task: plan({}) }),
   ];
@@ -134,7 +171,7 @@ it("states one fact from recorded state and never the plan's text", () => {
   expect(fact(rows, "checks")).toBe("Checks on #312 · 3 of 5");
   expect(fact(rows, "unwatched")).toBe("Checks on #312");
   expect(fact(rows, "limit")).toMatch(/^Usage resets /);
-  expect(fact(rows, "other")).toBe("After Export a trip");
+  expect(fact(rows, "other")).toBe("Depends on Trips · Export a trip");
   expect(workFact(workTree(rows)[5]!, context)).toEqual({
     text: "Checks failed on #88",
     bad: true,
@@ -152,7 +189,7 @@ it("groups the view, folds a long waiting list and says what it waits on", () =>
     row("build", { state: "working" }),
     row("docs", after("build")),
     row("stuck", { state: "blocked", reason: "failed" }),
-    row("shipped", { state: "complete" }),
+    row("shipped", { state: "complete", delivery: "verified" }),
     row("dropped", { state: "stopped" }),
   ];
   const short = workView(rows, [], "", mSource);
@@ -178,7 +215,7 @@ it("words the standing line and the selected task's summary", () => {
     row("release", after("docs")),
   ];
   expect(workSummary(workTree(rows)[0]!, context)).toBe(
-    "Building for 12m. 2 tasks start when it finishes.",
+    "Building for 12m. 1 task depends on this.",
   );
 });
 
@@ -186,28 +223,231 @@ it("lists Global work by project, with quiet projects apart", () => {
   const other = ProjectId.make("project:ledger");
   const quiet = ProjectId.make("project:notes");
   const result = globalWork(
-    [
-      { projectId: quiet, rows: [], prompts: [], shipped: 0, more: false },
-      {
-        projectId: other,
-        rows: [row("wait", { projectId: other, reason: "checks" })],
-        prompts: [],
-        shipped: 2,
-        more: false,
+    {
+      environmentId,
+      projectIds: [quiet, other, projectId],
+      input: { shippedSince: "2026-12-27T00:00:00.000Z" },
+      data: {
+        projects: [
+          { projectId: quiet, shipped: 0 },
+          { projectId: other, shipped: 2 },
+          { projectId, shipped: 1 },
+        ],
+        items: [
+          row("wait", { projectId: other, reason: "checks" }),
+          row("build", { state: "working" }),
+          row("asked", { state: "needs-you" }),
+        ],
+        nextCursor: null,
       },
-      {
-        projectId,
-        rows: [row("build", { state: "working" }), row("asked", { state: "needs-you" })],
-        prompts: [],
-        shipped: 1,
-        more: true,
-      },
-    ],
+      arrangement: EMPTY_ORCHESTRATOR_ARRANGEMENT,
+      standings: new Map(),
+      canWrite: false,
+      prompts: [],
+    },
     mSource,
   );
   expect(result.projects.map((project) => project.projectId)).toEqual([projectId, other]);
   expect(result.quiet).toEqual([quiet]);
-  expect(result.answers.map((answer) => answer.projectId)).toEqual([projectId]);
+  expect(result.answers.map((answer) => answer.tasks[0]?.projectId)).toEqual([projectId]);
+  expect(globalWorkNodes(result, new Set()).map(({ row }) => row.title)).toEqual([
+    "asked",
+    "build",
+  ]);
+  expect(globalWorkNodes(result, new Set([other])).at(-1)?.row.title).toBe("wait");
   expect(result).toMatchObject({ answerCount: 1, shipped: 3 });
   expect(result.projects[1]).toMatchObject({ waitingCount: 1, waitingDigest: "checks" });
+});
+
+it("only folds a visible one-hop review with no independent action or dependent", () => {
+  const author = row("author", { state: "ready", reason: "review", task: plan({}) });
+  const reviewer = row("reviewer", {
+    state: "working",
+    reviewOf: author.threadId,
+    agents: [codex],
+  });
+  const active = workView([author, reviewer], [], "", mSource);
+  expect(active.waitingCount).toBe(0);
+  expect(active.working[0]?.helpers).toEqual([reviewer]);
+  const independent: ProjectWorkRow[][] = [
+    [reviewer],
+    [author, { ...reviewer, reviewOf: reviewer.threadId }],
+    [{ ...author, reviewOf: reviewer.threadId }, reviewer],
+    [
+      author,
+      reviewer,
+      row("second", { state: "working", agents: [codex], reviewOf: reviewer.threadId }),
+    ],
+    [{ ...author, projectId: ProjectId.make("other") }, reviewer],
+    [{ ...author, ownerThreadId: id("other") }, reviewer],
+    [row("author", { state: "working" }), reviewer],
+    [author, row("without agent", { state: "working", reviewOf: author.threadId })],
+    [author, { ...reviewer, state: "needs-you" as const }],
+    [author, { ...reviewer, state: "complete" as const }],
+    [author, { ...reviewer, state: "queued" as const, queuedLaunch: true }],
+    [author, { ...reviewer, task: plan({ waitFor: "approval" }) }],
+    [author, { ...reviewer, state: "waiting" as const, reason: "checks-failed" as const }],
+    [author, reviewer, row("dependent", after("reviewer"))],
+  ];
+  for (const rows of independent) {
+    const visible = workViewNodes(workView(rows, [], "", mSource));
+    expect(visible.map(({ row }) => row.threadId).sort()).toEqual(
+      rows.map((row) => row.threadId).sort(),
+    );
+  }
+});
+
+it("retains the asker and its dependents in one decision block across projects", () => {
+  const other = ProjectId.make("other");
+  const chat = (name: string, project: ProjectId) =>
+    presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      id: id(name),
+      title: name,
+      projectId: project,
+    });
+  const asking = chat("asker", projectId);
+  const subject = chat("subject", other);
+  const item = (name: string): WorkPrompt => {
+    const question = {
+      requestId: RuntimeRequestId.make(name),
+      responseCapability: "live" as const,
+      dismissible: false,
+      createdAt: asking.updatedAt,
+      questions: [],
+    };
+    return {
+      kind: "question",
+      key: name,
+      chat: asking,
+      tasks: [subject],
+      ref: { environmentId, threadId: asking.id },
+      question,
+      request: {
+        questions: [question],
+        approvals: [],
+        source: asking,
+        status: { phase: "question" },
+        detail: undefined,
+        userOnly: false,
+        requestCount: 1,
+        timelineItemId: null,
+      },
+    };
+  };
+  const prompts = [item("first"), item("first"), item("second")];
+  const items = [
+    row("asker", { state: "needs-you" }),
+    row("subject", { projectId: other, state: "working" }),
+    row("dependent", after("asker")),
+  ];
+  const view = globalWork(
+    {
+      environmentId,
+      projectIds: [projectId, other],
+      input: { shippedSince: "2026-12-27T00:00:00.000Z" },
+      data: {
+        projects: [
+          { projectId, shipped: 0 },
+          { projectId: other, shipped: 0 },
+        ],
+        items,
+        nextCursor: null,
+      },
+      arrangement: EMPTY_ORCHESTRATOR_ARRANGEMENT,
+      standings: new Map(),
+      canWrite: false,
+      prompts,
+    },
+    mSource,
+  );
+  expect(view.answerCount).toBe(2);
+  expect(view.answers).toHaveLength(1);
+  expect(view.answers[0]?.prompts.map(({ ref }) => ref.threadId)).toEqual([asking.id, asking.id]);
+  expect(globalWorkNodes(view, new Set()).map((node) => [node.row.title, !!node.needsYou])).toEqual(
+    [
+      ["asker", true],
+      ["dependent", false],
+      ["subject", true],
+    ],
+  );
+  expect(view.projects).toEqual([]);
+});
+
+it("keeps the 41st result when a newer local chat arrives and preserves a sparse cursor", () => {
+  const shippedSince = "2026-12-27T00:00:00.000Z";
+  const items = Array.from({ length: 40 }, (_, index) =>
+    row(String(index).padStart(2, "0"), { state: "working" }),
+  );
+  const active = presentThreadShell(environmentId, {
+    ...v2ThreadShell,
+    id: id("live"),
+    projectId,
+    title: "live",
+    status: "running",
+    latestRunId: RunId.make("live"),
+    activeRunId: RunId.make("live"),
+  });
+  const base = {
+    environmentId,
+    projectIds: [projectId],
+    arrangement: EMPTY_ORCHESTRATOR_ARRANGEMENT,
+    standings: projectStandings([{ ...active, updatedAt: "2026-12-27T14:00:00.000Z" }], new Map()),
+    canWrite: false,
+    prompts: [],
+  };
+  const projects = [{ projectId, shipped: 2 }];
+  const first = globalWork(
+    { ...base, input: { shippedSince }, data: { items, projects, nextCursor: null } },
+    mSource,
+  );
+  expect(first.nextCursor?.threadId).toBe(id("38"));
+  expect(first.complete).toBe(false);
+  const second = globalWork(
+    {
+      ...base,
+      input: { shippedSince, cursor: first.nextCursor! },
+      data: { projects, items: items.slice(-1), nextCursor: null },
+    },
+    mSource,
+  );
+  expect(globalWorkNodes(second, new Set()).map(({ row }) => row.threadId)).toEqual([id("39")]);
+  const cursor = { updatedAt: items[0]!.updatedAt, threadId: id("50") };
+  const sparse = globalWork(
+    {
+      ...base,
+      input: { shippedSince, cursor: first.nextCursor! },
+      data: { projects, items: [], nextCursor: cursor },
+    },
+    mSource,
+  );
+  expect(sparse.nextCursor).toEqual(cursor);
+  expect(workStanding(0, sparse.shipped, mSource, sparse.complete)).toEqual({
+    need: "",
+    shipped: "2 shipped today",
+  });
+});
+
+it("keeps held gates and unsuccessful outcomes distinct from completion", () => {
+  const rows = [
+    row("hold", {
+      state: "queued",
+      reason: "approval",
+      task: plan({ dependsOn: [id("parent")], waitFor: "approval" }),
+    }),
+    row("parent", { state: "working" }),
+    row("ended", { state: "complete", reason: "turn-ended" }),
+    row("chat", { state: "complete", chatOnly: "complete" }),
+    row("archived", { state: "archived", stage: "testing" }),
+  ];
+  const view = workView(rows, [], "", mSource);
+  expect(view.done).toEqual([]);
+  expect(view.waitingDigest).toBe("an approval");
+  expect(workViewNodes(view, false, false).map(({ row }) => row.title)).toEqual(["parent"]);
+  expect(fact(rows, "chat")).toBe("Turn ended");
+  expect(fact(rows, "ended")).toBe("Turn ended");
+  expect(fact(rows, "archived")).toBe("Archived");
+  expect(
+    workProgress(rows[4]!, [{ key: "building", hidden: true }, { key: "testing" }], mSource),
+  ).toEqual([{ key: "testing", label: "Testing", current: true, reached: false }]);
 });

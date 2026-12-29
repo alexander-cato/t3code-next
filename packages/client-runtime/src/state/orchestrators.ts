@@ -211,10 +211,14 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
           const leads = get(arrangementAtom).orchestrators.filter(
             (entry) => entry.environmentId === environmentId,
           );
-          const signal = [
-            ...leads,
-            ...get(visibleThreads).filter((chat) => chat.environmentId === environmentId),
-          ];
+          const members = get(visibleThreads).filter(
+            (chat) => chat.environmentId === environmentId,
+          );
+          const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
+          const snoozed = members.filter(
+            ({ snoozedUntil }) => snoozedUntil && Date.parse(snoozedUntil) > now,
+          ).length;
+          const signal = [snoozed, ...leads, ...members];
           const previous = Option.getOrNull(get.self<typeof signal>());
           return previous && arrayElementsEqual(previous, signal) ? previous : signal;
         }),

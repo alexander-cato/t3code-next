@@ -15,10 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { createOrchestratorEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestrators";
-import {
-  createEnvironmentPromptsAtom,
-  createProjectPromptsAtom,
-} from "@t3tools/client-runtime/project-work";
+import { createProjectPromptsAtom } from "@t3tools/client-runtime/project-work";
 import { AuthOrchestrationReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -58,18 +55,15 @@ export const orchestratorEnvironment = createOrchestratorEnvironmentAtoms(connec
 
 /** Every open request in a project, with the tasks each is about. */
 export const projectPromptsAtom = createProjectPromptsAtom({
+  arrangementAtom: orchestratorEnvironment.arrangementAtom,
+  workAtom: orchestratorEnvironment.workAtom,
   projectStandingsAtom: orchestratorEnvironment.projectStandingsAtom,
   quietThreadShellAtom: environmentThreadShells.quietThreadShellAtom,
   requestRowsAtom: orchestratorRequestRowsAtom,
 });
 
-const environmentPromptsAtom = createEnvironmentPromptsAtom({
-  arrangementAtom: orchestratorEnvironment.arrangementAtom,
-  projectPromptsAtom,
-});
-
 export function useEnvironmentPrompts(environmentId: EnvironmentId, canWrite: boolean) {
-  return useAtomValue(environmentPromptsAtom(environmentId, canWrite));
+  return useAtomValue(projectPromptsAtom({ environmentId }, canWrite));
 }
 
 /** By `projectStandingKey`. */

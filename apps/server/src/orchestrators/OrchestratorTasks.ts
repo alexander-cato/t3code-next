@@ -29,6 +29,10 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import { type TaskStage } from "@t3tools/contracts/taskStage";
+import type {
+  ThreadPullRequestLink,
+  ThreadPullRequestKey,
+} from "@t3tools/contracts/threadPullRequest";
 
 const deviceStage = (stage: string) => stage === "installed" || stage === "confirmed";
 
@@ -56,10 +60,7 @@ export function changeAssignment(
     const dependenciesChanged = !Equal.equals(plan.dependsOn ?? [], task?.dependsOn ?? []);
     const sameGoal = task && plan.outcome === task.outcome && plan.target === task.target;
     const sameWork =
-      sameGoal &&
-      plan.nextAction === task.nextAction &&
-      plan.instructions === task.instructions &&
-      plan.helps === task.helps;
+      sameGoal && plan.nextAction === task.nextAction && plan.instructions === task.instructions;
     const sameHold = task && task.waitFor === plan.waitFor && !dependenciesChanged;
     if (sameWork && sameHold) return task;
     if (sameWork && !plan.dependsOn?.some((id) => !task.dependsOn?.includes(id))) {
@@ -146,6 +147,7 @@ export function taskStatus(
   readonly nextAction: string;
   readonly reason?: NonNullable<ProjectTask["reason"]>;
   readonly recover?: boolean;
+  readonly pullRequest?: ThreadPullRequestLink;
 } {
   const action = task?.nextAction;
   if (shell.archivedAt)
@@ -202,7 +204,7 @@ export function taskStatus(
   if (shell.status === "failed" && shell.lastErrorCode === RESTART_PROMPT_UNCONFIRMED)
     return {
       state: "blocked",
-      reason: "provider",
+      reason: "restart",
       nextAction: "Check the last run and authorization.",
     };
   if (shell.status === "failed" && shell.lastErrorClass === "usage_limit")
@@ -238,37 +240,59 @@ export function taskStatus(
   const links = taskPullRequests(shell, task);
   const open = links.filter((link) => link.snapshot === null || link.snapshot.state === "open");
   const holds = open.filter((pr) => pr.watch?.awaitingApproval?.length);
-  if (holds.length)
-    return canWriteSourceControl &&
-      holds.some(
+  if (holds.length) {
+    const actionable =
+      canWriteSourceControl &&
+      holds.find(
         ({ watch }) => watch?.viewerCanApproveWorkflows && hasCurrentWorkflowApproval(watch),
-      )
-      ? { state: "needs-you", reason: "workflow", nextAction: "Approve the pending workflow." }
-      : { state: "waiting", reason: "approval", nextAction: "Waiting for workflow approval." };
-  if (
-    open.some(
-      ({ watch, snapshot }) =>
-        watch?.checksPending ||
-        watch?.awaitingBaseline ||
-        watch?.checksAwaitedSince ||
-        snapshot?.checksState === "pending",
-    )
-  )
-    return { state: "waiting", reason: "checks", nextAction: "Waiting for checks." };
-  const problem = open.some(
+      );
+    return actionable
+      ? {
+          state: "needs-you",
+          reason: "workflow",
+          pullRequest: actionable,
+          nextAction: "Approve the pending workflow.",
+        }
+      : {
+          state: "waiting",
+          reason: "approval",
+          pullRequest: holds[0]!,
+          nextAction: "Waiting for workflow approval.",
+        };
+  }
+  const checking = open.find(
+    ({ watch, snapshot }) =>
+      watch?.checksPending ||
+      watch?.awaitingBaseline ||
+      watch?.checksAwaitedSince ||
+      snapshot?.checksState === "pending",
+  );
+  if (checking)
+    return {
+      state: "waiting",
+      reason: "checks",
+      pullRequest: checking,
+      nextAction: "Waiting for checks.",
+    };
+  const conflict = open.find(
     ({ watch, snapshot }) => watch?.conflicting || snapshot?.mergeability === "conflicting",
-  )
-    ? "conflicts"
-    : open.some(({ watch, snapshot }) => watch?.rebaseRequired || snapshot?.rebaseRequired)
-      ? "rebase"
-      : open.some(
-            ({ watch, snapshot }) =>
-              watch?.failedChecks.length || snapshot?.checksState === "failing",
-          )
-        ? "checks-failed"
-        : open.some(({ snapshot }) => snapshot?.reviewDecision === "changes-requested")
-          ? "changes-requested"
-          : undefined;
+  );
+  const rebase = open.find(
+    ({ watch, snapshot }) => watch?.rebaseRequired || snapshot?.rebaseRequired,
+  );
+  const failed = open.find(
+    ({ watch, snapshot }) => watch?.failedChecks.length || snapshot?.checksState === "failing",
+  );
+  const changes = open.find(({ snapshot }) => snapshot?.reviewDecision === "changes-requested");
+  const problem = conflict
+    ? ({ reason: "conflicts", pullRequest: conflict } as const)
+    : rebase
+      ? ({ reason: "rebase", pullRequest: rebase } as const)
+      : failed
+        ? ({ reason: "checks-failed", pullRequest: failed } as const)
+        : changes
+          ? ({ reason: "changes-requested", pullRequest: changes } as const)
+          : null;
   // Neither an old pass nor a missing CI result resolves a hold. After Stop,
   // verification requires an explicit rewatch.
   if (!problem) {
@@ -276,14 +300,21 @@ export function taskStatus(
     if (unresolved)
       return {
         state: unresolved.watch ? "waiting" : "blocked",
+        pullRequest: unresolved,
         reason: "checks",
         nextAction: unresolved.watch
           ? "Waiting for checks."
           : "Use Watch for changes on the linked pull request to verify checks before merging.",
       };
   }
-  if (!problem && open.some((pr) => pr.snapshot?.reviewDecision === "review-required"))
-    return { state: "ready", reason: "review", nextAction: "Waiting for review." };
+  const review = open.find((pr) => pr.snapshot?.reviewDecision === "review-required");
+  if (!problem && review)
+    return {
+      state: "ready",
+      reason: "review",
+      pullRequest: review,
+      nextAction: "Waiting for review.",
+    };
   const green =
     open.length > 0 &&
     !problem &&
@@ -298,7 +329,7 @@ export function taskStatus(
   if (problem)
     return {
       state: task ? "waiting" : "blocked",
-      reason: problem,
+      ...problem,
       nextAction: action ?? "Check the pull request.",
       recover: !!task && !open.some((pr) => pr.watch),
     };
@@ -310,8 +341,10 @@ export function taskStatus(
         nextAction: `Check current head, policy, review and authorization before merging. ${task.nextAction}`,
         recover: true,
       };
-    if (open.some((pr) => pr.watch))
+    const watched = open.find((pr) => pr.watch);
+    if (watched)
       return {
+        pullRequest: watched,
         state: "waiting",
         reason: "checks",
         nextAction: "Waiting for the pull request watch.",
@@ -328,12 +361,15 @@ export function taskStatus(
       recover: true,
     };
   }
-  if (open.length)
+  if (open.length) {
+    const draft = open.find(({ snapshot }) => snapshot?.isDraft);
     return {
       state: "ready",
-      reason: green ? "merge" : open.some(({ snapshot }) => snapshot?.isDraft) ? "draft" : "review",
+      reason: green ? "merge" : draft ? "draft" : "review",
+      ...(draft && !green ? { pullRequest: draft } : {}),
       nextAction: "Check the pull request.",
     };
+  }
   if (shell.status === "failed")
     return {
       state: "blocked",
@@ -368,6 +404,54 @@ export function publicTask({ instructions: _, observedLinks: __, ...task }: Orch
   return task;
 }
 
+/** A dedicated review can only follow the assignment that created the matching PR. */
+export function ownsReviewTarget(
+  shell: OrchestrationV2ThreadShell,
+  task: OrchestratorTask,
+  key: ThreadPullRequestKey,
+) {
+  return taskPullRequests(shell, task).some(
+    (pr) =>
+      pr.source === "created" &&
+      pr.host === key.host &&
+      pr.repository === key.repository &&
+      pr.number === key.number &&
+      (!pr.snapshot || pr.snapshot.state === "open"),
+  );
+}
+
+function taskPullRequest(
+  links: readonly ThreadPullRequestLink[],
+  cause: ThreadPullRequestLink | undefined,
+) {
+  if (cause) return cause;
+  const live = links.filter((link) => !link.snapshot || link.snapshot.state === "open");
+  if (live.length) return live.length === 1 ? live[0] : undefined;
+  const merged = links.filter((link) => link.snapshot?.state === "merged");
+  if (merged.length) return merged.length === 1 ? merged[0] : undefined;
+  return links.length === 1 ? links[0] : undefined;
+}
+
+export function latestDelivery(
+  task: OrchestratorTask | undefined,
+  links: readonly ThreadPullRequestLink[],
+) {
+  const dates = (task?.evidence ?? [])
+    .filter(({ stage }) => stage === "released" || stage === "installed" || stage === "confirmed")
+    .map(({ at }) => at);
+  if (pullRequestProgress(links).merged) {
+    for (const { snapshot } of links) {
+      if (
+        snapshot?.state === "merged" &&
+        snapshot.mergedAt &&
+        Number.isFinite(Date.parse(snapshot.mergedAt))
+      )
+        dates.push(DateTime.formatIso(DateTime.makeUnsafe(snapshot.mergedAt)));
+    }
+  }
+  return dates.sort().at(-1);
+}
+
 export function projectTask(
   row: ProjectTaskRow,
   shell: OrchestrationV2ThreadShell | undefined,
@@ -388,7 +472,13 @@ export function projectTask(
   if (row.queuedLaunch) {
     if (row.task?.missingDependency)
       return { ...base, queuedLaunch: true, state: "blocked", reason: "dependency-missing" };
-    const reason = row.task?.dependsOn?.length ? "dependencies" : row.task?.waitFor;
+    const hold = row.task?.waitFor;
+    const reason =
+      hold === "approval" || hold === "external"
+        ? hold
+        : row.task?.dependsOn?.length
+          ? "dependencies"
+          : hold;
     return { ...base, queuedLaunch: true, state: "queued", ...(reason ? { reason } : {}) };
   }
   if (!shell || shell.deletedAt !== null || isFenced(shell)) return null;
@@ -410,7 +500,7 @@ export function projectTask(
     (status.state === "idle" || status.state === "complete" || status.state === "archived")
   )
     return null;
-  const state = shell.archivedAt
+  const initialState = shell.archivedAt
     ? "archived"
     : snoozed
       ? "snoozed"
@@ -423,6 +513,26 @@ export function projectTask(
         : status.state === "idle"
           ? "waiting"
           : status.state;
+  const closed = links.length > 0 && links.every(({ snapshot }) => snapshot?.state === "closed");
+  const problem =
+    status.reason === "checks-failed" ||
+    status.reason === "changes-requested" ||
+    status.reason === "conflicts" ||
+    status.reason === "rebase";
+  const interrupted = shell.status === "interrupted" || shell.status === "cancelled";
+  const state =
+    shell.settledOverride === "active" &&
+    (initialState === "complete" || initialState === "stopped")
+      ? "waiting"
+      : initialState === "complete" && closed && !evidence?.complete
+        ? "stopped"
+        : initialState === "waiting" && problem
+          ? "blocked"
+          : initialState === "waiting" && !status.reason && interrupted
+            ? "stopped"
+            : initialState === "waiting" && !status.reason && shell.status === "failed"
+              ? "blocked"
+              : initialState;
   const reported = assignmentStage(shell.stage, row.task);
   const position = taskStagePosition(
     {
@@ -435,21 +545,43 @@ export function projectTask(
   );
   const stage = links.length || reported ? position?.stage : undefined;
   const delivery = evidence?.stage ?? (position?.merged ? "merged" : undefined);
-  const link =
-    links.find(({ snapshot }) => snapshot === null || snapshot.state === "open") ?? links[0];
-  const total = link?.watch?.totalCheckCount;
+  const link = taskPullRequest(links, status.pullRequest);
+  const watch = link?.watch;
+  const total = watch?.totalCheckCount;
+  const pending = watch?.pendingCheckCount;
+  const deliveredAt = latestDelivery(row.task, links);
+  const stageStartedAt =
+    stage?.key === shell.stage && stage?.key === reported ? row.stageStartedAt : null;
+  const finishedAt =
+    state === "complete" || state === "stopped" || state === "archived"
+      ? shell.settledAt
+        ? DateTime.formatIso(shell.settledAt)
+        : (deliveredAt ??
+          row.task?.evidence.find((entry) => entry.stage === row.task?.outcome)?.at ??
+          (reported === "done" || reported === "released" ? stageStartedAt : null) ??
+          (shell.latestRunCompletedAt ? DateTime.formatIso(shell.latestRunCompletedAt) : undefined))
+      : undefined;
   return {
     ...base,
     state,
-    ...(state === "working" && shell.latestRunStartedAt
-      ? { since: DateTime.formatIso(shell.latestRunStartedAt) }
-      : {}),
+    ...(state === "working" && stageStartedAt ? { since: stageStartedAt } : {}),
+    ...(deliveredAt ? { deliveredAt } : {}),
+    ...(finishedAt ? { finishedAt } : {}),
     ...(link
       ? {
           pullRequest: {
+            host: link.host,
+            repository: link.repository,
+            url: link.url,
             number: link.number,
-            ...(total
-              ? { checksDone: total - (link.watch?.pendingCheckCount ?? 0), checksTotal: total }
+            ...(total &&
+            pending &&
+            pending <= total &&
+            watch.checksPending &&
+            !watch.readIssue &&
+            !watch.awaitingBaseline &&
+            !hasUnresolvedPullRequestChecks(link)
+              ? { checksDone: total - pending, checksTotal: total }
               : {}),
           },
         }
@@ -462,9 +594,18 @@ export function projectTask(
     ...(delivery ? { delivery } : {}),
     ...(state === "queued" && row.held
       ? { reason: "held" }
-      : status.reason && state === status.state
-        ? { reason: status.reason }
-        : {}),
+      : state === "stopped" && shell.status === "cancelled"
+        ? { reason: "cancelled" }
+        : state === "stopped" && shell.status === "interrupted"
+          ? { reason: "interrupted" }
+          : (state === "stopped" || (state === "blocked" && !status.reason)) &&
+              shell.status === "failed"
+            ? { reason: "failed" }
+            : state === "stopped" && closed
+              ? { reason: "closed" }
+              : status.reason && (state === status.state || (state === "blocked" && problem))
+                ? { reason: status.reason }
+                : {}),
     ...(state === "snoozed" && shell.snoozedUntil
       ? { snoozedUntil: DateTime.formatIso(shell.snoozedUntil) }
       : {}),

@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  assignmentChat,
   type ProjectWorkRow,
   taskStageName,
 } from "@t3tools/client-runtime/orchestrator-presentation";
@@ -10,6 +9,10 @@ import {
   type TaskStageMark,
   type WorkAnswer,
   workAgents,
+  workTaskAction,
+  workProgress,
+  workPullRequest,
+  successful,
   workFact,
   type WorkFactContext,
   type WorkNode,
@@ -42,6 +45,7 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { ApprovalCard } from "../chat/ChildThreadApprovals";
 import { ProviderInstanceIcon, providerTextColor } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { QuestionAnswer } from "./NextActions";
 import {
   ChatPullRequestChip,
@@ -53,7 +57,7 @@ import {
 import { WorkDependencies } from "./OrchestratorWork";
 import { openWork } from "./orchestratorPanelStore";
 import { TaskEvidence, UnarchiveTaskButton, type useUnarchiveTask } from "./TaskDetails";
-import { chatPullRequestPill } from "./orchestratorWorkspace.logic";
+import { useOrchestratorArrangement } from "../../state/orchestrators";
 
 /** Each group's color. The circle's fill is the task's stage. */
 export type WorkTone = "need" | "working" | "waiting" | "blocked" | "finished";
@@ -180,10 +184,11 @@ function AgentLogo({
   readonly named?: boolean;
 }) {
   const agent = useAgent(environmentId, instanceId);
-  const name = agent?.displayName ?? instanceId;
+  const gt = useGT();
+  const name = agent?.displayName ?? gt`Agent`;
   const color = brand && agent ? providerTextColor(agent.driverKind) : null;
   return (
-    <span className="inline-flex shrink-0 items-center gap-1.5">
+    <span className="inline-flex min-w-0 items-center gap-1.5">
       {agent ? (
         <span
           className={cn("inline-flex", color?.className, !brand && "opacity-72 grayscale")}
@@ -198,7 +203,11 @@ function AgentLogo({
           />
         </span>
       ) : null}
-      {named || !agent ? <span>{name}</span> : <span className="sr-only">{name}</span>}
+      {named ? (
+        <span className="min-w-0 truncate">{name}</span>
+      ) : (
+        <span className="sr-only">{name}</span>
+      )}
     </span>
   );
 }
@@ -304,11 +313,14 @@ const TONE_BY_STATE = {
   "needs-you": "need",
   blocked: "blocked",
   working: "working",
-  complete: "finished",
 } as const satisfies Partial<Record<ProjectWorkRow["state"], WorkTone>>;
 
 const rowTone = (row: ProjectWorkRow): WorkTone =>
-  row.state in TONE_BY_STATE ? TONE_BY_STATE[row.state as keyof typeof TONE_BY_STATE] : "waiting";
+  successful(row)
+    ? "finished"
+    : row.state in TONE_BY_STATE
+      ? TONE_BY_STATE[row.state as keyof typeof TONE_BY_STATE]
+      : "waiting";
 
 /** One task: its stage, its title, the one fact about it and its agents. Chains hang under it. */
 export function WorkRow({
@@ -329,23 +341,30 @@ export function WorkRow({
   const { environmentId, selection } = context;
   const stages = useTaskStages(environmentId, row);
   const fact = workFact(node, useWorkFactContext(environmentId));
-  const stage = row.stage
-    ? (row.stageLabel ?? taskStageName({ key: row.stage }, m, row.delivery === "merged"))
-    : undefined;
+  const stage =
+    row.stage && !stages.some((step) => step.key === row.stage && step.hidden)
+      ? (row.stageLabel ?? taskStageName({ key: row.stage }, m, row.delivery === "merged"))
+      : undefined;
   const selected = selection?.selected === row.threadId;
   const open = !selection && opened;
   const lively = tone === "working" || tone === "need" || tone === "blocked";
   const agents = workAgents(node, m).filter((agent) => agent.agent !== undefined);
   return (
-    <li className="min-w-0">
+    <li
+      className={cn(
+        "relative min-w-0",
+        node.follows &&
+          "before:absolute before:-start-3 before:top-0 before:h-4 before:w-2.5 before:rounded-es-md before:border-b before:border-s before:border-border",
+      )}
+    >
       <button
         type="button"
         data-work-row={row.threadId}
         {...(selection
           ? { "aria-current": selected ? ("true" as const) : undefined }
-          : { "aria-expanded": open, "aria-controls": id })}
+          : { "aria-expanded": open, "aria-controls": open ? id : undefined })}
         className={cn(
-          "flex w-full min-w-0 cursor-pointer items-start gap-2.5 rounded-md px-2 py-1.5 text-start text-sm hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:py-3",
+          "flex w-full min-w-0 cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 text-start text-sm hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:py-3",
           selected && "bg-accent hover:bg-accent",
         )}
         onClick={() => (selection ? selection.select(row.threadId) : setOpened(!opened))}
@@ -354,31 +373,38 @@ export function WorkRow({
           mark={taskStageMark(row, stages)}
           tone={tone}
           label={stage ?? gt`No stage reported`}
-          turning={row.state === "working"}
+          turning={row.state === "working" || node.helpers.length > 0}
         />
         <span
           className={cn(
             "flex min-w-0 flex-1 gap-x-3 gap-y-0.5",
             // A narrow list gives the title the whole line. A chained row's word stays beside it.
-            node.follows
+            node.follows === "next" || node.follows === "then"
               ? "items-baseline"
               : "flex-col @min-[21rem]:flex-row @min-[21rem]:items-baseline",
           )}
         >
-          <span
-            dir="auto"
-            className={cn("min-w-0 flex-1 wrap-anywhere", tone === "need" && "font-semibold")}
-          >
-            {row.title}
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            <SharedTooltipTrigger
+              label={row.title}
+              render={
+                <span
+                  dir="auto"
+                  className={cn("min-w-0 flex-1 truncate", tone === "need" && "font-semibold")}
+                />
+              }
+            >
+              {row.title}
+            </SharedTooltipTrigger>
             {context.projectTag?.(row)}
           </span>
           {fact || agents.length ? (
-            <span className="flex shrink-0 items-center gap-2 text-muted-foreground text-xs">
+            <span className="flex min-w-0 max-w-full shrink-0 items-center gap-1.5 text-muted-foreground text-xs @min-[21rem]:max-w-[50%]">
               {fact ? (
                 <span
                   dir="auto"
                   className={cn(
-                    "max-w-56 truncate tabular-nums",
+                    "min-w-0 truncate tabular-nums",
                     fact.bad && "text-destructive-foreground",
                   )}
                 >
@@ -386,8 +412,8 @@ export function WorkRow({
                 </span>
               ) : null}
               {agents.length ? (
-                <span className="flex items-center gap-1">
-                  {agents.map((agent) => (
+                <span className="order-first flex shrink-0 items-center gap-1 @min-[21rem]:order-last">
+                  {agents.slice(0, 2).map((agent) => (
                     <AgentLogo
                       key={agent.key}
                       environmentId={environmentId}
@@ -395,6 +421,7 @@ export function WorkRow({
                       brand={lively || agent.active}
                     />
                   ))}
+                  {agents.length > 2 ? <span>+{agents.length - 2}</span> : null}
                 </span>
               ) : null}
             </span>
@@ -407,7 +434,7 @@ export function WorkRow({
         </div>
       ) : null}
       {node.kids.length ? (
-        <ul className="ms-[1.0625rem] grid min-w-0 border-border border-s ps-1.5">
+        <ul className="ms-[1.0625rem] grid min-w-0 border-border border-s ps-3">
           {node.kids.map((kid) => (
             <WorkRow key={kid.row.threadId} context={context} node={kid} />
           ))}
@@ -427,41 +454,46 @@ function StageTrack({
 }) {
   const gt = useGT();
   const m = useMessages();
-  // Waiting in a queue and a release are not steps every task takes, so they show only when reached.
-  const stages = useTaskStages(environmentId, row).filter(
-    ({ key }) => key === row.stage || (key !== "queued" && key !== "released"),
-  );
-  const at = stages.findIndex(({ key }) => key === row.stage);
-  if (at < 0) return null;
-  const done = row.state === "complete" || row.state === "archived";
+  const stages = workProgress(row, useTaskStages(environmentId, row), m);
+  if (!stages.length) return null;
   return (
-    <ol aria-label={gt`Progress`} className="flex min-w-0 flex-wrap gap-x-1 gap-y-1.5">
-      {stages.map((stage, index) => {
-        const reached = index < at || (done && index === at);
-        const current = index === at && !done;
-        return (
+    <section className="grid min-w-0 gap-2">
+      <h4 className="font-medium text-muted-foreground text-xs">{gt`Progress`}</h4>
+      <ol aria-label={gt`Progress`} className="flex min-w-0 flex-wrap gap-y-1.5">
+        {stages.map(({ key, current, reached, label }) => (
           <li
-            key={stage.key}
+            key={key}
             aria-current={current ? "step" : undefined}
             className={cn(
-              "flex min-w-14 flex-1 flex-col gap-1 text-xs",
-              current ? "font-medium text-foreground" : "text-muted-foreground",
+              "relative grid min-w-12 flex-1 justify-items-center gap-1 text-xs",
+              current ? "font-medium text-info-foreground" : "text-muted-foreground",
             )}
           >
-            <span
-              aria-hidden
-              className={cn(
-                "h-1 rounded-full",
-                reached ? "bg-success-foreground" : current ? "bg-info-foreground" : "bg-border",
-              )}
-            />
-            <span className="truncate">
-              {taskStageName(stage, m, stage.key === "done" && row.delivery === "merged")}
+            <span className="relative flex w-full justify-center" aria-hidden>
+              <span
+                className={cn(
+                  "absolute inset-x-0 top-1/2 border-t",
+                  reached ? "border-muted-foreground" : "border-border",
+                )}
+              />
+              <span
+                className={cn(
+                  "relative size-2.5 rounded-full border border-current bg-background",
+                  reached && "bg-current",
+                  current && "bg-info-foreground ring-3 ring-info-foreground/20",
+                )}
+              />
             </span>
+            <SharedTooltipTrigger
+              label={label}
+              render={<span className="max-w-full truncate px-0.5" />}
+            >
+              {label}
+            </SharedTooltipTrigger>
           </li>
-        );
-      })}
-    </ol>
+        ))}
+      </ol>
+    </section>
   );
 }
 
@@ -489,8 +521,11 @@ export function WorkDetail({
   const summary = workSummary(node, facts);
   const agents = workAgents(node, m);
   const earlier = (row.agents ?? []).slice(1);
-  const pr =
-    context.threadRef && shell ? chatPullRequestPill(assignmentChat(shell, row.task)) : null;
+  const pr = workPullRequest(row, shell);
+  const taskAction = workTaskAction(node, shell);
+  const lead = useOrchestratorArrangement().orchestrators.find(
+    (entry) => entry.environmentId === environmentId && entry.projectId === row.projectId,
+  );
   const owner =
     !row.userStarted && row.ownerTitle && row.ownerThreadId !== row.threadId
       ? gt`Managed by ${{ orchestrator: row.ownerTitle }}`
@@ -522,7 +557,11 @@ export function WorkDetail({
                     {agent.what}
                   </span>
                   {agent.key === row.threadId ? null : (
-                    <HelperChat context={context} threadId={agent.threadId} />
+                    <HelperChat
+                      context={context}
+                      threadId={agent.threadId}
+                      label={gt`Open reviewer chat for ${{ title: agent.what }}`}
+                    />
                   )}
                 </li>
               ),
@@ -539,24 +578,60 @@ export function WorkDetail({
         </section>
       ) : null}
       <div className="-ms-1.5 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 text-muted-foreground text-xs">
-        {pr && context.threadRef ? (
-          <ChatPullRequestChip hostRef={context.threadRef} pr={pr} />
+        {pr ? (
+          context.threadRef ? (
+            <ChatPullRequestChip hostRef={context.threadRef} pr={pr} />
+          ) : (
+            <a
+              className={linkClass}
+              href={pr.target.url}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={gt`Open pull request #${{ number: String(pr.number) }}`}
+            >
+              #{pr.number}
+            </a>
+          )
         ) : null}
         {row.archived ? (
           <UnarchiveTaskButton action={context.unarchive} threadRef={ref} title={row.title} />
         ) : (
-          <OpenChat context={context} row={row} shell={shell} className={linkClass}>
-            {gt`Open chat`}
+          <OpenChat
+            context={context}
+            row={row}
+            shell={shell}
+            className={linkClass}
+            label={
+              row.queuedLaunch
+                ? gt`Open owner of ${{ title: row.title }}`
+                : gt`Open chat for ${{ title: row.title }}`
+            }
+          >
+            {row.queuedLaunch ? gt`Open owner` : gt`Open chat`}
           </OpenChat>
         )}
-        {context.threadRef && shell && !row.archived ? (
+        {shell && !row.archived ? (
           <ManagedChatControls
             actions={context.actions}
             threadRef={context.threadRef}
-            leadRef={context.leadRef}
+            leadRef={lead}
             chat={shell}
-            needsYou={row.state === "needs-you"}
+            canFinish={taskAction === "finish"}
           />
+        ) : null}
+        {(taskAction === "reopen" || taskAction === "wake") && context.actions.canSettle ? (
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            aria-label={
+              taskAction === "wake"
+                ? gt`Wake ${{ title: row.title }}`
+                : gt`Reopen ${{ title: row.title }}`
+            }
+            onClick={() => void context.actions.handleSettle(ref, taskAction)}
+          >
+            {taskAction === "wake" ? gt`Wake` : gt`Reopen`}
+          </Button>
         ) : null}
         {row.queuedLaunch && context.actions.canSetAgent ? (
           <Button
@@ -571,13 +646,21 @@ export function WorkDetail({
           </Button>
         ) : null}
       </div>
-      {owner ? <p className="text-muted-foreground text-xs">{owner}</p> : null}
+      {owner && !row.queuedLaunch ? (
+        <HelperChat
+          context={context}
+          threadId={row.ownerThreadId}
+          label={gt`Open owner of ${{ title: row.title }}`}
+          text={owner}
+        />
+      ) : null}
       {row.state === "complete" || row.state === "stopped" || row.state === "archived" ? null : (
         <WorkDependencies
           hostRef={context.threadRef}
           environmentId={environmentId}
           threadId={row.threadId}
           task={row.task}
+          waitsOn={row.waitsOn}
           onNavigate={context.onNavigate}
         />
       )}
@@ -589,22 +672,21 @@ export function WorkDetail({
 function HelperChat({
   context,
   threadId,
+  label,
+  text,
 }: {
   readonly context: WorkRowContext;
   readonly threadId: ThreadId;
+  readonly label: string;
+  readonly text?: string;
 }) {
   const gt = useGT();
   const ref = scopeThreadRef(context.environmentId, threadId);
   const className = cn(linkClass, "text-muted-foreground text-xs");
   if (context.threadRef)
     return (
-      <PanelChatButton
-        hostRef={context.threadRef}
-        target={ref}
-        className={className}
-        label={undefined}
-      >
-        {gt`Open chat`}
+      <PanelChatButton hostRef={context.threadRef} target={ref} className={className} label={label}>
+        {text ?? gt`Open chat`}
       </PanelChatButton>
     );
   return (
@@ -612,9 +694,13 @@ function HelperChat({
       className={className}
       to="/$environmentId/$threadId"
       params={buildThreadRouteParams(ref)}
-      onClick={() => context.onNavigate?.()}
+      aria-label={label}
+      onClick={(event) => {
+        if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey)
+          context.onNavigate?.();
+      }}
     >
-      {gt`Open chat`}
+      {text ?? gt`Open chat`}
     </Link>
   );
 }
@@ -720,7 +806,13 @@ function MissingPrompt({
   const shell = useQuietThreadShell(scopeThreadRef(context.environmentId, row.threadId));
   return (
     <div className="ps-6.5 pb-2 text-xs">
-      <OpenChat context={context} row={row} shell={shell} className={linkClass}>
+      <OpenChat
+        context={context}
+        row={row}
+        shell={shell}
+        className={linkClass}
+        label={gt`Open request in ${{ title: row.title }}`}
+      >
         {gt`Open chat`}
       </OpenChat>
     </div>

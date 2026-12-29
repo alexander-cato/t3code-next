@@ -153,7 +153,7 @@ export function ThreadOrchestratorSheet({
         icon: "folder",
         onPress: () => setTab("context"),
       },
-      ...(limit.value === undefined
+      ...(limit.value === undefined || global
         ? []
         : [
             {
@@ -185,6 +185,13 @@ export function ThreadOrchestratorSheet({
       },
     ],
   };
+  const workState =
+    route.params.filter ??
+    (route.params.section === "inbox"
+      ? "needs-you"
+      : route.params.section === "ready"
+        ? "ready"
+        : undefined);
   const family = <ThreadAgentsSheet route={route} presentation="embedded" />;
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
@@ -197,23 +204,17 @@ export function ThreadOrchestratorSheet({
         {supported && orchestrator && tab === "chats" ? (
           global ? (
             <GlobalWork
+              key={workState ?? "all"}
               environmentId={orchestrator.environmentId}
-              onHistory={() => setTab("history")}
+              initialState={workState}
             >
               {family}
             </GlobalWork>
           ) : (
             <ProjectWork
               projectRef={orchestrator}
-              key={route.params.filter ?? route.params.section ?? "all"}
-              initialState={
-                route.params.filter ??
-                (route.params.section === "inbox"
-                  ? "needs-you"
-                  : route.params.section === "ready"
-                    ? "ready"
-                    : undefined)
-              }
+              key={workState ?? "all"}
+              initialState={workState}
             >
               {family}
             </ProjectWork>

@@ -166,7 +166,7 @@ it("keeps project tasks scoped when searching, filtering or paging past the chat
   const waiting = screen.getByRole("region", { name: "Waiting" });
   await waiting.getByRole("button", { name: /Update docs/ }).click();
   await expect
-    .element(waiting.getByRole("link", { name: "Open chat" }))
+    .element(waiting.getByRole("link", { name: "Open owner of Update docs" }))
     .toHaveAttribute("href", "/local/lead");
   const finished = screen.getByRole("region", { name: "Finished" });
   await finished.getByRole("button", { name: /Finished/ }).click();
@@ -184,7 +184,7 @@ it("keeps project tasks scoped when searching, filtering or paging past the chat
   await screen.rerender(<ProjectTasksPanel projectRef={{ environmentId: remote, projectId }} />);
   await waiting.getByRole("button", { name: /Fix notifications/ }).click();
   await expect
-    .element(waiting.getByRole("link", { name: "Open chat" }))
+    .element(waiting.getByRole("link", { name: "Open chat for Fix notifications" }))
     .toHaveAttribute("href", "/remote/release");
   await expect
     .element(screen.getByRole("searchbox", { name: "Search tasks" }))

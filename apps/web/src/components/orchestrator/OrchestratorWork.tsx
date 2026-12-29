@@ -20,7 +20,7 @@ import {
 } from "@t3tools/contracts/orchestrators";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Link } from "@tanstack/react-router";
-import { useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import {
   ChevronDownIcon,
   CircleAlertIcon,
@@ -153,7 +153,7 @@ export function WorkDependencies({
                       row,
                       "hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                     )}
-                    aria-label={title}
+                    aria-label={m(msg`Open prerequisite ${{ title }}`)}
                     aria-description={status}
                     to="/$environmentId/$threadId"
                     params={buildThreadRouteParams(target)}
@@ -227,6 +227,7 @@ function History(props: HistoryProps) {
     <div className="grid grid-cols-1 gap-2">
       <div className="sticky top-0 z-10 bg-background p-1">
         <Input
+          autoFocus
           type="search"
           size="sm"
           aria-label={label}

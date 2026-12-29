@@ -1,12 +1,18 @@
-import { useAtomValue } from "@effect/atom-react";
-import { projectWorkPage } from "@t3tools/client-runtime/orchestrator-presentation";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   globalWork,
+  globalWorkNodes,
   type GlobalWorkProject,
+  initialWorkBrowse,
+  overviewInput,
   startOfToday,
-  type WorkNode,
+  toggleWorkProject,
+  type WorkBrowse,
+  type WorkFilter,
   workStanding,
 } from "@t3tools/client-runtime/project-work";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
@@ -17,45 +23,51 @@ import { type ReactNode, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
-import { useCanUseSplitInspector } from "../../navigation/splitView.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { environmentPromptsAtom, orchestrators } from "../../state/orchestrators.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { environmentProjects } from "../../state/threads.ts";
-import { Button } from "../../ui/Button.tsx";
+import { GroupedRow } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
-import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { type MenuItem, NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { useTextRoles } from "../../ui/typography.ts";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
-import { NeedsYou, Standing, TwoPanes, WorkEmpty, WorkPane } from "./ProjectWork.tsx";
+import {
+  LoadError,
+  NeedsYou,
+  Pager,
+  Standing,
+  TwoPanes,
+  useTwoPanes,
+  WorkEmpty,
+  WorkPane,
+} from "./ProjectWork.tsx";
 import { WorkCard, WorkRow, type WorkRowContext } from "./ProjectWorkRows.tsx";
-import { Note, useOpenWorkThread } from "./WorkDetails.tsx";
+import { description, Note, useOpenWorkThread } from "./WorkDetails.tsx";
 
 const NO_OVERVIEW = Atom.make(AsyncResult.initial<never>());
 
 /**
- * Work across every project that has an orchestrator, in the project view's rows and words: what
- * needs the user first, then each project with what moves there.
+ * Work across every project on the environment, in the project view's rows and words: what needs the
+ * user first, then each project with what moves there.
  */
 export function GlobalWork({
   environmentId,
   menu,
-  onHistory,
   children,
 }: {
   readonly environmentId: EnvironmentId;
   readonly menu: ReadonlyArray<MenuItem>;
-  readonly onHistory: () => void;
   readonly children?: ReactNode;
 }) {
   const m = useMessages();
   const theme = useTheme();
   const focused = useIsFocused();
   const foreground = useAppForeground();
-  const wide = useCanUseSplitInspector();
+  const wide = useTwoPanes();
   const connected = useAtomValue(
     environmentPresentations.presentationsAtom,
     (all) => all.get(environmentId)?.connection.phase === "connected",
@@ -69,36 +81,42 @@ export function GlobalWork({
   );
   const [selected, setSelected] = useState<ThreadId | null>(null);
   const shippedSince = startOfToday(useNowMinuteMs());
-  const result = useAtomValue(
-    connected && focused && foreground
-      ? orchestrators.workOverview({ environmentId, input: { shippedSince } })
-      : NO_OVERVIEW,
-  );
+  const [browse, setBrowse] = useState<WorkBrowse>(initialWorkBrowse);
+  const [expanded, setExpanded] = useState<ReadonlySet<ProjectId>>(() => new Set());
+  const field = useSearchField();
+  const input = overviewInput(browse, shippedSince);
+  const supported = arrangement.globalByEnvironmentId.get(environmentId)?.workOverview === true;
+  const request =
+    connected && supported && focused && foreground
+      ? orchestrators.workOverview({ environmentId, input })
+      : NO_OVERVIEW;
+  const result = useAtomValue(request);
+  const retry = useAtomRefresh(request);
   const data = AsyncResult.getOrElse(result, () => null);
+  const error =
+    result._tag === "Failure"
+      ? (errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("Try again.")))
+      : null;
   const leads = arrangement.orchestrators.filter((lead) => lead.environmentId === environmentId);
-  const sent = new Map(data?.projects.map((project) => [project.projectId, project]));
-  // Without the overview, as on an older server, each project still lists what this device knows.
   const work = globalWork(
-    leads.map(({ projectId }) => {
-      const overview = sent.get(projectId);
-      const input = { projectId, query: "", group: "open" as const };
-      const page = overview ? { items: overview.items, nextCursor: null } : null;
-      return {
-        projectId,
-        rows: projectWorkPage(environmentId, input, page, standings, arrangement, canWrite).items,
-        prompts: prompts.get(projectId) ?? [],
-        shipped: overview?.shipped ?? 0,
-        more: overview?.more ?? false,
-      };
-    }),
+    {
+      environmentId,
+      input,
+      projectIds: projects.map(({ id }) => id),
+      data,
+      standings,
+      arrangement,
+      canWrite,
+      prompts,
+    },
     m,
   );
-  const flat = (nodes: ReadonlyArray<WorkNode>): WorkNode[] =>
-    nodes.flatMap((node) => [node, ...flat(node.kids)]);
-  const nodes = flat([
-    ...work.answers.flatMap((answer) => answer.nodes),
-    ...work.projects.flatMap((project) => [...project.moving, ...project.waiting]),
-  ]);
+  const show = (filter: WorkFilter) => {
+    setBrowse({ ...initialWorkBrowse, filter });
+    setSelected(null);
+    field.setText("");
+  };
+  const nodes = globalWorkNodes(work, expanded);
   const shown = wide
     ? (nodes.find((node) => node.row.threadId === selected) ?? nodes[0] ?? null)
     : null;
@@ -112,18 +130,38 @@ export function GlobalWork({
     select: wide ? setSelected : undefined,
     tagged,
   });
-  const nothing = work.answers.length === 0 && work.projects.length === 0;
+  const nothing =
+    work.answers.length === 0 &&
+    work.projects.length === 0 &&
+    !work.nextCursor &&
+    !browse.pages.length;
+  const filtered = browse.query !== "" || browse.filter !== "all";
   const quiet = work.quiet.flatMap((projectId) => title(projectId) || []).join(", ");
   const list = (
     <ScrollPage lazy paddingTop={12} paddingHorizontal={16} paddingBottom={24} gap={12}>
       {!connected && <Note text={m(msg("Environment offline"))} />}
-      {nothing ? null : (
-        <Standing
-          key="standing"
-          standing={workStanding(work.answerCount, work.shipped, m)}
-          onShipped={onHistory}
+      {connected && !supported ? (
+        <Note
+          key="unsupported"
+          text={m(
+            msg(
+              "This server only shows work available on this device. Update the server to see all work.",
+            ),
+          )}
         />
-      )}
+      ) : null}
+      <Standing
+        key="standing"
+        standing={workStanding(
+          work.answerCount,
+          work.shipped,
+          m,
+          connected && work.complete && !error,
+        )}
+        filter={browse.filter}
+        onFilter={show}
+      />
+      {error ? <LoadError key="error" error={error} retry={retry} /> : null}
       <NeedsYou
         key="answers"
         view={work}
@@ -134,16 +172,45 @@ export function GlobalWork({
         <ProjectBlock
           key={project.projectId}
           project={project}
+          waitingOpen={expanded.has(project.projectId)}
+          onToggle={() => setExpanded(toggleWorkProject(expanded, project.projectId))}
           context={contextFor(project.projectId)}
         />
       ))}
+      {work.nextCursor || browse.pages.length ? (
+        <Pager
+          key="pager"
+          page={{
+            pages: browse.pages,
+            next: work.nextCursor,
+            waiting: result.waiting,
+            setPages: (pages) => {
+              setBrowse({ ...browse, pages });
+              setSelected(null);
+            },
+          }}
+        />
+      ) : null}
       {quiet && !nothing ? (
         <Note key="quiet" text={m(msg`Nothing moving in ${{ projects: quiet }}`)} />
       ) : null}
-      {connected && !data && result._tag !== "Failure" && nothing ? (
+      {!filtered && data && !error && !nothing ? (
+        <GroupedRow
+          key="finished"
+          title={m(msg("Finished today"))}
+          icon="checkmark.circle"
+          chevron
+          onPress={() => show("finished-today")}
+        />
+      ) : null}
+      {connected && supported && !data && !error && nothing ? (
         <Note key="loading" text={m(msg("Loading…"))} />
-      ) : nothing ? (
-        <WorkEmpty key="empty" />
+      ) : nothing && data && !error ? (
+        filtered ? (
+          <Note key="empty" text={m(msg("No results found."))} />
+        ) : (
+          <WorkEmpty key="empty" />
+        )
       ) : null}
       {children}
     </ScrollPage>
@@ -152,6 +219,17 @@ export function GlobalWork({
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{ text: m(msg("All projects")), subtitle: m(msg("Work")) }}
+        search={{
+          placeholder: m(msg("Search tasks")),
+          debounceMs: 180,
+          field,
+          onChange: (text) => {
+            const query = text.trim().slice(0, 256);
+            if (query === browse.query) return;
+            setBrowse({ ...initialWorkBrowse, filter: browse.filter, query });
+            setSelected(null);
+          },
+        }}
         menu={{ title: m(msg("Work options")), items: menu }}
       />
       <TwoPanes wide={wide} list={list}>
@@ -163,16 +241,19 @@ export function GlobalWork({
 
 function ProjectBlock({
   project,
+  waitingOpen,
+  onToggle,
   context,
 }: {
   readonly project: GlobalWorkProject;
+  readonly waitingOpen: boolean;
+  readonly onToggle: () => void;
   readonly context: WorkRowContext;
 }) {
   const m = useMessages();
   const theme = useTheme();
   const size = useTextRoles();
   const openThread = useOpenWorkThread();
-  const [waitingOpen, setWaitingOpen] = useState(false);
   const { environmentId, leadThreadId } = context;
   const openLead = leadThreadId
     ? () =>
@@ -248,10 +329,13 @@ function ProjectBlock({
             color={theme.chevron}
           />
           <MenuOverlay
-            accessibilityTitle={waiting}
+            accessibilityTitle={description(
+              waiting,
+              waitingOpen ? m(msg("Expanded")) : m(msg("Collapsed")),
+            )}
             items={[]}
             onSelect={() => {}}
-            onPress={() => setWaitingOpen(!waitingOpen)}
+            onPress={onToggle}
           />
         </View>
       ) : null}
@@ -260,11 +344,9 @@ function ProjectBlock({
             <WorkRow key={node.row.threadId} context={context} node={node} />
           ))
         : null}
-      {project.more && openLead ? (
-        <View layout={{ paddingLeft: 28 }}>
-          <Button compact tone="text" label={m(msg("More in this project"))} onPress={openLead} />
-        </View>
-      ) : null}
+      {project.finished.map((node) => (
+        <WorkRow key={node.row.threadId} context={context} node={node} />
+      ))}
     </WorkCard>
   );
 }

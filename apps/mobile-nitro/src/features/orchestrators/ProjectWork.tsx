@@ -19,7 +19,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useRoute } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { Text, useRootContext, View } from "nitro-ui-renderer";
 import { type ReactNode, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -28,21 +28,27 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrators } from "../../state/orchestrators.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { environmentProjects } from "../../state/threads.ts";
+import { Button } from "../../ui/Button.tsx";
 import { GroupedRow } from "../../ui/Grouped.tsx";
-import { useCanUseSplitInspector } from "../../navigation/splitView.ts";
+import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
-import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { type MenuItem, NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
 import { useTextRoles } from "../../ui/typography.ts";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 
 import {
+  initialWorkBrowse,
+  projectWorkInput,
+  projectWorkView,
   startOfToday,
+  type WorkBrowse,
+  type WorkFilter,
+  workFilterLabel,
   type WorkNode,
   workStanding,
   type WorkView,
-  workView,
   workViewNodes,
 } from "@t3tools/client-runtime/project-work";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -54,6 +60,8 @@ import {
   FoldGroup,
   GroupTitle,
   Prompt,
+  rowTone,
+  toneColor,
   WorkCard,
   WorkDetail,
   WorkRow,
@@ -61,7 +69,24 @@ import {
 } from "./ProjectWorkRows.tsx";
 
 /** The list's width beside the selected task's pane. */
-export const LIST_WIDTH = 412;
+const LIST_WIDTH = 412;
+/** The width at which the selected task gets a pane beside the list, as on an iPad. */
+const TWO_PANES = 760;
+
+export const useTwoPanes = () => useViewControllerSize(useRootContext()).width >= TWO_PANES;
+
+/** Where a list stands: its search and filter, its pages, and the groups the user folded. */
+interface WorkPlace {
+  readonly browse: WorkBrowse;
+  readonly closedPages: readonly ProjectTaskCursor[];
+  readonly waitingOpen?: boolean;
+  readonly finishedOpen?: boolean;
+}
+
+const placeAt = (filter: WorkFilter, query = ""): WorkPlace => ({
+  browse: { ...initialWorkBrowse, filter, query },
+  closedPages: [],
+});
 
 const NO_PAGE = Atom.make(AsyncResult.initial<never>());
 
@@ -70,16 +95,21 @@ export function ProjectTasksScreen() {
   return <ProjectWork projectRef={ref} />;
 }
 
-export function ProjectWork({
-  projectRef: ref,
-  children,
-  menu,
-}: {
+interface ProjectWorkProps {
   /** The Work options, behind the bar's ellipsis. */
   readonly menu?: ReadonlyArray<MenuItem>;
   readonly projectRef: ScopedProjectRef;
+  /** In a column beside a chat there is no room for a pane, however wide the screen is. */
+  readonly column?: boolean;
   readonly children?: ReactNode;
-}) {
+}
+
+export function ProjectWork(props: ProjectWorkProps) {
+  const { environmentId, projectId } = props.projectRef;
+  return <ProjectList key={JSON.stringify([environmentId, projectId])} {...props} />;
+}
+
+function ProjectList({ projectRef: ref, column = false, children, menu }: ProjectWorkProps) {
   const m = useMessages();
   const theme = useTheme();
   const { environmentId, projectId } = ref;
@@ -92,23 +122,38 @@ export function ProjectWork({
     all.globalByEnvironmentId.has(environmentId),
   );
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
-  const [search, setSearch] = useState("");
-  const query = search.trim().slice(0, 256);
+  const [place, setPlace] = useState(() => placeAt("all"));
+  const field = useSearchField();
   const title = project?.title ?? m(msg("Work"));
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{ text: title, subtitle: m(msg("Work")) }}
-        search={{ placeholder: m(msg("Search tasks")), debounceMs: 180, onChange: setSearch }}
+        search={{
+          placeholder: m(msg("Search tasks")),
+          debounceMs: 180,
+          field,
+          onChange: (text) => {
+            const query = text.trim().slice(0, 256);
+            setPlace((current) =>
+              current.browse.query === query ? current : placeAt(current.browse.filter, query),
+            );
+          },
+        }}
         {...(menu ? { menu: { title: m(msg("Work options")), items: menu } } : {})}
       />
       {canRead && supported ? (
         <TaskPages
-          key={JSON.stringify([environmentId, projectId])}
           projectRef={ref}
+          column={column}
           connected={connected}
           title={title}
-          query={query}
+          place={place}
+          setPlace={setPlace}
+          onFilter={(filter) => {
+            setPlace(placeAt(filter));
+            field.setText("");
+          }}
         >
           {children}
         </TaskPages>
@@ -127,33 +172,25 @@ function useWorkPage({
   group,
   enabled,
   projectRef: { environmentId, projectId },
-  query,
-  shippedSince,
+  place,
+  setPlace,
+  today,
   creations,
 }: {
   readonly group: ProjectTaskGroup;
   readonly enabled: boolean;
   readonly projectRef: ScopedProjectRef;
-  readonly query: string;
-  /** Asks the first page how many tasks shipped since then. */
-  readonly shippedSince?: string;
+  readonly place: WorkPlace;
+  readonly setPlace: (place: WorkPlace) => void;
+  readonly today: string;
   readonly creations?: readonly ProjectWorkCreation[];
 }) {
   const m = useMessages();
-  const [position, setPosition] = useState<{
-    readonly search: string;
-    readonly cursors: readonly ProjectTaskCursor[];
-  }>({ search: query, cursors: [] });
-  const cursors = position.search === query ? position.cursors : [];
-  const cursor = cursors.at(-1);
+  const pages = group === "open" ? place.browse.pages : place.closedPages;
   const [receipts, setReceipts] = useState<ProjectWorkReceipts>(() => new Map());
-  const input = {
-    projectId,
-    query,
-    group,
-    ...(cursor ? { cursor } : shippedSince ? { shippedSince } : {}),
-  };
-  const request = enabled ? orchestrators.projectTasks({ environmentId, input }) : NO_PAGE;
+  const { matches, input } = projectWorkInput(projectId, group, { ...place.browse, pages }, today);
+  const request =
+    enabled && matches ? orchestrators.projectTasks({ environmentId, input }) : NO_PAGE;
   const result = useAtomValue(request);
   const retry = useAtomRefresh(request);
   const data = AsyncResult.getOrElse(result, () => null);
@@ -170,14 +207,18 @@ function useWorkPage({
   );
   if (creations && page.acknowledged !== receipts) setReceipts(page.acknowledged);
   return {
-    rows: page.items,
-    next: page.nextCursor,
+    rows: matches ? page.items : [],
+    next: matches ? page.nextCursor : null,
     shipped: data?.shipped,
-    cursors,
-    setCursors: (next: readonly ProjectTaskCursor[]) =>
-      setPosition({ search: query, cursors: next }),
+    pages: matches ? pages : [],
+    setPages: (next: readonly ProjectTaskCursor[]) =>
+      setPlace(
+        group === "open"
+          ? { ...place, browse: { ...place.browse, pages: next } }
+          : { ...place, closedPages: next },
+      ),
     waiting: result.waiting,
-    loading: enabled && !data && result._tag !== "Failure",
+    loading: enabled && matches && !data && result._tag !== "Failure",
     error:
       result._tag === "Failure"
         ? (errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("Try again.")))
@@ -186,29 +227,34 @@ function useWorkPage({
   };
 }
 
-type WorkPage = ReturnType<typeof useWorkPage>;
+type WorkPage = Pick<ReturnType<typeof useWorkPage>, "pages" | "next" | "setPages" | "waiting">;
 
 function TaskPages({
   children,
   connected,
   projectRef,
+  column,
   title,
-  query,
+  place,
+  setPlace,
+  onFilter,
 }: {
   readonly children?: ReactNode;
   readonly connected: boolean;
   readonly projectRef: ScopedProjectRef;
-  readonly query: string;
+  readonly column: boolean;
+  readonly place: WorkPlace;
+  readonly setPlace: (place: WorkPlace) => void;
+  readonly onFilter: (filter: WorkFilter) => void;
   readonly title: string;
 }) {
   const m = useMessages();
   const { environmentId, projectId } = projectRef;
   const focused = useIsFocused();
   const foreground = useAppForeground();
-  const wide = useCanUseSplitInspector();
+  const wide = useTwoPanes() && !column;
+  const { filter, query } = place.browse;
   const [selected, setSelected] = useState<ThreadId | null>(null);
-  const [waitingOpen, setWaitingOpen] = useState(false);
-  const [finishedOpen, setFinishedOpen] = useState(false);
   const canWrite = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const prompts = useAtomValue(projectPromptsAtom(projectRef, canWrite));
   const lead = useAtomValue(orchestrators.arrangementAtom, (all) =>
@@ -223,11 +269,16 @@ function TaskPages({
   );
   const launching = useAtomValue(launchingChatsAtom);
   const sending = useAtomValue(sendingWorkAtom);
-  const shared = { enabled: connected && focused && foreground, projectRef, query };
+  const shared = {
+    enabled: connected && focused && foreground,
+    projectRef,
+    place,
+    setPlace,
+    today: startOfToday(useNowMinuteMs()),
+  };
   const current = useWorkPage({
     ...shared,
     group: "open",
-    shippedSince: startOfToday(useNowMinuteMs()),
     creations: [
       ...Array.from(
         pending.values(),
@@ -253,17 +304,18 @@ function TaskPages({
   });
   const closed = useWorkPage({ ...shared, group: "finished" });
   const creations = current.rows.filter((row) => row.creation);
-  const seen = new Set(current.rows.map((row) => row.threadId));
-  const view = workView(
-    [
-      ...current.rows.filter((row) => !row.creation),
-      ...closed.rows.filter((row) => !seen.has(row.threadId)),
-    ],
+  const filtered = query !== "" || filter !== "all";
+  const view = projectWorkView(
+    current.rows.filter((row) => !row.creation),
+    closed.rows,
     prompts,
     query,
+    filter,
     m,
   );
-  const nodes = workViewNodes(view);
+  const waitingOpen = place.waitingOpen ?? (filtered || view.waitingOpen);
+  const finishedOpen = place.finishedOpen ?? filtered;
+  const nodes = workViewNodes(view, waitingOpen, finishedOpen);
   const shown = wide
     ? (nodes.find((node) => node.row.threadId === selected) ?? nodes[0] ?? null)
     : null;
@@ -274,22 +326,23 @@ function TaskPages({
     selectedThreadId: shown?.row.threadId ?? null,
     select: wide ? setSelected : undefined,
   };
-  const filtered = query !== "";
   const family = filtered ? null : children;
-  const finished = [...view.done, ...view.otherOutcomes];
-  const empty = creations.length === 0 && view.empty;
-  const more = current.next !== null || current.cursors.length > 0;
+  const loading = current.loading || closed.loading;
+  const failed = !!current.error || !!closed.error;
+  const moreOpen = current.next !== null || current.pages.length > 0;
+  const moreFinished = closed.next !== null || closed.pages.length > 0;
+  const empty = creations.length === 0 && view.empty && !moreOpen && !moreFinished;
+  const complete = connected && !filtered && !loading && !failed && !moreOpen;
 
   const list = (
     <ScrollPage lazy paddingTop={12} paddingHorizontal={16} paddingBottom={24} gap={12}>
       {!connected && <Note text={m(msg("Environment offline"))} />}
-      {empty ? null : (
-        <Standing
-          key="standing"
-          standing={workStanding(view.answerCount, current.shipped, m)}
-          onShipped={() => setFinishedOpen(true)}
-        />
-      )}
+      <Standing
+        key="standing"
+        standing={workStanding(view.answerCount, current.shipped ?? closed.shipped, m, complete)}
+        filter={filter}
+        onFilter={onFilter}
+      />
       <NeedsYou key="answers" view={view} context={context} />
       {view.blocked.length ? (
         <WorkCard key="blocked">
@@ -335,44 +388,59 @@ function TaskPages({
           />
         );
       })}
-      {current.error ? <LoadError key="error" page={current} /> : null}
+      {current.error ? <LoadError key="error" error={current.error} retry={current.retry} /> : null}
       {view.waitingCount ? (
         <FoldGroup
           key="waiting"
           label={m(msg("Waiting"))}
-          count={`${view.waitingCount}${more ? "+" : ""}`}
-          reveal={filtered || view.waitingOpen}
-          expanded={waitingOpen}
-          onExpandedChange={setWaitingOpen}
+          count={String(view.waitingCount)}
+          digest={view.waitingDigest}
+          open={waitingOpen}
+          onOpenChange={(open) => setPlace({ ...place, waitingOpen: open })}
         >
           {view.waiting.map((node) => (
             <WorkRow key={node.row.threadId} context={context} node={node} />
           ))}
-          <Pager page={current} />
         </FoldGroup>
-      ) : more ? (
-        <Pager key="pager" page={current} />
       ) : null}
-      {finished.length || closed.error || closed.next || closed.cursors.length ? (
+      {moreOpen ? <Pager key="pager" page={current} /> : null}
+      {view.done.length || view.otherOutcomes.length || closed.error || moreFinished ? (
         <FoldGroup
           key="finished"
           label={m(msg("Finished"))}
           finished
-          count={`${closed.cursors.length * 40 + finished.length}${closed.next ? "+" : ""}`}
-          reveal={filtered}
-          expanded={finishedOpen}
-          onExpandedChange={setFinishedOpen}
+          count={String(view.done.length + view.otherOutcomes.length)}
+          open={finishedOpen}
+          onOpenChange={(open) => setPlace({ ...place, finishedOpen: open })}
         >
-          {finished.map((node) => (
+          {view.done.map((node) => (
             <WorkRow key={node.row.threadId} context={context} node={node} tone="finished" />
           ))}
-          {closed.error ? <LoadError page={closed} /> : null}
+          {view.otherOutcomes.length ? (
+            <GroupTitle
+              inner
+              label={m(msg("Other outcomes"))}
+              count={String(view.otherOutcomes.length)}
+              tone="waiting"
+            />
+          ) : null}
+          {view.otherOutcomes.map((node) => (
+            <WorkRow key={node.row.threadId} context={context} node={node} />
+          ))}
+          {closed.error ? <LoadError error={closed.error} retry={closed.retry} /> : null}
           <Pager page={closed} />
+          {filter === "finished" ? null : (
+            <GroupedRow
+              title={m(msg("Search all finished work"))}
+              icon="magnifyingglass"
+              onPress={() => onFilter("finished")}
+            />
+          )}
         </FoldGroup>
       ) : null}
-      {(current.loading || closed.loading) && empty ? (
+      {loading && empty ? (
         <GroupedRow key="loading" title={m(msg("Loading…"))} />
-      ) : empty && !current.error && !closed.error && !family ? (
+      ) : connected && empty && !failed && (filtered || !family) ? (
         filtered ? (
           <GroupedRow key="empty" title={m(msg("No results found."))} />
         ) : (
@@ -410,26 +478,49 @@ export function TwoPanes({
   );
 }
 
-/** "2 need you · 3 shipped today". The shipped count opens the finished tasks. */
+/** "2 need you · 3 shipped today". The shipped count lists that work, with a way back. */
 export function Standing({
   standing,
-  onShipped,
+  filter,
+  onFilter,
 }: {
   readonly standing: ReturnType<typeof workStanding>;
-  readonly onShipped: () => void;
+  readonly filter: WorkFilter;
+  readonly onFilter: (filter: WorkFilter) => void;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const size = useTextRoles();
+  if (filter !== "all")
+    return (
+      <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
+        <Button
+          compact
+          tone="text"
+          icon="chevron.left"
+          label={m(msg("Back to Work"))}
+          onPress={() => onFilter("all")}
+        />
+        <Text fontSize={size("footnote")} fontWeight="medium" color={theme.foreground}>
+          {workFilterLabel(filter, m)}
+        </Text>
+      </View>
+    );
+  if (!standing.need && !standing.shipped) return null;
   return (
     <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingHorizontal: 8 }}>
-      <Text fontSize={size("footnote")} color={theme.muted}>
-        {standing.need}
-      </Text>
+      {standing.need ? (
+        <Text fontSize={size("footnote")} color={theme.muted}>
+          {standing.need}
+        </Text>
+      ) : null}
+      {standing.need && standing.shipped ? (
+        <Text fontSize={size("footnote")} color={theme.muted}>
+          ·
+        </Text>
+      ) : null}
       {standing.shipped ? (
-        <View layout={{ flexDirection: "row", gap: 6 }}>
-          <Text fontSize={size("footnote")} color={theme.muted}>
-            ·
-          </Text>
+        <View>
           <Text fontSize={size("footnote")} color={theme.primaryText}>
             {standing.shipped}
           </Text>
@@ -437,7 +528,7 @@ export function Standing({
             accessibilityTitle={standing.shipped}
             items={[]}
             onSelect={() => {}}
-            onPress={onShipped}
+            onPress={() => onFilter("shipped")}
           />
         </View>
       ) : null}
@@ -503,25 +594,18 @@ export function WorkPane({
   );
   return (
     <ScrollPage
+      lazy
       key={row.threadId}
       paddingTop={24}
       paddingHorizontal={24}
       paddingBottom={24}
       gap={12}
     >
-      <View layout={{ gap: 4 }}>
+      <View key="title" layout={{ gap: 4 }}>
         <Text
           fontSize={size("footnote")}
           fontWeight="medium"
-          color={
-            answer
-              ? theme.warningForeground
-              : row.state === "blocked"
-                ? theme.danger
-                : row.state === "working"
-                  ? theme.working
-                  : theme.muted
-          }
+          color={toneColor(theme, answer ? "need" : rowTone(row))}
         >
           {answer ? m(msg("Needs you")) : projectWorkStateLabel(row, m)}
         </Text>
@@ -532,27 +616,33 @@ export function WorkPane({
       {answer?.prompts.map((prompt) => (
         <Prompt key={prompt.key} context={context} prompt={prompt} tasks={answer.tasks} pane />
       ))}
-      <WorkDetail context={context} node={node} pane />
+      <WorkDetail key="detail" context={context} node={node} pane />
     </ScrollPage>
   );
 }
 
-function LoadError({ page }: { readonly page: WorkPage }) {
+export function LoadError({
+  error,
+  retry,
+}: {
+  readonly error: string;
+  readonly retry: () => void;
+}) {
   const m = useMessages();
-  return <GroupedRow title={m(msg("Retry"))} subtitle={page.error ?? ""} onPress={page.retry} />;
+  return <GroupedRow title={m(msg("Retry"))} subtitle={error} onPress={retry} />;
 }
 
-function Pager({ page }: { readonly page: WorkPage }) {
+export function Pager({ page }: { readonly page: WorkPage }) {
   const m = useMessages();
-  const { next, cursors } = page;
-  if (!next && !cursors.length) return null;
+  const { next, pages } = page;
+  if (!next && !pages.length) return null;
   return (
     <View>
-      {cursors.length ? (
+      {pages.length ? (
         <GroupedRow
           title={m(msg("Previous page"))}
           icon="chevron.left"
-          onPress={() => page.setCursors(cursors.slice(0, -1))}
+          onPress={() => page.setPages(pages.slice(0, -1))}
         />
       ) : null}
       {next ? (
@@ -560,7 +650,7 @@ function Pager({ page }: { readonly page: WorkPage }) {
           title={m(msg("Next page"))}
           chevron
           disabled={page.waiting}
-          onPress={() => page.setCursors([...cursors, next])}
+          onPress={() => page.setPages([...pages, next])}
         />
       ) : null}
     </View>

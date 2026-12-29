@@ -7,8 +7,13 @@ import {
 import {
   startOfToday,
   workStanding,
+  initialWorkBrowse,
+  projectWorkInput,
+  projectWorkView,
+  workFilterLabel,
+  type WorkBrowse,
+  type WorkFilter,
   type WorkNode,
-  workView,
   type WorkView,
   workViewNodes,
 } from "@t3tools/client-runtime/project-work";
@@ -18,7 +23,6 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type ProjectTaskCursor,
   type ProjectTaskGroup,
-  projectTaskGroup,
   type ProjectTaskState,
 } from "@t3tools/contracts/orchestrators";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -36,6 +40,7 @@ import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "rea
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { observeResize } from "../../lib/observeResize";
+import { isElementOfAnyWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import { useProject } from "../../state/entities";
 import { useEnvironmentIdentities } from "../../state/environments";
@@ -112,9 +117,9 @@ export function moveWorkFocus(
   select?: (threadId: ThreadId) => void,
 ) {
   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-  if (!(event.target instanceof HTMLElement) || !event.target.matches("[data-work-row]")) return;
+  if (!isElementOfAnyWindow(event.target) || !event.target.matches("[data-work-row]")) return;
   const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-work-row]")];
-  const at = rows.indexOf(event.target);
+  const at = rows.findIndex((row) => row === event.target);
   const next =
     event.key === "Home"
       ? rows[0]
@@ -132,6 +137,9 @@ export function moveWorkFocus(
 export function WorkHeader({
   title,
   need,
+  complete,
+  filter,
+  onBack,
   shipped,
   onShipped,
   search,
@@ -139,6 +147,9 @@ export function WorkHeader({
 }: {
   readonly title: string;
   readonly need: number;
+  readonly complete: boolean;
+  readonly filter: WorkFilter;
+  readonly onBack: () => void;
   readonly shipped: number | undefined;
   readonly onShipped?: (() => void) | undefined;
   readonly search?:
@@ -151,8 +162,8 @@ export function WorkHeader({
   const searchRef = useRef<HTMLInputElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const searchId = useId();
-  const [searching, setSearching] = useState(false);
-  const standing = workStanding(need, shipped, m);
+  const [searching, setSearching] = useState(filter === "finished");
+  const standing = workStanding(need, shipped, m, complete);
   const closeSearch = () => {
     search?.set("");
     setSearching(false);
@@ -161,18 +172,29 @@ export function WorkHeader({
   const shown = search && (searching || search.value !== "");
   return (
     <div className="grid grid-cols-1 gap-1.5 border-b border-border/60 px-3 pt-2.5 pb-2">
+      {filter !== "all" ? (
+        <div className="flex items-center gap-1">
+          <Button size="xs" variant="ghost-muted" onClick={onBack}>
+            <ChevronLeftIcon aria-hidden className="rtl:rotate-180" />
+            {gt`Back to Work`}
+          </Button>
+          <span role="status" className="text-xs font-medium">
+            {workFilterLabel(filter, m)}
+          </span>
+        </div>
+      ) : null}
       <div className="flex items-start gap-1">
         <div className="min-w-0 flex-1">
           <h3 dir="auto" className="wrap-anywhere font-medium text-sm">
             {title}
           </h3>
-          <p className="text-muted-foreground text-xs">
+          <p role="status" className="text-muted-foreground text-xs">
             <span className={cn(need > 0 && "font-medium text-warning-foreground")}>
               {standing.need}
             </span>
             {standing.shipped ? (
               <>
-                {" · "}
+                {standing.need ? " · " : null}
                 {onShipped ? (
                   <button
                     type="button"
@@ -195,7 +217,7 @@ export function WorkHeader({
             variant={shown ? "secondary" : "ghost-muted"}
             aria-label={search.label}
             aria-expanded={!!shown}
-            aria-controls={searchId}
+            aria-controls={shown ? searchId : undefined}
             onClick={() => (searching ? closeSearch() : setSearching(true))}
           >
             <SearchIcon aria-hidden />
@@ -258,32 +280,44 @@ function ProjectTasks({
       ? environments.find(({ environmentId }) => environmentId === projectRef.environmentId)?.label
       : undefined;
   const title = [project?.title, environment].filter(Boolean).join(" · ") || gt`Project tasks`;
-  const [search, setSearch] = useState("");
+  const [browse, setBrowse] = useState<WorkBrowse>({ ...initialWorkBrowse, filter: reveal });
+  const [closedPages, setClosedPages] = useState<readonly ProjectTaskCursor[]>([]);
+  const { filter, query: search } = browse;
   const query = useDebouncedValue(search.trim(), 180);
   const [wide, measure] = useTwoPanes();
   const [selected, setSelected] = useState<ThreadId | null>(null);
-  const [finishedOpen, setFinishedOpen] = useState(
-    reveal !== "all" && projectTaskGroup(reveal) === "finished",
-  );
-  const finishedRef = useRef<HTMLElement>(null);
+  const [waiting, setWaitingOpen] = useState<boolean>();
+  const [finished, setFinishedOpen] = useState<boolean>();
+  const reset = (filter: WorkFilter, query = "") => {
+    setBrowse({ filter, query, pages: [] });
+    setSelected(null);
+    setWaitingOpen(undefined);
+    setFinishedOpen(undefined);
+    setClosedPages([]);
+  };
   const { environmentId, projectId } = projectRef;
   const live = useEnvironmentShellStatus(environmentId) === "live";
   const canWrite = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const today = startOfToday(Date.parse(`${useNowMinute()}:00.000Z`));
-  const open = useWorkPage(projectRef, query, "open", today);
-  const closed = useWorkPage(projectRef, query, "finished");
+  const open = useWorkPage(projectRef, { ...browse, query }, "open", today, (pages) =>
+    setBrowse({ ...browse, pages }),
+  );
+  const closed = useWorkPage(
+    projectRef,
+    { ...browse, query, pages: closedPages },
+    "finished",
+    today,
+    setClosedPages,
+  );
   const prompts = useAtomValue(projectPromptsAtom(projectRef, canWrite));
   const lead = useOrchestratorArrangement().orchestrators.find(
     (owner) => owner.environmentId === environmentId && owner.projectId === projectId,
   );
-  const seen = new Set(open.rows.map((row) => row.threadId));
-  const view = workView(
-    [...open.rows, ...closed.rows.filter((row) => !seen.has(row.threadId))],
-    prompts,
-    query,
-    m,
-  );
-  const nodes = workViewNodes(view);
+  const view = projectWorkView(open.rows, closed.rows, prompts, query, filter, m);
+  const searching = query !== "" || filter !== "all";
+  const waitingOpen = waiting ?? (searching || view.waitingOpen);
+  const finishedOpen = finished ?? searching;
+  const nodes = workViewNodes(view, waitingOpen, finishedOpen);
   const current = wide
     ? (nodes.find((node) => node.row.threadId === selected) ?? nodes[0] ?? null)
     : null;
@@ -296,12 +330,10 @@ function ProjectTasks({
     onNavigate: rest.onNavigate,
     selection: wide ? { selected: current?.row.threadId ?? null, select: setSelected } : undefined,
   };
-  const searching = query !== "";
-  const waitingShown =
-    reveal !== "all" && projectTaskGroup(reveal) === "open" && reveal !== "needs-you";
   const loading = open.loading || closed.loading;
-  const nothing = nodes.length === 0 && view.answers.length === 0;
-  const moreFinished = closed.next || closed.pages.length;
+  const moreFinished = !!closed.next || !!closed.pages.length;
+  const nothing = view.empty && !moreFinished && !open.next && !open.pages.length;
+  const shipped = open.shipped ?? closed.shipped;
 
   return (
     <section
@@ -310,14 +342,23 @@ function ProjectTasks({
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <WorkHeader
+        key={filter}
         title={title}
         need={view.answerCount}
-        shipped={open.shipped}
-        onShipped={() => {
-          setFinishedOpen(true);
-          finishedRef.current?.scrollIntoView({ block: "nearest" });
-        }}
-        search={{ value: search, set: setSearch, label: gt`Search tasks` }}
+        filter={filter}
+        complete={
+          live &&
+          !searching &&
+          !loading &&
+          !open.error &&
+          !closed.error &&
+          !open.next &&
+          !open.pages.length
+        }
+        onBack={() => reset("all")}
+        shipped={shipped}
+        onShipped={filter === "shipped" ? undefined : () => reset("shipped")}
+        search={{ value: search, set: (value) => reset(filter, value), label: gt`Search tasks` }}
         menu={menu}
       />
       <div className="flex min-h-0 flex-1">
@@ -349,34 +390,27 @@ function ProjectTasks({
               key={`waiting:${searching}`}
               label={gt`Waiting`}
               icon={<PauseIcon aria-hidden className="size-3" />}
-              count={`${view.waitingCount}${open.next || open.pages.length ? "+" : ""}`}
+              count={String(view.waitingCount)}
               digest={view.waitingDigest}
-              defaultOpen={searching || waitingShown || view.waitingOpen}
+              open={waitingOpen}
+              onOpenChange={setWaitingOpen}
             >
               <ul className="grid min-w-0">
                 {view.waiting.map((node) => (
                   <WorkRow key={node.row.threadId} context={context} node={node} />
                 ))}
               </ul>
-              <Pager page={open} />
             </FoldGroup>
-          ) : open.next || open.pages.length ? (
-            <Pager page={open} />
           ) : null}
+          <Pager page={open} />
           {view.done.length || view.otherOutcomes.length || closed.error || moreFinished ? (
             <FoldGroup
-              ref={finishedRef}
               key={`finished:${searching}`}
               label={gt`Finished`}
               icon={<CheckIcon aria-hidden className="size-3" />}
               finished
-              count={pageCount(closed, view.done.length + view.otherOutcomes.length)}
-              digest={
-                open.shipped
-                  ? gt({ context: "tasks shipped today" })`${{ count: open.shipped }} today`
-                  : ""
-              }
-              open={finishedOpen || searching}
+              count={String(view.done.length + view.otherOutcomes.length)}
+              open={finishedOpen}
               onOpenChange={setFinishedOpen}
             >
               <ul className="grid min-w-0">
@@ -397,14 +431,28 @@ function ProjectTasks({
                 </>
               ) : null}
               {closed.error ? <LoadError error={closed.error} retry={closed.refresh} /> : null}
-              {moreFinished ? <Pager page={closed} /> : null}
+              <Pager page={closed} />
+              {filter !== "finished" ? (
+                <Button
+                  size="xs"
+                  variant="ghost-muted"
+                  onClick={() => {
+                    if (rest.threadRef)
+                      useOrchestratorPanelStore.getState().setView(rest.threadRef, "history");
+                    else reset("finished");
+                  }}
+                >
+                  <SearchIcon aria-hidden />
+                  {gt`Search all finished work`}
+                </Button>
+              ) : null}
             </FoldGroup>
           ) : null}
           {loading && nothing ? (
             <div className="grid justify-center p-4">
               <Spinner />
             </div>
-          ) : nothing && !open.error && !closed.error ? (
+          ) : live && nothing && !open.error && !closed.error ? (
             searching ? (
               <p role="status" className="p-4 text-center text-muted-foreground text-sm">
                 {gt`No results found.`}
@@ -497,7 +545,7 @@ export function WorkPane({
     <article
       key={row.threadId}
       aria-label={row.title}
-      className="grid min-w-0 flex-1 content-start gap-4 overflow-y-auto p-6"
+      className="grid min-w-0 flex-1 content-start gap-4 overflow-y-auto border-s border-border/60 bg-muted/15 p-5"
     >
       <header className="grid gap-1">
         <p className={cn("font-medium text-xs", tone)}>
@@ -507,7 +555,7 @@ export function WorkPane({
               : gt`Needs you`
             : projectWorkStateLabel(row, m)}
         </p>
-        <h3 dir="auto" className="wrap-anywhere font-semibold text-lg">
+        <h3 aria-live="polite" dir="auto" className="wrap-anywhere font-semibold text-lg">
           {row.title}
         </h3>
       </header>
@@ -521,30 +569,18 @@ export function WorkPane({
 
 function useWorkPage(
   projectRef: ScopedProjectRef,
-  query: string,
+  browse: WorkBrowse,
   group: ProjectTaskGroup,
-  shippedSince?: string,
+  today: string,
+  setPages: (pages: readonly ProjectTaskCursor[]) => void,
 ) {
   const m = useMessages();
   const { environmentId, projectId } = projectRef;
-  // Pages belong to one search. Keeping the list mounted keeps open rows and groups as they were.
-  const [position, setPosition] = useState<{
-    readonly search: string;
-    readonly pages: readonly ProjectTaskCursor[];
-  }>({ search: query, pages: [] });
-  const pages = position.search === query ? position.pages : [];
-  const cursor = pages.at(-1);
   const live = useEnvironmentShellStatus(environmentId) === "live";
   const canWrite = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
-  const input = {
-    projectId,
-    query,
-    group,
-    ...(cursor ? { cursor } : {}),
-    ...(shippedSince && !cursor ? { shippedSince } : {}),
-  };
+  const { matches, input } = projectWorkInput(projectId, group, browse, today);
   const { data, isPending, error, refresh } = useEnvironmentQuery(
-    live ? orchestratorEnvironment.projectTasks({ environmentId, input }) : null,
+    live && matches ? orchestratorEnvironment.projectTasks({ environmentId, input }) : null,
     m,
   );
   const page = projectWorkPage(
@@ -556,25 +592,27 @@ function useWorkPage(
     canWrite,
   );
   return {
-    rows: page.items,
-    next: page.nextCursor,
+    rows: matches ? page.items : [],
+    next: matches ? page.nextCursor : null,
     shipped: data?.shipped,
-    pages,
-    setPages: (next: readonly ProjectTaskCursor[]) => setPosition({ search: query, pages: next }),
-    loading: live && !data && !error,
+    pages: matches ? browse.pages : [],
+    setPages,
+    loading: live && matches && !data && !error,
     isPending,
     error,
     refresh,
   };
 }
 
-type WorkPage = ReturnType<typeof useWorkPage>;
+type WorkPage = Pick<ReturnType<typeof useWorkPage>, "pages" | "next" | "setPages" | "isPending">;
 
-/** "40+" while more pages exist; earlier pages count as full. */
-const pageCount = (page: WorkPage, shown: number) =>
-  `${page.pages.length * 40 + shown}${page.next ? "+" : ""}`;
-
-function LoadError({ error, retry }: { readonly error: string; readonly retry: () => void }) {
+export function LoadError({
+  error,
+  retry,
+}: {
+  readonly error: string;
+  readonly retry: () => void;
+}) {
   const gt = useGT();
   return (
     <div role="alert" className="space-y-2 p-2 text-destructive-foreground text-sm">
@@ -618,43 +656,34 @@ function OpenGroup({
 
 /** A group that folds. Folded, it still says how many it holds and what they are about. */
 function FoldGroup({
-  ref,
   label,
   icon,
   count,
   digest,
   finished = false,
-  defaultOpen = false,
-  open: controlled,
+  open,
   onOpenChange,
   children,
 }: {
-  readonly ref?: React.Ref<HTMLElement>;
   readonly label: string;
   readonly icon: ReactNode;
   readonly count: string;
   readonly digest?: string;
   readonly finished?: boolean;
-  readonly defaultOpen?: boolean;
-  readonly open?: boolean;
-  readonly onOpenChange?: (open: boolean) => void;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
   readonly children: ReactNode;
 }) {
   const id = useId();
-  const [own, setOwn] = useState(defaultOpen);
-  const open = controlled ?? own;
   return (
-    <section ref={ref} aria-label={label} className="border-t border-border/60 px-1 py-1">
+    <section aria-label={label} className="border-t border-border/60 px-1 py-1">
       <h4>
         <button
           type="button"
           aria-expanded={open}
-          aria-controls={id}
+          aria-controls={open ? id : undefined}
           className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-2 text-start font-medium text-muted-foreground text-sm hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:py-3"
-          onClick={() => {
-            setOwn(!open);
-            onOpenChange?.(!open);
-          }}
+          onClick={() => onOpenChange(!open)}
         >
           <span
             className={cn(
@@ -686,7 +715,7 @@ function FoldGroup({
   );
 }
 
-function Pager({ page }: { readonly page: WorkPage }) {
+export function Pager({ page }: { readonly page: WorkPage }) {
   const gt = useGT();
   if (!page.next && !page.pages.length) return null;
   return (

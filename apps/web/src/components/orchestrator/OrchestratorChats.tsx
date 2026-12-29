@@ -436,16 +436,29 @@ export function useManagedChatActions(
   const messages = useMessages();
 
   const { ownerByThreadKey, ownedThreadTitleByKey } = useOrchestratorArrangement();
-  const { settleThread } = useThreadActions();
+  const { settleThread, unsettleThread, unsnoozeThread } = useThreadActions();
   const canSetAgent = useAtomValue(orchestratorEnvironment.setAgent.permissionAtom(environmentId));
   const canSettle = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const handleSettle = async (ref: ScopedThreadRef) => {
-    const result = await settleThread(ref);
+  const handleSettle = async (
+    ref: ScopedThreadRef,
+    action: "finish" | "reopen" | "wake" = "finish",
+  ) => {
+    const result =
+      action === "wake"
+        ? await unsnoozeThread(ref)
+        : action === "reopen"
+          ? await unsettleThread(ref)
+          : await settleThread(ref);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Failed to settle thread`,
+          title:
+            action === "wake"
+              ? gt`Failed to wake thread`
+              : action === "reopen"
+                ? gt`Could not reopen thread`
+                : gt`Could not finish thread`,
           description: formatEnvironmentQueryError(result.cause, messages),
         }),
       );
@@ -463,13 +476,13 @@ export function useManagedChatActions(
 
 function managedChatControl(
   actions: ReturnType<typeof useManagedChatActions>,
-  threadRef: ScopedThreadRef,
+  threadRef: ScopedThreadRef | undefined,
   leadRef: ScopedThreadRef | undefined,
   chat: EnvironmentThreadShell,
 ) {
   const { ownerByThreadKey, ownedThreadTitleByKey, canSetAgent, canSettle, handleSettle } = actions;
-  const ref = scopeThreadRef(threadRef.environmentId, chat.id);
-  const ownChat = chat.id === threadRef.threadId || chat.id === leadRef?.threadId;
+  const ref = scopeThreadRef(chat.environmentId, chat.id);
+  const ownChat = chat.id === threadRef?.threadId || chat.id === leadRef?.threadId;
   const owner = ownerByThreadKey.get(threadKey(ref));
   const isAgent = owner !== undefined && owner.threadId === leadRef?.threadId;
   return {
@@ -496,20 +509,20 @@ export function ManagedChatControls({
   threadRef,
   leadRef,
   chat,
-  needsYou,
+  canFinish,
 }: {
   readonly actions: ReturnType<typeof useManagedChatActions>;
-  readonly threadRef: ScopedThreadRef;
+  readonly threadRef: ScopedThreadRef | undefined;
   readonly leadRef: ScopedThreadRef | undefined;
   readonly chat: EnvironmentThreadShell;
-  readonly needsYou: boolean;
+  readonly canFinish: boolean;
 }) {
   const gt = useGT();
   const control = managedChatControl(actions, threadRef, leadRef, chat);
-  const settleable = control.canSettle && !needsYou && !isThreadWorking(chat);
+  const settleable = control.canSettle && canFinish;
   return (
     <>
-      {control.ownChat ? null : (
+      {!threadRef || control.ownChat ? null : (
         <Button
           size="xs"
           variant="ghost-muted"
@@ -524,11 +537,11 @@ export function ManagedChatControls({
         <Button
           size="xs"
           variant="ghost-muted"
-          aria-label={gt`Settle ${{ title: chat.title }}`}
+          aria-label={gt`Finish ${{ title: chat.title }}`}
           onClick={control.settle}
         >
           <CheckIcon aria-hidden />
-          {gt`Settle`}
+          {gt`Finish`}
         </Button>
       ) : null}
       {control.canToggleAgent ? (
@@ -649,13 +662,13 @@ function OrchestratorChatCard({
                   <Button
                     size="icon-xs"
                     variant="ghost-muted"
-                    aria-label={gt`Settle ${{ title: chat.title }}`}
+                    aria-label={gt`Finish ${{ title: chat.title }}`}
                     onClick={onSettle}
                   />
                 }
                 label={
                   <>
-                    <T>Settle</T>
+                    <T>Finish</T>
                   </>
                 }
               >
