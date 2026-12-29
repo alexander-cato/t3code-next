@@ -1,6 +1,7 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig, ServerConfigStreamEvent } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { UsageDay, type UsageSummary } from "@t3tools/contracts/usage";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -17,6 +18,7 @@ import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
 
 import {
+  countUpdateThreads,
   diagnosticsHistorySinceTimestamp,
   hydrateUsageSummary,
   isLegacyUpdateHandoffLoss,
@@ -53,6 +55,43 @@ const snapshotEvent = (config: ServerConfig): ServerConfigStreamEvent => ({
 });
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
+
+it("counts active work behind a queue using the restarting host's project overrides", () => {
+  const projectId = ProjectId.make("default");
+  const threads = [
+    { projectId, status: "queued", activityRunStatus: "running" },
+    { projectId, status: "running", activityRunStatus: null },
+    { projectId, status: "queued", activityRunStatus: "waiting" },
+    { projectId, status: "queued" },
+    { projectId: ProjectId.make("enabled"), status: "starting" },
+    { projectId: ProjectId.make("disabled"), status: "preparing" },
+  ] as const;
+  const config = {
+    environment: {
+      ...CONFIG.environment,
+      capabilities: { ...CONFIG.environment.capabilities, threadRestartContinuation: true },
+    },
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        enabled: { continueThreadsAfterServerUpdate: true },
+        disabled: { continueThreadsAfterServerUpdate: false },
+      },
+    },
+  };
+  expect(countUpdateThreads(threads, config)).toEqual({ running: 3, automatic: 2 });
+  expect(
+    countUpdateThreads(threads, {
+      ...config,
+      settings: { ...config.settings, continueThreadsAfterServerUpdate: false },
+    }),
+  ).toEqual({ running: 3, automatic: 1 });
+  expect(countUpdateThreads(threads, { ...config, environment: CONFIG.environment })).toEqual({
+    running: 3,
+    automatic: 0,
+  });
+  expect(countUpdateThreads(threads, null)).toEqual({ running: 3, automatic: 0 });
+});
 
 describe("update restart reconnect nudges", () => {
   it.effect("retries a desktop commit that was lost before delivery", () =>

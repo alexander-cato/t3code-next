@@ -1,4 +1,9 @@
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import {
+  RESTART_CONTINUATION_DESCRIPTION,
+  RESTART_CONTINUATION_UNAVAILABLE,
+  supportsRestartContinuation,
+} from "@t3tools/client-runtime/state/server";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
@@ -228,6 +233,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     targets.every((target) => writableEnvironments.has(target.environment.environmentId));
   const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
   const hasConnectedSelection = targets.length > 0;
+  const canContinue = targets.every((entry) =>
+    supportsRestartContinuation(entry.environment.serverConfig),
+  );
   const reference = displayTargets[0] ?? null;
   const uniform = <K extends keyof ServerSettings>(key: K) =>
     uniformMobileSetting(displayTargets, key);
@@ -697,10 +705,14 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       label={gt`Continue after restart`}
                       subtitle={managedSubtitle(
                         "continueThreadsAfterServerUpdate",
-                        gt`Resume interrupted threads after an update or restart.`,
+                        m(
+                          canContinue
+                            ? RESTART_CONTINUATION_DESCRIPTION
+                            : RESTART_CONTINUATION_UNAVAILABLE,
+                        ),
                       )}
                       value={uniform("continueThreadsAfterServerUpdate")}
-                      disabled={disabledFor("continueThreadsAfterServerUpdate")}
+                      disabled={!canContinue || disabledFor("continueThreadsAfterServerUpdate")}
                       onValueChange={(value) => write({ continueThreadsAfterServerUpdate: value })}
                     />
                   </View>

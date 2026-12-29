@@ -5,6 +5,7 @@ import {
   refusedUpdateReason,
   serverUpdateFailureText,
   splitMoreInfoLink,
+  UPDATE_RESTART_NOTICE,
 } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -155,13 +156,15 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
     const targetVersion = checkedRelease?.targetVersion;
     if (disabled || !targetVersion || !capabilities || !supportsEnvironmentUpdate(capabilities))
       return;
+    const restart =
+      capabilities.serverSelfUpdate === "desktop-managed"
+        ? gt`Install ${{ product: "CCode" }} ${{ version: targetVersion }}. The desktop app will close and relaunch.`
+        : gt`Install ${{ product: "CCode" }} ${{ version: targetVersion }}. The server will restart and reconnect.`;
     Dialog.alert(
       environment
         ? gt`Update ${{ environment: environment.environmentLabel }}?`
         : gt`Update environment?`,
-      capabilities.serverSelfUpdate === "desktop-managed"
-        ? gt`Install ${{ product: "CCode" }} ${{ version: targetVersion }}. The desktop app will close and relaunch. Running threads may be interrupted.`
-        : gt`Install ${{ product: "CCode" }} ${{ version: targetVersion }}. The server will restart and reconnect. Running threads may be interrupted.`,
+      `${restart}\n\n${messages(UPDATE_RESTART_NOTICE)}`,
       [
         { text: gt`Cancel`, style: "cancel" },
         {

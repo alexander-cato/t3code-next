@@ -37,6 +37,7 @@ export interface StoryProviderConfig {
   readonly scriptEnsureThread?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly scriptNativeTurnKept?: boolean;
+  readonly verifyRestartPrompt?: ProviderAdapter.ProviderAdapterSessionRuntime["verifyRestartPrompt"];
   readonly supportsResumeTurn?: boolean;
   readonly reportsSteerAcceptance?: boolean;
   readonly prefersMessageReferences?: boolean;
@@ -255,8 +256,17 @@ export const make = (input: {
               }),
             }
           : {}),
+        ...(input.config.verifyRestartPrompt
+          ? { verifyRestartPrompt: input.config.verifyRestartPrompt }
+          : {}),
         startTurn: Effect.fn("Story.StubAdapter.startTurn")(function* (turn) {
           const startedAt = yield* DateTime.now;
+          if (input.config.verifyRestartPrompt && turn.beforePrompt) {
+            yield* turn.beforePrompt(
+              turn.providerThread.nativeThreadRef?.nativeId ?? undefined,
+              `digest:${turn.attemptId}`,
+            );
+          }
           const name = /^\/(\S+)/u.exec(turn.bareCommand?.text ?? "")?.[1];
           const command =
             name !== undefined && input.config.commands?.includes(name)
