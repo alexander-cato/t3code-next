@@ -89,7 +89,7 @@ The last matching rule in `keybindings.json` wins, even across different command
 - `thread.previousTurn` / `thread.nextTurn` (unbound by default): Jumps to the previous or next prompt in the open thread, like the minimap arrows.
 - `thread.toggleRead` (unbound by default): Marks the focused thread's latest result read or unread.
 - `chat.citeSelection`: Cites the text selected in an assistant message, like clicking **Cite** (unbound by default).
-- `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
+- `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, finish, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
 - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
 - `thread.archive` (`mod+alt+backspace`), `thread.snooze` (`mod+alt+z`, opens snooze presets or wakes a snoozed thread), `thread.markUnread` (`mod+alt+u`): Act on the thread the keyboard is in, including a [split view](./thread-sidebar.md#split-view-and-tabs-webdesktop) pane.
 - `thread.split` (`mod+\`), `thread.toggleSideChat` (`mod+alt+s`), `workspace.nextTab` / `workspace.previousTab` (`mod+alt+]` / `mod+alt+[`, plus `Ctrl+Tab` / `Ctrl+Shift+Tab` on desktop): See [Split view and tabs](./thread-sidebar.md#split-view-and-tabs-webdesktop).

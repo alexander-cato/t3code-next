@@ -48,7 +48,11 @@ import {
 } from "@t3tools/client-runtime/state/thread-provider-instance";
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
+import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
+import {
+  hasSeenCompletion,
+  shouldRecedeThreadListRow,
+} from "@t3tools/client-runtime/state/thread-status";
 import { taskStageCompactLabel } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
@@ -477,7 +481,7 @@ const STATUS_BY_STATUS: Partial<Record<ThreadListStatus, StatusEntry>> = {
     color: (theme) => theme.warningForeground,
   },
   input: {
-    label: msg({ context: "thread status, waiting for user input" })`Input`,
+    label: msg({ context: "thread status, waiting for user input" })`Needs you`,
     icon: "questionmark.circle.fill",
     color: (theme) => theme.warningForeground,
   },
@@ -530,6 +534,9 @@ const DONE_STATUS: StatusEntry = {
   color: (theme) => theme.done,
 };
 
+/** The outline check a read, finished thread keeps beside its time. */
+const READ_DONE_ICON = "checkmark.circle";
+
 const preloadedTones = new WeakSet<ThreadRowTone>();
 
 /** Draws every symbol a row can show in `tone` once, before a row needs one inside its bind. */
@@ -544,6 +551,7 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
       color: tone.status ?? entry.color(theme),
     })),
     { name: "alarm.fill", size: 13, color: tone.status ?? theme.working },
+    { name: READ_DONE_ICON, size: 13, color: tone.status ?? tone.time },
     { name: "alarm", size: 12, color: tone.status === null ? theme.working : tone.muted },
     { name: "exclamationmark.triangle", size: 11, color: attention },
     { name: "tray.and.arrow.up", size: 12, color: tone.muted },
@@ -590,6 +598,9 @@ function threadCardStatus(
   return {
     status,
     showsWoke,
+    /** A finished run the user has read: a quiet check beside the time, where no status shows. */
+    readDone:
+      status === "ready" && !showsWoke && !isUnread && !syncing && hasSeenCompletion(thread),
     entry:
       status === "working" && thread.goal?.status === "active"
         ? GOAL_STATUS
@@ -873,7 +884,11 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
                 faviconPath: project.faviconPath,
                 projectIcon: project.projectIcon,
               },
-        projectDisplayName: context.projectDisplayName,
+        // A chat has no project to name, and "No project" under every chat is only noise.
+        projectDisplayName:
+          project != null && scratchProjectDefaultLabel(project, m) !== null
+            ? null
+            : context.projectDisplayName,
         projectIconFallbacks: context.projectIconFallbacks,
         branch: thread.branch,
         isWorktree: !project?.isScratch && Boolean(thread.worktreePath?.trim()),
@@ -936,6 +951,21 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
               </View>
             ) : null}
           </Pressable>
+        ) : card.readDone ? (
+          <View layout={ROW_CENTER_LAYOUT}>
+            <Icon name={READ_DONE_ICON} size={13} color={statusColor} opacity={fadeOpacity} />
+            {context.rowLayout.hidden.some((token) => token.id === "time") ? null : (
+              <Text
+                fontSize={13}
+                color={statusColor}
+                numberOfLines={1}
+                layout={MARGIN_LEFT_4_LAYOUT}
+                style={fadeStyle}
+              >
+                {props.timeLabel}
+              </Text>
+            )}
+          </View>
         ) : undefined
       }
       topTrailing={
@@ -993,6 +1023,7 @@ function renderStatusControl(input: {
 }) {
   const { card, theme, tone, m } = input;
   const hasStatus = card.showsWoke || card.entry !== undefined;
+  const hasIcon = hasStatus || card.readDone;
   const color =
     tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
   const attention = tone.status === null && threadStatusIsAttention(card.status);
@@ -1010,8 +1041,12 @@ function renderStatusControl(input: {
       }
     >
       <Icon
-        name={card.showsWoke ? "alarm.fill" : (card.entry?.icon ?? "")}
-        size={hasStatus ? 13 : 0}
+        name={
+          card.showsWoke
+            ? "alarm.fill"
+            : (card.entry?.icon ?? (card.readDone ? READ_DONE_ICON : ""))
+        }
+        size={hasIcon ? 13 : 0}
         color={color}
         opacity={fadeOpacity}
       />
@@ -1019,7 +1054,7 @@ function renderStatusControl(input: {
         fontSize={13}
         fontWeight={hasStatus ? "bold" : "regular"}
         color={color}
-        layout={hasStatus ? MARGIN_LEFT_4_LAYOUT : undefined}
+        layout={hasIcon ? MARGIN_LEFT_4_LAYOUT : undefined}
         style={fadeStyle}
       >
         {card.showsWoke
@@ -2014,14 +2049,14 @@ const SWIPE_BUTTONS = {
     accessibilityLabel: (title: string) => msg`Wake ${{ title }} now`,
   },
   unsettle: {
-    label: msg({ context: "verb, thread action" })`Un-settle`,
+    label: msg({ context: "verb, thread action" })`Reopen`,
     icon: "arrow.uturn.backward",
-    accessibilityLabel: (title: string) => msg`Un-settle ${{ title }}`,
+    accessibilityLabel: (title: string) => msg`Reopen ${{ title }}`,
   },
   settle: {
-    label: msg({ context: "verb, thread action" })`Settle`,
+    label: msg({ context: "verb, thread action" })`Finish`,
     icon: "checkmark",
-    accessibilityLabel: (title: string) => msg`Settle ${{ title }}`,
+    accessibilityLabel: (title: string) => msg`Finish ${{ title }}`,
   },
 } as const;
 
@@ -2107,7 +2142,7 @@ function threadRowMenu(input: {
     ? [
         {
           id: "auto-settle",
-          title: m(msg("Auto-settle behavior")),
+          title: m(msg("Auto-finish behavior")),
           image: "timer",
           subactions: [
             {
@@ -2117,7 +2152,7 @@ function threadRowMenu(input: {
             },
             {
               id: "auto-settle:disabled",
-              title: m(msg({ context: "never auto-settle this thread" })`Never`),
+              title: m(msg({ context: "never auto-finish this thread" })`Never`),
               on: thread.autoSettleDisabledAt != null,
             },
           ],
@@ -2259,7 +2294,7 @@ function threadRowMenu(input: {
       direct: [
         {
           id: "unsettle",
-          title: m(msg({ context: "verb, thread action" })`Un-settle`),
+          title: m(msg({ context: "verb, thread action" })`Reopen`),
           image: "arrow.uturn.backward",
         },
         ...pin,
@@ -2286,7 +2321,7 @@ function threadRowMenu(input: {
     direct: [
       {
         id: "settle",
-        title: m(msg({ context: "verb, thread action" })`Settle`),
+        title: m(msg({ context: "verb, thread action" })`Finish`),
         image: "checkmark",
       },
       ...snooze,

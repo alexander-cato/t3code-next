@@ -445,7 +445,7 @@ export function useManagedChatActions(
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Failed to settle thread`,
+          title: gt`Failed to finish thread`,
           description: formatEnvironmentQueryError(result.cause, messages),
         }),
       );
@@ -524,11 +524,11 @@ export function ManagedChatControls({
         <Button
           size="xs"
           variant="ghost-muted"
-          aria-label={gt`Settle ${{ title: chat.title }}`}
+          aria-label={gt`Finish ${{ title: chat.title }}`}
           onClick={control.settle}
         >
           <CheckIcon aria-hidden />
-          {gt`Settle`}
+          {gt`Finish`}
         </Button>
       ) : null}
       {control.canToggleAgent ? (
@@ -649,13 +649,13 @@ function OrchestratorChatCard({
                   <Button
                     size="icon-xs"
                     variant="ghost-muted"
-                    aria-label={gt`Settle ${{ title: chat.title }}`}
+                    aria-label={gt`Finish ${{ title: chat.title }}`}
                     onClick={onSettle}
                   />
                 }
                 label={
                   <>
-                    <T>Settle</T>
+                    <T>Finish</T>
                   </>
                 }
               >

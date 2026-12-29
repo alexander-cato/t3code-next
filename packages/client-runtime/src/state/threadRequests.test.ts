@@ -1,4 +1,4 @@
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { minuteTick } from "../clock.ts";
@@ -42,6 +42,8 @@ import {
   derivePendingThreadRequests,
   approvalTextParts,
   declinePendingApprovals,
+  deriveTranscriptHolds,
+  deriveTranscriptWait,
   sendApprovalFeedback,
   makeThreadRequestsResolvedAnnouncer,
   onThreadRequestsResolved,
@@ -1020,11 +1022,155 @@ it("offers an access request to a session with its permissions, in words it know
     true,
   )!;
   expect(replaced.rows[0]?.label).toBe(
-    "Current value: Run in the thread's worktree when the thread settles",
+    "Current value: Run in the thread's worktree when the thread is finished",
   );
   // From a newer server. An inherited property is not a name this client knows.
   const unknown = accessRequestView(approval("constructor", "toString"), false)!;
   expect(unknown.question).toBe("Allow the agent to water the plants, once?");
   expect(unknown.rows).toEqual([{ label: "toString", code: "full-access" }]);
   expect(unknown.options.map(({ decision }) => decision)).toEqual(["decline"]);
+});
+
+describe("what the transcript waits on", () => {
+  const run = RunId.make("run-1");
+  const approval = (id: string, extra: Partial<ThreadPendingApproval> = {}) =>
+    ({
+      requestId: RuntimeRequestId.make(id),
+      requestKind: "command",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      responseCapability: "live",
+      runId: run,
+      ...extra,
+    }) satisfies ThreadPendingApproval;
+  const question = (id: string, responseMode?: "message") => ({
+    requestId: RuntimeRequestId.make(id),
+    createdAt: "2026-01-01T00:00:00.000Z",
+    questions: [],
+    responseCapability: responseMode === "message" ? ("message" as const) : ("live" as const),
+    dismissible: responseMode === "message",
+    ...(responseMode ? { responseMode } : {}),
+  });
+  const wait = (
+    approvals: ReadonlyArray<ThreadPendingApproval>,
+    userInputs: ReadonlyArray<ReturnType<typeof question>>,
+    secretCards: Parameters<typeof deriveTranscriptWait>[0]["secretCards"] = [],
+  ) => deriveTranscriptWait({ requests: { approvals, userInputs }, runId: run, secretCards });
+
+  it("keeps the timer for a decision the agent does not wait on", () => {
+    expect(wait([], [question("decision", "message")])).toBeNull();
+  });
+
+  it("finds a blocking question behind an earlier one the agent did not wait on", () => {
+    expect(wait([], [question("async", "message"), question("blocking")])).toEqual({
+      kind: "input",
+      requestId: "blocking",
+    });
+  });
+
+  it("counts a secret card the working run waits on, even behind an earlier question", () => {
+    const secret = { id: "secret", runId: run };
+    const old = { id: "old", runId: RunId.make("run-0") };
+    expect(wait([], [], [old, secret])).toEqual({ kind: "input", requestId: "secret" });
+    expect(wait([], [question("async", "message")], [secret])).toEqual({
+      kind: "input",
+      requestId: "secret",
+    });
+    expect(wait([approval("background", { runId: null })], [], [old])).toBeNull();
+  });
+
+  it("ignores an approval that another run, no run or an unknown run asked for", () => {
+    expect(wait([approval("background", { runId: null })], [])).toBeNull();
+    expect(wait([approval("other", { runId: RunId.make("run-0") })], [])).toBeNull();
+    const { runId: _, ...unloaded } = approval("unloaded");
+    expect(wait([unloaded], [])).toBeNull();
+    expect(wait([approval("background", { runId: null }), approval("mine")], [])).toEqual({
+      kind: "approval",
+      requestId: "mine",
+    });
+  });
+
+  it("names the command each approval holds, not whichever runs", () => {
+    const at = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+    const row = (id: string, nativeId: string) => ({
+      id: TurnItemId.make(id),
+      threadId: ThreadId.make("thread"),
+      runId: run,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: {
+        driver: ProviderDriverKind.make("codex"),
+        nativeId,
+        strength: "strong" as const,
+      },
+      parentItemId: null,
+      ordinal: 0,
+      title: null,
+      startedAt: at,
+      completedAt: null,
+      updatedAt: at,
+    });
+    const command = (id: string, input: string) => ({
+      ...row(id, id),
+      type: "command_execution" as const,
+      status: "running" as const,
+      input,
+    });
+    // Requests below are named `request-<id>`; an approval with only that id names no command.
+    const card = (id: string, nativeId: string, prompt: string) => ({
+      ...row(`card-${id}`, nativeId),
+      type: "approval_request" as const,
+      status: "waiting" as const,
+      requestId: RuntimeRequestId.make(id),
+      requestKind: "command" as const,
+      prompt,
+    });
+    const held = (
+      turnItems: Parameters<typeof deriveTranscriptHolds>[0]["turnItems"],
+      kind: "command" | "file-change" = "command",
+    ) =>
+      deriveTranscriptHolds({
+        turnItems,
+        runtimeRequests: turnItems.flatMap((item) =>
+          item.type === "approval_request"
+            ? [
+                {
+                  id: item.requestId,
+                  nodeId: NodeId.make(item.requestId),
+                  providerTurnId: null,
+                  nativeRequestRef: {
+                    driver: ProviderDriverKind.make("codex"),
+                    nativeId: `request-${item.requestId}`,
+                    strength: "strong" as const,
+                  },
+                  kind,
+                  status: "pending" as const,
+                  responseCapability: { type: "not_resumable" as const, reason: "test" },
+                  createdAt: at,
+                  resolvedAt: null,
+                },
+              ]
+            : [],
+        ),
+      }).heldCommandIds;
+    const build = command("build", "pnpm build");
+    const lint = command("lint", "pnpm lint");
+    expect(held([build, lint, card("a", "build", "Build the app")])).toEqual(["build"]);
+    expect(held([build, lint, card("a", "build", "")], "file-change")).toEqual([]);
+    // A provider whose approval has only its own id.
+    expect(held([build, lint, card("a", "request-a", "pnpm lint")])).toEqual(["lint"]);
+    // The id of a command elsewhere, such as in a subagent, holds nothing here.
+    expect(held([lint, card("a", "elsewhere", "pnpm lint")])).toEqual([]);
+    const acp = card("a", "request-a", "pnpm lint");
+    expect(
+      held([lint, { ...acp, nativeItemRef: { ...acp.nativeItemRef, strength: "weak" } }]),
+    ).toEqual([]);
+    // An agent can reuse a native id in a later run.
+    const older = { ...command("older", "sleep 9"), runId: RunId.make("older") };
+    const reused = { ...older, nativeItemRef: build.nativeItemRef };
+    expect(held([reused, build, card("a", "build", "")])).toEqual(["build"]);
+    expect(
+      held([lint, command("again", "pnpm lint"), card("a", "request-a", "pnpm lint")]),
+    ).toEqual([]);
+  });
 });

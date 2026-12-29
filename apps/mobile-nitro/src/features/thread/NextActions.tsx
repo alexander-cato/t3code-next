@@ -141,7 +141,7 @@ function CatchUpStrip({
   const m = useMessages();
   const theme = useTheme();
   const size = useTextRoles();
-  const decisions = `${m(msg("Decisions"))} · ${decisionCount}`;
+  const decisions = `${m(msg({ context: "list of threads waiting on the user" })`Needs you`)} · ${decisionCount}`;
   return (
     <View
       layout={{
@@ -375,7 +375,9 @@ function DecisionQueue({
             color={theme.foreground}
             numberOfLines={1}
           >
-            {source ? source.title : m(msg("Decisions"))}
+            {source
+              ? source.title
+              : m(msg({ context: "list of threads waiting on the user" })`Needs you`)}
           </Text>
           {source ? (
             <Text fontSize={size("caption")} color={theme.muted} numberOfLines={1}>

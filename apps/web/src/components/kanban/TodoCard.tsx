@@ -72,10 +72,10 @@ export function TodoCard(props: {
       ? null
       : {
           unsent: gt`Chat not sent`,
-          waiting: gt`Awaiting you`,
+          waiting: gt`Needs you`,
           running: gt`Working`,
           review: gt`Ready for review`,
-          settled: gt`Chat settled`,
+          settled: gt`Chat finished`,
           idle: gt`Chat open`,
         }[chatState];
   const canOpenChat =

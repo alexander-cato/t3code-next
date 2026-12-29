@@ -384,29 +384,21 @@ function DecisionQueue({
                 </>
               )}
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
-              <Button
-                size="sm-touch"
-                variant="ghost"
-                disabled={items.length < 2}
-                onClick={() => move(-1)}
-              >
-                <Kbd>K</Kbd>
-                {gt`Previous`}
-              </Button>
-              <span>
-                {index + 1} / {items.length}
-              </span>
-              <Button
-                size="sm-touch"
-                variant="ghost"
-                disabled={items.length < 2}
-                onClick={() => move(1)}
-              >
-                {gt`Skip for now`}
-                <Kbd>J</Kbd>
-              </Button>
-            </div>
+            {items.length > 1 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
+                <Button size="sm-touch" variant="ghost" onClick={() => move(-1)}>
+                  <Kbd>K</Kbd>
+                  {gt`Previous`}
+                </Button>
+                <span>
+                  {index + 1} / {items.length}
+                </span>
+                <Button size="sm-touch" variant="ghost" onClick={() => move(1)}>
+                  {gt`Skip for now`}
+                  <Kbd>J</Kbd>
+                </Button>
+              </div>
+            )}
           </div>
         ) : (
           <p role="status" className="py-6 text-center text-sm text-muted-foreground">

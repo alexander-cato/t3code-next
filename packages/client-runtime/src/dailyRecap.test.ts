@@ -115,7 +115,7 @@ describe("buildDailyRecap", () => {
         "# Recap for 2026-11-29",
         "2 threads: 1 done, 1 waiting on you, 0 still running, 0 failed.",
         "## Alpha\n\n- [[Fix login]]: Done\n  > Shipped the fix and the test.",
-        "## Beta\n\n- [[beta]]: Waiting on you",
+        "## Beta\n\n- [[beta]]: Needs you",
       ].join("\n\n"),
     );
   });

@@ -165,7 +165,10 @@ describe("arrangeSidebarOrchestrators", () => {
       statusOf,
       standings: new Map([["env:p11", { recentlyUsed: true }]]),
     });
-    expect(recent.shelves[1]?.rows.map((row) => row.project.title)).toEqual([
+    // Projects that need the user lead the group of the ones at work: no second list for them.
+    expect(recent.shelves[0]?.rows.map((row) => row.project.title)).toEqual([
+      "p1",
+      "p16",
       "p10",
       "p11",
       "p12",

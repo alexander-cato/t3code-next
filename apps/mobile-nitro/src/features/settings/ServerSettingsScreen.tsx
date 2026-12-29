@@ -218,7 +218,7 @@ function AutoSettleDaysField(props: {
   const enterDays = async () => {
     if (props.disabled) return;
     const raw = await prompt({
-      title: m(msg("Days before auto-settle")),
+      title: m(msg("Days before auto-finish")),
       initialValue: String(props.value),
       confirmText: m(msg("Save")),
     });
@@ -795,16 +795,16 @@ export function ServerSettingsScreen() {
               </GroupedSection>
             ) : null}
             {autoSettleRef !== null ? (
-              <GroupedSection title={m(msg("Auto-settle"))}>
+              <GroupedSection title={m(msg("Auto-finish"))}>
                 <ToggleRow
-                  title={m(msg("Auto-settle merged threads"))}
+                  title={m(msg("Auto-finish merged threads"))}
                   value={autoSettleRef.settings.sidebarAutoSettleOnMerge}
                   disabled={disabledFor("sidebarAutoSettleOnMerge")}
                   onChange={(value) => write({ sidebarAutoSettleOnMerge: value })}
                 />
                 {failureFor("sidebarAutoSettleOnMerge")}
                 <ToggleRow
-                  title={m(msg("Auto-settle inactive threads"))}
+                  title={m(msg("Auto-finish inactive threads"))}
                   value={afterDays !== null}
                   disabled={disabledFor("sidebarAutoSettleAfterDays")}
                   onChange={(value) =>
@@ -841,13 +841,13 @@ export function ServerSettingsScreen() {
               <GroupedSection title={m(msg("Across environments"))}>
                 <View layout={{ gap: 10, padding: 18 }}>
                   <Text fontSize={16} color={theme.foreground}>
-                    {m(msg("Auto-settle defaults differ"))}
+                    {m(msg("Auto-finish defaults differ"))}
                   </Text>
                   <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
                     {autoSettleSync.mismatches.map((mismatch) => mismatch.label).join(", ")}
                   </Text>
                   <Button
-                    label={m(msg("Apply auto-settle defaults"))}
+                    label={m(msg("Apply auto-finish defaults"))}
                     tone="secondary"
                     disabled={
                       disabledFor("sidebarAutoSettleOnMerge") ||

@@ -79,11 +79,11 @@ export function SettledThreadStatusLine(props: {
       icon={<CheckCircle2Icon />}
       label={
         props.settledAt
-          ? gt`Settled ${{ time: formatRelativeTimeLabel(props.settledAt, messages, nowMs) }}`
-          : gt({ context: "thread status" })`Settled`
+          ? gt`Finished ${{ time: formatRelativeTimeLabel(props.settledAt, messages, nowMs) }}`
+          : gt({ context: "thread status" })`Finished`
       }
       clockMinute={nowMinute}
-      actionLabel={props.isUnsettling ? gt`Un-settling...` : gt`Un-settle`}
+      actionLabel={props.isUnsettling ? gt`Reopening...` : gt`Reopen`}
       actionDisabled={props.actionDisabled}
       onAction={props.onAction}
     />

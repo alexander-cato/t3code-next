@@ -652,6 +652,13 @@ describe("MuseAdapter", () => {
       const { turn, nativeId } = yield* startTurn(thread, fake);
       yield* fake.emit("approval/requested", approval(nativeId));
       const first = yield* turn.awaitRequest();
+      // Clients tell by these equal ids that the approval names no command itself.
+      const { turnItem: card } = yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (event) => event.turnItem.type === "approval_request",
+      );
+      assert.strictEqual(card.nativeItemRef?.nativeId, "approval-1");
+      assert.deepStrictEqual(card.nativeItemRef, first.nativeRequestRef);
       const seenPending = new Set(harness.eventsOf("runtime_request.updated"));
       yield* fake.emit("approval/updated", {
         ...approval(nativeId),

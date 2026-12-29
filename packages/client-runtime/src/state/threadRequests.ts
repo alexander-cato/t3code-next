@@ -12,7 +12,12 @@ import type {
   ProviderApprovalDecision,
   ProviderRequestKind,
 } from "@t3tools/contracts/providerPolicy";
-import type { EnvironmentId, ThreadId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type {
+  EnvironmentId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 
@@ -67,6 +72,11 @@ export interface ThreadPendingApproval {
   readonly requestId: RuntimeRequestId;
   readonly requestKind: ProviderRequestKind;
   readonly createdAt: string;
+  /**
+   * The run that asked, or null when a background agent or an app asked outside any run. Absent
+   * when the request's card is not loaded.
+   */
+  readonly runId?: RunId | null;
   readonly detail?: string;
   readonly approvalDetails?: ProviderApprovalDetails;
   readonly reason?: string;
@@ -417,8 +427,8 @@ const ACCESS_REQUEST_FIELDS: Readonly<Record<string, string | Msg>> = {
   scriptBefore: msg({ context: "a project script's command before a change" })`Current command`,
   "script.icon": msg("Icon"),
   "script.runOnWorktreeCreate": msg("Run automatically on worktree creation"),
-  "script.runOnSettle": msg("Run in the thread's worktree when the thread settles"),
-  "script.stopOnSettle": msg("Stop this action when the thread settles"),
+  "script.runOnSettle": msg("Run in the thread's worktree when the thread is finished"),
+  "script.stopOnSettle": msg("Stop this action when the thread is finished"),
   "script.previewUrl": msg("Preview URL"),
   "script.autoOpenPreview": msg("Open preview automatically when this action runs"),
   scriptRemoved: msg("Removed script"),
@@ -545,6 +555,109 @@ export interface ThreadPendingUserInput {
     OrchestrationV2ThreadProjection["turnItems"][number],
     { readonly type: "user_input_request" }
   >["decisionCard"];
+}
+
+/** A message-mode request, such as a decision card, leaves the run working: it is not a wait. */
+function userInputBlocksRun(request: Pick<ThreadPendingUserInput, "responseMode">): boolean {
+  return request.responseMode !== "message";
+}
+
+/** What a working run waits on the user for. */
+export type TranscriptWaitKind = "approval" | "input";
+
+export interface TranscriptWait {
+  readonly kind: TranscriptWaitKind;
+  readonly requestId: string;
+}
+
+export interface TranscriptHolds {
+  /** Secret cards their agents still wait on. They have no runtime request. */
+  readonly secretCards: ReadonlyArray<{ readonly id: string; readonly runId: RunId }>;
+  /** The command items a pending approval holds, whichever request the transcript announces. */
+  readonly heldCommandIds: ReadonlyArray<string>;
+}
+
+export const NO_TRANSCRIPT_HOLDS: TranscriptHolds = {
+  secretCards: [],
+  heldCommandIds: [],
+};
+
+/**
+ * What waiting cards say about other rows. An approval carries the native id of the command it
+ * holds. When it has only the request's own id, as Muse's and Pi's always do, the command's text
+ * has to name it, and text that fits two running commands names neither. ACP also repeats one id
+ * on both, but that one is the tool call's, which its weak ref tells apart.
+ */
+export function deriveTranscriptHolds(
+  projection: Pick<ThreadStructure, "runtimeRequests" | "turnItems">,
+): TranscriptHolds {
+  const secretCards = projection.turnItems.flatMap((item) =>
+    item.type === "secret_request" && item.status === "waiting" && item.runId !== null
+      ? [{ id: item.id, runId: item.runId }]
+      : [],
+  );
+  const pendingCommands = new Map(
+    projection.runtimeRequests.flatMap((request) =>
+      request.status === "pending" && request.kind === "command"
+        ? [[request.id, request.nativeRequestRef?.nativeId] as const]
+        : [],
+    ),
+  );
+  const heldCommandIds: string[] = [];
+  if (pendingCommands.size > 0) {
+    const commands = projection.turnItems.flatMap((item) =>
+      item.type === "command_execution" &&
+      (item.status === "pending" || item.status === "running" || item.status === "waiting")
+        ? [item]
+        : [],
+    );
+    for (const card of projection.turnItems) {
+      if (card.type !== "approval_request" || !pendingCommands.has(card.requestId)) continue;
+      const nativeId = card.nativeItemRef?.nativeId;
+      const own = commands.find(
+        (command) =>
+          nativeId != null &&
+          command.nativeItemRef?.nativeId === nativeId &&
+          (card.runId === null || command.runId === card.runId),
+      );
+      const onlyOwnId =
+        card.nativeItemRef?.strength !== "weak" && nativeId === pendingCommands.get(card.requestId);
+      const prompt = onlyOwnId ? card.prompt?.trim() : undefined;
+      const named =
+        own === undefined && prompt
+          ? commands.filter(
+              (command) => command.runId === card.runId && command.input.trim() === prompt,
+            )
+          : [];
+      const held = own ?? (named.length === 1 ? named[0] : undefined);
+      if (held && !heldCommandIds.includes(held.id)) heldCommandIds.push(held.id);
+    }
+  }
+  return secretCards.length === 0 && heldCommandIds.length === 0
+    ? NO_TRANSCRIPT_HOLDS
+    : { secretCards, heldCommandIds };
+}
+
+/**
+ * The wait the transcript shows in place of the working timer. The inbox counts every open
+ * request; this counts only one that stops `runId`: an approval that run asked for, a question
+ * the agent waits on, or a secret card that run waits on. A link card never counts: its agent
+ * asked without waiting. Nor does an approval whose card is not loaded, since its run is unknown.
+ */
+export function deriveTranscriptWait(input: {
+  readonly requests: PendingThreadRequests | null | undefined;
+  /** The run the transcript shows working. Null when the work has no run. */
+  readonly runId: RunId | null | undefined;
+  readonly secretCards: TranscriptHolds["secretCards"];
+}): TranscriptWait | null {
+  const approval = input.requests?.approvals.find(
+    (request) => request.runId != null && (input.runId == null || request.runId === input.runId),
+  );
+  if (approval) return { kind: "approval", requestId: approval.requestId };
+  const question = input.requests?.userInputs.find(userInputBlocksRun);
+  if (question) return { kind: "input", requestId: question.requestId };
+  const card = input.secretCards.find(({ runId }) => runId === input.runId);
+  return card ? { kind: "input", requestId: card.id } : null;
 }
 
 export function questionAnswerModel(
@@ -779,6 +892,7 @@ export function derivePendingThreadRequests(
       requestId: request.id,
       requestKind: request.kind,
       createdAt: DateTime.formatIso(request.createdAt),
+      ...(item === undefined ? {} : { runId: item.runId }),
       ...(item?.type === "approval_request" && item.prompt ? { detail: item.prompt } : {}),
       ...(item?.type === "approval_request" && item.approvalDetails
         ? { approvalDetails: item.approvalDetails }

@@ -4,7 +4,7 @@ On your first V2 launch, CCode automatically copies your V1 database (`state.sql
 
 ## What migrates
 
-- **Included**: Thread metadata (title, project, provider/model, modes, branch/worktree, archive/settle/snooze/pin state, linked PR), user/assistant messages, timestamps, and supported attachments. On desktop, first launch also copies V1 stashed prompts, drafts, layout, and theme (browser cookies/caches do not carry over).
+- **Included**: Thread metadata (title, project, provider/model, modes, branch/worktree, archive/finish/snooze/pin state, linked PR), user/assistant messages, timestamps, and supported attachments. On desktop, first launch also copies V1 stashed prompts, drafts, layout, and theme (browser cookies/caches do not carry over).
 - **Not included**: Live provider sessions, old run records, checkpoints/diffs, tool activity, approvals, and proposed plan history.
 
 ## Continuing a migrated thread

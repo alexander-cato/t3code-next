@@ -100,6 +100,7 @@ import {
   sendApprovalFeedback,
   type ApprovalResponder,
   type ThreadUserInputQuestion,
+  type TranscriptWaitKind,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { useDeadlinePassed } from "../../lib/clock";
 import {
@@ -352,6 +353,9 @@ export interface ThreadDetailScreenProps {
   readonly activePendingApprovals: ReadonlyArray<PendingApproval>;
   readonly respondingApprovalId: RuntimeRequestId | null;
   readonly activePendingUserInput: PendingUserInput | null;
+  /** What stops the working run, which is not always the request the composer shows. */
+  readonly awaitingUser: TranscriptWaitKind | undefined;
+  readonly heldCommandIds?: ReadonlyArray<string>;
   readonly activePendingUserInputDrafts: Record<string, PendingUserInputDraftAnswer>;
   readonly activePendingUserInputAnswers: Record<string, string | ReadonlyArray<string>> | null;
   readonly respondingUserInputId: RuntimeRequestId | null;
@@ -1043,7 +1047,7 @@ function ThreadDetailBody(
     const actionLabel = lifecycleSnoozed
       ? gt`Wake now`
       : settled
-        ? gt({ context: "verb, thread action" })`Un-settle`
+        ? gt({ context: "verb, thread action" })`Reopen`
         : gt`Dismiss`;
     const wake =
       lifecycleSnoozed &&
@@ -1060,14 +1064,14 @@ function ThreadDetailBody(
           ? gt({ context: "thread state" })`Snoozed`
           : gt`Snoozed, ${{ time: wake }} left`
         : settled
-          ? gt({ context: "thread state" })`Settled`
+          ? gt({ context: "thread state" })`Finished`
           : gt`Woke from snooze`,
       action: {
         label: statusPending
           ? lifecycleSnoozed
             ? gt`Waking...`
             : settled
-              ? gt`Un-settling...`
+              ? gt`Reopening...`
               : gt`Dismissing...`
           : actionLabel,
         accessibilityLabel: actionLabel,
@@ -2072,6 +2076,8 @@ function ThreadDetailBody(
     latestRun: props.activityRun,
     activeWorkStartedAt:
       props.activityRun?.runId === stalledQueueRunId ? null : props.activeWorkStartedAt,
+    awaitingUser: props.awaitingUser,
+    heldCommandIds: props.heldCommandIds,
     runlessWorkActive: props.runlessWorkActive ?? false,
     listRef,
     freeze,

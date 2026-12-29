@@ -57,7 +57,7 @@ describe("nextBackgroundThreadAnnouncement", () => {
         { threads: [login(blocked), docs({ ...blocked, blocked: false })] },
         { threads: [login(blocked), docs({ ...blocked, runId: secondRun, request: "approval" })] },
       ]),
-    ).toEqual(["Needs your input: Fix login redirect", "Needs approval: Update docs"]);
+    ).toEqual(["Needs you: Fix login redirect", "Needs approval: Update docs"]);
   });
   it("names the thread with the same words the open thread uses", () => {
     expect(
@@ -72,7 +72,7 @@ describe("nextBackgroundThreadAnnouncement", () => {
       ]),
     ).toEqual([
       "Needs approval: Fix login redirect",
-      "Needs your input: Fix login redirect",
+      "Needs you: Fix login redirect",
       "Done: Fix login redirect",
       "Failed: Fix login redirect",
       "Stopped: Fix login redirect",

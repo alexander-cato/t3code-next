@@ -9,7 +9,6 @@ import {
   hasUnseenCompletion,
   resolveThreadListStatus,
   type ThreadListStatusInput,
-  waitsOnlyOnUserAction,
 } from "@t3tools/client-runtime/state/thread-status";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
@@ -45,6 +44,7 @@ import type { SidebarThreadSummary, Thread } from "../types";
 import { normalizeSearchText } from "../lib/utils";
 import { isLatestRunSettled } from "../session-logic";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
+import { NEEDS_YOU_LABEL } from "@t3tools/client-runtime/thread-state-copy";
 import { observeIntersection } from "../lib/observeIntersection";
 import { deadlineAfter, deadlineStore, type ClockStore } from "@t3tools/client-runtime/clock";
 import { useDeadlinePassed } from "../hooks/useDeadline";
@@ -1254,14 +1254,12 @@ export function resolveThreadStatusPill(input: {
   }
 
   const needsYou = {
-    label: msg("Needs you"),
+    label: NEEDS_YOU_LABEL,
     colorClass: "text-indigo-600 dark:text-indigo-300/90",
     dotClass: "bg-indigo-500 dark:bg-indigo-300/90",
     pulse: false,
   };
-  if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
-    return waitsOnlyOnUserAction(thread) ? needsYou : { ...needsYou, label: msg("Awaiting Input") };
-  }
+  if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") return needsYou;
 
   if ((thread.pendingGuestMessageCount ?? 0) > 0) {
     return {

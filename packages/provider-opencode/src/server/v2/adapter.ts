@@ -3330,6 +3330,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       body:
         | {
             readonly type: "approval_request";
+            /** The tool call it holds, by which clients find that command. */
+            readonly nativeItemId: string | undefined;
             readonly requestKind: Extract<
               OrchestrationV2TurnItem,
               { type: "approval_request" }
@@ -3403,6 +3405,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         body.type === "approval_request"
           ? {
               ...base,
+              nativeItemRef: ref(body.nativeItemId ?? native.id),
               title: native.type === "permission" ? native.action : null,
               type: "approval_request",
               requestId,
@@ -3475,6 +3478,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         { type: "permission", id: data.id, action: data.action, resources: data.resources, save },
         {
           type: "approval_request",
+          nativeItemId:
+            data.source === undefined
+              ? undefined
+              : `${asker?.active?.scope ?? ""}${data.source.id}`,
           requestKind: openCodePermissionRequestKind(data.action, toolName),
           prompt: data.resources.length === 0 ? data.action : data.resources.join("\n"),
           options: [
