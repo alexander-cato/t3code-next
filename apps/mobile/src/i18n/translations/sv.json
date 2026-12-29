@@ -8387,6 +8387,8 @@
   "16168a57b56cd61b": "Sammanslagningskonflikter",
   "d03f0261e0fef489": "Rebase krävs",
   "eb25e783391a191f": "CI misslyckades",
+  "ecdecaf6f707f2a5": "Kontroller rapporteras inte längre",
+  "559d87eae9d4821f": "Okänd godkännandestatus",
   "996080586fda2494": "Utkast till pull request",
   "5fd976cf4c845daa": "Väntar på sammanslagning",
   "4882257026f24af1": "Omgången är klar",
@@ -8798,5 +8800,8 @@
   "5c87263bcf3acb4d": "CCloud kan vara långsamt just nu, eller så kanske ditt nätverk blockerar det. Försök igen om några minuter eller prova ett annat nätverk.",
   "6965dc65ebde1bfe": "Byt konto",
   "7cb8f53729152a84": "Till ett annat konto med kvot kvar för samma leverantör och modell",
-  "9931a806a8bbdd07": "Tråden klar"
+  "9931a806a8bbdd07": "Tråden klar",
+  "6a39051696f42b38": "Sluta dela alla fönster",
+  "1314d970a09ef930": "Delade fönster",
+  "005c7440a9cbd87e": "Fönster"
 }

@@ -8592,6 +8592,8 @@
   "16168a57b56cd61b": "Conflitos de mesclagem",
   "d03f0261e0fef489": "Rebase necessário",
   "eb25e783391a191f": "Falha na CI",
+  "ecdecaf6f707f2a5": "As verificações não são mais informadas",
+  "559d87eae9d4821f": "Status de aprovação desconhecido",
   "996080586fda2494": "Rascunho de pull request",
   "5fd976cf4c845daa": "Aguardando mesclagem",
   "4882257026f24af1": "Turno concluído",
@@ -9017,5 +9019,8 @@
   "5c87263bcf3acb4d": "O CCloud pode estar lento agora, ou sua rede pode estar bloqueando-o. Tente novamente em alguns minutos ou tente outra rede.",
   "6965dc65ebde1bfe": "Trocar de conta",
   "7cb8f53729152a84": "Para outra conta com cota disponível para o mesmo provedor e modelo",
-  "9931a806a8bbdd07": "Thread concluída"
+  "9931a806a8bbdd07": "Thread concluída",
+  "6a39051696f42b38": "Parar de compartilhar todas as janelas",
+  "1314d970a09ef930": "Janelas compartilhadas",
+  "005c7440a9cbd87e": "Janelas"
 }

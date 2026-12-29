@@ -52,6 +52,10 @@ export const OrchestratorResourceResult = Schema.Union([
     status: Schema.Literal("listed"),
     leases: Schema.Array(Lease),
     queue: Schema.optionalKey(Schema.Array(Waiting)),
+    /** Build output folders still on disk, and why. */
+    kept: Schema.optionalKey(
+      Schema.Array(Schema.Struct({ outputDir: Schema.String, reason: Schema.String })),
+    ),
   }),
   Schema.Struct({ status: Schema.Literal("queued"), ...Waiting.fields }),
   Schema.Struct({ status: Schema.Literal("reserved"), ...Lease.fields }),

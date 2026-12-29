@@ -32,6 +32,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { taskStatus } from "../orchestrators/OrchestratorTasks.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
@@ -1324,6 +1325,249 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           watching: false,
         });
       }),
+  );
+
+  it.effect("keeps check history through a push, Stop, rewatch and restart until a new read", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const maintenance = yield* ProjectionReplay.ProjectionReplay;
+      const threadId = ThreadId.make("pr-watch-check-history");
+      const projectId = ProjectId.make("pr-watch-check-history-project");
+      yield* seedProject({
+        projectId,
+        title: "Check history",
+        workspaceRoot: "/workspace/check-history",
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}-create`),
+        threadId,
+        projectId,
+        title: "Check history",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const key = { host: "github.com", repository: "pingdotgg/t3code", number: 21 };
+      let commands = 0;
+      const commandId = () => CommandId.make(`${threadId}-${++commands}`);
+      const setWatch = (watching: boolean) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: commandId(),
+          threadId,
+          ...key,
+          watching,
+          link: { url: "https://github.com/pingdotgg/t3code/pull/21", source: "created" },
+        });
+      const syncSummary = Effect.fnUntraced(function* (checksState: "passing" | null) {
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-link.sync",
+          commandId: commandId(),
+          threadId,
+          ...key,
+          snapshot: {
+            state: "open",
+            title: "Watched pull request",
+            headBranch: "feature",
+            baseBranch: "main",
+            isDraft: false,
+            mergeability: "mergeable",
+            updatedAt: null,
+            syncedAt: DateTime.formatIso(yield* DateTime.now),
+            checksState,
+          },
+          stack: null,
+        });
+      });
+      const reopen = (afterPush: boolean) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request-watch.checks-reopen",
+          commandId: commandId(),
+          threadId,
+          ...(afterPush && { afterPush }),
+        });
+      const link = Effect.map(
+        orchestrator.getThreadShell(threadId),
+        (shell) => shell!.pullRequests![0]!,
+      );
+      const expectStatus = Effect.fnUntraced(function* (state: string, reason: string) {
+        const shell = (yield* orchestrator.getThreadShell(threadId))!;
+        for (const canWrite of [false, true]) {
+          const status = taskStatus(shell, undefined, canWrite);
+          assert.deepEqual([status.state, status.reason], [state, reason]);
+        }
+      });
+
+      const green: PullRequestDetail["checks"] = [
+        { name: "lint", status: "success", description: null, url: null, required: true },
+      ];
+      let checks = green;
+      let limited = false;
+      let reads = 0;
+      let duringRead: Effect.Effect<void> = Effect.void;
+      const provider = SourceControlProviderKind.make("github");
+      const makeReactor = PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              detail: () =>
+                Effect.suspend(() => {
+                  reads += 1;
+                  const raced = duringRead;
+                  duringRead = Effect.void;
+                  const answer = limited
+                    ? Effect.fail(
+                        new PullRequestOperationError({
+                          operation: "detail",
+                          detail: "rate limited",
+                          cause: new PullRequestProviderError({
+                            provider,
+                            operation: "detail",
+                            reason: "rate-limited",
+                            detail: "rate limited",
+                          }),
+                        }),
+                      )
+                    : Effect.succeed({
+                        ...watchedPullRequestDetail({
+                          projectId,
+                          number: key.number,
+                          at: "2026-10-02T12:00:00.000Z",
+                        }),
+                        checks,
+                      });
+                  return Effect.andThen(raced, answer);
+                }),
+            }),
+          ),
+        ),
+      );
+
+      yield* setWatch(true);
+      yield* syncSummary(null);
+      const reactor = yield* makeReactor;
+      yield* TestClock.adjust("1 minute");
+      yield* reactor.sweep;
+      // The summary carries no CI, so the watch's own read answers.
+      yield* expectStatus("ready", "merge");
+
+      yield* reopen(true);
+      const cutoff = DateTime.formatIso(yield* DateTime.now);
+      limited = true;
+      yield* TestClock.adjust("1 minute");
+      yield* reactor.sweep;
+      const unread = (yield* link).watch!;
+      assert.equal(unread.readIssue, "rate-limited");
+      assert.equal(unread.checksInvalidatedAt, cutoff);
+      assert.isUndefined(unread.checksUpdatedAt);
+      assert.equal(unread.lastCompleteChecksState, "passing");
+      yield* expectStatus("waiting", "checks");
+
+      // A newer green summary cannot say which commit it describes.
+      yield* setWatch(false);
+      yield* syncSummary("passing");
+      yield* expectStatus("blocked", "checks");
+      yield* setWatch(true);
+      yield* expectStatus("waiting", "checks");
+      yield* setWatch(false);
+      yield* expectStatus("blocked", "checks");
+      yield* setWatch(true);
+
+      limited = false;
+      checks = [];
+      yield* TestClock.adjust("1 minute");
+      yield* reactor.sweep;
+      const gap = (yield* link).watch!;
+      assert.equal(gap.checksInvalidatedAt, cutoff);
+      assert.isUndefined(gap.checksUpdatedAt);
+      assert.equal(gap.lastCompleteChecksState, "passing");
+      yield* expectStatus("waiting", "checks");
+      assert.isTrue((yield* maintenance.rebuild).valid);
+      assert.deepEqual((yield* link).watch, gap);
+
+      checks = green;
+      const restarted = yield* makeReactor;
+      yield* TestClock.adjust("1 minute");
+      yield* restarted.sweep;
+      const confirmed = (yield* link).watch!;
+      assert.equal(confirmed.checksUpdatedAt, DateTime.formatIso(yield* DateTime.now));
+      yield* expectStatus("ready", "merge");
+
+      // Rereading the same answer saves nothing.
+      const readsBefore = reads;
+      yield* TestClock.adjust("10 minutes");
+      yield* restarted.sweep;
+      assert.isAbove(reads, readsBefore);
+      assert.deepEqual((yield* link).watch, confirmed);
+
+      // A push during a read: that read describes the old commit.
+      checks = [{ ...green[0]!, status: "pending" }];
+      duringRead = reopen(true).pipe(Effect.asVoid, Effect.orDie);
+      yield* TestClock.adjust("10 minutes");
+      yield* restarted.sweep;
+      const raced = (yield* link).watch!;
+      const pushedAt = DateTime.formatIso(yield* DateTime.now);
+      assert.equal(raced.checksInvalidatedAt, pushedAt);
+      assert.isUndefined(raced.checksUpdatedAt);
+      assert.equal(raced.lastCompleteChecksState, "passing");
+      yield* expectStatus("waiting", "checks");
+
+      // A rerun before the next read leaves the push's cutoff; one after it sets its own.
+      checks = green;
+      yield* TestClock.adjust("1 minute");
+      yield* reopen(false);
+      assert.equal((yield* link).watch!.checksInvalidatedAt, pushedAt);
+      yield* expectStatus("waiting", "checks");
+      yield* restarted.sweep;
+      yield* expectStatus("ready", "merge");
+      yield* TestClock.adjust("1 minute");
+      yield* reopen(false);
+      const rerunAt = DateTime.formatIso(yield* DateTime.now);
+      assert.equal((yield* link).watch!.checksInvalidatedAt, rerunAt);
+      yield* expectStatus("waiting", "checks");
+      yield* TestClock.adjust("1 minute");
+      yield* restarted.sweep;
+      yield* expectStatus("ready", "merge");
+
+      // A rerun while missing checks are timed gives them the whole wait again.
+      yield* reopen(false);
+      checks = [];
+      yield* TestClock.adjust("1 minute");
+      yield* restarted.sweep;
+      assert.isString((yield* link).watch!.checksAwaitedSince);
+      yield* TestClock.adjust("10 minutes");
+      yield* reopen(false);
+      assert.isNull((yield* link).watch!.checksAwaitedSince);
+      yield* TestClock.adjust("6 minutes");
+      yield* restarted.sweep;
+      assert.isUndefined((yield* link).watch!.checksUnreported);
+      yield* expectStatus("waiting", "checks");
+      checks = green;
+      yield* TestClock.adjust("1 minute");
+      yield* restarted.sweep;
+      yield* expectStatus("ready", "merge");
+
+      // An inherited answer cannot stand in for CI the summary has lost.
+      yield* setWatch(false);
+      yield* syncSummary(null);
+      assert.equal((yield* link).snapshot!.lastChecksState, "passing");
+      yield* TestClock.adjust("1 minute");
+      yield* setWatch(true);
+      yield* expectStatus("ready", "review");
+      yield* TestClock.adjust("1 minute");
+      yield* restarted.sweep;
+      yield* expectStatus("ready", "merge");
+      yield* setWatch(false);
+    }),
   );
 
   const wakeCases = ["single page", "page failure", "top-level truncated"];

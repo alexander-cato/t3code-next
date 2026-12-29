@@ -14,6 +14,7 @@ import type {
   ThreadPullRequestWatch,
 } from "@t3tools/contracts/threadPullRequest";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { hasUnresolvedPullRequestChecks } from "@t3tools/shared/threadPullRequests";
 import { commandIndicatesFailure, compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import {
   changeRequestsClosedBy,
@@ -54,11 +55,13 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 import {
+  checksObservationMatters,
   combinePullRequestWatchWakes,
   evaluatePullRequestWatch,
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
+  withChecksObservation,
 } from "./pullRequestWatch.ts";
 
 /**
@@ -235,8 +238,9 @@ function planRead(
   // Nothing on the host changes when the no-checks deadline passes, or when a push to another
   // branch clears a watch's answer, so either alone prompts a read.
   const checksDue = group.targets.some(
-    ({ watch }) =>
+    ({ link, watch }) =>
       watch.readIssue !== undefined ||
+      hasUnresolvedPullRequestChecks(link) ||
       watch.checksPending === undefined ||
       (watch.checksAwaitedSince != null &&
         now - Date.parse(watch.checksAwaitedSince) >= PULL_REQUEST_WATCH_NO_CHECKS_MS),
@@ -292,8 +296,11 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.mergeQueueRemovalId === right.mergeQueueRemovalId &&
     left.wakes === right.wakes &&
     left.awaitingBaseline === right.awaitingBaseline &&
+    left.baselinePending === right.baselinePending &&
     left.checksAwaitedSince === right.checksAwaitedSince &&
     left.checksPending === right.checksPending &&
+    left.lastCompleteChecksState === right.lastCompleteChecksState &&
+    left.checksUnreported === right.checksUnreported &&
     left.pendingCheckCount === right.pendingCheckCount &&
     left.totalCheckCount === right.totalCheckCount &&
     left.readIssue === right.readIssue &&
@@ -938,6 +945,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     });
     yield* eachTarget({ ...group, targets }, (target) => {
       const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+      const next = withChecksObservation(target.watch, report.next, detail, now);
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({
@@ -956,14 +964,16 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
                 groupKey: group.key,
                 target,
                 next: null,
-                endedWatch: report.next,
+                endedWatch: next,
                 wake,
                 reason: "comment-limit",
               }
-            : { groupKey: group.key, target, next: report.next, wake },
+            : { groupKey: group.key, target, next, wake },
         );
       }
-      return watchesEqual(report.next, target.watch) ? Effect.void : record(target, report.next);
+      return watchesEqual(next, target.watch) && !checksObservationMatters(target.link, next)
+        ? Effect.void
+        : record(target, next);
     });
   });
 

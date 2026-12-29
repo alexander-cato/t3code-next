@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { sharedWindowLabel } from "@t3tools/client-runtime/state/computer-use";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isListedThreadLineage, linkOriginIsFenced } from "@t3tools/contracts/orchestrationV2";
@@ -52,8 +53,7 @@ export function missingComputerUsePermissions(
 
 /** App name, then the window title when the app gives one. Both are the app's own text. */
 export function computerUseTargetLabel(target: HostComputerUseTarget): string {
-  const title = target.title.trim();
-  return title && title !== target.name ? `${target.name} · ${title}` : target.name;
+  return sharedWindowLabel({ app: target.name, title: target.title });
 }
 
 export function computerUseOperationLabel(

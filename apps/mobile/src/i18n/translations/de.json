@@ -8798,6 +8798,8 @@
   "16168a57b56cd61b": "Merge-Konflikte",
   "d03f0261e0fef489": "Rebase erforderlich",
   "eb25e783391a191f": "CI fehlgeschlagen",
+  "ecdecaf6f707f2a5": "Checks werden nicht mehr gemeldet",
+  "559d87eae9d4821f": "Genehmigungsstatus unbekannt",
   "996080586fda2494": "Pull-Request-Entwurf",
   "5fd976cf4c845daa": "Wartet auf Merge",
   "4882257026f24af1": "Durchlauf abgeschlossen",
@@ -9223,5 +9225,8 @@
   "5c87263bcf3acb4d": "CCloud ist gerade möglicherweise langsam, oder dein Netzwerk blockiert es möglicherweise. Versuche es in ein paar Minuten erneut oder probiere ein anderes Netzwerk.",
   "6965dc65ebde1bfe": "Konten wechseln",
   "7cb8f53729152a84": "Zu einem anderen Konto mit freiem Kontingent für denselben Anbieter und dasselbe Modell",
-  "9931a806a8bbdd07": "Thread erledigt"
+  "9931a806a8bbdd07": "Thread erledigt",
+  "6a39051696f42b38": "Freigabe aller Fenster beenden",
+  "1314d970a09ef930": "Geteilte Fenster",
+  "005c7440a9cbd87e": "Fenster"
 }

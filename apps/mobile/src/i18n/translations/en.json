@@ -8156,6 +8156,8 @@
   "16168a57b56cd61b": "Merge conflicts",
   "d03f0261e0fef489": "Rebase required",
   "eb25e783391a191f": "CI failed",
+  "ecdecaf6f707f2a5": "Checks no longer reported",
+  "559d87eae9d4821f": "Approval status unknown",
   "996080586fda2494": "Draft pull request",
   "5fd976cf4c845daa": "Awaiting merge",
   "4882257026f24af1": "Turn complete",
@@ -8550,5 +8552,8 @@
   "56ef7bb320be6efa": [["reported"], " of ", ["turns"], " turns reported tokens"],
   "1f04a34ed0ebef9e": [["unfinished"], " did not finish"],
   "beced2070712a761": [["count", "plural", { "one": [["count"], " retry"], "other": [["count"], " retries"] }]],
-  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " turn"], "other": [["count"], " turns"] }]]
+  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " turn"], "other": [["count"], " turns"] }]],
+  "6a39051696f42b38": "Stop sharing all windows",
+  "1314d970a09ef930": "Shared windows",
+  "005c7440a9cbd87e": "Windows"
 }

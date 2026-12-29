@@ -8618,6 +8618,8 @@
   "16168a57b56cd61b": "Conflictos de fusión",
   "d03f0261e0fef489": "Se requiere rebase",
   "eb25e783391a191f": "CI falló",
+  "ecdecaf6f707f2a5": "Ya no se informa de las comprobaciones",
+  "559d87eae9d4821f": "Estado de aprobación desconocido",
   "996080586fda2494": "Borrador de solicitud de cambios",
   "5fd976cf4c845daa": "Pendiente de fusión",
   "4882257026f24af1": "Turno completado",
@@ -9049,5 +9051,8 @@
   "5c87263bcf3acb4d": "Puede que CCloud vaya lento en este momento o que tu red lo esté bloqueando. Vuelve a intentarlo en unos minutos o prueba con otra red.",
   "6965dc65ebde1bfe": "Cambiar de cuenta",
   "7cb8f53729152a84": "A otra cuenta con cuota disponible para el mismo proveedor y modelo",
-  "9931a806a8bbdd07": "Hilo resuelto"
+  "9931a806a8bbdd07": "Hilo resuelto",
+  "6a39051696f42b38": "Dejar de compartir todas las ventanas",
+  "1314d970a09ef930": "Ventanas compartidas",
+  "005c7440a9cbd87e": "Ventanas"
 }

@@ -9296,6 +9296,8 @@
   "16168a57b56cd61b": "Konflikty scalania",
   "d03f0261e0fef489": "Wymagany rebase",
   "eb25e783391a191f": "CI nie powiodło się",
+  "ecdecaf6f707f2a5": "Sprawdzenia nie są już zgłaszane",
+  "559d87eae9d4821f": "Stan zatwierdzenia nieznany",
   "996080586fda2494": "Szkic pull requesta",
   "5fd976cf4c845daa": "Oczekiwanie na scalenie",
   "4882257026f24af1": "Tura zakończona",
@@ -9724,5 +9726,8 @@
   "5c87263bcf3acb4d": "CCloud może teraz działać wolno albo Twoja sieć może go blokować. Spróbuj ponownie za kilka minut lub użyj innej sieci.",
   "6965dc65ebde1bfe": "Zmieniaj konta",
   "7cb8f53729152a84": "Na inne konto z dostępnym limitem dla tego samego dostawcy i modelu",
-  "9931a806a8bbdd07": "Wątek dokończony"
+  "9931a806a8bbdd07": "Wątek dokończony",
+  "6a39051696f42b38": "Przestań udostępniać wszystkie okna",
+  "1314d970a09ef930": "Udostępnione okna",
+  "005c7440a9cbd87e": "Okna"
 }

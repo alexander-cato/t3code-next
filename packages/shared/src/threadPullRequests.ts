@@ -1,5 +1,5 @@
 import * as DateTime from "effect/DateTime";
-import type { PullRequestState } from "@t3tools/contracts/pullRequest";
+import type { PullRequestChecksState, PullRequestState } from "@t3tools/contracts/pullRequest";
 import type {
   ThreadPullRequestWatch,
   ThreadLinkedPullRequest,
@@ -42,15 +42,68 @@ export function hasCurrentWorkflowApproval(watch: ThreadPullRequestWatch | undef
   );
 }
 
+/** A push or rerun reopened the checks, and no complete read has answered since. */
+export function awaitsChecksConfirmation(
+  watch: Pick<ThreadPullRequestWatch, "checksInvalidatedAt" | "checksUpdatedAt">,
+): boolean {
+  return (
+    watch.checksInvalidatedAt !== undefined &&
+    (!watch.checksUpdatedAt ||
+      Date.parse(watch.checksUpdatedAt) <= Date.parse(watch.checksInvalidatedAt))
+  );
+}
+
+/** Every check was read and finished; only whether workflows await approval is unknown. */
+export function hasUnknownWorkflowApproval(watch: ThreadPullRequestWatch | undefined): boolean {
+  return (
+    watch?.readIssue === "incomplete" &&
+    watch.checksUpdatedAt !== undefined &&
+    !awaitsChecksConfirmation(watch) &&
+    watch.checksPending === false &&
+    (watch.lastCompleteChecksState === "passing" || watch.lastCompleteChecksState === "failing")
+  );
+}
+
 export function hasUnresolvedPullRequestChecks(link: ThreadPullRequestLink): boolean {
   const evidence = link.watch ?? link.endedWatch;
   if (!evidence) return false;
   return (
     (evidence.checksPending === true && evidence.readIssue !== undefined) ||
-    (evidence.checksInvalidatedAt !== undefined &&
-      (!evidence.checksUpdatedAt ||
-        Date.parse(evidence.checksUpdatedAt) <= Date.parse(evidence.checksInvalidatedAt)))
+    awaitsChecksConfirmation(evidence)
   );
+}
+
+/** The host stopped reporting checks this head had. Never a pass, whatever the summary says. */
+export function pullRequestChecksUnreported(link: ThreadPullRequestLink): boolean {
+  if (link.watch) return link.watch.checksUnreported === true;
+  const { endedWatch, snapshot } = link;
+  if (endedWatch?.checksUnreported !== true) return false;
+  // Nothing refreshes an ended watch, so a newer summary replaces it. A pass cannot: the summary
+  // does not name the commit it describes.
+  return !(
+    (snapshot?.checksState === "failing" || snapshot?.checksState === "pending") &&
+    endedWatch.checksUpdatedAt !== undefined &&
+    Date.parse(snapshot.syncedAt) > Date.parse(endedWatch.checksUpdatedAt)
+  );
+}
+
+/** The summary's CI, unless a later complete watch read says otherwise. */
+export function currentPullRequestChecksState(
+  link: ThreadPullRequestLink,
+): PullRequestChecksState | null | undefined {
+  if (pullRequestChecksUnreported(link)) return null;
+  const summary = link.snapshot?.checksState;
+  const evidence = link.watch ?? link.endedWatch;
+  const state = evidence?.lastCompleteChecksState;
+  if (!link.snapshot || !evidence?.checksUpdatedAt || !state || state === summary) return summary;
+  if (hasUnresolvedPullRequestChecks(link)) return summary;
+  const readAt = Date.parse(evidence.checksUpdatedAt);
+  if (summary != null && readAt <= Date.parse(link.snapshot.syncedAt)) return summary;
+  // Nothing refreshes an ended watch, so it can withdraw a pass but never grant one.
+  if (!link.watch) return summary === "passing" ? (state === "failing" ? state : null) : summary;
+  if (hasUnknownWorkflowApproval(evidence)) return state === "failing" ? state : summary;
+  // A rewatch inherits its last read. Only a read of its own counts.
+  return evidence.readIssue || readAt <= Date.parse(evidence.startedAt) ? summary : state;
 }
 
 /** Tombstones prevent sync from re-adding hidden members. */

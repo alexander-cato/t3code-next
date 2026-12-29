@@ -5,6 +5,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts/desktopBootstrap";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -232,6 +233,8 @@ const checkBootService = Effect.fn("checkBootService")(
   Effect.catchTags({ PlatformError: () => Effect.void }),
 );
 
+const decodeSettingsJson = Schema.decodeUnknownEffect(fromLenientJson(Schema.Unknown));
+
 const ownershipLockPath = (stateDir: string) => NodePath.join(stateDir, "server-owner.sqlite");
 
 /**
@@ -272,32 +275,62 @@ const openOwnershipLock = (stateDir: string) =>
         : new ServerOwnershipError({ stateDir, cause }),
   });
 
-/** Whether a running server holds the ownership lock. Read-only, so it never creates the lock file. */
-export const isServerOwnershipHeld = (statePath: string): boolean => {
+/** Read-only, so it never creates the lock file. */
+const readOwnership = (statePath: string): "held" | "free" | "unknown" => {
+  const lockPath = ownershipLockPath(NodePath.dirname(statePath));
   let db: NodeSqlite.DatabaseSync | undefined;
   try {
-    db = new NodeSqlite.DatabaseSync(ownershipLockPath(NodePath.dirname(statePath)), {
-      readOnly: true,
-      timeout: 0,
-    });
+    // oxlint-disable-next-line t3code/no-sync-filesystem -- Probed together with the synchronous lock below.
+    if (NodeFS.statSync(lockPath, { throwIfNoEntry: false }) === undefined) return "free";
+    db = new NodeSqlite.DatabaseSync(lockPath, { readOnly: true, timeout: 0 });
     db.prepare("SELECT 1 FROM sqlite_schema").get();
-    return false;
+    return "free";
   } catch (cause) {
-    return isSqliteBusy(cause);
+    return isSqliteBusy(cause) ? "held" : "unknown";
   } finally {
     db?.close();
   }
 };
 
-/** Whether a server other than the one on `stateDir` runs on `baseDir`; mirrors the state directories `deriveServerPaths` picks. */
+/** Whether a running server is known to hold the ownership lock. */
+export const isServerOwnershipHeld = (statePath: string): boolean =>
+  readOwnership(statePath) === "held";
+
+const otherStateDirs = (baseDir: string, stateDir: string) =>
+  ["userdata", "dev"]
+    .map((name) => NodePath.resolve(baseDir, name))
+    .filter((candidate) => candidate !== NodePath.resolve(stateDir));
+
+/**
+ * Whether a server other than the one on `stateDir` may run on `baseDir`; mirrors the state
+ * directories `deriveServerPaths` picks. Callers delete shared files on false, so a failed check is true.
+ */
 export const isOtherServerOnBaseDir = (baseDir: string, stateDir: string): boolean =>
-  ["userdata", "dev"].some((name) => {
-    const candidate = NodePath.resolve(baseDir, name);
-    return (
-      candidate !== NodePath.resolve(stateDir) &&
-      isServerOwnershipHeld(NodePath.join(candidate, "server-runtime.json"))
+  otherStateDirs(baseDir, stateDir).some(
+    (other) => readOwnership(NodePath.join(other, "server-runtime.json")) !== "free",
+  );
+
+/**
+ * The settings of the servers that share `baseDir`, also while they are stopped. Fails when a file
+ * is there but cannot be read, because callers delete shared files that no settings name.
+ */
+export const readOtherSettingsOnBaseDir = Effect.fn("readOtherSettingsOnBaseDir")(function* (
+  baseDir: string,
+  stateDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const settings: Array<unknown> = [];
+  for (const other of otherStateDirs(baseDir, stateDir)) {
+    const raw = yield* fs.readFileString(NodePath.join(other, "settings.json")).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.undefined,
+      ),
     );
-  });
+    if (raw !== undefined) settings.push(yield* decodeSettingsJson(raw));
+  }
+  return settings;
+});
 
 /** Hold only the ownership lock until the scope closes, without claiming the runtime state. */
 export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(function* (

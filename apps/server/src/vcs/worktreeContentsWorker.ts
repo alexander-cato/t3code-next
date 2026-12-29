@@ -4,14 +4,26 @@ import * as NodePath from "node:path";
 
 export const WORKTREE_CHANGED = "files changed since the inspection";
 // Electron's `node:fs` never unlinks `.asar` files; `original-fs` is its unpatched fs.
-const unpatchedFs = () =>
+export const unpatchedFs = () =>
   (process.getBuiltinModule("original-fs") as typeof NodeFS | undefined) ??
   process.getBuiltinModule("node:fs");
 
+export const MOUNT_TABLE = "/proc/self/mountinfo";
+export const parseMountPoints = (table: string) =>
+  table.split("\n").flatMap((line) => {
+    const mountPoint = line.split(" ")[4];
+    return mountPoint
+      ? [
+          mountPoint.replace(/\\([0-7]{3})/g, (_, octal: string) =>
+            String.fromCharCode(parseInt(octal, 8)),
+          ),
+        ]
+      : [];
+  });
+
 // A bind mount has the folder's own device number, and deleting would empty the folder it shows.
 function refuseMountPoints(fs: typeof NodeFS, targetPath: string) {
-  const mounts = "/proc/self/mountinfo";
-  if (!fs.existsSync(mounts)) {
+  if (!fs.existsSync(MOUNT_TABLE)) {
     // Only Linux lists its mounts. Elsewhere the device number shows a mounted volume.
     if (fs.lstatSync(targetPath).dev !== fs.lstatSync(NodePath.dirname(targetPath)).dev)
       throw new Error(`'${targetPath}' is on another filesystem`);
@@ -19,13 +31,9 @@ function refuseMountPoints(fs: typeof NodeFS, targetPath: string) {
   }
   const real = fs.realpathSync(targetPath);
   const root = `${real}/`;
-  for (const line of fs.readFileSync(mounts, "utf8").split("\n")) {
-    const mountPoint = line
-      .split(" ")[4]
-      ?.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8)));
-    if (mountPoint === real || mountPoint?.startsWith(root))
+  for (const mountPoint of parseMountPoints(fs.readFileSync(MOUNT_TABLE, "utf8")))
+    if (mountPoint === real || mountPoint.startsWith(root))
       throw new Error(`'${mountPoint}' is a mount point`);
-  }
 }
 
 // Setting the mode a path already has fails for an immutable or append-only one and for another
@@ -38,7 +46,7 @@ function refuseProtected(fs: typeof NodeFS, path: string, dev: number, stat = fs
 // Every Btrfs subvolume, such as a snapshot, has its own device number without being a mount.
 // `refuseMountPoints` tells the two apart, but only on Linux.
 const isSubvolumeOrMount = (fs: typeof NodeFS, folder: NodeFS.Stats, parentDev: number) =>
-  folder.dev !== parentDev && fs.existsSync("/proc/self/mountinfo");
+  folder.dev !== parentDev && fs.existsSync(MOUNT_TABLE);
 
 const holdsFiles = (fs: typeof NodeFS, folder: string): boolean =>
   fs

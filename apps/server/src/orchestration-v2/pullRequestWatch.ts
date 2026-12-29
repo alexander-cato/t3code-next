@@ -5,11 +5,13 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import type {
   PullRequestCheck,
+  PullRequestChecksState,
   PullRequestComment,
   PullRequestDetail,
 } from "@t3tools/contracts/pullRequest";
 import type {
   ThreadPullRequestLink,
+  ThreadPullRequestSnapshot,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts/threadPullRequest";
 import {
@@ -18,6 +20,12 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto digest is effectful; a sync hash keeps evaluatePullRequestWatch pure.
 import * as NodeCrypto from "node:crypto";
+import {
+  awaitsChecksConfirmation,
+  currentPullRequestChecksState,
+  hasUnresolvedPullRequestChecks,
+} from "@t3tools/shared/threadPullRequests";
+import { rollupCheckStatuses } from "@t3tools/source-control-core/server/pullRequestChecks";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -255,6 +263,8 @@ export function evaluatePullRequestWatch(
   const headSha = detail.headSha ?? watch.headSha;
   const headMoved = watch.headSha !== null && headSha !== watch.headSha;
   const checksBaseline = watch.awaitingBaseline !== undefined && !headMoved;
+  const baselinePending =
+    checksBaseline && (watch.baselinePending === true || watch.checksPending === true);
 
   const waitingForMerge = watch.until === "merged";
   // Hosts can return no checks on read failure; preserve prior state.
@@ -282,15 +292,10 @@ export function evaluatePullRequestWatch(
   let toldFailed = false;
   if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
-    // An unfinished baseline read keeps the seed below for the next one.
-    checksPending =
-      checks.some((check) => check.status === "pending") ||
-      (checksBaseline && unread && watch.checksPending === true);
+    checksPending = pending.length > 0;
     // A merge watch delegates the next action to the agent. A blocker present at
     // registration may never change on its own, so report it on the first read.
-    toldFailed =
-      newlyFailed.length > 0 &&
-      (!checksBaseline || waitingForMerge || watch.checksPending === true);
+    toldFailed = newlyFailed.length > 0 && (!checksBaseline || waitingForMerge || baselinePending);
     if (toldFailed) {
       changes.push({ kind: "checks-failed", failed: newlyFailed });
     }
@@ -380,7 +385,7 @@ export function evaluatePullRequestWatch(
       // pending only on optional checks, so a passed gate alone is not.
       const ranBefore = watch.checksPending === true || failedBefore.length > 0;
       const news = checksBaseline
-        ? watch.checksPending === true && (required.length === 0 || settled)
+        ? baselinePending && (required.length === 0 || settled)
         : required.length > 0 || ranBefore || !passedEarlier;
       if (news) {
         changes.push({ kind: "checks-passed", count: gate.length, required: required.length > 0 });
@@ -430,14 +435,16 @@ export function evaluatePullRequestWatch(
   const awaiting = changes.some((change) => change.kind === "checks-passed") ? held : newlyAwaiting;
   if (awaiting.length > 0) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
 
-  // An empty read after pending checks is incomplete. Only a head that has never
-  // reported checks can trigger a no-checks notice.
-  const missingPending =
+  // An empty read is incomplete on a head that has had checks, even after they finished, until the
+  // wait ends. It shares the clock of a head that never had any.
+  const missingChecks =
     !headMoved &&
-    !checksBaseline &&
-    watch.checksPending === true &&
-    watch.checksAwaitedSince == null &&
-    checks.length === 0;
+    checks.length === 0 &&
+    (watch.checksUnreported !== true || checksPending || awaitsChecksConfirmation(watch)) &&
+    (watch.lastCompleteChecksState !== undefined ||
+      watch.passedChecks.length > 0 ||
+      watch.failedChecks.length > 0 ||
+      (!checksBaseline && watch.checksPending === true && watch.checksAwaitedSince == null));
   // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
   // push. CI can register late on any host, so every host waits, but running out of time is news
   // only where a host always reports checks, checks ran before the push, or the watch holds its
@@ -446,16 +453,28 @@ export function evaluatePullRequestWatch(
     headMoved || watch.awaitingBaseline === "all"
       ? DateTime.formatIso(DateTime.makeUnsafe(now))
       : (watch.checksAwaitedSince ??
-        (watch.checksExpected ? DateTime.formatIso(DateTime.makeUnsafe(now)) : null));
+        (watch.checksExpected || missingChecks
+          ? DateTime.formatIso(DateTime.makeUnsafe(now))
+          : null));
   let checksAwaitedSince = checks.length > 0 ? null : awaitedBefore;
   let checksExpected =
     checksAwaitedSince !== null &&
     (watch.checksExpected === true || pullRequestWatchChecksRunning(watch));
   const awaitedMs = checksAwaitedSince === null ? 0 : now - Date.parse(checksAwaitedSince);
-  if (!unread && awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS) {
-    if (waitingForMerge || detail.capabilities.checksAlwaysReport === true || checksExpected) {
+  let checksUnreported =
+    !headMoved && checks.length === 0 && watch.checksUnreported === true && !missingChecks;
+  if ((!unread || missingChecks) && awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS) {
+    if (
+      waitingForMerge ||
+      detail.capabilities.checksAlwaysReport === true ||
+      checksExpected ||
+      missingChecks
+    ) {
       changes.push({ kind: "no-checks", minutes: Math.round(awaitedMs / 60_000) });
     }
+    checksUnreported = missingChecks;
+    // A hold is only remembered while a read may have missed it. Seen again, it is news.
+    if (missingChecks) awaitingApproval = [];
     checksAwaitedSince = null;
     checksExpected = false;
     checksPending = false;
@@ -549,12 +568,16 @@ export function evaluatePullRequestWatch(
       wakes,
       // Only a read that cannot be trusted to show the checks leaves the baseline to the next one.
       ...(checksBaseline &&
+        !checksUnreported &&
         (unread || (detail.headSha === undefined && checks.length === 0)) && {
           awaitingBaseline: "checks" as const,
+          ...(baselinePending && { baselinePending: true as const }),
         }),
       checksAwaitedSince,
       checksPending,
-      ...((unread || missingPending) && { readIssue: "incomplete" as const }),
+      ...(checksUnreported
+        ? { checksUnreported: true as const }
+        : (unread || missingChecks) && { readIssue: "incomplete" as const }),
       ...(!unread &&
         detail.headSha != null &&
         pending.length > 0 && {
@@ -601,6 +624,113 @@ export function pullRequestWatchWillWake(
   const owed = (watch.owedChecks ?? []).length > 0;
   const failed = watch.failedChecks.length > 0;
   return watch.passed || watch.passedChecks.length > 0 ? owed && !failed : owed || !failed;
+}
+
+/** Dates a read's checks answer, keeping the last complete one when this read has none. */
+export function withChecksObservation(
+  previous: ThreadPullRequestWatch,
+  next: ThreadPullRequestWatch,
+  detail: Pick<PullRequestDetail, "checks" | "observedAt">,
+  now: number,
+): ThreadPullRequestWatch {
+  const { checksInvalidatedAt, checksUpdatedAt, lastCompleteChecksState } = previous;
+  const watch = {
+    ...next,
+    ...(checksInvalidatedAt !== undefined && { checksInvalidatedAt }),
+  };
+  const sameHead = next.headSha === previous.headSha;
+  const checks = detail.checks.filter((check) => check.placeholder !== true);
+  const observedAt = DateTime.formatIso(DateTime.makeUnsafe(detail.observedAt ?? now));
+  // Checks that vanish from an unchanged head are a gap in the read, not an answer. Giving up on
+  // them ends the wait, so it dates the read but keeps the old result as history.
+  if (
+    checks.length === 0 &&
+    (next.readIssue !== undefined || (sameHead && lastCompleteChecksState !== undefined))
+  ) {
+    const gaveUp = next.checksUnreported === true && previous.checksUnreported !== true;
+    const answeredAt = gaveUp ? observedAt : sameHead ? checksUpdatedAt : undefined;
+    return {
+      ...watch,
+      ...(answeredAt !== undefined && { checksUpdatedAt: answeredAt }),
+      ...(sameHead && lastCompleteChecksState !== undefined && { lastCompleteChecksState }),
+    };
+  }
+  const rollup = rollupCheckStatuses(checks.map((check) => check.status));
+  const state = rollup === "passing" && next.awaitingApproval?.length ? "pending" : rollup;
+  return {
+    ...watch,
+    checksUpdatedAt: observedAt,
+    ...(state !== null && { lastCompleteChecksState: state }),
+  };
+}
+
+/** Whether a read that found nothing new still changes what the link says about its checks. */
+export function checksObservationMatters(
+  link: ThreadPullRequestLink,
+  next: ThreadPullRequestWatch,
+): boolean {
+  const read = { ...link, watch: next };
+  return (
+    hasUnresolvedPullRequestChecks(read) !== hasUnresolvedPullRequestChecks(link) ||
+    currentPullRequestChecksState(read) !== currentPullRequestChecksState(link)
+  );
+}
+
+/** Keeps the last CI a summary gave when the next one has none. */
+export function withLastChecksState(
+  previous: ThreadPullRequestSnapshot | null,
+  next: ThreadPullRequestSnapshot,
+): ThreadPullRequestSnapshot {
+  const lastChecksState = previous?.checksState ?? previous?.lastChecksState;
+  return next.checksState == null && lastChecksState !== undefined
+    ? { ...next, lastChecksState }
+    : next;
+}
+
+/** The last CI known for a pull request, for telling progress from a gap. Never readiness. */
+export function lastKnownChecksState(
+  link: ThreadPullRequestLink,
+  evidence: ThreadPullRequestWatch | undefined,
+): PullRequestChecksState | undefined {
+  const known =
+    link.snapshot?.checksState ??
+    link.snapshot?.lastChecksState ??
+    evidence?.lastCompleteChecksState;
+  if (known !== undefined || evidence === undefined) return known;
+  // Watches saved before results were kept.
+  if (evidence.failedChecks.length > 0) return "failing";
+  if (evidence.checksPending === true) return "pending";
+  return evidence.passed ? "passing" : undefined;
+}
+
+/** What a new watch inherits about checks. Only its own read can confirm them again. */
+export function restoredChecks(
+  link: ThreadPullRequestLink,
+  seed: boolean | undefined,
+): Partial<ThreadPullRequestWatch> {
+  const ended = link.endedWatch;
+  const wasPending = ended?.checksPending === true;
+  // A caller's fresh read beats the link's last sync; a finished-checks answer kept from the
+  // last watch may be an older head's.
+  const checksPending = seed ?? (link.snapshot?.checksState === "pending" || wasPending);
+  return {
+    ...(checksPending && { checksPending }),
+    // Stopping again before the first read must not lose that the checks are unknown.
+    ...(checksPending &&
+      wasPending &&
+      ended.readIssue !== undefined && { readIssue: ended.readIssue }),
+    ...(ended?.checksInvalidatedAt !== undefined && {
+      checksInvalidatedAt: ended.checksInvalidatedAt,
+    }),
+    ...(ended?.checksUpdatedAt !== undefined && { checksUpdatedAt: ended.checksUpdatedAt }),
+    ...(ended?.lastCompleteChecksState !== undefined && {
+      lastCompleteChecksState: ended.lastCompleteChecksState,
+    }),
+    ...(ended?.checksExpected && { checksExpected: true }),
+    ...(ended?.checksUnreported !== undefined && { checksUnreported: ended.checksUnreported }),
+    ...(ended?.baselinePending !== undefined && { baselinePending: ended.baselinePending }),
+    ...(ended?.pushedAt !== undefined && { pushedAt: ended.pushedAt }),
+  };
 }
 
 // GitHub renders these, so in a remark's prose they are presentation, not what the reviewer said.
