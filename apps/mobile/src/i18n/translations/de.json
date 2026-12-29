@@ -9008,5 +9008,8 @@
   "56ef7bb320be6efa": [["reported"], " von ", ["turns"], " Runden haben Tokens gemeldet"],
   "1f04a34ed0ebef9e": [["unfinished"], " nicht abgeschlossen"],
   "beced2070712a761": [["count", "plural", { "one": [["count"], " Wiederholung"], "other": [["count"], " Wiederholungen"] }]],
-  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " Runde"], "other": [["count"], " Runden"] }]]
+  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " Runde"], "other": [["count"], " Runden"] }]],
+  "6a39051696f42b38": "Freigabe aller Fenster beenden",
+  "1314d970a09ef930": "Geteilte Fenster",
+  "005c7440a9cbd87e": "Fenster"
 }

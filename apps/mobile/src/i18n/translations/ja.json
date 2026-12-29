@@ -8847,5 +8847,8 @@
   "56ef7bb320be6efa": [["turns"], " ターン中 ", ["reported"], " ターンがトークン数を報告"],
   "1f04a34ed0ebef9e": [["unfinished"], " 件が未完了"],
   "beced2070712a761": [["count", "plural", { "one": ["再試行 ", ["count"], " 回"], "other": ["再試行 ", ["count"], " 回"] }]],
-  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " ターン"], "other": [["count"], " ターン"] }]]
+  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " ターン"], "other": [["count"], " ターン"] }]],
+  "6a39051696f42b38": "すべてのウインドウの共有を停止",
+  "1314d970a09ef930": "共有中のウインドウ",
+  "005c7440a9cbd87e": "ウインドウ"
 }

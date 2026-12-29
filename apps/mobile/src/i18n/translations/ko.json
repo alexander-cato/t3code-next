@@ -8101,5 +8101,8 @@
   "56ef7bb320be6efa": [["turns"], "개 턴 중 ", ["reported"], "개가 토큰 수를 보고함"],
   "1f04a34ed0ebef9e": [["unfinished"], "개 완료되지 않음"],
   "beced2070712a761": [["count", "plural", { "one": ["재시도 ", ["count"], "회"], "other": ["재시도 ", ["count"], "회"] }]],
-  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], "개 턴"], "other": [["count"], "개 턴"] }]]
+  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], "개 턴"], "other": [["count"], "개 턴"] }]],
+  "6a39051696f42b38": "모든 창 공유 중지",
+  "1314d970a09ef930": "공유 중인 창",
+  "005c7440a9cbd87e": "창"
 }

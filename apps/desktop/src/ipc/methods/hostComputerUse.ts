@@ -23,7 +23,8 @@ class HostComputerUseError extends Schema.TaggedError<
 
 const ThreadId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
 const ThreadTitle = Schema.String.check(Schema.isMaxLength(512));
-const MentionIds = Schema.Array(HostComputerUseMentionId).check(Schema.isMaxLength(100));
+const MentionIds = Schema.Array(HostComputerUseMentionId);
+const WindowId = Schema.optional(Schema.String);
 
 const Request = Schema.Union([
   Schema.Struct({ operation: Schema.Literal("getState") }),
@@ -33,12 +34,26 @@ const Request = Schema.Union([
   Schema.Struct({
     operation: Schema.Literal("act"),
     sessionId: Schema.String,
+    windowId: WindowId,
     action: HostComputerUseAction,
   }),
-  Schema.Struct({ operation: Schema.Literal("preview"), sessionId: Schema.String }),
+  Schema.Struct({
+    operation: Schema.Literal("preview"),
+    sessionId: Schema.String,
+    windowId: WindowId,
+  }),
+  Schema.Struct({
+    operation: Schema.Literal("stopWindow"),
+    sessionId: Schema.String,
+    windowId: Schema.String,
+  }),
   Schema.Struct({ operation: Schema.Literal("stop") }),
   Schema.Struct({ operation: Schema.Literal("audit") }),
-  Schema.Struct({ operation: Schema.Literal("agentInstructions"), sessionId: Schema.String }),
+  Schema.Struct({
+    operation: Schema.Literal("agentInstructions"),
+    sessionId: Schema.String,
+    windowId: WindowId,
+  }),
   Schema.Struct({
     operation: Schema.Literal("shareWithThread"),
     sessionId: Schema.String,
@@ -99,11 +114,15 @@ export const install = Effect.fn("desktop.ipc.hostComputerUse.install")(function
               case "act":
                 return service.act(request);
               case "preview":
-                return service.preview(request.sessionId);
+                return service.preview(request.sessionId, request.windowId);
+              case "stopWindow":
+                return service.stopWindow?.(request);
               case "stop":
                 return service.stop();
               case "agentInstructions":
-                return (await service.agentInstructions?.(request.sessionId)) ?? null;
+                return (
+                  (await service.agentInstructions?.(request.sessionId, request.windowId)) ?? null
+                );
               case "shareWithThread":
                 return (await service.shareWithThread?.(request)) ?? false;
               case "stopSharing":

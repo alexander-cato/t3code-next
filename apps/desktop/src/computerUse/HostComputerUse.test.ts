@@ -54,10 +54,12 @@ const setup = () => {
   const writeGrant = vi.fn(async (sealed: string | null) => {
     grants.push(sealed === null ? null : JSON.parse(sealed));
   });
-  const closed = Promise.withResolvers<void>();
+  const closed = new Map<number, () => void>();
   const lifetimes: AbortSignal[] = [];
   let agent: AgentSocketInput | undefined;
-  let secrets = 0;
+  const secrets = new Map<string, string>();
+  let windowIds = 0;
+  let issuedIds = 0;
   const openAgentSocket = vi.fn(async (socket: AgentSocketInput) => {
     lifetimes.push(socket.signal);
     agent = socket;
@@ -71,7 +73,7 @@ const setup = () => {
   const timers = new Set<() => void>();
   const approveMention = vi.fn(
     async (
-      _request: { target: NativeTarget; threadTitle: string; replaces: unknown },
+      _request: { targets: ReadonlyArray<NativeTarget>; threadTitle: string; replaces: unknown },
       _signal: AbortSignal,
     ): Promise<"approved" | "declined" | "not-asked"> => "approved",
   );
@@ -112,17 +114,21 @@ const setup = () => {
     approveAgent,
     openAgentSocket,
     writeGrant,
-    sealGrant: async (grant) => ({
-      text: JSON.stringify(grant),
-      token: `thread-secret-${++secrets}`,
-    }),
-    windowClosed: () => closed.promise,
+    // Like the real seal, the bearer belongs to the share and not to its list of windows.
+    sealGrant: async (grant) => {
+      const token = secrets.get(grant.shareId) ?? `thread-secret-${secrets.size + 1}`;
+      secrets.set(grant.shareId, token);
+      return { text: JSON.stringify(grant), token };
+    },
+    windowClosed: ({ windowId }) =>
+      new Promise<void>((resolve) => void closed.set(windowId, resolve)),
+    windowId: () => `w-${++windowIds}`,
     sleep: async () => undefined,
     appendAudit,
     readAudit: async () => audit,
     openPermissions: async () => undefined,
     now: () => clock.now,
-    id: () => "test-session",
+    id: () => (issuedIds++ === 0 ? "test-session" : `id-${issuedIds}`),
   });
   return {
     service,
@@ -156,19 +162,344 @@ const setup = () => {
     audit,
     approveAgent,
     openAgentSocket,
+    writeGrant,
     grants,
     lifetimes,
-    closeWindow: () => closed.resolve(),
+    closeWindow: (window = target) => closed.get(window.windowId)?.(),
     agent: () => agent!,
-    agentLook: (authorization: string) =>
-      agent!.look({ authorization, signal: new AbortController().signal }),
+    agentLook: (authorization: string, windowId?: string) =>
+      agent!.look({
+        authorization,
+        signal: new AbortController().signal,
+        ...(windowId === undefined ? {} : { windowId }),
+      }),
     agentAct: (
       action: HostComputerUseAction,
       authorization: string,
       signal = new AbortController().signal,
-    ) => agent!.act(action, { authorization, signal }),
+      windowId?: string,
+    ) =>
+      agent!.act(action, {
+        authorization,
+        signal,
+        ...(windowId === undefined ? {} : { windowId }),
+      }),
   };
 };
+
+/** A chat with both windows, mentioned in one message that was sent. */
+const setupSeveral = async () => {
+  const fixture = setup();
+  await fixture.service.setEnabled(true);
+  const mentionIds = [await fixture.pick(), await fixture.pick("Other")];
+  await expect(fixture.service.shareMentions!({ mentionIds, ...thread })).resolves.toEqual({
+    status: "shared",
+  });
+  await fixture.service.dropMentions!(mentionIds);
+  const session = (await fixture.service.getState()).session!;
+  const key = { kind: "key", key: "a" } as const;
+  return {
+    ...fixture,
+    sessionId: session.id,
+    bearer: "Bearer thread-secret-1",
+    press: (windowId?: string, bearer = "Bearer thread-secret-1") =>
+      fixture.agentAct(key, bearer, undefined, windowId),
+    shared: async () =>
+      (await fixture.service.getState()).session?.targets.map(({ id }) => id) ?? [],
+    granted: () => fixture.grants.at(-1)?.targets.map(({ id }) => id) ?? null,
+  };
+};
+
+const THREAD_GONE = /no longer shared|has ended|taken out of this share/;
+const WINDOW_GONE = "taken out of this share";
+
+describe("several shared windows", () => {
+  it("asks once for every window and sends each action only to the window it names", async () => {
+    const f = await setupSeveral();
+    expect(f.approveMention).toHaveBeenCalledOnce();
+    expect(f.approveMention.mock.calls[0]?.[0].targets).toEqual([target, otherWindow]);
+    expect(f.granted()).toEqual(["w-1", "w-2"]);
+
+    await f.press("w-2");
+    expect(f.act.mock.lastCall?.[0]).toEqual(otherWindow);
+    await f.press("w-1");
+    expect(f.act.mock.lastCall?.[0]).toEqual(target);
+    f.act.mockClear();
+    await expect(f.press()).rejects.toThrow(WINDOW_GONE);
+    await expect(f.press("w-9")).rejects.toThrow(WINDOW_GONE);
+    expect(f.act).not.toHaveBeenCalled();
+
+    // Control ids read in one window say nothing about another.
+    await f.agentLook(f.bearer, "w-1");
+    const press = { kind: "press", element: "abcde-1" } as const;
+    await expect(f.agentAct(press, f.bearer, undefined, "w-2")).rejects.toThrow("Look again");
+    await f.press("w-2");
+    await expect(f.agentAct(press, f.bearer, undefined, "w-1")).resolves.toBe("pressed");
+  });
+
+  it("adds a later mention without asking again for what the chat has", async () => {
+    const f = setup();
+    await f.service.setEnabled(true);
+    const first = await f.pick();
+    await f.service.shareMentions!({ mentionIds: [first], ...thread });
+    await f.service.dropMentions!([first]);
+
+    // Two picks of the shared window and two of the new one, in one message.
+    const mentionIds = [
+      await f.pick(),
+      await f.pick("Other"),
+      first,
+      await f.pick("Other"),
+    ] as const;
+    f.approveMention.mockResolvedValueOnce("declined");
+    await expect(f.service.shareMentions!({ mentionIds, ...thread })).resolves.toEqual({
+      status: "declined",
+    });
+    expect((await f.service.getState()).session?.targets).toHaveLength(1);
+    await expect(f.service.shareMentions!({ mentionIds, ...thread })).resolves.toEqual({
+      status: "shared",
+    });
+    expect(f.approveMention.mock.lastCall?.[0]).toMatchObject({
+      targets: [{ windowId: 43 }],
+      replaces: null,
+    });
+    const targets = (await f.service.getState()).session?.targets;
+    expect(targets).toMatchObject([
+      { id: "w-1", windowId: 42 },
+      { id: "w-2", windowId: 43 },
+    ]);
+    // The bearer the chat already uses reaches the new window.
+    await f.agentAct({ kind: "key", key: "a" }, "Bearer thread-secret-1", undefined, "w-2");
+
+    // Its message failed, so only the window it added goes. It can be asked for again.
+    await f.service.cancelMentions!(mentionIds);
+    expect((await f.service.getState()).session?.targets).toMatchObject([{ id: "w-1" }]);
+    expect(f.grants.at(-1)?.targets).toHaveLength(1);
+    await expect(f.service.shareMentions!({ mentionIds, ...thread })).resolves.toEqual({
+      status: "shared",
+    });
+  });
+
+  it("shares none and names the window that is gone, before and after the question", async () => {
+    const f = setup();
+    await f.service.setEnabled(true);
+    const here = await f.pick();
+    const gone = await f.pick("Other");
+    const share = () => f.service.shareMentions!({ mentionIds: [here, gone], ...thread });
+    f.approveMention.mockImplementationOnce(async () => {
+      f.listTargets.mockResolvedValue([target]);
+      return "approved";
+    });
+    await expect(share()).resolves.toEqual({ status: "window-gone", failed: [gone] });
+    await expect(share()).resolves.toEqual({ status: "window-gone", failed: [gone] });
+    expect(f.approveMention).toHaveBeenCalledOnce();
+    expect(f.grants).toEqual([]);
+    await expect(f.service.shareMentions!({ mentionIds: [here], ...thread })).resolves.toEqual({
+      status: "shared",
+    });
+  });
+
+  it("shares none when one closes while it is being shared, and keeps what the chat had", async () => {
+    const f = setup();
+    await f.service.setEnabled(true);
+    const share = async (mentionIds: string[]) =>
+      f.service.shareMentions!({ mentionIds, ...thread });
+    const closeOnWrite = (window: NativeTarget) =>
+      f.writeGrant.mockImplementationOnce(async () => {
+        f.closeWindow(window);
+        await vi.waitFor(async () => {
+          const open = (await f.service.getState()).session?.targets ?? [];
+          expect(open.map(({ windowId }) => windowId)).not.toContain(window.windowId);
+        });
+      });
+    const here = await f.pick();
+    const gone = await f.pick("Other");
+
+    closeOnWrite(otherWindow);
+    await expect(share([here, gone])).resolves.toEqual({ status: "window-gone", failed: [gone] });
+    expect((await f.service.getState()).session).toBeNull();
+    closeOnWrite(target);
+    await expect(share([here])).resolves.toEqual({ status: "window-gone", failed: [here] });
+    expect(f.grants.at(-1)).toBeNull();
+
+    // The same picks can be asked for again, and only the one that is there stays.
+    await expect(share([here])).resolves.toEqual({ status: "shared" });
+    closeOnWrite(otherWindow);
+    await expect(share([here, gone])).resolves.toEqual({ status: "window-gone", failed: [gone] });
+    expect((await f.service.getState()).session?.targets).toMatchObject([{ windowId: 42 }]);
+    expect(f.grants.at(-1)?.targets).toHaveLength(1);
+
+    // A window the chat had, named again in the message, closes during the question.
+    f.approveMention.mockImplementationOnce(async () => {
+      f.closeWindow(target);
+      await vi.waitFor(async () => expect((await f.service.getState()).session).toBeNull());
+      return "approved";
+    });
+    await expect(share([here, gone])).resolves.toEqual({ status: "window-gone", failed: [here] });
+    expect((await f.service.getState()).session).toBeNull();
+  });
+
+  it("cancels the chat's open question when another client stops its share", async () => {
+    const f = setup();
+    await f.service.setEnabled(true);
+    await f.service.shareMentions!({ mentionIds: [await f.pick()], ...thread });
+    const more = await f.pick("Other");
+    const stopWhileAsked = (windowId?: string) =>
+      f.approveMention.mockImplementationOnce(async () => {
+        await f.agent().revoke(windowId);
+        return "approved";
+      });
+
+    stopWhileAsked();
+    await expect(f.service.shareMentions!({ mentionIds: [more], ...thread })).resolves.toEqual({
+      status: "declined",
+    });
+    expect(f.approveMention.mock.lastCall?.[1].aborted).toBe(true);
+    expect((await f.service.getState()).session).toBeNull();
+    expect(f.grants.at(-1)).toBeNull();
+
+    // Stopping its only window ends the share too, so a full Stop after it has nothing left to reach.
+    await f.service.shareMentions!({ mentionIds: [await f.pick()], ...thread });
+    stopWhileAsked((await f.service.getState()).session?.targets[0].id);
+    await expect(f.service.shareMentions!({ mentionIds: [more], ...thread })).resolves.toEqual({
+      status: "declined",
+    });
+    expect((await f.service.getState()).session).toBeNull();
+
+    // Stopping one of several windows keeps the share, and the question with it.
+    f.listTargets.mockResolvedValue([
+      target,
+      otherWindow,
+      { ...target, windowId: 44, title: "Third" },
+    ]);
+    await f.service.shareMentions!({ mentionIds: [await f.pick(), more], ...thread });
+    stopWhileAsked((await f.service.getState()).session?.targets[0].id);
+    const mentionThird = { mentionIds: [await f.pick("Third")], ...thread };
+    await expect(f.service.shareMentions!(mentionThird)).resolves.toEqual({ status: "shared" });
+    await f.service.stop();
+
+    // Stopping one chat's share does not answer for another chat.
+    await f.service.shareMentions!({ mentionIds: [more], ...thread });
+    stopWhileAsked();
+    const mentionIds = [await f.pick()];
+    await expect(
+      f.service.shareMentions!({ mentionIds, threadId: "thread-2", threadTitle: "Docs" }),
+    ).resolves.toEqual({ status: "shared" });
+  });
+
+  it.each([
+    [
+      "stopped on this Mac",
+      (f: Awaited<ReturnType<typeof setupSeveral>>) =>
+        f.service.stopWindow!({ sessionId: f.sessionId, windowId: "w-1" }),
+    ],
+    [
+      "stopped from another client",
+      (f: Awaited<ReturnType<typeof setupSeveral>>) => f.agent().revoke("w-1"),
+    ],
+    ["closed", async (f: Awaited<ReturnType<typeof setupSeveral>>) => f.closeWindow(target)],
+  ])("refuses what was queued for a window that is %s, and keeps the other", async (_, end) => {
+    const f = await setupSeveral();
+    const release = Promise.withResolvers<void>();
+    f.act.mockImplementationOnce(() => release.promise.then(() => undefined));
+    const running = f.press("w-2");
+    await vi.waitFor(() => expect(f.act).toHaveBeenCalledOnce());
+    const queued = expect(f.press("w-1")).rejects.toThrow(WINDOW_GONE);
+    await end(f);
+    await vi.waitFor(async () => expect(await f.shared()).toEqual(["w-2"]));
+    release.resolve();
+    await expect(running).resolves.toBe("in-front");
+    await queued;
+    expect(f.act).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(f.granted()).toEqual(["w-2"]));
+
+    // A call without a window worked before the second one joined. It must not reach what is left.
+    await expect(f.press()).rejects.toThrow(WINDOW_GONE);
+    // An earlier grant of this share still names the stopped window and opens the same bearer.
+    await expect(f.press("w-1")).rejects.toThrow(WINDOW_GONE);
+    expect(f.act).toHaveBeenCalledOnce();
+    await f.press("w-2");
+
+    // Sharing it again gives it a new id, so the old one stays dead.
+    f.listTargets.mockResolvedValue([target, otherWindow]);
+    await f.service.shareMentions!({ mentionIds: [await f.pick()], ...thread });
+    expect(await f.shared()).toEqual(["w-2", "w-3"]);
+    await expect(f.press("w-1")).rejects.toThrow(WINDOW_GONE);
+  });
+
+  it("cuts off input running in a window that is stopped, and only there", async () => {
+    const f = await setupSeveral();
+    const started = Promise.withResolvers<void>();
+    f.act.mockImplementationOnce((_target, _action, signal) => {
+      started.resolve();
+      return new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(new Error("killed"))),
+      );
+    });
+    const typing = expect(f.press("w-1")).rejects.toThrow("may have happened");
+    await started.promise;
+    const next = f.press("w-2");
+    await f.service.stopWindow!({ sessionId: f.sessionId, windowId: "w-1" });
+    await typing;
+    await expect(next).resolves.toBe("in-front");
+  });
+
+  it.each([
+    ["Stop all", async (f: Awaited<ReturnType<typeof setupSeveral>>) => f.service.stop()],
+    ["Command-Shift-Escape", async (f: Awaited<ReturnType<typeof setupSeveral>>) => f.stop()],
+    [
+      "stopping each window",
+      async (f: Awaited<ReturnType<typeof setupSeveral>>) => {
+        for (const windowId of ["w-1", "w-2"]) {
+          await f.service.stopWindow!({ sessionId: f.sessionId, windowId });
+        }
+      },
+    ],
+    [
+      "another chat's share",
+      async (f: Awaited<ReturnType<typeof setupSeveral>>) => {
+        const mentionIds = [await f.pick()];
+        await f.service.shareMentions!({ mentionIds, threadId: "thread-2", threadTitle: "Docs" });
+        expect(f.approveMention.mock.lastCall?.[0]).toMatchObject({
+          targets: [{ windowId: 42 }],
+          replaces: { names: ["Fixture App", "Fixture App"], threadTitle: "Fix" },
+        });
+      },
+    ],
+  ])("kills the bearer for every window after %s", async (_, end) => {
+    const f = await setupSeveral();
+    const { access } = f.agent();
+    expect(access(f.bearer)).toBe("thread");
+    await end(f);
+    expect(access(f.bearer)).toBeNull();
+    for (const windowId of ["w-1", "w-2", "w-3", undefined]) {
+      await expect(f.press(windowId)).rejects.toThrow(THREAD_GONE);
+    }
+    expect(f.act).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(f.grants.at(-1)?.threadId).not.toBe("thread-1"));
+  });
+
+  it("copies instructions for each window, which end with it alone", async () => {
+    const f = await setupSeveral();
+    await expect(f.service.agentInstructions!(f.sessionId)).rejects.toThrow(WINDOW_GONE);
+    await f.service.agentInstructions!(f.sessionId, "w-1");
+    expect(f.approveAgent).toHaveBeenLastCalledWith(
+      [target],
+      { kind: "instructions" },
+      expect.any(AbortSignal),
+    );
+    // Naming another window changes nothing: the approval was for this one.
+    await f.press("w-2", "Bearer secret");
+    expect(f.act.mock.lastCall?.[0]).toEqual(target);
+    await f.service.agentInstructions!(f.sessionId, "w-2");
+    await f.press("w-2", "Bearer secret");
+    expect(f.act.mock.lastCall?.[0]).toEqual(target);
+    await f.service.stopWindow!({ sessionId: f.sessionId, windowId: "w-1" });
+    expect(f.agent().access("Bearer secret")).toBeNull();
+    expect(f.agent().access("Bearer fresh")).toBe("instructions");
+    expect(f.agent().access(f.bearer)).toBe("thread");
+  });
+});
 
 describe("host computer use", () => {
   it("requires opt-in, the discovered window and explicit approval", async () => {
@@ -442,16 +773,16 @@ describe("host computer use", () => {
 
     await expect(fixture.service.shareWithThread!(share)).resolves.toBe(true);
     expect(fixture.approveAgent).toHaveBeenLastCalledWith(
-      target,
+      [target],
       { kind: "thread", title: "Fix" },
       expect.any(AbortSignal),
     );
     expect(fixture.grants).toEqual([
       {
-        shareId: "test-session",
+        shareId: "id-2",
         threadId: "thread-1",
         socketPath: "/tmp/t3-host-test/agent.sock",
-        targets: [{ name: "Fixture App", bundleId: "test.fixture", title: "Document" }],
+        targets: [{ id: "w-1", name: "Fixture App", bundleId: "test.fixture", title: "Document" }],
       },
     ]);
     expect((await fixture.service.getState()).session?.threadId).toBe("thread-1");
@@ -464,7 +795,7 @@ describe("host computer use", () => {
     // A thread's approval does not cover instructions anyone could hold.
     await fixture.service.agentInstructions!("test-session");
     expect(fixture.approveAgent).toHaveBeenLastCalledWith(
-      target,
+      [target],
       { kind: "instructions" },
       expect.any(AbortSignal),
     );
@@ -592,7 +923,7 @@ describe("host computer use", () => {
     ).resolves.toEqual({ status: "shared" });
     expect(fixture.approveMention).toHaveBeenCalledOnce();
     expect(fixture.approveMention.mock.calls[0]?.[0]).toMatchObject({
-      target: { windowId: 42, title: "Document — Edited" },
+      targets: [{ windowId: 42, title: "Document — Edited" }],
       threadTitle: "Fix",
       replaces: null,
     });
@@ -626,7 +957,7 @@ describe("host computer use", () => {
         threadId: "thread-2",
         threadTitle: "Other",
       }),
-    ).resolves.toEqual({ status: "not-picked" });
+    ).resolves.toEqual({ status: "not-picked", failed: ["window_1"] });
     expect(fixture.approveMention).toHaveBeenCalledOnce();
   });
 
@@ -661,11 +992,6 @@ describe("host computer use", () => {
       },
     ],
     [
-      "several windows",
-      "too-many",
-      async (f: ReturnType<typeof setup>) => [await f.pick(), await f.pick("Other")],
-    ],
-    [
       "computer use being off",
       "off",
       async (f: ReturnType<typeof setup>) => {
@@ -687,7 +1013,7 @@ describe("host computer use", () => {
     const fixture = setup();
     await fixture.service.setEnabled(true);
     const mentionIds = await prepare(fixture);
-    await expect(fixture.service.shareMentions!({ mentionIds, ...thread })).resolves.toEqual({
+    await expect(fixture.service.shareMentions!({ mentionIds, ...thread })).resolves.toMatchObject({
       status,
     });
     expect(fixture.approveMention).not.toHaveBeenCalled();
@@ -751,7 +1077,7 @@ describe("host computer use", () => {
     fixture.approveMention.mockResolvedValueOnce("declined");
     await expect(fixture.service.shareMentions!(second)).resolves.toEqual({ status: "declined" });
     expect(fixture.approveMention.mock.lastCall?.[0]).toMatchObject({
-      replaces: { name: "Fixture App", threadTitle: "Fix" },
+      replaces: { names: ["Fixture App"], threadTitle: "Fix" },
     });
     expect((await fixture.service.getState()).session?.threadId).toBe("thread-1");
     await fixture.agentAct({ kind: "key", key: "a" }, "Bearer thread-secret-1");
@@ -780,7 +1106,7 @@ describe("host computer use", () => {
       return "approved";
     });
     const result = fixture.service.shareMentions!({ mentionIds: [id], ...thread });
-    if (status) await expect(result).resolves.toEqual({ status });
+    if (status) await expect(result).resolves.toEqual({ status, failed: [id] });
     else await expect(result).resolves.toEqual({ status: "declined" });
     expect((await fixture.service.getState()).session).toBeNull();
     expect(fixture.grants).toEqual([]);

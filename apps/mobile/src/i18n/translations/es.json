@@ -8834,5 +8834,8 @@
   "56ef7bb320be6efa": [["reported"], " de ", ["turns"], " turnos informaron tokens"],
   "1f04a34ed0ebef9e": [["unfinished"], " sin terminar"],
   "beced2070712a761": [["count", "plural", { "one": [["count"], " reintento"], "other": [["count"], " reintentos"] }]],
-  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " turno"], "other": [["count"], " turnos"] }]]
+  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " turno"], "other": [["count"], " turnos"] }]],
+  "6a39051696f42b38": "Dejar de compartir todas las ventanas",
+  "1314d970a09ef930": "Ventanas compartidas",
+  "005c7440a9cbd87e": "Ventanas"
 }

@@ -8846,5 +8846,8 @@
   "56ef7bb320be6efa": ["Jetons communiqués pour ", ["reported"], " tours sur ", ["turns"]],
   "1f04a34ed0ebef9e": [["unfinished"], " non terminés"],
   "beced2070712a761": [["count", "plural", { "one": [["count"], " nouvelle tentative"], "other": [["count"], " nouvelles tentatives"] }]],
-  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " tour"], "other": [["count"], " tours"] }]]
+  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " tour"], "other": [["count"], " tours"] }]],
+  "6a39051696f42b38": "Arrêter le partage de toutes les fenêtres",
+  "1314d970a09ef930": "Fenêtres partagées",
+  "005c7440a9cbd87e": "Fenêtres"
 }

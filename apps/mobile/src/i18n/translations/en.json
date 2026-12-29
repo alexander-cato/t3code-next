@@ -8335,5 +8335,8 @@
   "56ef7bb320be6efa": [["reported"], " of ", ["turns"], " turns reported tokens"],
   "1f04a34ed0ebef9e": [["unfinished"], " did not finish"],
   "beced2070712a761": [["count", "plural", { "one": [["count"], " retry"], "other": [["count"], " retries"] }]],
-  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " turn"], "other": [["count"], " turns"] }]]
+  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " turn"], "other": [["count"], " turns"] }]],
+  "6a39051696f42b38": "Stop sharing all windows",
+  "1314d970a09ef930": "Shared windows",
+  "005c7440a9cbd87e": "Windows"
 }

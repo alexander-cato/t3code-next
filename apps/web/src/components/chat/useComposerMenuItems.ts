@@ -1,8 +1,5 @@
 import type { HostComputerUseMentionApp } from "@t3tools/contracts/hostComputerUse";
-import {
-  type ComposerWindowItem,
-  matchComposerWindowItems,
-} from "@t3tools/client-runtime/composerWindowItems";
+import { matchComposerWindowItems } from "@t3tools/client-runtime/composerWindowItems";
 import type { HostWindowSetupStep } from "./useHostWindows";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
@@ -75,7 +72,6 @@ const SIDE_COMMAND_DESCRIPTION = msg("Ask a side question in a new side chat");
 const BTW_COMMAND_DESCRIPTION = msg("Same as /side");
 const FORK_COMMAND_DESCRIPTION = msg("Fork from the last response");
 const CLEAR_COMMAND_DESCRIPTION = msg("Start a fresh session; earlier messages stay visible");
-const ONE_WINDOW = msg("One window per message");
 const WINDOW_SETUP: Record<
   HostWindowSetupStep,
   { readonly label: string | Msg; readonly description: string | Msg }
@@ -150,8 +146,6 @@ export function useComposerMenuItems({
   readonly hostWindows: {
     readonly apps: ReadonlyArray<HostComputerUseMentionApp>;
     readonly setupStep: HostWindowSetupStep | null;
-    /** The draft already mentions a window, and a share holds one. */
-    readonly mentioned: boolean;
   } | null;
   readonly modelMentions: {
     readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
@@ -266,14 +260,9 @@ export function useComposerMenuItems({
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       const windows = matchComposerWindowItems(hostWindows?.apps ?? [], composerTrigger.query);
-      const windowItem = (item: ComposerWindowItem) => ({
-        ...item,
-        unavailable: hostWindows?.mentioned === true,
-        ...(hostWindows?.mentioned ? { description: messages(ONE_WINDOW) } : {}),
-      });
       const setupStep = hostWindows?.setupStep ?? null;
       return [
-        ...windows.named.map(windowItem),
+        ...windows.named,
         ...matchComposerThreadItems(
           {
             shells: environmentThreadShells,
@@ -323,7 +312,7 @@ export function useComposerMenuItems({
             .slice(0, Math.max(0, entry.path.lastIndexOf("/")))
             .normalize("NFC"),
         })),
-        ...windows.titled.map(windowItem),
+        ...windows.titled,
         ...(setupStep === null
           ? []
           : [

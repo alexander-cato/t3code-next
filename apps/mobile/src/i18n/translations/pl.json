@@ -9507,5 +9507,8 @@
   "56ef7bb320be6efa": ["Tury z podaną liczbą tokenów: ", ["reported"], " z ", ["turns"]],
   "1f04a34ed0ebef9e": ["Niezakończone: ", ["unfinished"]],
   "beced2070712a761": [["count", "plural", { "few": [["count"], " ponowne próby"], "many": [["count"], " ponownych prób"], "one": [["count"], " ponowna próba"], "other": [["count"], " ponownej próby"] }]],
-  "cafa73502ce09dbd": [["count", "plural", { "few": [["count"], " tury"], "many": [["count"], " tur"], "one": [["count"], " tura"], "other": [["count"], " tury"] }]]
+  "cafa73502ce09dbd": [["count", "plural", { "few": [["count"], " tury"], "many": [["count"], " tur"], "one": [["count"], " tura"], "other": [["count"], " tury"] }]],
+  "6a39051696f42b38": "Przestań udostępniać wszystkie okna",
+  "1314d970a09ef930": "Udostępnione okna",
+  "005c7440a9cbd87e": "Okna"
 }
