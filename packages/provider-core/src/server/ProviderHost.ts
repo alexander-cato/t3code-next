@@ -47,6 +47,8 @@ export class ProviderHost extends Context.Service<
     readonly awaitServerReady?: Effect.Effect<void>;
     /** Whether another server is running on this base directory, sharing its tools and caches. */
     readonly isBaseDirShared?: Effect.Effect<boolean>;
+    /** Saved settings of the other servers on this base directory, also stopped ones, or null when unreadable. */
+    readonly otherSettings?: Effect.Effect<ReadonlyArray<unknown> | null>;
     /** Absolute attachment path, or null if the ID does not resolve inside attachmentsDir. */
     readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
     /** Whether the absolute path is a file attached to this thread, or the text taken from one. */

@@ -194,7 +194,7 @@
   "5fffb30273be1bd7": ["CCode ", ["version"], " is already downloading."],
   "3afb627bdc53c6f1": "A new version of CCode is ready to install.",
   "ca1a9503ec337a71": ["CCode ", ["version"], " is ready to install."],
-  "833ca2f4b65e8f08": "CCode will restart to install it. Any running tasks will be interrupted.",
+  "aa33f8117dd58d1f": "CCode will restart to install the update. When enabled, CCode will try to resume eligible threads automatically. Check paused threads for pending requests or unconfirmed work.",
   "5314beed6f0699b5": "This version of CCode does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update.",
   "6c7b288cc43cdcc9": [
     "Another CCode server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3 update`. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI. Use `npx t3@latest` if `t3` is missing or outdated, and pass `",
@@ -208,5 +208,8 @@
   "0e60bbdfafce1e99": ["Share this window with “", ["title"], "”?"],
   "a4620bf76d66be52": "Allow",
   "508f1bedf37dbccf": ["This stops sharing ", ["app"], " with “", ["title"], "”."],
-  "babd8173b3b0095b": "Share window"
+  "babd8173b3b0095b": "Share window",
+  "aac88a30f4111794": ["Share ", ["count"], " windows with “", ["title"], "”?"],
+  "330438a677301b84": "Anyone in this chat can ask the agent to view, control, move or resize these windows and use their apps' menus. It can press buttons, adjust sliders and submit forms in the background. Finish the chat, click Stop or press Command+Shift+Escape to end sharing.",
+  "10775d4113cfa96c": "Share windows"
 }

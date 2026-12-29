@@ -1611,13 +1611,15 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
 
   it.effect("matches an unpublished restart by attempt and content without resending it", () =>
     Effect.gen(function* () {
-      let history: unknown[] = [];
+      let history: unknown[] | null = null;
       const { harness, thread, controller } = yield* openCodexHarness({
         scenario: "restart-before-local-turn",
         client: {
           onRequest: (method, _params, _controller, fallback) =>
             method === "thread/turns/list"
-              ? Effect.succeed({ data: history, nextCursor: null })
+              ? history === null
+                ? Effect.fail(codexRpcError(method, -32000, "History unavailable"))
+                : Effect.succeed({ data: history, nextCursor: null })
               : fallback(),
         },
       });
@@ -1665,6 +1667,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           promptDelivery: "sending",
         });
       assert.equal(yield* verify(), "unknown");
+      history = [];
+      assert.equal(yield* verify(), "unknown");
       const turn = (clientId: string, content: unknown, status = "interrupted") => ({
         id: "turn:accepted",
         status,
@@ -1674,10 +1678,37 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.equal(yield* verify(), "unknown");
       history = [turn(clientUserMessageId, [])];
       assert.equal(yield* verify(), "unknown");
+      history = [turn("other", input, "inProgress")];
+      assert.equal(yield* verify(), "unknown");
+      history = [turn(clientUserMessageId, input, "inProgress")];
+      assert.equal(yield* verify(), "running");
       history = [turn(clientUserMessageId, input, "completed")];
       assert.equal(yield* verify(), "finished");
+      history = [turn(clientUserMessageId, input, "failed")];
+      assert.equal(yield* verify(), "finished");
+      const duplicate = turn(clientUserMessageId, input);
+      history = [{ ...duplicate, items: [...duplicate.items, ...duplicate.items] }];
+      assert.equal(yield* verify(), "unknown");
       history = [turn(clientUserMessageId, input)];
       assert.equal(yield* verify(), "confirmed");
+      const published = (nativeId: string) =>
+        harness.session.verifyRestartPrompt!(providerThread, {
+          providerThreadId: providerThread.id,
+          runAttemptId: attemptId,
+          nativeTurnRef: { nativeId, driver: providerThread.driver, strength: "strong" },
+        });
+      const ordinary = {
+        ...turn(clientUserMessageId, input),
+        items: [{ type: "userMessage", content: input }],
+      };
+      history = [ordinary];
+      assert.equal(yield* published("turn:accepted"), "confirmed");
+      assert.equal(yield* published("turn:other"), "unknown");
+      assert.equal(yield* verify(), "unknown");
+      history = [{ ...ordinary, status: "completed" }];
+      assert.equal(yield* published("turn:accepted"), "finished");
+      history = [{ ...ordinary, status: "inProgress" }];
+      assert.equal(yield* published("turn:accepted"), "running");
       assert.lengthOf(
         controller.requests().filter((request) => request.method === "turn/start"),
         1,

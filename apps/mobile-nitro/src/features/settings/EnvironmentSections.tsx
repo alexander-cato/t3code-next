@@ -25,6 +25,7 @@ import {
   refusedUpdateReason,
   serverUpdateFailureText,
   splitMoreInfoLink,
+  UPDATE_RESTART_NOTICE,
 } from "@t3tools/client-runtime/state/server";
 import {
   AuthEnvironmentMaintainScope,
@@ -315,6 +316,8 @@ export function ServerUpdateSection(props: {
   const failureMessage =
     error ?? (state.status === "failed" ? serverUpdateFailureText(state, m) : refusal);
   const failure = failureMessage === null ? null : splitMoreInfoLink(failureMessage);
+  const showUpdate =
+    release?.targetVersion != null && canUpdate && refusal === null && updatesDenial === undefined;
 
   return (
     <GroupedSection title="CCode">
@@ -330,6 +333,7 @@ export function ServerUpdateSection(props: {
           capabilities?.serverSelfUpdate === "desktop-managed"
             ? m(msg("The desktop app on this machine closes and relaunches to update."))
             : undefined,
+          showUpdate ? m(UPDATE_RESTART_NOTICE) : undefined,
         ]}
       />
       {supportUrl === undefined ? null : (
@@ -357,10 +361,7 @@ export function ServerUpdateSection(props: {
           onPress={() => void runCheck()}
         />
       )}
-      {release?.targetVersion != null &&
-      canUpdate &&
-      refusal === null &&
-      updatesDenial === undefined ? (
+      {showUpdate ? (
         <ConfirmRow
           icon="arrow.up.circle"
           title={
@@ -368,9 +369,7 @@ export function ServerUpdateSection(props: {
               ? m(msg("Retry update"))
               : m(msg`Update to ${{ version: release.targetVersion }}`)
           }
-          confirmTitle={m(
-            msg("Tap again to update and restart. Running threads may be interrupted."),
-          )}
+          confirmTitle={m(msg("Tap again to update and restart."))}
           disabled={busy !== null || running}
           onConfirm={() => void runUpdate(release.targetVersion!, release.fromVersion)}
         />

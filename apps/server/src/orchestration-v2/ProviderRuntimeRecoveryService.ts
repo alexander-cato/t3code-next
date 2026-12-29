@@ -10,12 +10,15 @@ import {
   isDelegatedAppThread,
   isProviderNativeSubagentThread,
   isOrchestrationV2WorkActive,
+  hasBlockingRestartRequest,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2RunAttempt,
   type OrchestrationV2RestartCancelledBackgroundWork,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   RESTART_PROMPT_UNCONFIRMED,
   isDeliveredProviderTurn,
+  latestProviderTurnForAttempt,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import { isDelegatedWorkerRestart } from "./workerHealth.ts";
@@ -65,10 +68,15 @@ import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
   verifiedLossWork,
+  matchesNativePromptBinding,
   nativeChildResumeId,
   mergeRestartCancelledBackgroundWork,
   latestStartedRun,
-  restartContinuationBlocked,
+  restartContinuationBlockReason,
+  isRestartContinuationMessage,
+  restoreRestartQueue,
+  retiredUnsentTurn,
+  unconfirmedOpeningPrompt,
   neverStarted,
 } from "./RestartBackgroundNote.ts";
 
@@ -137,6 +145,47 @@ function nonterminalRuns(projection: ProjectionStore.ProjectionRuntimeRecoverySt
       run.status === "waiting"
     );
   });
+}
+
+// The ACP stream publishes the settled root before turn.terminal. Repair only
+// that exact root, never an acknowledgement alone or an earlier attempt.
+function completedOpening(
+  projection: ProjectionStore.ProjectionRuntimeRecoveryState,
+  run: OrchestrationV2ThreadProjection["runs"][number],
+  attempt: OrchestrationV2RunAttempt | undefined,
+) {
+  if (
+    run.status !== "running" ||
+    attempt?.status !== "running" ||
+    (attempt.promptDelivery !== "confirmed" && attempt.promptDelivery !== "unconfirmed") ||
+    unconfirmedOpeningPrompt(attempt, projection.providerTurns, projection.turnItems) ||
+    !attempt.localPromptTurnId ||
+    !EffectOutbox.matchesUnsettledAttempt(run, attempt)
+  )
+    return;
+  const turn = latestProviderTurnForAttempt(projection.providerTurns, attempt.id);
+  const root = projection.nodes.find((node) => node.id === attempt.rootNodeId);
+  const binding = projection.providerThreads.find((thread) => thread.id === run.providerThreadId);
+  if (
+    turn?.id !== attempt.localPromptTurnId ||
+    turn.status !== "completed" ||
+    turn.completedAt === null ||
+    turn.promptDropped ||
+    turn.nodeId !== attempt.rootNodeId ||
+    turn.providerThreadId !== attempt.providerThreadId ||
+    root?.runId !== run.id ||
+    root.status !== "running" ||
+    !root.checkpointScopeId ||
+    !matchesNativePromptBinding(binding, attempt, run.threadId) ||
+    turn.nativeTurnRef?.driver !== binding?.driver ||
+    hasBlockingRestartRequest(projection.runtimeRequests, root.id, turn.id) ||
+    projection.turnItems.some(
+      (item) =>
+        item.runId === run.id && item.type === "secret_request" && item.secretStatus === "pending",
+    )
+  )
+    return;
+  return { attemptId: attempt.id, completedAt: turn.completedAt, scopeId: root.checkpointScopeId };
 }
 
 /** A new worktree is left out: its message must wait for the worktree, so its setup is retried. */
@@ -235,6 +284,7 @@ export const make = Effect.gen(function* () {
     function* (
       projection: ProjectionStore.ProjectionRuntimeRecoveryState,
       cancelled = new Set<RunAttemptId>(),
+      unoffered = new Map<RunAttemptId, OrchestrationV2RunAttempt>(),
     ) {
       const runIdByAttempt = new Map(
         projection.runs.flatMap((run) =>
@@ -246,10 +296,38 @@ export const make = Effect.gen(function* () {
       );
       if (runIdByAttempt.size === 0) return projection;
       const unaccepted = new Set(runIdByAttempt.values());
-      const accept = (turns: ReadonlyArray<{ readonly runAttemptId: RunAttemptId | null }>) => {
+      const local = new Map(
+        projection.attempts.flatMap((attempt) => {
+          if (
+            attempt.promptDelivery !== "prepared" ||
+            attempt.localPromptTurnId === undefined ||
+            attempt.status !== "running" ||
+            runIdByAttempt.get(attempt.id) !== attempt.runId ||
+            !projection.runs.some(
+              (run) =>
+                run.id === attempt.runId && EffectOutbox.matchesUnsettledAttempt(run, attempt),
+            )
+          )
+            return [];
+          return [[attempt.id, attempt] as const];
+        }),
+      );
+      const localTurn = (turn: OrchestrationV2ThreadProjection["providerTurns"][number]) => {
+        const attempt = turn.runAttemptId && local.get(turn.runAttemptId);
+        return (
+          !!attempt &&
+          turn.id === attempt.localPromptTurnId &&
+          turn.nodeId === attempt.rootNodeId &&
+          turn.providerThreadId === attempt.providerThreadId &&
+          turn.status === "running" &&
+          turn.completedAt === null
+        );
+      };
+      const accept = (turns: OrchestrationV2ThreadProjection["providerTurns"]) => {
         for (const turn of turns) {
-          const runId =
-            turn.runAttemptId === null ? undefined : runIdByAttempt.get(turn.runAttemptId);
+          if (turn.runAttemptId === null) continue;
+          if (localTurn(turn) || retiredUnsentTurn(turn, local.get(turn.runAttemptId))) continue;
+          const runId = runIdByAttempt.get(turn.runAttemptId);
           if (runId !== undefined) unaccepted.delete(runId);
         }
       };
@@ -276,6 +354,24 @@ export const make = Effect.gen(function* () {
           ),
         )).providerTurns;
       accept(history);
+      // The opening RPC can outrun ingestion. Neither a positive receipt nor
+      // an outstanding offer is unsent work, even without a turn snapshot.
+      const confirmed = new Set<RunAttemptId>();
+      for (const attempt of projection.attempts) {
+        if (
+          (attempt.promptDelivery !== "unconfirmed" &&
+            !(attempt.promptDelivery === "confirmed" && attempt.localPromptTurnId !== undefined)) ||
+          !projection.runs.some(
+            (run) => run.id === attempt.runId && run.activeAttemptId === attempt.id,
+          )
+        )
+          continue;
+        unaccepted.delete(attempt.runId);
+        if (attempt.promptDelivery === "confirmed") confirmed.add(attempt.id);
+      }
+      for (const [id, attempt] of local) {
+        if (unaccepted.has(attempt.runId)) unoffered.set(id, attempt);
+      }
       const toVerify = new Set(
         projection.attempts
           .filter(
@@ -342,9 +438,13 @@ export const make = Effect.gen(function* () {
         ...projection,
         // A terminal native turn rules out recovery even when absent from the active scan.
         providerTurns: [
-          ...projection.providerTurns,
+          ...projection.providerTurns.filter(
+            (turn) => !turn.runAttemptId || !unoffered.has(turn.runAttemptId) || !localTurn(turn),
+          ),
           ...history.filter(
-            (turn) => turn.runAttemptId !== null && toVerify.has(turn.runAttemptId),
+            (turn) =>
+              turn.runAttemptId !== null &&
+              (toVerify.has(turn.runAttemptId) || confirmed.has(turn.runAttemptId)),
           ),
         ],
         runs: projection.runs.map((run) =>
@@ -365,7 +465,8 @@ export const make = Effect.gen(function* () {
     ) {
       const now = yield* DateTime.now;
       const cancelledStarts = new Set<RunAttemptId>();
-      const rewound = yield* rewindUnacceptedRuns(stored, cancelledStarts);
+      const unoffered = new Map<RunAttemptId, OrchestrationV2RunAttempt>();
+      const rewound = yield* rewindUnacceptedRuns(stored, cancelledStarts, unoffered);
       const retained = yield* protectRetainedMonitorWork(
         rewound,
         outbox,
@@ -537,6 +638,57 @@ export const make = Effect.gen(function* () {
           ),
         );
       const events: Array<OrchestrationV2DomainEvent> = [];
+      if (unoffered.size > 0) {
+        // The adapter can acknowledge start and mark context inline before
+        // dispatch. Retire that local turn and restore its context atomically
+        // with the original run. Native injections remain delivered.
+        for (const turn of stored.providerTurns) {
+          const attempt = turn.runAttemptId && unoffered.get(turn.runAttemptId);
+          if (!attempt || turn.id !== attempt.localPromptTurnId) continue;
+          events.push({
+            id: yield* allocateEventId(),
+            type: "provider-turn.updated",
+            threadId: projection.thread.id,
+            runId: attempt.runId,
+            nodeId: attempt.rootNodeId,
+            providerInstanceId: attempt.providerInstanceId,
+            occurredAt: now,
+            payload: { ...turn, status: "cancelled", completedAt: now, promptDropped: true },
+          });
+        }
+        const { contextHandoffs } = yield* projections
+          .getThreadRecords(projection.thread.id, ["contextHandoffs"])
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "read-projections",
+                  threadId: projection.thread.id,
+                  cause,
+                }),
+            ),
+          );
+        const byRun = new Map([...unoffered.values()].map((attempt) => [attempt.runId, attempt]));
+        for (const { delivery, ...handoff } of contextHandoffs) {
+          if (!delivery?.runId || delivery.status === "injected") continue;
+          const attempt = byRun.get(delivery.runId);
+          if (
+            !attempt ||
+            attempt.providerThreadId !== handoff.toProviderThreadId ||
+            (attempt.nativeThreadId && attempt.nativeThreadId !== delivery.nativeThreadId)
+          )
+            continue;
+          events.push({
+            id: yield* allocateEventId(),
+            type: "context-handoff.updated",
+            threadId: projection.thread.id,
+            runId: attempt.runId,
+            providerInstanceId: attempt.providerInstanceId,
+            occurredAt: now,
+            payload: { ...handoff, updatedAt: now },
+          });
+        }
+      }
       const cancelledBackgroundWork = new Map<
         ProviderThreadId,
         Array<OrchestrationV2RestartCancelledBackgroundWork>
@@ -603,7 +755,7 @@ export const make = Effect.gen(function* () {
         if (
           run.startedAt !== null ||
           run.activeAttemptId === null ||
-          run.userMessageId !== `message:restart-continuation:${source}`
+          !isRestartContinuationMessage(run)
         )
           continue;
         const attempt = projection.attempts.find(
@@ -655,6 +807,9 @@ export const make = Effect.gen(function* () {
         if (
           start.status === "pending" ||
           (start.status === "running" && start.attemptCount > 0) ||
+          (start.status === "succeeded" &&
+            attempt.localPromptTurnId !== undefined &&
+            attempt.promptDelivery === "prepared") ||
           (start.status === "cancelled" && attempt.promptDelivery === "prepared")
         ) {
           ambiguous.delete(run.id);
@@ -662,11 +817,17 @@ export const make = Effect.gen(function* () {
           if (start.request.verification) verifications.set(attempt.id, start.request.verification);
         }
       }
+      const isPromotedFollowUp = (run: OrchestrationV2ThreadProjection["runs"][number]) =>
+        run.restartQueue?.position !== undefined &&
+        run.restartQueue.attemptId === run.activeAttemptId &&
+        run.cancelledStartAttemptId !== run.activeAttemptId &&
+        run.queueHoldReason !== "manual";
       const restartAttempts = runs.flatMap((run) =>
         run.status === "starting" &&
         run.activeAttemptId !== null &&
         run.userMessageId != null &&
-        (admitted.has(run.activeAttemptId) ||
+        (isPromotedFollowUp(run) ||
+          admitted.has(run.activeAttemptId) ||
           isDelegatedWorkerRestart({
             threadId: projection.thread.id,
             messageId: run.userMessageId,
@@ -692,7 +853,20 @@ export const make = Effect.gen(function* () {
                       cause,
                     }),
                 ),
-              )).providerTurns.map((turn) => turn.runAttemptId),
+              )).providerTurns
+              .filter(
+                (turn) =>
+                  !retiredUnsentTurn(
+                    turn,
+                    projection.attempts.find((attempt) => attempt.id === turn.runAttemptId),
+                  ) &&
+                  !(
+                    turn.runAttemptId &&
+                    unoffered.get(turn.runAttemptId)?.localPromptTurnId === turn.id &&
+                    turn.status === "running"
+                  ),
+              )
+              .map((turn) => turn.runAttemptId),
       );
       const unacceptedRestartAttempts = new Set(
         restartAttempts.filter((attempt) => !acceptedRestartAttempts.has(attempt)),
@@ -771,6 +945,7 @@ export const make = Effect.gen(function* () {
         continueAfterRestart !== false
           ? unstartedRuns.filter((run) => {
               if (run.status === "preparing") return false;
+              if (run.restartQueue?.position !== undefined) return isPromotedFollowUp(run);
               if (run.activeAttemptId !== null && admitted.has(run.activeAttemptId)) return true;
               if (retryableMessageIds.has(run.userMessageId)) {
                 // Only the first send, before even a speculative start that recovery rewound.
@@ -801,22 +976,26 @@ export const make = Effect.gen(function* () {
                       }))),
               );
             })
-          : [];
+          : unstartedRuns.filter(isPromotedFollowUp);
+      const stopped = (run: OrchestrationV2ThreadProjection["runs"][number]) =>
+        restartStopRequested(projections.getThreadRecords, projection.thread, run).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderRuntimeRecoveryError({
+                operation: "read-projections",
+                threadId: projection.thread.id,
+                cause,
+              }),
+          ),
+        );
+      const parkedPromotions = new Map<RunId, OrchestrationV2ThreadProjection["runs"][number]>();
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
       const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
       for (const run of resendCandidates) {
+        const blocked = restartContinuationBlockReason(projection, run, now, false);
         if (
-          restartContinuationBlocked(projection, run, now, false) ||
-          (yield* restartStopRequested(projections.getThreadRecords, projection.thread, run).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderRuntimeRecoveryError({
-                  operation: "read-projections",
-                  threadId: projection.thread.id,
-                  cause,
-                }),
-            ),
-          ))
+          (blocked !== undefined && !(blocked === "snoozed" && isPromotedFollowUp(run))) ||
+          (yield* stopped(run))
         )
           continue;
         const attempt = projection.attempts.find(
@@ -843,6 +1022,57 @@ export const make = Effect.gen(function* () {
               }),
           ),
         );
+        if (isPromotedFollowUp(run)) {
+          const promotionId = CommandId.make(`command:system:start-queued:${run.id}`);
+          const promotions = yield* outbox.listByCommandId(promotionId).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "reconcile",
+                  threadId: projection.thread.id,
+                  cause,
+                }),
+            ),
+          );
+          const starts = [...promotions, ...earlierResends].filter(
+            (effect) =>
+              effect.threadId === projection.thread.id &&
+              effect.request.type === "provider-turn.start" &&
+              effect.request.runId === run.id &&
+              effect.request.recoveryAttemptId === attempt.id &&
+              (effect.commandId === promotionId
+                ? effect.id.startsWith(`effect:${promotionId}:provider-turn.start:${run.id}:`)
+                : effect.id.startsWith(`effect:restart-resend:${run.id}:`)),
+          );
+          // A successful start can acknowledge an ACP turn that still awaits its first
+          // offer. Only the matching prepared receipt permits parking that turn.
+          const live = starts.filter((row) => row.status === "pending" || row.status === "running");
+          if (
+            !EffectOutbox.matchesUnsettledAttempt(run, attempt) ||
+            !(
+              (attempt.status === "pending" && attempt.startedAt === null) ||
+              (attempt.status === "running" && attempt.promptDelivery === "prepared")
+            ) ||
+            !starts.some((row) => row.commandId === promotionId) ||
+            live.length > 1 ||
+            starts.some(
+              (row) =>
+                row.status === "failed" ||
+                (row.status === "succeeded" && live.length === 0 && !unoffered.has(attempt.id)) ||
+                (row.status === "cancelled" &&
+                  (row.request.type !== "provider-turn.start" || !row.request.retiredForRecovery)),
+            )
+          )
+            continue;
+          // Count every claimed promotion after the initial try against the same
+          // restart budget. A crash before the claim does not spend an attempt.
+          if (starts.reduce((count, row) => count + row.attemptCount, 0) > MAX_RESENDS) continue;
+          // Park in the transaction that retires the only start. On startup the
+          // completed owner checks the queue again, including stale notifications.
+          parkedPromotions.set(run.id, restoreRestartQueue(run));
+          retryableMessageIds.add(run.userMessageId);
+          continue;
+        }
         if (admitted.has(attempt.id)) {
           if (
             earlierResends.some(
@@ -853,7 +1083,7 @@ export const make = Effect.gen(function* () {
                 effect.request.runId !== run.id ||
                 effect.request.recoveryAttemptId !== attempt.id ||
                 effect.status === "failed" ||
-                effect.status === "succeeded",
+                (effect.status === "succeeded" && attempt.localPromptTurnId === undefined),
             )
           ) {
             ambiguous.add(run.id);
@@ -937,7 +1167,10 @@ export const make = Effect.gen(function* () {
           runId: run.id,
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
-          payload: run,
+          payload:
+            run.activeAttemptId && run.restartQueue?.attemptId !== run.activeAttemptId
+              ? { ...run, restartQueue: { attemptId: run.activeAttemptId } }
+              : run,
         });
       }
       const retryableRuns = unstartedRuns.filter(
@@ -1037,16 +1270,48 @@ export const make = Effect.gen(function* () {
         });
       }
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
+      const monitorStopped =
+        monitor &&
+        monitor.cleanup.workKeys.length > 0 &&
+        continueAfterRestart !== false &&
+        (yield* stopped(monitor.run));
+      const remaining = authorized && monitorCleanup(projection, now);
+      const validCleanup = cleanup && remaining && sharesMonitorWork(cleanup, remaining.cleanup);
+      // Shutdown preparation is best effort. Recompute inside the cleanup transaction
+      // while the original roster and session are still available.
+      const continuationRun =
+        continueAfterRestart !== false &&
+        !monitorStopped &&
+        !conflict &&
+        !record?.monitorSource &&
+        (!cleanup || validCleanup)
+          ? restartContinuationRun(projection, now, validCleanup ? monitor?.run.id : undefined)
+          : undefined;
       const heldRuns = [
         ...retryableRuns,
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
       ];
+      const automaticWaits = new Set(
+        continuationRun || resentRuns.length > 0
+          ? queuedMessages
+              .filter(
+                (message) => message.createdBy !== "user" || message.scheduledTaskId !== undefined,
+              )
+              .map((message) => message.id)
+          : [],
+      );
+      const reindex = retryableRuns.length > parkedPromotions.size;
       for (const [index, run] of heldRuns.entries()) {
-        if (bufferedMessageIds.has(run.userMessageId)) {
+        const restored = parkedPromotions.get(run.id);
+        if (
+          !restored &&
+          run.queueHoldReason !== "manual" &&
+          bufferedMessageIds.has(run.userMessageId)
+        ) {
           runs.push(run);
           continue;
         }
-        if (run.queueHeld === true && retryableRuns.length === 0) continue;
+        if (run.queueHeld === true && !reindex) continue;
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -1055,10 +1320,14 @@ export const make = Effect.gen(function* () {
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
           payload: {
-            ...run,
+            ...(restored ?? run),
             status: "queued",
             queueHeld: true,
-            ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
+            ...(run.status === "queued" &&
+              !run.queueHeld &&
+              !run.queueHoldReason &&
+              automaticWaits.has(run.userMessageId) && { queueHoldReason: "restart" as const }),
+            ...(reindex && { queuePosition: index + 1 }),
           },
         });
       }
@@ -1178,17 +1447,34 @@ export const make = Effect.gen(function* () {
           });
         }
       }
+      const captures: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
       for (const run of runs) {
-        // A prompt cut off while sending may already be with the provider. That is uncertain
-        // delivery, not a clean cancel: fail the run so nothing automatically sends it again.
+        // The selected native receipt must survive cancellation until the next worker
+        // verifies it. Every other unacknowledged send stays blocked.
         const activeAttempt =
           run.activeAttemptId === null
             ? undefined
             : projection.attempts.find(
                 (candidate) => candidate.id === run.activeAttemptId && candidate.runId === run.id,
               );
+        const completed = completedOpening(projection, run, activeAttempt);
+        const completion = completed && !(yield* stopped(run)) ? completed : undefined;
+        if (completion)
+          captures.push(EffectOutbox.checkpointCaptureEffect(run, completion.scopeId));
         if (
+          unconfirmedOpeningPrompt(
+            activeAttempt,
+            projection.providerTurns,
+            projection.turnItems,
+            run.activeAttemptId,
+          )
+        ) {
+          ambiguous.add(run.id);
+        } else if (
           activeAttempt?.promptDelivery === "sending" &&
+          (continuationRun?.id !== run.id ||
+            run.status !== "running" ||
+            projection.providerTurns.some((turn) => turn.runAttemptId === activeAttempt.id)) &&
           !projection.providerTurns.some(
             (turn) => turn.runAttemptId === activeAttempt.id && isDeliveredProviderTurn(turn),
           )
@@ -1201,11 +1487,13 @@ export const make = Effect.gen(function* () {
           run.status === "preparing" &&
           run.workspacePreparation?.type === "worktree" &&
           projection.thread.worktreePath === null;
-        const status = ambiguous.has(run.id)
-          ? ("failed" as const)
-          : unboundWorktree
-            ? ("interrupted" as const)
-            : ("cancelled" as const);
+        const status = completion
+          ? ("completed" as const)
+          : ambiguous.has(run.id)
+            ? ("failed" as const)
+            : unboundWorktree
+              ? ("interrupted" as const)
+              : ("cancelled" as const);
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -1213,7 +1501,21 @@ export const make = Effect.gen(function* () {
           runId: run.id,
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
-          payload: { ...run, status, queuePosition: null, completedAt: now },
+          payload: {
+            ...run,
+            status,
+            queuePosition: null,
+            completedAt: completion?.completedAt ?? now,
+            ...(completion && {
+              restartQueue: {
+                attemptId: completion.attemptId,
+                throughOrdinal: queuedRuns.reduce((max, row) => Math.max(max, row.ordinal), 0),
+              },
+            }),
+            ...(run.status === "running" && run.activeAttemptId && status === "cancelled"
+              ? { restartInterruptedAttemptId: run.activeAttemptId }
+              : {}),
+          },
         });
         for (const attempt of projection.attempts.filter(
           (candidate) =>
@@ -1230,9 +1532,10 @@ export const make = Effect.gen(function* () {
             occurredAt: now,
             payload: {
               ...attempt,
-              status,
-              completedAt: now,
-              ...(ambiguous.has(run.id) || cancelledStarts.has(attempt.id)
+              status: completion && attempt.id !== completion.attemptId ? "cancelled" : status,
+              completedAt: completion?.completedAt ?? now,
+              ...(attempt.promptDelivery !== "confirmed" &&
+              (ambiguous.has(run.id) || cancelledStarts.has(attempt.id))
                 ? { promptDelivery: "unconfirmed" as const }
                 : {}),
             },
@@ -1255,7 +1558,11 @@ export const make = Effect.gen(function* () {
             nodeId: node.id,
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: { ...node, status, completedAt: now },
+            payload: {
+              ...node,
+              status: completion && node.id !== run.rootNodeId ? "cancelled" : status,
+              completedAt: completion?.completedAt ?? now,
+            },
           });
         }
         for (const providerTurn of projection.providerTurns.filter(
@@ -1335,7 +1642,7 @@ export const make = Effect.gen(function* () {
           });
         }
         // Queued runs and unsent resumes leave no visible turn behind, so there is nothing to explain.
-        if (run.status === "queued" || unsentResumeRunIds.includes(run.id)) continue;
+        if (completion || run.status === "queued" || unsentResumeRunIds.includes(run.id)) continue;
         events.push({
           id: yield* allocateEventId(),
           type: "turn-item.updated",
@@ -1576,36 +1883,6 @@ export const make = Effect.gen(function* () {
           },
         });
       }
-      const monitorStopped =
-        monitor &&
-        monitor.cleanup.workKeys.length > 0 &&
-        continueAfterRestart !== false &&
-        (yield* restartStopRequested(
-          projections.getThreadRecords,
-          projection.thread,
-          monitor.run,
-        ).pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProviderRuntimeRecoveryError({
-                operation: "read-projections",
-                threadId: projection.thread.id,
-                cause,
-              }),
-          ),
-        ));
-      const remaining = authorized && monitorCleanup(projection, now);
-      const validCleanup = cleanup && remaining && sharesMonitorWork(cleanup, remaining.cleanup);
-      // Shutdown preparation is best effort. Recompute inside the cleanup transaction
-      // while the original roster and session are still available.
-      const continuationRun =
-        continueAfterRestart !== false &&
-        !monitorStopped &&
-        !conflict &&
-        !record?.monitorSource &&
-        (!cleanup || validCleanup)
-          ? restartContinuationRun(projection, now, validCleanup ? monitor?.run.id : undefined)
-          : undefined;
       const reservedCount =
         validCleanup && reserved?.request.type === "provider-runtime.continue"
           ? reserved.request.processLossCount
@@ -1691,7 +1968,7 @@ export const make = Effect.gen(function* () {
             events: events.map((event, index) =>
               index < cutRunEventCount ? event : { ...event, cleanup: true as const },
             ),
-            effects,
+            effects: [...captures, ...effects],
             cancelUnsettledEffects: {
               effectTypes: EffectOutbox.PROCESS_BOUND_EFFECT_TYPES,
               reason: detail,

@@ -26,6 +26,7 @@ import {
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderGoal,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
@@ -33,6 +34,7 @@ import {
   RESTART_PROMPT_UNCONFIRMED,
   parseDebugCommand,
 } from "@t3tools/contracts/orchestrationV2";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import {
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
@@ -131,9 +133,15 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
   cancelledBeforeStart,
+  restartContinuationBlockReason,
   restartContinuationBlocked,
   isRestartNoteContinuation,
   isRestartNoteSource,
+  isRestartContinuationMessage,
+  isAwaitedWork,
+  restoreRestartQueue,
+  retiredUnsentTurn,
+  confirmedOpeningWithoutTurn,
   matchesRestartPromptBinding,
   pendingRestartCancelledBackgroundWork,
   stoppedRunIdsOnProviderThread,
@@ -142,8 +150,10 @@ import {
   previousTurnInterruptedOnFailure,
   SERVER_FAILURE_INTERRUPT_NOTE,
   restartCancelledBackgroundWorkNote,
+  restartContinuationNote,
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
+  unconfirmedOpeningPrompt,
 } from "./RestartBackgroundNote.ts";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -830,6 +840,7 @@ export const layer: Layer.Layer<
         readonly providerThreadUpdate?: OrchestrationV2ProviderThread;
         /** Checked right before the write; false leaves the run as it is. */
         readonly beforeWrite?: Effect.Effect<boolean>;
+        readonly verifyingAttempt?: OrchestrationV2RunAttempt;
         readonly additionalEvents?: ReadonlyArray<OrchestrationV2DomainEvent>;
       }) {
         const { run, rootNode, attempt, turnItems, now, status } = input;
@@ -912,7 +923,11 @@ export const layer: Layer.Layer<
               })
             : Effect.void;
         const written = yield* eventSink
-          .writeIfRunCurrent({ ...guard, events: [...events, ...(input.additionalEvents ?? [])] })
+          .writeIfRunCurrent({
+            ...guard,
+            ...(input.verifyingAttempt && { verifyingAttempt: input.verifyingAttempt }),
+            events: [...events, ...(input.additionalEvents ?? [])],
+          })
           .pipe(Effect.tapError(() => exposeRetry.pipe(Effect.ignore)));
         if (!written.committed) yield* exposeRetry;
         // A steering restart that cannot start still ends a run whose earlier turns counted.
@@ -1233,6 +1248,7 @@ export const layer: Layer.Layer<
           attempt.providerInstanceId !== run.providerInstanceId ||
           attempt.status !== "running" ||
           attempt.providerTurnId !== null ||
+          attempt.localPromptTurnId !== undefined ||
           (delivery !== "prepared" && delivery !== "sending") ||
           projection.providerTurns.some((turn) => turn.runAttemptId === attempt.id)
         )
@@ -1513,49 +1529,124 @@ export const layer: Layer.Layer<
           ? undefined
           : projection.runs.find((row) => row.id === run.restartContinuationOfRunId);
       const sourceAttemptId = expected?.attemptId ?? admittedSource?.activeAttemptId;
+      // Older writers did not mark interrupted attempts. A late terminal must
+      // never grant a saved Continue prompt the exception for a notice alone.
+      const note =
+        admittedSource && isRestartContinuationMessage(run)
+          ? restartContinuationNote(
+              admittedSource,
+              projection.runs,
+              projection.providerTurns,
+              projection.attempts,
+            )
+          : undefined;
+      const noticeOnly =
+        note?.settled === true &&
+        note.work.some(isAwaitedWork) &&
+        (message.text === restartCancelledBackgroundWorkNote(note.work) ||
+          message.text === restartCancelledBackgroundWorkNote(note.work, "provider_exit"));
       let verifiedPrompt: OrchestrationV2RunAttempt | undefined;
+      let verifiedOpening: OrchestrationV2RunAttempt | undefined;
+      let verifiedTurn: (OrchestrationV2ProviderTurn & { readonly runId: RunId }) | undefined;
       const checkRecovery = Effect.fn("ProviderTurnStartService.checkRecovery")(function* (
-        expectedStatus: "starting" | "running" = "starting",
+        phase: "starting" | "running" | "dispatch" = "starting",
         loaded?: OrchestrationV2ProviderThread,
       ) {
         if (input.recoveryAttemptId === undefined) return;
-        if (input.ownsStart && !(yield* input.ownsStart)) return null;
+        const expectedStatus = phase === "starting" ? "starting" : "running";
+        // ACP can still be waiting for the wire after its start lease has ended.
+        if (phase !== "dispatch" && input.ownsStart && !(yield* input.ownsStart)) return null;
         const turnAttempts = [attempt.id];
         if (sourceAttemptId) turnAttempts.push(sourceAttemptId);
         if (verifiedPrompt && verifiedPrompt.id !== sourceAttemptId)
           turnAttempts.push(verifiedPrompt.id);
+        if (verifiedOpening && verifiedOpening.id !== sourceAttemptId)
+          turnAttempts.push(verifiedOpening.id);
+        if (verifiedTurn?.runAttemptId && verifiedTurn.runAttemptId !== sourceAttemptId)
+          turnAttempts.push(verifiedTurn.runAttemptId);
+        // Parent Stop and task checks can suspend. Read the source turn after
+        // them so a late completion during either check prevents another offer.
+        const task = Option.isSome(orchestrators)
+          ? yield* orchestrators.value.task(threadId)
+          : undefined;
+        const stopped =
+          (admittedSource !== undefined &&
+            (yield* restartStopRequested(
+              projectionStore.getThreadRecords,
+              projection.thread,
+              admittedSource,
+            ))) ||
+          (yield* restartStopRequested(projectionStore.getThreadRecords, projection.thread, run));
+        const dispatchSettings =
+          phase === "dispatch" ? yield* serverSettings.getSettings : undefined;
+        const now = yield* DateTime.now;
         const current = yield* projectionStore.getThreadRecords(
           threadId,
           ["runs", "attempts", "runtimeRequests", "providerTurns", "turnItems", "providerThreads"],
           {
-            providerThreadIds: expected || verifiedPrompt ? [providerThread.id] : [],
-            attemptIds: expected ? [attempt.id, expected.attemptId] : [attempt.id],
+            providerThreadIds:
+              expected || verifiedPrompt || verifiedOpening ? [providerThread.id] : [],
+            attemptIds: turnAttempts,
             providerTurnAttemptIds: turnAttempts,
-            turnItemTypes: ["secret_request"],
+            turnItemRunIds: admittedSource ? [runId, admittedSource.id] : [runId],
+            turnItemTypes: ["secret_request", "run_interrupt_request"],
           },
         );
         const owner = current.runs.find((candidate) => candidate.id === runId);
         if (owner?.activeAttemptId !== attempt.id || owner.status !== expectedStatus) return null;
+        const active = current.attempts.find((row) => row.id === attempt.id && row.runId === runId);
         const source =
           owner.restartContinuationOfRunId === undefined
             ? undefined
             : current.runs.find((candidate) => candidate.id === owner.restartContinuationOfRunId);
         const previous = expected && current.attempts.find((row) => row.id === expected.attemptId);
+        const opening =
+          verifiedOpening && current.attempts.find((row) => row.id === verifiedOpening?.id);
+        const openingRun = opening && current.runs.find((row) => row.id === opening.runId);
+        const latest =
+          verifiedTurn &&
+          latestProviderTurnForAttempt(current.providerTurns, verifiedTurn.runAttemptId);
         const modes =
           attempt.startedModes ??
           (source &&
             projection.attempts.find((candidate) => candidate.id === source.activeAttemptId)
               ?.startedModes);
-        const task = Option.isSome(orchestrators)
-          ? yield* orchestrators.value.task(threadId)
-          : undefined;
-        const now = yield* DateTime.now;
-        const settings = resolveProjectSettings(
-          yield* serverSettings.getSettings,
-          current.thread.projectId,
-        ).settings;
-        if (
+        const server = dispatchSettings ?? (yield* serverSettings.getSettings);
+        const stopRequested =
+          stopped ||
+          current.turnItems.some(
+            (item) => item.type === "run_interrupt_request" && item.status === "completed",
+          );
+        const settings = resolveProjectSettings(server, current.thread.projectId).settings;
+        const blocked = restartContinuationBlockReason(current, owner, now, false);
+        const policyAllows =
           settings.continueThreadsAfterServerUpdate &&
+          resolveProjectProviderInstanceEnabled(
+            server,
+            current.thread.projectId,
+            run.providerInstanceId,
+          );
+        if (
+          policyAllows &&
+          !stopRequested &&
+          (!verifiedOpening ||
+            (openingRun?.status === "cancelled" &&
+              opening?.runId === verifiedOpening.runId &&
+              opening.localPromptTurnId === verifiedOpening.localPromptTurnId &&
+              opening.nativeThreadId === verifiedOpening.nativeThreadId &&
+              confirmedOpeningWithoutTurn(
+                openingRun,
+                opening,
+                current.providerThreads[0],
+                current.providerTurns,
+              ) &&
+              (!loaded ||
+                confirmedOpeningWithoutTurn(
+                  openingRun,
+                  opening,
+                  loaded,
+                  current.providerTurns,
+                )))) &&
           (!expected ||
             (previous &&
               source &&
@@ -1584,19 +1675,45 @@ export const layer: Layer.Layer<
                   row.status === "cancelled",
               ) &&
               !current.providerTurns.some((turn) => turn.runAttemptId === verifiedPrompt?.id))) &&
-          current.attempts.some(
-            (candidate) =>
-              candidate.id === attempt.id &&
-              candidate.runId === runId &&
-              (expectedStatus === "starting"
-                ? candidate.status === "pending" &&
-                  (candidate.promptDelivery === undefined ||
-                    candidate.promptDelivery === "prepared")
-                : candidate.status === "running" &&
-                  (candidate.promptDelivery === "prepared" ||
-                    candidate.promptDelivery === "sending")),
+          (!verifiedTurn ||
+            (latest?.id === verifiedTurn.id &&
+              latest.status === "cancelled" &&
+              latest.providerThreadId === verifiedTurn.providerThreadId &&
+              latest.nativeTurnRef?.nativeId === verifiedTurn.nativeTurnRef?.nativeId &&
+              !unconfirmedOpeningPrompt(
+                current.attempts.find(
+                  (row) => row.id === latest.runAttemptId && row.runId === verifiedTurn?.runId,
+                ),
+                current.providerTurns,
+                current.turnItems,
+                latest.runAttemptId,
+              ) &&
+              current.runs.some(
+                (row) =>
+                  row.id === verifiedTurn?.runId &&
+                  row.activeAttemptId === verifiedTurn.runAttemptId,
+              ))) &&
+          active &&
+          (expectedStatus === "starting"
+            ? active.status === "pending" &&
+              (active.promptDelivery === undefined || active.promptDelivery === "prepared")
+            : active.status === "running" &&
+              (active.promptDelivery === "prepared" ||
+                active.promptDelivery === "sending" ||
+                (phase === "dispatch" &&
+                  active.localPromptTurnId !== undefined &&
+                  active.promptDelivery === "unconfirmed"))) &&
+          current.providerTurns.every(
+            (turn) =>
+              turn.runAttemptId !== attempt.id ||
+              retiredUnsentTurn(turn, active) ||
+              (phase === "dispatch" &&
+                (active.localPromptTurnId === undefined || active.localPromptTurnId === turn.id) &&
+                turn.status === "running" &&
+                turn.providerThreadId === providerThread.id &&
+                turn.nodeId === rootNode.id &&
+                !turn.promptDropped),
           ) &&
-          !current.providerTurns.some((turn) => turn.runAttemptId === attempt.id) &&
           current.thread.providerInstanceId === run.providerInstanceId &&
           current.thread.runtimeMode === projection.thread.runtimeMode &&
           current.thread.interactionMode === projection.thread.interactionMode &&
@@ -1610,13 +1727,8 @@ export const layer: Layer.Layer<
                 current,
                 source,
                 now,
-                isRestartNoteSource(source, current.providerTurns),
-              ) &&
-              !(yield* restartStopRequested(
-                projectionStore.getThreadRecords,
-                current.thread,
-                source,
-              )))) &&
+                noticeOnly && isRestartNoteSource(source, current.providerTurns),
+              ))) &&
           modelSelectionsEqual(current.thread.modelSelection, run.modelSelection) &&
           (current.thread.activeProviderThreadId === null ||
             current.thread.activeProviderThreadId === run.providerThreadId) &&
@@ -1627,17 +1739,82 @@ export const layer: Layer.Layer<
               task.missingDependency ||
               task.attempts >= ORCHESTRATOR_RECOVERY_LIMIT)
           ) &&
-          !restartContinuationBlocked(current, owner, now, false) &&
+          blocked === undefined &&
           !current.runs.some(
             (other) =>
               other.id !== runId &&
               other.status !== "queued" &&
               !cancelledBeforeStart(other) &&
               runRanAfter(other, owner),
-          ) &&
-          !(yield* restartStopRequested(projectionStore.getThreadRecords, current.thread, owner))
+          )
         )
           return settings.responseStreamingMode;
+        // The installed adapter owns settlement and reports known non-delivery.
+        if (phase === "dispatch") return null;
+        // Promotion has already removed the row from the queue. If policy changed
+        // before dispatch, keep the original message and its place for manual review.
+        if (
+          (!policyAllows || blocked === "snoozed") &&
+          owner.restartQueue?.attemptId === attempt.id &&
+          owner.restartQueue.position !== undefined &&
+          !current.providerTurns.some(
+            (turn) => turn.runAttemptId === attempt.id && !retiredUnsentTurn(turn, active),
+          ) &&
+          !stopRequested
+        ) {
+          const original = projection.turnItems.find(
+            (row) =>
+              row.type === "user_message" &&
+              row.runId === runId &&
+              row.messageId === owner.userMessageId,
+          );
+          const held = [
+            { type: "run.updated", payload: restoreRestartQueue(owner) },
+            {
+              type: "run-attempt.updated",
+              payload: {
+                ...Struct.omit(attempt, ["promptDelivery", "restartPromptDigest"]),
+                status: "pending",
+                startedAt: null,
+              },
+            },
+            { type: "node.updated", payload: { ...rootNode, status: "pending", startedAt: null } },
+            ...(original?.type === "user_message"
+              ? ([
+                  {
+                    type: "turn-item.updated",
+                    payload: {
+                      ...original,
+                      inputIntent: "queued_turn",
+                      status: "pending",
+                      startedAt: null,
+                      completedAt: null,
+                      updatedAt: now,
+                    },
+                  },
+                ] as const)
+              : []),
+          ] as const;
+          const events = yield* Effect.forEach(held, (event) =>
+            Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
+              ...event,
+              id,
+              threadId,
+              runId,
+              nodeId: rootNode.id,
+              occurredAt: now,
+              providerInstanceId: run.providerInstanceId,
+            })),
+          );
+          yield* writeForStart({
+            threadId,
+            runId,
+            activeAttemptId: attempt.id,
+            expectedStatus,
+            events,
+          });
+          return null;
+        }
         yield* writeBeforeStart({
           ...(input.startClaim && { startClaim: input.startClaim }),
           run: owner,
@@ -1645,16 +1822,31 @@ export const layer: Layer.Layer<
           attempt,
           turnItems: projection.turnItems,
           expectedStatus,
-          signal: "recovery-held",
-          status: "cancelled",
+          signal:
+            previous?.promptDelivery === "unconfirmed"
+              ? "restart-prompt-unconfirmed"
+              : "recovery-held",
+          status: previous?.promptDelivery === "unconfirmed" ? "failed" : "cancelled",
           now,
           providerInstanceId: run.providerInstanceId,
           itemProviderThreadId: providerThread.id,
-          item: {
-            type: "system_notice",
-            title: "Automatic recovery cancelled",
-            message: "The request is no longer eligible for automatic recovery.",
-          },
+          item:
+            previous?.promptDelivery === "unconfirmed"
+              ? {
+                  type: "error",
+                  title: "Automatic continuation paused",
+                  failure: makeProviderFailure({
+                    class: "validation_error",
+                    code: RESTART_PROMPT_UNCONFIRMED,
+                    message:
+                      "Delivery could not be confirmed. Check the previous turn before continuing.",
+                  }),
+                }
+              : {
+                  type: "system_notice",
+                  title: "Automatic recovery cancelled",
+                  message: "The request is no longer eligible for automatic recovery.",
+                },
         });
         return null;
       });
@@ -2237,52 +2429,91 @@ export const layer: Layer.Layer<
       }
       // A native start can precede the user item. Follow non-delivery retries
       // back to the last native turn without ever replaying the user's message.
-      let ancestor = run.restartContinuationOfRunId;
+      let ancestor = isRestartContinuationMessage(run) ? run.restartContinuationOfRunId : undefined;
       for (let hops = 0; ancestor !== undefined && hops < projection.runs.length; hops++) {
         const source = projection.runs.find((candidate) => candidate.id === ancestor);
         if (!source) break;
         const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);
-        const pendingAttempt = !turn
-          ? projection.attempts.find(
-              (candidate) =>
-                candidate.id === source.activeAttemptId &&
-                candidate.runId === source.id &&
-                (candidate.promptDelivery === "sending" ||
-                  candidate.promptDelivery === "unconfirmed" ||
-                  candidate.promptDelivery === "confirmed"),
-            )
-          : undefined;
+        const original = projection.attempts.find(
+          (candidate) => candidate.id === source.activeAttemptId && candidate.runId === source.id,
+        );
+        const pendingAttempt =
+          (!turn || turn.promptDropped) &&
+          (original?.promptDelivery === "sending" ||
+            original?.promptDelivery === "unconfirmed" ||
+            original?.promptDelivery === "confirmed")
+            ? original
+            : undefined;
+        if (pendingAttempt?.localPromptTurnId && pendingAttempt.promptDelivery === "confirmed") {
+          verifiedOpening = pendingAttempt;
+          if ((yield* checkRecovery()) === null) return;
+          break;
+        }
         if ((!turn && !pendingAttempt) || turn?.promptDropped) {
           ancestor = source.restartContinuationOfRunId;
           continue;
         }
-        if (turn && turn.restartPromptDigest === undefined) break;
-        const evidence =
-          session.verifyRestartPrompt && turn
-            ? yield* session.verifyRestartPrompt(providerThread, turn)
-            : session.verifyRestartPrompt && pendingAttempt
+        const uncertain = unconfirmedOpeningPrompt(
+          original,
+          projection.providerTurns,
+          projection.turnItems,
+          source.activeAttemptId,
+        );
+        if (
+          !uncertain &&
+          turn &&
+          noticeOnly &&
+          isRestartNoteSource(source, projection.providerTurns) &&
+          source.restartCancelledBackgroundWork?.some(isAwaitedWork)
+        )
+          break;
+        // A delayed retry owns a different attempt. Keep checking the last turn
+        // that actually ran, including after any asynchronous history lookup.
+        if (turn) verifiedTurn = { ...turn, runId: source.id };
+        if (
+          !uncertain &&
+          turn?.status === "cancelled" &&
+          !turn.restartPromptDigest &&
+          !session.verifyRestartPrompt
+        )
+          break;
+        const replacement =
+          turn &&
+          !turn.restartPromptDigest &&
+          projection.attempts.some(
+            (candidate) =>
+              candidate.id === turn.runAttemptId &&
+              candidate.runId === source.id &&
+              candidate.reason === "steering_restart",
+          );
+        const evidence = uncertain
+          ? "unknown"
+          : turn && turn.status !== "cancelled"
+            ? turn.status === "running"
+              ? "running"
+              : "finished"
+            : session.verifyRestartPrompt && turn
               ? yield* session.verifyRestartPrompt(
                   providerThread,
-                  {
-                    providerThreadId: pendingAttempt.providerThreadId,
-                    runAttemptId: pendingAttempt.id,
-                    nativeTurnRef: null,
-                    ...(pendingAttempt.restartPromptDigest
-                      ? { restartPromptDigest: pendingAttempt.restartPromptDigest }
-                      : {}),
-                  },
-                  pendingAttempt,
+                  replacement ? { ...turn, replacementMessageId: source.userMessageId } : turn,
                 )
-              : "unknown";
-        if (pendingAttempt && pendingAttempt.promptDelivery !== "confirmed") {
-          const stored = yield* writeForStart({
-            threadId,
-            runId,
-            activeAttemptId: attempt.id,
-            expectedStatus: "starting",
-            ...(expected && { verifyingAttempt: pendingAttempt }),
-            events: [
-              {
+              : session.verifyRestartPrompt && pendingAttempt
+                ? yield* session.verifyRestartPrompt(
+                    providerThread,
+                    {
+                      providerThreadId: pendingAttempt.providerThreadId,
+                      runAttemptId: pendingAttempt.id,
+                      nativeTurnRef: null,
+                      ...(pendingAttempt.restartPromptDigest
+                        ? { restartPromptDigest: pendingAttempt.restartPromptDigest }
+                        : {}),
+                    },
+                    pendingAttempt,
+                  )
+                : "unknown";
+        const verdict =
+          pendingAttempt?.promptDelivery === "sending"
+            ? ({
                 type: "run-attempt.updated",
                 id: yield* idAllocator.allocate.event({ threadId }),
                 threadId,
@@ -2294,8 +2525,16 @@ export const layer: Layer.Layer<
                   ...pendingAttempt,
                   promptDelivery: evidence === "confirmed" ? "confirmed" : "unconfirmed",
                 },
-              },
-            ],
+              } satisfies OrchestrationV2DomainEvent)
+            : undefined;
+        if (verdict && evidence === "confirmed") {
+          const stored = yield* writeForStart({
+            threadId,
+            runId,
+            activeAttemptId: attempt.id,
+            expectedStatus: "starting",
+            ...(pendingAttempt && { verifyingAttempt: pendingAttempt }),
+            events: [verdict],
           });
           if (!stored.committed) {
             if (stored.superseded) yield* checkRecovery();
@@ -2303,14 +2542,16 @@ export const layer: Layer.Layer<
           }
         }
         if (evidence === "confirmed") {
-          if (pendingAttempt) {
-            verifiedPrompt = pendingAttempt;
-            if ((yield* checkRecovery()) === null) return;
-          }
+          verifiedPrompt = pendingAttempt;
+          if ((yield* checkRecovery()) === null) return;
           break;
         }
-        yield* writeBeforeStart({
+        // The failure owns the pause. Never let a crash persist an unconfirmed
+        // source marker without its actionable failure and queue barrier.
+        const result = yield* writeBeforeStart({
           ...(input.startClaim && { startClaim: input.startClaim }),
+          ...(verdict &&
+            pendingAttempt && { verifyingAttempt: pendingAttempt, additionalEvents: [verdict] }),
           run,
           rootNode,
           attempt,
@@ -2329,10 +2570,13 @@ export const layer: Layer.Layer<
               message:
                 evidence === "finished"
                   ? "The provider already ended the previous turn. Check its result before continuing."
-                  : "The provider disconnected before confirming your message. Check the previous turn and any actions it started before continuing.",
+                  : evidence === "running"
+                    ? "The provider still shows the previous turn as running. Check its status before starting another turn."
+                    : "CCode could not verify the previous turn with the provider. Check the thread and any actions it started before continuing.",
             }),
           },
         });
+        if (result === "stopped") yield* checkRecovery();
         return;
       }
       // A compaction carries no inline history, so with a full summary still pending the native
@@ -3954,6 +4198,12 @@ export const layer: Layer.Layer<
       };
       const runningRun: OrchestrationV2Run = {
         ...run,
+        ...(input.recoveryAttemptId !== undefined && {
+          restartQueue:
+            run.restartQueue?.attemptId === attempt.id
+              ? run.restartQueue
+              : { attemptId: attempt.id },
+        }),
         ...(rewoundHandoff === undefined ? {} : { contextHandoffId: rewoundHandoff.id }),
         status: "running",
         startedAt: run.startedAt ?? now,
@@ -3962,6 +4212,7 @@ export const layer: Layer.Layer<
         ...attempt,
         ...(session.driver === "claudeAgent" ? { launchProviderSessionId: providerSessionId } : {}),
         ...(input.recoveryAttemptId !== undefined ||
+        run.restartContinuationOfRunId !== undefined ||
         message.scheduledTaskId !== undefined ||
         message.creationSource === "mcp" ||
         message.createdBy === "agent"
@@ -4592,6 +4843,10 @@ export const layer: Layer.Layer<
               ...(input.startClaim && { startClaim: input.startClaim }),
               revalidateRecovery: checkRecovery("running").pipe(
                 Effect.map((mode) => mode !== null),
+              ),
+              canDispatchRecoveryPrompt: checkRecovery("dispatch").pipe(
+                Effect.map((mode) => mode !== null && mode !== undefined),
+                Effect.orElseSucceed(() => false),
               ),
               pendingStart: { run, attempt, rootNode },
             }),

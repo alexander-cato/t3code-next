@@ -3,16 +3,20 @@ import {
   MessageId,
   NodeId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
+  ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
+  OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
+  OrchestrationV2RunAttempt,
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
   ThreadPullRequestLink,
   ThreadPullRequestWatch,
@@ -31,6 +35,8 @@ import {
   restartContinuationNote,
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
+  openingPromptHoldsQueue,
+  unconfirmedOpeningPrompt,
 } from "./RestartBackgroundNote.ts";
 
 const claudeThread = ProviderThreadId.make("provider-thread:claude");
@@ -57,6 +63,109 @@ const turnFor = (source: OrchestrationV2Run) => ({
   runAttemptId: source.activeAttemptId,
   providerThreadId: source.providerThreadId!,
   status: "completed" as const,
+});
+
+it("requires a matching receipt when a weak cursor can precede the opening prompt", () => {
+  const attempt: OrchestrationV2RunAttempt = {
+    id: RunAttemptId.make("attempt:opening"),
+    runId: RunId.make("run:opening"),
+    rootNodeId: NodeId.make("node:opening"),
+    providerThreadId: ProviderThreadId.make("thread:opening"),
+    providerInstanceId: ProviderInstanceId.make("test"),
+    providerTurnId: null,
+    attemptOrdinal: 1,
+    reason: "initial",
+    status: "running",
+    promptDelivery: "sending",
+    startedAt: null,
+    completedAt: null,
+  };
+  const turn = (driver: string): OrchestrationV2ProviderTurn => ({
+    id: ProviderTurnId.make("turn:opening"),
+    runAttemptId: attempt.id,
+    providerThreadId: attempt.providerThreadId,
+    nodeId: attempt.rootNodeId,
+    nativeTurnRef: {
+      driver: ProviderDriverKind.make(driver),
+      strength: "weak",
+      nativeId: `turn:${attempt.id}`,
+    },
+    ordinal: 1,
+    status: "running",
+    startedAt: null,
+    completedAt: null,
+  });
+  const acp = turn("acpRegistry");
+  const claude = turn("claudeAgent");
+  const confirmed = {
+    ...attempt,
+    promptDelivery: "confirmed" as const,
+    localPromptTurnId: claude.id,
+  };
+  assert.isTrue(unconfirmedOpeningPrompt(attempt, [acp], []));
+  assert.isFalse(unconfirmedOpeningPrompt(attempt, [{ ...acp, promptDropped: true }], []));
+  assert.isTrue(unconfirmedOpeningPrompt({ ...attempt, promptDelivery: "unconfirmed" }, [], []));
+  assert.isTrue(unconfirmedOpeningPrompt(attempt, [claude], []));
+  assert.isFalse(unconfirmedOpeningPrompt(confirmed, [claude], []));
+  const other = ProviderTurnId.make("turn:other");
+  assert.isTrue(unconfirmedOpeningPrompt(confirmed, [{ ...claude, id: other }], []));
+  for (const receipt of ["sending", undefined] as const) {
+    const old = { ...attempt, promptDelivery: receipt };
+    const stopped = { ...claude, status: "interrupted" as const };
+    assert.isTrue(unconfirmedOpeningPrompt(old, [stopped], []));
+    assert.isFalse(openingPromptHoldsQueue(old, [stopped], []));
+    const cursor = (nativeId: string) => ({ ...claude.nativeTurnRef!, nativeId });
+    const reply = { ...claude, nativeTurnRef: cursor("assistant-uuid") };
+    assert.isFalse(unconfirmedOpeningPrompt(old, [reply], []));
+    assert.isTrue(unconfirmedOpeningPrompt(old, [{ ...reply, ordinal: 2 }], []));
+    for (const local of [`turn:${attempt.id}`, `turn:${attempt.id}:prompt:uuid`])
+      assert.isTrue(
+        unconfirmedOpeningPrompt(old, [{ ...claude, nativeTurnRef: cursor(local) }], []),
+      );
+  }
+  const silent = {
+    ...attempt,
+    promptDelivery: "unconfirmed" as const,
+    localPromptTurnId: claude.id,
+  };
+  assert.isTrue(openingPromptHoldsQueue(silent, [{ ...claude, status: "interrupted" }], []));
+  assert.isFalse(openingPromptHoldsQueue(silent, [{ ...claude, status: "completed" }], []));
+
+  const fx = { ...turn("fx"), status: "completed" as const };
+  const steer: OrchestrationV2TurnItem = {
+    type: "user_message",
+    id: TurnItemId.make("item:steer"),
+    messageId: MessageId.make("message:steer"),
+    threadId: ThreadId.make("thread:test"),
+    runId: attempt.runId,
+    nodeId: fx.nodeId,
+    providerThreadId: fx.providerThreadId,
+    providerTurnId: fx.id,
+    inputIntent: "steer",
+    createdBy: "agent",
+    creationSource: "mcp",
+    ordinal: 2,
+    status: "completed",
+    nativeItemRef: null,
+    parentItemId: null,
+    startedAt: null,
+    completedAt: null,
+    updatedAt: DateTime.makeUnsafe(1_000),
+    title: null,
+    text: "next",
+    attachments: [],
+  };
+  assert.isFalse(unconfirmedOpeningPrompt(attempt, [fx], []));
+  assert.isTrue(unconfirmedOpeningPrompt(attempt, [fx], [steer]));
+  assert.isTrue(
+    unconfirmedOpeningPrompt(
+      attempt,
+      [fx],
+      [{ ...steer, inputIntent: "promoted_queued_to_steer" }],
+    ),
+  );
+  assert.isFalse(unconfirmedOpeningPrompt(attempt, [fx], [{ ...steer, providerTurnId: other }]));
+  assert.isFalse(unconfirmedOpeningPrompt(confirmed, [fx], [steer]));
 });
 
 it("excludes only the stopped start's note chain up to the last completed turn", () => {

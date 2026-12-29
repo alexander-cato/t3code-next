@@ -194,7 +194,7 @@
   "5fffb30273be1bd7": ["Ya se está descargando CCode ", ["version"], "."],
   "3afb627bdc53c6f1": "Una nueva versión de CCode está lista para instalarse.",
   "ca1a9503ec337a71": ["CCode ", ["version"], " está listo para instalarse."],
-  "833ca2f4b65e8f08": "CCode se reiniciará para instalarla. Las tareas en ejecución se interrumpirán.",
+  "aa33f8117dd58d1f": "CCode se reiniciará para instalar la actualización. Si la opción está activada, CCode intentará reanudar automáticamente los hilos que cumplan los requisitos. Revisa si hay solicitudes pendientes o acciones sin confirmar en los hilos en pausa.",
   "5314beed6f0699b5": "Esta versión de CCode no admite el historial de migraciones de la base de datos. Usa la compilación que escribió por última vez en la base de datos o instala una actualización compatible.",
   "6c7b288cc43cdcc9": [
     "Otro servidor de CCode, como el servicio en segundo plano, está usando este directorio de datos, o hay configurado un servicio en segundo plano antiguo para él. Detén ese servidor o prueba `t3 update`. Si el lanzador antiguo no puede actualizarse, ejecuta `t3 service uninstall` y, si quieres, reinstálalo con `t3 service install` desde una CLI actual. Usa `npx t3@latest` si falta `t3` o está desactualizado, y pasa `",
@@ -208,5 +208,8 @@
   "0e60bbdfafce1e99": ["¿Compartir esta ventana con «", ["title"], "»?"],
   "a4620bf76d66be52": "Permitir",
   "508f1bedf37dbccf": ["Esto deja de compartir ", ["app"], " con «", ["title"], "»."],
-  "babd8173b3b0095b": "Compartir ventana"
+  "babd8173b3b0095b": "Compartir ventana",
+  "aac88a30f4111794": ["¿Compartir ", ["count"], " ventanas con «", ["title"], "»?"],
+  "330438a677301b84": "Cualquier persona de este chat puede pedir al agente que vea, controle, mueva o cambie de tamaño estas ventanas y use los menús de sus apps. En segundo plano puede pulsar botones, ajustar controles y enviar formularios. Para dejar de compartir, finaliza el chat, haz clic en Detener o pulsa Command+Shift+Escape.",
+  "10775d4113cfa96c": "Compartir ventanas"
 }

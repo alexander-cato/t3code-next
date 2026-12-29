@@ -6,17 +6,19 @@ import type {
   HostComputerUseState,
   HostComputerUseTarget,
 } from "@t3tools/contracts/hostComputerUse";
+import { separateWindows } from "@t3tools/client-runtime/state/computer-use";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   AppWindowIcon,
   CheckIcon,
   CircleOffIcon,
   ClipboardCopyIcon,
+  EyeIcon,
   OctagonXIcon,
   RefreshCwIcon,
   Share2Icon,
 } from "lucide-react";
-import { T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
@@ -215,7 +217,7 @@ export function ComputerUseSettings() {
         <SettingsUnavailableGroup message={unavailableMessage}>
           <SettingsRow
             {...setting("computer-use-enabled")}
-            description={gt`Let agents click, type and use menus in one Mac window you approve. Each session asks first.`}
+            description={gt`Let agents click, type and use menus in Mac windows you approve. Each session asks first.`}
             status={
               loadError
                 ? gt`Couldn't check computer use. ${{ error: loadError }}`
@@ -398,6 +400,26 @@ function ActiveSession({
   const gt = useGT();
   const messages = useMessages();
   const [sharing, setSharing] = useState(false);
+  const [viewedId, setViewedId] = useState<string | null>(null);
+  const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const [first] = session.targets;
+  const separate = bridge.stopWindow ? separateWindows(session.targets) : [];
+  const viewed = separate.find(({ id }) => id === viewedId) ?? first;
+  const count = separate.length;
+  const stopWindow = async (windowId: string) => {
+    setStoppingId(windowId);
+    try {
+      await bridge.stopWindow?.({ sessionId: session.id, windowId });
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't stop sharing the window`,
+        description: computerUseErrorText(error, messages),
+      });
+    }
+    setStoppingId(null);
+    onChanged();
+  };
   const threads = shareableComputerUseThreads(
     useVisibleThreadShells(),
     useAtomValue(primaryEnvironmentIdAtom),
@@ -417,7 +439,10 @@ function ActiveSession({
         toastManager.add({
           type: "success",
           title: gt`Shared with “${{ title: thread.title }}”`,
-          description: gt`Its agent can now look at and use this window with its computer tools.`,
+          description:
+            count > 1
+              ? gt`Its agent can now look at and use these windows with its computer tools.`
+              : gt`Its agent can now look at and use this window with its computer tools.`,
         });
       } else {
         toastManager.add({ type: "info", title: gt`Session not shared` });
@@ -449,11 +474,11 @@ function ActiveSession({
   };
   // The instructions carry this session's local access, so they go straight to the clipboard
   // on a click and are never kept in state.
-  const copyAgentInstructions = async () => {
+  const copyAgentInstructions = async (windowId: string | undefined) => {
     if (!bridge.agentInstructions || sharing) return;
     setSharing(true);
     try {
-      const instructions = await bridge.agentInstructions(session.id);
+      const instructions = await bridge.agentInstructions(session.id, windowId);
       if (instructions === null) {
         toastManager.add({ type: "info", title: gt`Instructions not shared` });
       } else {
@@ -476,11 +501,17 @@ function ActiveSession({
   return (
     <>
       <SettingsRow
-        title={computerUseTargetLabel(session.targets[0])}
+        title={
+          count > 1
+            ? gt`${plural({ count }, { one: part`${{ count }} window`, other: part`${{ count }} windows` })}`
+            : computerUseTargetLabel(first)
+        }
         description={
-          session.threadId
-            ? gt`Shared with “${{ title: sharedTitle }}” until you stop it or that chat is finished. Some buttons and fields work while it is behind other windows. For the rest, bring it to the front.`
-            : gt`${{ expiry: formatExpiresInLabel(session.expiresAt ?? "", nowMs, messages) }}. Some buttons and fields work while it is behind other windows. For the rest, bring it to the front.`
+          count > 1 && session.threadId
+            ? gt`Shared with “${{ title: sharedTitle }}” until you stop them or that chat is finished. Some buttons and fields work while a window is behind others. For the rest, bring it to the front.`
+            : session.threadId
+              ? gt`Shared with “${{ title: sharedTitle }}” until you stop it or that chat is finished. Some buttons and fields work while it is behind other windows. For the rest, bring it to the front.`
+              : gt`${{ expiry: formatExpiresInLabel(session.expiresAt ?? "", nowMs, messages) }}. Some buttons and fields work while it is behind other windows. For the rest, bring it to the front.`
         }
         status={
           <T>
@@ -528,10 +559,27 @@ function ActiveSession({
                       <T>Stop sharing with this thread</T>
                     </MenuItem>
                   ) : null}
-                  <MenuItem onClick={() => void copyAgentInstructions()}>
-                    <ClipboardCopyIcon />
-                    <T>Copy instructions for another agent</T>
-                  </MenuItem>
+                  {count > 1 ? (
+                    <MenuGroup>
+                      <MenuGroupLabel>
+                        <T>Copy instructions for another agent</T>
+                      </MenuGroupLabel>
+                      {separate.map((target) => (
+                        <MenuItem
+                          key={target.id}
+                          onClick={() => void copyAgentInstructions(target.id)}
+                        >
+                          <ClipboardCopyIcon />
+                          <span className="min-w-0 truncate">{computerUseTargetLabel(target)}</span>
+                        </MenuItem>
+                      ))}
+                    </MenuGroup>
+                  ) : (
+                    <MenuItem onClick={() => void copyAgentInstructions(first.id)}>
+                      <ClipboardCopyIcon />
+                      <T>Copy instructions for another agent</T>
+                    </MenuItem>
+                  )}
                 </MenuPopup>
               </Menu>
             ) : bridge.agentInstructions ? (
@@ -539,7 +587,7 @@ function ActiveSession({
                 size="xs"
                 variant="outline"
                 disabled={sharing || stopping}
-                onClick={() => void copyAgentInstructions()}
+                onClick={() => void copyAgentInstructions(first.id)}
               >
                 {sharing ? <Spinner className="size-3" /> : <ClipboardCopyIcon />}
                 <T>Copy agent instructions</T>
@@ -547,15 +595,51 @@ function ActiveSession({
             ) : null}
             <Button size="xs" variant="destructive" disabled={stopping} onClick={onStop}>
               {stopping ? <Spinner className="size-3" /> : <OctagonXIcon />}
-              {gt({ context: "stop the computer use session" })`Stop`}
+              {count > 1
+                ? gt({ context: "stop sharing every shared window" })`Stop all`
+                : gt({ context: "stop the computer use session" })`Stop`}
             </Button>
           </>
         }
       />
+      {separate.map((target) => {
+        const label = computerUseTargetLabel(target);
+        return (
+          <SettingsRow
+            key={target.id}
+            title={label}
+            control={
+              <>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  aria-pressed={target.id === viewed.id}
+                  aria-label={gt`View ${{ window: label }}`}
+                  onClick={() => setViewedId(target.id)}
+                >
+                  <EyeIcon />
+                  {gt({ context: "show the live picture of a shared window" })`View`}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={stopping || stoppingId === target.id}
+                  aria-label={gt`Stop sharing ${{ app: label }}`}
+                  onClick={() => void stopWindow(target.id)}
+                >
+                  {stoppingId === target.id ? <Spinner className="size-3" /> : <OctagonXIcon />}
+                  {gt({ context: "stop the computer use session" })`Stop`}
+                </Button>
+              </>
+            }
+          />
+        );
+      })}
       <HostWindowPreview
-        key={session.id}
+        key={viewed.id ?? session.id}
         bridge={bridge}
         sessionId={session.id}
+        windowId={viewed.id}
         onFailed={onChanged}
       />
     </>
