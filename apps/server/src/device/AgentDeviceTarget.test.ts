@@ -277,6 +277,103 @@ if (args[0] === "open") {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "stops starting a crashed iOS test runner until its runtime, the tool or the user clears it",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-runner-crash-" });
+        const reports = path.join(home, "Library/Logs/DiagnosticReports");
+        const cache = path.join(
+          home,
+          "runtime/System/Library/Caches/com.apple.dyld/dyld_sim_shared_cache_arm64",
+        );
+        yield* fs.makeDirectory(reports, { recursive: true });
+        yield* fs.makeDirectory(path.dirname(cache), { recursive: true });
+        const beta = "580786fe-92fb-3a3a-8066-28fda3969740";
+        const setRuntime = (uuid: string) =>
+          fs.writeFile(
+            cache,
+            Buffer.concat([Buffer.alloc(0x58), Buffer.from(uuid.replaceAll("-", ""), "hex")]),
+          );
+        yield* setRuntime(beta);
+        const list = {
+          devices: { "ios-27-2": [{ udid: "sim", name: "Test iPhone" }] },
+          runtimes: [
+            {
+              identifier: "ios-27-2",
+              name: "iOS 27.2",
+              buildversion: "24B5084k",
+              runtimeRoot: path.join(home, "runtime"),
+            },
+          ],
+        };
+        const xcrun = path.join(home, "xcrun");
+        yield* fs.writeFileString(xcrun, `#!/bin/sh\ncat <<'EOF'\n${JSON.stringify(list)}\nEOF\n`);
+        yield* fs.chmod(xcrun, 0o755);
+        const report = (id: string) =>
+          path.join(reports, `AgentDeviceRunnerUITests-Runner-${id}.ips`);
+        const contents = (udid: string) =>
+          `{"bug_type":"309"}\n${JSON.stringify({
+            coalitionName: `com.apple.CoreSimulator.SimDevice.${udid}`,
+            sharedCache: { uuid: beta },
+          })}`;
+        const entryPath = path.join(home, "tool/node_modules/agent-device/bin/cli.mjs");
+        yield* fs.makeDirectory(path.dirname(entryPath), { recursive: true });
+        // "crash" stands for a command during which the runner dies and agent-device keeps going.
+        yield* fs.writeFileString(
+          entryPath,
+          `import { writeFileSync } from "node:fs";
+if (process.argv[2] === "crash") {
+  writeFileSync(${JSON.stringify(report("2"))}, ${JSON.stringify(contents("sim"))});
+  setInterval(() => {}, 1000);
+} else if (process.argv[2] === "fail") process.exitCode = 7;
+else console.log("dispatched");`,
+        );
+        const launcher = yield* bindAgentDeviceLauncher({
+          entryPath,
+          stateDir: home,
+          session: "s",
+          targetArgs: ["--platform", "ios", "--udid", "sim", "--session", "s", "--config", "test"],
+          iosSimulator: true,
+        }).pipe(Effect.provideService(HostProcess.Environment, { HOME: home }));
+        const PATH = `${home}:${(yield* HostProcess.Environment).PATH ?? ""}`;
+        const run = (...command: string[]) =>
+          exec(
+            process.execPath,
+            [path.join(path.dirname(launcher), "agent-device-launcher.mjs"), ...command],
+            { env: { PATH, HOME: home } },
+          );
+        const blocked = (text: string) => ({ code: 1, stderr: expect.stringContaining(text) });
+
+        yield* fs.writeFileString(report("1"), contents("other"));
+        yield* Effect.promise(async () => {
+          await expect(run("fail")).rejects.toMatchObject({ code: 7 });
+          await run("press");
+          await expect(run("crash")).rejects.toMatchObject(blocked("may have reached the device"));
+          await expect(run("press")).rejects.toMatchObject(
+            blocked("Test iPhone (iOS 27.2, build 24B5084k). Not dispatched."),
+          );
+          await run("close");
+          await run("record", "stop");
+          await expect(run("record", "start")).rejects.toMatchObject({ code: 1 });
+        });
+        yield* setRuntime("11111111-2222-3333-4444-555555555555");
+        yield* Effect.promise(() => run("press"));
+        yield* setRuntime(beta);
+        yield* Effect.promise(() => expect(run("press")).rejects.toMatchObject({ code: 1 }));
+        const installed = path.join(home, "tool/.install-complete");
+        yield* fs.writeFileString(installed, "");
+        yield* fs.utimes(installed, 4_000_000_000, 4_000_000_000);
+        yield* Effect.promise(() => run("press"));
+        yield* fs.utimes(installed, 1, 1);
+        yield* Effect.promise(() => expect(run("press")).rejects.toMatchObject({ code: 1 }));
+        yield* fs.remove(report("2"));
+        yield* Effect.promise(() => run("press"));
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect("keeps a temporary command on its original registration and endpoint", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
