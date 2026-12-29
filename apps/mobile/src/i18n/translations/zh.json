@@ -7882,5 +7882,8 @@
   "56ef7bb320be6efa": [["turns"], " 个轮次中有 ", ["reported"], " 个报告了 token 数"],
   "1f04a34ed0ebef9e": [["unfinished"], " 个未完成"],
   "beced2070712a761": [["count", "plural", { "one": [["count"], " 次重试"], "other": [["count"], " 次重试"] }]],
-  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " 个轮次"], "other": [["count"], " 个轮次"] }]]
+  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " 个轮次"], "other": [["count"], " 个轮次"] }]],
+  "6a39051696f42b38": "停止共享所有窗口",
+  "1314d970a09ef930": "共享的窗口",
+  "005c7440a9cbd87e": "窗口"
 }

@@ -8583,5 +8583,8 @@
   "56ef7bb320be6efa": [["reported"], " av ", ["turns"], " omgångar rapporterade token"],
   "1f04a34ed0ebef9e": [["unfinished"], " slutfördes inte"],
   "beced2070712a761": [["count", "plural", { "one": [["count"], " nytt försök"], "other": [["count"], " nya försök"] }]],
-  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " omgång"], "other": [["count"], " omgångar"] }]]
+  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " omgång"], "other": [["count"], " omgångar"] }]],
+  "6a39051696f42b38": "Sluta dela alla fönster",
+  "1314d970a09ef930": "Delade fönster",
+  "005c7440a9cbd87e": "Fönster"
 }

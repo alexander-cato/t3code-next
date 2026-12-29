@@ -8802,5 +8802,8 @@
   "56ef7bb320be6efa": [["reported"], " de ", ["turns"], " turnos informaram tokens"],
   "1f04a34ed0ebef9e": [["unfinished"], " sem concluir"],
   "beced2070712a761": [["count", "plural", { "one": [["count"], " nova tentativa"], "other": [["count"], " novas tentativas"] }]],
-  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " turno"], "other": [["count"], " turnos"] }]]
+  "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " turno"], "other": [["count"], " turnos"] }]],
+  "6a39051696f42b38": "Parar de compartilhar todas as janelas",
+  "1314d970a09ef930": "Janelas compartilhadas",
+  "005c7440a9cbd87e": "Janelas"
 }

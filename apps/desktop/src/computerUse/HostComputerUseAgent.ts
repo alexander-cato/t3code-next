@@ -1,4 +1,5 @@
 import {
+  HOST_COMPUTER_USE_WINDOW_HEADER,
   HostComputerUseAction,
   HostComputerUseRegion,
   type HostComputerUseActOutcome,
@@ -21,8 +22,10 @@ const decodeRegion = Schema.decodeUnknownOption(Schema.fromJsonString(HostComput
 const MAX_REQUEST_BYTES = 32 * 1024;
 const MAX_OPERATIONS = 4;
 
-interface AgentCaller {
+export interface AgentCaller {
   readonly authorization: string;
+  /** The window the request names. */
+  readonly windowId?: string;
   /** Aborts when the agent hangs up, as when its turn is stopped mid-action. */
   readonly signal: AbortSignal;
 }
@@ -40,8 +43,8 @@ export interface AgentSocketInput {
     agent: AgentCaller,
     region?: HostComputerUseRegion,
   ) => ReturnType<HostComputerUseBridge["preview"]>;
-  /** Ends the thread's share. The server calls it when the thread can no longer hold one. */
-  readonly revoke: () => Promise<void>;
+  /** Ends the thread's share, or only one window's part. The server calls it for Stop too. */
+  readonly revoke: (windowId?: string) => Promise<void>;
 }
 
 const shellQuote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
@@ -86,14 +89,20 @@ export async function openAgentSocket({
 
       const handle = async () => {
         const authorization = request.headers.authorization ?? "";
-        const agent = { authorization, signal: hangup.signal };
+        const header = request.headers[HOST_COMPUTER_USE_WINDOW_HEADER];
+        const windowId = Array.isArray(header) ? header.join() : header;
+        const agent = {
+          authorization,
+          signal: hangup.signal,
+          ...(windowId === undefined ? {} : { windowId }),
+        };
         const audience = access(authorization);
         if (signal.aborted || !audience) {
           send(403, "Host computer use access is unavailable.");
           return;
         }
         if (request.method === "DELETE" && request.url === "/share" && audience === "thread") {
-          await revoke();
+          await revoke(windowId);
           send(204);
           return;
         }

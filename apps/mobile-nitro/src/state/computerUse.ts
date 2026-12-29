@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { createComputerUseEnvironmentAtoms } from "@t3tools/client-runtime/state/computer-use";
+import {
+  createComputerUseEnvironmentAtoms,
+  sharedWindowApps,
+} from "@t3tools/client-runtime/state/computer-use";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -11,11 +14,11 @@ export const computerUseEnvironment = createComputerUseEnvironmentAtoms(connecti
   connectedEnvironmentIdsAtom,
 });
 
-/** The app whose Mac window this thread's agent can use, for list rows. */
+/** The apps whose Mac windows this thread's agent can use, for list rows. */
 export const useThreadSharedApp = (
   environmentId: EnvironmentId,
   threadId: ThreadId | null,
 ): string | null =>
   useAtomValue(computerUseEnvironment.environmentShare(environmentId), (share) =>
-    share !== null && share.threadId === threadId ? share.windows[0].app : null,
+    share !== null && share.threadId === threadId ? sharedWindowApps(share.windows) : null,
   );
