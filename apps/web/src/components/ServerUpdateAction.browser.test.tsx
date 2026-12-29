@@ -12,11 +12,17 @@ import { act, render, type Screen } from "../../test/render";
 
 type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
 const testState = vi.hoisted(() => ({
+  confirm: vi.fn(),
   updateServer: vi.fn(),
   toast: vi.fn(),
   clipboard: vi.fn(),
   sessionAtom: null as unknown,
   serverVersions: new Map<string, string>(),
+}));
+
+vi.mock(import("~/confirmDialog"), async (original) => ({
+  ...(await original()),
+  requestConfirmDialog: testState.confirm,
 }));
 
 vi.mock(import("~/hooks/useCopyToClipboard"), async (original) => ({
@@ -61,6 +67,7 @@ vi.mock(import("./ui/toast"), async (original) => {
 import { resetConfirmDialogForTests } from "~/confirmDialog";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
+  OutdatedServerUpdateAction,
   ServerUpdateAction,
   ServerUpdatesAction,
   type ServerUpdateTarget,
@@ -94,6 +101,7 @@ function setSession(session: SessionResult) {
 }
 
 function setup(): Disposable {
+  testState.confirm.mockReset().mockResolvedValue(true);
   testState.updateServer.mockReset();
   testState.toast.mockReset();
   testState.clipboard.mockReset();
@@ -134,6 +142,23 @@ function renderAction(props: Partial<Parameters<typeof ServerUpdateAction>[0]> =
 }
 
 describe("ServerUpdateAction", () => {
+  it("waits for confirmation before restarting a host without a config", async () => {
+    using _state = setup();
+    testState.confirm.mockResolvedValue(false);
+    await using screen = await renderUpdate(
+      <OutdatedServerUpdateAction
+        environmentId={"outdated" as EnvironmentId}
+        serverLabel="Remote"
+        fromVersion="0.0.30"
+        targetVersion="0.0.31"
+        switchedOn
+      />,
+    );
+    await click(screen, "Update");
+    expect(testState.confirm.mock.calls[0]?.[0]).toContain("restart CCode on Remote");
+    expect(testState.updateServer).not.toHaveBeenCalled();
+  });
+
   it.each([
     { serverUpdateScope: undefined, scopes: ["orchestration:operate"], allowed: true },
     {
@@ -191,6 +216,35 @@ describe("ServerUpdatesAction", () => {
   ];
 
   const mount = (batch = targets) => renderUpdate(<ServerUpdatesAction targets={batch} />);
+
+  it("warns once for every restarting desktop and service, excluding track-only saves", async () => {
+    using _state = setup();
+    testState.confirm.mockResolvedValue(false);
+    await using screen = await mount([
+      ...targets,
+      {
+        ...targets[0]!,
+        environmentId: "mac" as EnvironmentId,
+        serverLabel: "Mac",
+        selfUpdate: "desktop-managed",
+        desktopAppUpdate: true,
+      },
+      {
+        ...targets[0]!,
+        environmentId: "track" as EnvironmentId,
+        serverLabel: "Station",
+        trackOnly: true,
+      },
+    ]);
+    await click(screen, "Update all");
+    expect(testState.confirm).toHaveBeenCalledOnce();
+    const warning = testState.confirm.mock.calls[0]?.[0];
+    expect(warning).toContain("Laptop, Office, Mac");
+    expect(warning).toContain("eligible threads");
+    expect(warning).not.toContain("Station");
+    expect(warning).not.toContain("Manual");
+    expect(testState.updateServer).not.toHaveBeenCalled();
+  });
 
   it("names a failed machine while letting the other machine complete", async () => {
     using _state = setup();

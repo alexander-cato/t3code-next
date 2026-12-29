@@ -88,6 +88,20 @@ export const OrchestratorTask = Schema.Struct({
   missingDependency: Schema.optionalKey(ThreadId),
   /** Launch provenance for prerequisites outside the limited live roster. */
   launchedDependencies: Schema.optionalKey(Schema.Array(ThreadId)),
+  /** Recovery retains failure identity across missing CI, watch changes and restarts. */
+  recoveryChecks: Schema.optionalKey(
+    Schema.Struct({
+      revision: NonNegativeInt,
+      results: Schema.Array(
+        Schema.Struct({
+          url: Schema.String,
+          changedAt: IsoDateTime,
+          headSha: Schema.optionalKey(Schema.String),
+          failed: Schema.NullOr(Schema.Array(Schema.String)),
+        }),
+      ),
+    }),
+  ),
   attempts: NonNegativeInt,
   updatedAt: IsoDateTime,
 });
@@ -250,6 +264,8 @@ export const ProjectTask = Schema.Struct({
       "draft",
     ]),
   ),
+  /** Narrows the `checks` reason; older clients ignore it. */
+  checksUnreported: Schema.optionalKey(Schema.Literal(true)),
   snoozedUntil: Schema.optionalKey(IsoDateTime),
 });
 export type ProjectTask = typeof ProjectTask.Type;

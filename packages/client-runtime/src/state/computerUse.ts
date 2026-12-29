@@ -14,6 +14,28 @@ import {
 
 const NO_THREADS: ReadonlySet<string> = new Set();
 
+type SharedWindow = ComputerUseShare["windows"][number];
+
+/** The apps whose windows are shared, each named once. */
+export const sharedWindowApps = (windows: ReadonlyArray<Pick<SharedWindow, "app">>): string =>
+  [...new Set(windows.map(({ app }) => app))].join(", ");
+
+/** One window by its app, then its title when that says more. Both are the app's own text. */
+export const sharedWindowLabel = (window: Pick<SharedWindow, "app" | "title">): string => {
+  const title = window.title.trim();
+  return title && title !== window.app ? `${window.app} · ${title}` : window.app;
+};
+
+/** The windows that can each be stopped alone. None when Stop would end the whole share anyway. */
+export const separateWindows = <W extends Pick<SharedWindow, "id">>(
+  windows: ReadonlyArray<W>,
+): ReadonlyArray<W & { readonly id: string }> => {
+  const named = windows.flatMap((window) =>
+    window.id === undefined ? [] : [{ ...window, id: window.id }],
+  );
+  return named.length > 1 && named.length === windows.length ? named : [];
+};
+
 export function createComputerUseEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
   options: {

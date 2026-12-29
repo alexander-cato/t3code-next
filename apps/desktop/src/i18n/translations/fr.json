@@ -198,7 +198,7 @@
   "5fffb30273be1bd7": ["CCode ", ["version"], " est déjà en cours de téléchargement."],
   "3afb627bdc53c6f1": "Une nouvelle version de CCode est prête à être installée.",
   "ca1a9503ec337a71": ["CCode ", ["version"], " est prêt à être installé."],
-  "833ca2f4b65e8f08": "CCode va redémarrer pour l’installer. Les tâches en cours seront interrompues.",
+  "aa33f8117dd58d1f": "CCode va redémarrer pour installer la mise à jour. Si cette option est activée, CCode tentera de reprendre automatiquement les fils admissibles. Vérifiez si les fils en pause contiennent des demandes en attente ou des actions non confirmées.",
   "5314beed6f0699b5": "Cette version de CCode ne prend pas en charge l’historique des migrations de la base de données. Utilisez la version qui a écrit en dernier dans la base ou installez une mise à jour compatible.",
   "6c7b288cc43cdcc9": [
     "Un autre serveur CCode, comme le service en arrière-plan, utilise ce répertoire de données, ou un ancien service en arrière-plan est configuré pour lui. Arrêtez ce serveur ou essayez `t3 update`. Si l’ancien lanceur ne peut pas se mettre à jour, exécutez `t3 service uninstall` puis, si besoin, réinstallez avec `t3 service install` depuis une CLI à jour. Utilisez `npx t3@latest` si `t3` est absent ou obsolète, et passez `",
@@ -212,5 +212,8 @@
   "0e60bbdfafce1e99": ["Partager cette fenêtre avec « ", ["title"], " » ?"],
   "a4620bf76d66be52": "Autoriser",
   "508f1bedf37dbccf": ["Cela arrête le partage de ", ["app"], " avec « ", ["title"], " »."],
-  "babd8173b3b0095b": "Partager la fenêtre"
+  "babd8173b3b0095b": "Partager la fenêtre",
+  "aac88a30f4111794": ["Partager ", ["count"], " fenêtres avec « ", ["title"], " » ?"],
+  "330438a677301b84": "Tout le monde dans cette discussion peut demander à l’agent de voir, contrôler, déplacer ou redimensionner ces fenêtres et d’utiliser les menus de leurs apps. En arrière-plan, il peut actionner des boutons, régler des curseurs et envoyer des formulaires. Terminez la discussion, cliquez sur Arrêter ou appuyez sur Command+Shift+Escape pour mettre fin au partage.",
+  "10775d4113cfa96c": "Partager les fenêtres"
 }

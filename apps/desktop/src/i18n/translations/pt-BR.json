@@ -194,7 +194,7 @@
   "5fffb30273be1bd7": ["O CCode ", ["version"], " já está sendo baixado."],
   "3afb627bdc53c6f1": "Uma nova versão do CCode está pronta para instalar.",
   "ca1a9503ec337a71": ["O CCode ", ["version"], " está pronto para instalar."],
-  "833ca2f4b65e8f08": "O CCode será reiniciado para instalá-la. As tarefas em execução serão interrompidas.",
+  "aa33f8117dd58d1f": "O CCode será reiniciado para instalar a atualização. Se a opção estiver ativada, o CCode tentará retomar automaticamente as threads elegíveis. Verifique se há solicitações pendentes ou ações não confirmadas nas threads pausadas.",
   "5314beed6f0699b5": "Esta versão do CCode não é compatível com o histórico de migrações do banco de dados. Use a versão que gravou dados nele pela última vez ou instale uma atualização compatível.",
   "6c7b288cc43cdcc9": [
     "Outro servidor do CCode, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `t3 update`. Se o inicializador mais antigo não conseguir atualizar, execute `t3 service uninstall` e, se quiser, reinstale com `t3 service install` a partir de uma CLI atual. Use `npx t3@latest` se o `t3` estiver ausente ou desatualizado e passe `",
@@ -208,5 +208,8 @@
   "0e60bbdfafce1e99": ["Compartilhar esta janela com “", ["title"], "”?"],
   "a4620bf76d66be52": "Permitir",
   "508f1bedf37dbccf": ["Isso para de compartilhar ", ["app"], " com “", ["title"], "”."],
-  "babd8173b3b0095b": "Compartilhar janela"
+  "babd8173b3b0095b": "Compartilhar janela",
+  "aac88a30f4111794": ["Compartilhar ", ["count"], " janelas com “", ["title"], "”?"],
+  "330438a677301b84": "Qualquer pessoa nesta conversa pode pedir ao agente que veja, controle, mova ou redimensione estas janelas e use os menus dos apps delas. Em segundo plano, ele pode pressionar botões, ajustar controles deslizantes e enviar formulários. Para encerrar o compartilhamento, finalize a conversa, clique em Parar ou pressione Command+Shift+Escape.",
+  "10775d4113cfa96c": "Compartilhar janelas"
 }

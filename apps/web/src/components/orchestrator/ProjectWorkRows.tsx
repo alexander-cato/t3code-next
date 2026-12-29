@@ -293,7 +293,9 @@ export function WorkRow({
   const finished = tone === "finished";
   const state = projectWorkStateLabel(row, m);
   const progress =
-    tone === "blocked" && row.reason ? projectTaskReasonLabel(row.reason, m) : (stage ?? state);
+    tone === "blocked" && row.reason
+      ? projectTaskReasonLabel(row.reason, m, row.checksUnreported)
+      : (stage ?? state);
   const label = stage ?? gt`No stage reported`;
   const owner =
     !row.userStarted && row.ownerTitle && row.ownerThreadId !== row.threadId

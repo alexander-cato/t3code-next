@@ -194,7 +194,7 @@
   "5fffb30273be1bd7": ["CCode ", ["version"], " laddas redan ner."],
   "3afb627bdc53c6f1": "En ny version av CCode är redo att installeras.",
   "ca1a9503ec337a71": ["CCode ", ["version"], " är redo att installeras."],
-  "833ca2f4b65e8f08": "CCode startar om för att installera den. Uppgifter som körs avbryts.",
+  "aa33f8117dd58d1f": "CCode startar om för att installera uppdateringen. Om funktionen är aktiverad försöker CCode automatiskt återuppta trådar som uppfyller villkoren. Kontrollera om det finns väntande förfrågningar eller obekräftade åtgärder i pausade trådar.",
   "5314beed6f0699b5": "Den här versionen av CCode stöder inte databasens migreringshistorik. Använd den version som senast skrev till databasen eller installera en kompatibel uppdatering.",
   "6c7b288cc43cdcc9": [
     "En annan CCode-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `t3 update`. Om den äldre startaren inte kan uppdatera kör du `t3 service uninstall` och installerar eventuellt om med `t3 service install` från ett aktuellt CLI. Använd `npx t3@latest` om `t3` saknas eller är inaktuellt, och skicka med `",
@@ -208,5 +208,8 @@
   "0e60bbdfafce1e99": ["Dela fönstret med ”", ["title"], "”?"],
   "a4620bf76d66be52": "Tillåt",
   "508f1bedf37dbccf": ["Det slutar dela ", ["app"], " med ”", ["title"], "”."],
-  "babd8173b3b0095b": "Dela fönster"
+  "babd8173b3b0095b": "Dela fönster",
+  "aac88a30f4111794": ["Dela ", ["count"], " fönster med ”", ["title"], "”?"],
+  "330438a677301b84": "Alla i chatten kan be agenten att se, styra, flytta eller ändra storlek på de här fönstren och använda deras appars menyer. I bakgrunden kan agenten trycka på knappar, justera reglage och skicka formulär. Avsluta chatten, klicka på Stoppa eller tryck på Command+Shift+Escape för att sluta dela.",
+  "10775d4113cfa96c": "Dela fönster"
 }

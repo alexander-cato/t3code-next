@@ -13,6 +13,7 @@ import {
   SendWindowShare,
   sendNextWithoutSharing,
   shareMentionedWindows,
+  windowShareNoticeCopy,
   windowShareNoticesAtom,
 } from "./composerWindowShare";
 
@@ -54,8 +55,8 @@ const send = async (
   share.settle();
   return result;
 };
-const refusal = () =>
-  appAtomRegistry.get(windowShareNoticesAtom)[composerTargetKey(target)]?.refusal ?? null;
+const notice = () => appAtomRegistry.get(windowShareNoticesAtom)[composerTargetKey(target)];
+const refusal = () => notice()?.refusal ?? null;
 
 beforeEach(() => {
   bridge.shareMentions.mockResolvedValue({ status: "shared" });
@@ -104,12 +105,36 @@ it("holds a declined message, and sends it without sharing for one send only", a
   expect(await send()).toBe("blocked");
 });
 
-it("never asks for a thread the window cannot go to, or for two windows", async () => {
+it("shares every mentioned window at once, and can send with the rest when one is gone", async () => {
+  const both = { prompt: promptFor(notes, mail), records: [notes, mail] };
+  useComposerDraftStore.getState().setPrompt(target, both.prompt);
+  const asked = () => bridge.shareMentions.mock.lastCall?.[0].mentionIds;
+  expect(await send(both)).toBe("ready");
+  expect(asked()).toEqual(["window_notes", "window_mail"]);
+  expect(bridge.dropMentions).toHaveBeenLastCalledWith(["window_notes", "window_mail"]);
+
+  bridge.shareMentions.mockResolvedValueOnce({ status: "window-gone", failed: ["window_mail"] });
+  expect(await send(both)).toBe("blocked");
+  expect(notice()).toMatchObject({
+    windows: [{ contextId: "window_mail", name: "Mail" }],
+    hasOthers: true,
+  });
+  expect(windowShareNoticeCopy(notice()!).title).toBe(
+    "Mail wasn't shared, so your message wasn't sent.",
+  );
+
+  // The rest still go through the question. Declining it keeps the choice for the next try.
+  bridge.shareMentions.mockResolvedValueOnce({ status: "declined" });
+  sendNextWithoutSharing(target, both.prompt, ["window_mail"]);
+  expect(await send(both)).toBe("blocked");
+  expect(asked()).toEqual(["window_notes"]);
+  expect(notice()).toMatchObject({ hasOthers: false, leftOut: ["window_mail"] });
+});
+
+it("never asks for a thread the window cannot go to", async () => {
   expect(await send({ environmentId: EnvironmentId.make("another-mac") })).toBe("blocked");
   expect(refusal()).toBe("other-machine");
   expect(await send({ refusal: "several-models" })).toBe("blocked");
-  expect(await send({ prompt: promptFor(notes, mail), records: [notes, mail] })).toBe("blocked");
-  expect(refusal()).toBe("too-many");
   expect(bridge.shareMentions).not.toHaveBeenCalled();
 });
 
