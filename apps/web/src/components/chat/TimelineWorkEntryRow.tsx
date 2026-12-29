@@ -18,6 +18,7 @@ import { useSyncLayout } from "@legendapp/list/react";
 import { Link } from "@tanstack/react-router";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  heldCommandLabel,
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   toolGroupAction,
@@ -467,7 +468,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? workEntry.toolLifecycleStatus === "inProgress"
         ? gt`Thinking`
         : gt`Thought`
-      : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
+      : questionHeading ||
+        (heldCommandLabel(workEntry, ctx.heldCommandIds, ctx.windowsHost, m) ??
+          displayLabel ??
+          workEntryDisplayLabel(workEntry, workspaceRoot, m));
   const thoughtPreview =
     isReasoning && !expanded ? sliceThoughtPreviewSource(workEntry.detail ?? previewText) : null;
   const item = workEntry.projectedItem?.item;

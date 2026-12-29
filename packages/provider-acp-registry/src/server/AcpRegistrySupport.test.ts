@@ -2,7 +2,11 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  ProviderDriverKind,
+  type ProviderInstanceEnvironmentVariable,
+  ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -16,6 +20,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -42,8 +47,8 @@ function makeAgent(
   };
 }
 
-function makeRegistry(agent: AcpRegistrySupport.AcpRegistryAgent): string {
-  return JSON.stringify({ version: "1.0.0", agents: [agent] });
+function makeRegistry(...agents: ReadonlyArray<AcpRegistrySupport.AcpRegistryAgent>): string {
+  return JSON.stringify({ version: "1.0.0", agents });
 }
 
 function settings(input: Partial<AcpRegistrySettings> = {}): AcpRegistrySettings {
@@ -575,6 +580,299 @@ describe("AcpRegistrySupport", () => {
       Effect.provide(
         layerResolver((request) =>
           Effect.succeed(HttpClientResponse.fromWeb(request, new Response(makeRegistry(current)))),
+        ),
+      ),
+    );
+  });
+
+  it.effect("prunes superseded downloads that nothing uses, keeping one to go back to", () => {
+    const makeBinaryAgent = (version: string) => ({
+      ...makeAgent({
+        binary: {
+          "linux-x86_64": {
+            archive: `https://registry.test/${version}.bin`,
+            cmd: "./bin/example-agent",
+          },
+        },
+      }),
+      version,
+    });
+    let current = makeBinaryAgent("1.0.0");
+    let isDownloadBroken = false;
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      // Only macOS is sure to have lsof, so elsewhere a stand-in reports the version in use.
+      const hasLsof = HostProcess.Platform.defaultValue() === "darwin";
+      let openVersion: string | undefined;
+      let isLsofBroken = false;
+      let duringCheck: Effect.Effect<unknown> = Effect.void;
+      const checkedSpawner = {
+        ...spawner,
+        spawn: (command: ChildProcess.Command) => {
+          const args = command._tag === "StandardCommand" ? command.args : [];
+          if (!args.includes("lsof")) return spawner.spawn(command);
+          const isUnused = !isLsofBroken && !String(args.at(-1)).endsWith(`/${openVersion}`);
+          const check =
+            hasLsof && !isLsofBroken ? command : ChildProcess.make(isUnused ? "true" : "false");
+          return Effect.andThen(duringCheck, spawner.spawn(check));
+        },
+      };
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-acp-registry-prune-binary-",
+      });
+      const agentRoot = `${cacheDir}/tools/example-agent`;
+      let otherSettings: Effect.Effect<ReadonlyArray<unknown> | null> = Effect.succeed([]);
+      const makeCatalog = (isToolsDirShared = false) =>
+        AcpRegistrySupport.makeAcpRegistryCatalog({
+          cacheDir,
+          toolsDir: `${cacheDir}/tools`,
+          registryUrl,
+          isToolsDirShared: Effect.succeed(isToolsDirShared),
+          otherSettings: Effect.suspend(() => otherSettings),
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, checkedSpawner));
+      const versions = fileSystem
+        .readDirectory(agentRoot)
+        .pipe(Effect.map((entries) => entries.toSorted()));
+      // Versions are ordered by the time of their last install or launch.
+      let time = 0;
+      const launch = (catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"], version: string) =>
+        Effect.gen(function* () {
+          current = makeBinaryAgent(version);
+          yield* TestClock.setTime((time += 1_000));
+          yield* catalog.refreshIndex({ maxAgeMs: 0 });
+          return yield* catalog.resolve(settings(), "/workspace");
+        });
+      const catalog = yield* makeCatalog();
+
+      const session = yield* Scope.make();
+      yield* launch(catalog, "1.0.0").pipe(Scope.provide(session));
+      yield* launch(catalog, "2.0.0").pipe(Effect.scoped);
+      yield* launch(catalog, "3.0.0").pipe(Effect.scoped);
+      expect(yield* versions).toEqual(["1.0.0", "2.0.0", "3.0.0"]);
+
+      // A failed download leaves what was there, including the version to go back to.
+      isDownloadBroken = true;
+      expect(Exit.isFailure(yield* Effect.exit(launch(catalog, "4.0.0").pipe(Effect.scoped)))).toBe(
+        true,
+      );
+      isDownloadBroken = false;
+      expect(yield* versions).toEqual(expect.arrayContaining(["1.0.0", "2.0.0", "3.0.0"]));
+
+      // Going back makes 2.0.0 the last version that ran before 4.0.0.
+      yield* Scope.close(session, Exit.void);
+      yield* launch(catalog, "2.0.0").pipe(Effect.scoped);
+      yield* launch(catalog, "4.0.0").pipe(Effect.scoped);
+      expect(yield* versions).toEqual(["2.0.0", "4.0.0"]);
+
+      const hostSettings = yield* TestProviderHost.TestProviderHostSettings;
+      yield* hostSettings.set({
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [ProviderInstanceId.make("pinned")]: {
+            driver: ProviderDriverKind.make("acpRegistry"),
+            enabled: true,
+            config: {
+              agentId: "example-agent",
+              commandPath: "~/tools/example-agent/2.0.0/linux-x86_64/bin/example-agent",
+            },
+          },
+        },
+      });
+      yield* launch(catalog, "5.0.0").pipe(Effect.scoped);
+      yield* launch(catalog, "6.0.0").pipe(Effect.scoped);
+      expect(yield* versions).toEqual(["2.0.0", "5.0.0", "6.0.0"]);
+      yield* hostSettings.set(DEFAULT_SERVER_SETTINGS);
+
+      // An agent that outlived its session.
+      const outlived = yield* Scope.make();
+      yield* spawner
+        .spawn(
+          ChildProcess.make(process.execPath, [
+            "-e",
+            "setTimeout(() => {}, 60_000)",
+            `${agentRoot}/5.0.0/linux-x86_64/bin/example-agent`,
+          ]),
+        )
+        .pipe(Scope.provide(outlived));
+      yield* launch(yield* makeCatalog(true), "7.0.0").pipe(Effect.scoped);
+      expect(yield* versions).toEqual(["2.0.0", "5.0.0", "6.0.0", "7.0.0"]);
+      yield* launch(catalog, "8.0.0").pipe(Effect.scoped);
+      expect(yield* versions).toEqual(["5.0.0", "7.0.0", "8.0.0"]);
+      yield* Scope.close(outlived, Exit.void);
+
+      // One that hides its arguments still has a file open.
+      const hidden = yield* Scope.make();
+      const child = yield* spawner
+        .spawn(
+          ChildProcess.make(
+            process.execPath,
+            [
+              "-e",
+              "require('node:fs').openSync(process.env.AGENT); console.log('ready'); setTimeout(() => {}, 60_000)",
+            ],
+            { env: { AGENT: `${agentRoot}/5.0.0/linux-x86_64/bin/example-agent` } },
+          ),
+        )
+        .pipe(Scope.provide(hidden));
+      yield* child.stdout.pipe(Stream.take(1), Stream.runDrain);
+      openVersion = "5.0.0";
+      yield* launch(catalog, "9.0.0").pipe(Effect.scoped);
+      expect(yield* versions).toEqual(["5.0.0", "8.0.0", "9.0.0"]);
+      yield* Scope.close(hidden, Exit.void);
+      openVersion = undefined;
+      isLsofBroken = true;
+      yield* launch(catalog, "9.1.0").pipe(Effect.scoped);
+      expect(yield* versions).toEqual(["5.0.0", "8.0.0", "9.0.0", "9.1.0"]);
+      isLsofBroken = false;
+
+      // The next start catches up without holding sessions. A linked version stays.
+      const outside = yield* fileSystem.makeTempDirectoryScoped();
+      yield* fileSystem.makeDirectory(`${outside}/linux-x86_64`);
+      yield* fileSystem.symlink(outside, `${agentRoot}/0.1.0`);
+      yield* fileSystem.makeDirectory(`${agentRoot}/0.2.0/.example-agent-install-x`, {
+        recursive: true,
+      });
+      const deleting = yield* Deferred.make<void>();
+      const mayDelete = yield* Deferred.make<void>();
+      const removed = new Set<string>();
+      const caughtUp = yield* Deferred.make<void>();
+      const started = yield* makeCatalog().pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          remove: (target, options) =>
+            Effect.gen(function* () {
+              if (target.includes("/.removing-")) {
+                yield* Deferred.succeed(deleting, undefined);
+                yield* Deferred.await(mayDelete);
+              }
+              yield* fileSystem.remove(target, options);
+              if (!target.startsWith(`${agentRoot}/`) || target.includes("/.")) return;
+              removed.add(target.slice(agentRoot.length + 1));
+              if (removed.size === 3) yield* Deferred.succeed(caughtUp, undefined);
+            }),
+        }),
+      );
+      yield* Deferred.await(deleting);
+      yield* started.resolve(settings(), "/workspace").pipe(Effect.scoped);
+      yield* Deferred.succeed(mayDelete, undefined);
+      yield* Deferred.await(caughtUp);
+      expect(yield* versions).toEqual(["0.1.0", "9.0.0", "9.1.0"]);
+      expect(yield* fileSystem.exists(`${outside}/linux-x86_64`)).toBe(true);
+
+      // Overrides can be links, or names found on the instance's own PATH.
+      const linkTo = (version: string, name: string) =>
+        fileSystem.symlink(
+          `${agentRoot}/${version}/linux-x86_64/bin/example-agent`,
+          `${outside}/${name}`,
+        );
+      yield* linkTo("9.0.0", "linked-agent");
+      yield* linkTo("9.1.0", "named-agent");
+      const pinned = (
+        commandPath: string,
+        ...environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>
+      ) => ({
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [ProviderInstanceId.make("pinned")]: {
+            driver: ProviderDriverKind.make("acpRegistry"),
+            enabled: true,
+            environment,
+            config: { agentId: "example-agent", commandPath },
+          },
+        },
+      });
+      yield* hostSettings.set(pinned(`${outside}/linked-agent`));
+      // This one belongs to a stopped server that shares the downloads.
+      otherSettings = Effect.succeed([
+        pinned("named-agent", { name: "PATH", value: outside, sensitive: false }),
+      ]);
+      yield* launch(started, "9.2.0").pipe(Effect.scoped);
+      yield* launch(started, "9.3.0").pipe(Effect.scoped);
+      expect(yield* versions).toEqual(["0.1.0", "9.0.0", "9.1.0", "9.2.0", "9.3.0"]);
+      yield* hostSettings.set(DEFAULT_SERVER_SETTINGS);
+      otherSettings = Effect.succeed(null);
+      yield* launch(started, "9.4.0").pipe(Effect.scoped);
+      expect(yield* versions).toEqual(["0.1.0", "9.0.0", "9.1.0", "9.2.0", "9.3.0", "9.4.0"]);
+
+      // A secret PATH is saved as a mark, or as a reference that only a launch reads.
+      const masked = { value: "", sensitive: true, valueRedacted: true };
+      const reference = { provider: "vault", reference: "path" };
+      const all = yield* versions;
+      for (const [version, variable] of [
+        ["9.4.1", masked],
+        ["9.4.2", { value: "", sensitive: true, secret: reference }],
+        ["9.4.3", { value: reference, sensitive: true }],
+      ] as const) {
+        const saved = { environment: [{ name: "PATH", ...variable }] };
+        otherSettings = Effect.succeed([{ providerInstances: { pinned: saved } }]);
+        yield* launch(started, version).pipe(Effect.scoped);
+        all.push(version);
+        expect(yield* versions).toEqual(all);
+      }
+
+      // Another secret does not stop the cleanup, and neither does a PATH whose secret was read.
+      yield* hostSettings.set(pinned("", { ...masked, name: "PATH", value: outside }));
+      otherSettings = Effect.succeed([pinned("", { ...masked, name: "API_KEY" })]);
+      yield* launch(started, "9.4.4").pipe(Effect.scoped);
+      expect(yield* versions).toEqual(["0.1.0", "9.4.3", "9.4.4"]);
+      yield* hostSettings.set(DEFAULT_SERVER_SETTINGS);
+
+      // A start after a failed download of the newest version leaves everything.
+      otherSettings = Effect.succeed([]);
+      isDownloadBroken = true;
+      yield* Effect.exit(launch(started, "9.5.0").pipe(Effect.scoped));
+      isDownloadBroken = false;
+      let checks = 0;
+      duringCheck = Effect.sync(() => checks++);
+      // The start goes through the agents in order, so reaching the next one ends the first.
+      yield* fileSystem.makeDirectory(`${cacheDir}/tools/next-agent`);
+      const isPastFirst = yield* Deferred.make<void>();
+      yield* makeCatalog().pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          readDirectory: (target, options) =>
+            fileSystem
+              .readDirectory(target, options)
+              .pipe(
+                Effect.ensuring(
+                  target === `${cacheDir}/tools/next-agent/9.5.0`
+                    ? Deferred.succeed(isPastFirst, undefined)
+                    : Effect.void,
+                ),
+              ),
+        }),
+      );
+      yield* Deferred.await(isPastFirst);
+      expect(checks).toBe(0);
+      expect(yield* versions).toEqual(expect.arrayContaining(["9.4.3", "9.4.4"]));
+
+      // Terminals have every listed version on their PATH. This one opens after the first look.
+      duringCheck = AcpRegistrySupport.acpRegistryManagedBinaryDirectories({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        platform: "linux",
+        architecture: "x64",
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, yield* Path.Path),
+        Effect.orDie,
+      );
+      yield* launch(started, "9.6.0").pipe(Effect.scoped);
+      expect(yield* versions).toEqual(["0.1.0", "9.4.3", "9.4.4", "9.5.0", "9.6.0"]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerResolver((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              request.url === registryUrl
+                ? new Response(makeRegistry(current, { ...current, id: "next-agent" }))
+                : new Response("#!/bin/sh\n", { status: isDownloadBroken ? 404 : 200 }),
+            ),
+          ),
         ),
       ),
     );

@@ -74,11 +74,11 @@ export function ThreadListSelectionBar(props: {
     selectedCount > 0 && targetCount > 0 && targetCount < selectedCount;
 
   const settleLabel = isSubset(plan.settle.length)
-    ? m(msg`Settle (${{ count: plan.settle.length }})`)
-    : m(msg({ context: "verb, thread action" })`Settle`);
+    ? m(msg`Finish (${{ count: plan.settle.length }})`)
+    : m(msg({ context: "verb, thread action" })`Finish`);
   const unsettleLabel = isSubset(plan.unsettle.length)
-    ? m(msg`Un-settle (${{ count: plan.unsettle.length }})`)
-    : m(msg({ context: "verb, thread action" })`Un-settle`);
+    ? m(msg`Reopen (${{ count: plan.unsettle.length }})`)
+    : m(msg({ context: "verb, thread action" })`Reopen`);
   const archiveLabel = isSubset(plan.archive.length)
     ? m(msg`Archive (${{ count: plan.archive.length }})`)
     : m(msg({ context: "verb, thread action" })`Archive`);

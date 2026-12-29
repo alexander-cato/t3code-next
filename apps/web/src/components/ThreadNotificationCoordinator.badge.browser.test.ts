@@ -336,7 +336,7 @@ it.each(["hasPendingApprovals"] as const)(
     state.shells.set("one", waiting("turn-1", "request-1"));
     state.shells.set("one", waiting("turn-2", "request-1"));
     state.shells.set("one", waiting("turn-2", "request-2"));
-    const title = flag === "hasPendingApprovals" ? "Approval needed" : "Input needed";
+    const title = flag === "hasPendingApprovals" ? "Approval needed" : "Needs you";
     await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([title, title]);
   },
@@ -419,7 +419,7 @@ it.each([true, false])(
       expect(titles()).toEqual([
         "Thread completed",
         "Approval needed",
-        "Input needed",
+        "Needs you",
         "Thread failed",
       ]),
     );
@@ -436,9 +436,9 @@ it.each([true, false])(
       expect(titles()).toEqual([
         "Thread completed",
         "Approval needed",
-        "Input needed",
+        "Needs you",
         "Thread failed",
-        "Input needed",
+        "Needs you",
       ]),
     );
     expect(state.sound).toHaveBeenCalledTimes(5);
@@ -552,14 +552,14 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([
       "Approval needed",
       "Thread completed",
-      flag === "hasPendingApprovals" ? "Approval needed" : "Input needed",
+      flag === "hasPendingApprovals" ? "Approval needed" : "Needs you",
     ]);
     state.shells.set("one", { ...shell(completed, asking, offline, done), status: "cached" });
     state.shells.set("one", shell(completed, asking, offline, done));
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([
       "Approval needed",
       "Thread completed",
-      flag === "hasPendingApprovals" ? "Approval needed" : "Input needed",
+      flag === "hasPendingApprovals" ? "Approval needed" : "Needs you",
     ]);
   },
 );

@@ -50,7 +50,7 @@ CCode is an open-source control plane for coding agents. It gives the coding age
 
 ### Everyday workflow
 
-- [Working with threads](./thread-sidebar.md) — Starting threads, scratch threads, pinning, settling, snoozing, archiving, side chats, notes and links, the inbox, to-dos and the Kanban board, and export.
+- [Working with threads](./thread-sidebar.md) — Starting threads, scratch threads, pinning, finishing, snoozing, archiving, side chats, notes and links, the inbox, to-dos and the Kanban board, and export.
 - [Messages and context](./composer.md) — Composer formatting, attachments, queueing/steering, `@` threads/models, `#` PRs, `/goal`, stash, and rewind.
 - [Permission modes](./permission-modes.md) — Supervised, Auto-accept edits, Auto, Full access, push-hook prompts, and provider differences.
 - [Diffs and workspace files](./diffs.md) — Turn diffs, branch comparisons, commits view, file editor, and inline review comments.
@@ -72,14 +72,14 @@ CCode is an open-source control plane for coding agents. It gives the coding age
 - [Visual replies and MCP apps](./html-renders.md) — Inline HTML charts/diagrams/mockups and interactive MCP Apps.
 - [Designs](./designs.md) — A per-project design canvas you and your agents edit together, with PNG export.
 - [SnapShots](./snap-shot.md) — Desktop window capture with accessibility text attached to drafts.
-- [Computer use on your Mac](./computer-use.md) — Letting an agent click, type and use menus in one approved Mac window, with a live view, activity log and emergency stop.
+- [Computer use on your Mac](./computer-use.md) — Letting an agent click, type and use menus in Mac windows you approve, with a live view, activity log and emergency stop.
 - [Voice input](./voice-input.md) — On-device, environment, and cloud speech-to-text dictation and transcript cleanup.
 - [Prompt links](./prompt-links.md) — Shareable prefilled draft links and thread links.
 
 ### Projects, automation & customization
 
 - [Settings and project overrides](./project-settings.md) — Scope inheritance, pinning/archiving projects, worktree cleanup, scheduled tasks, and webhooks.
-- [Project configuration (`t3.json`) and actions](./t3-json.md) — Checked-in repo config, setup/dev/settle scripts, and schema reference.
+- [Project configuration (`t3.json`) and actions](./t3-json.md) — Checked-in repo config, setup/dev/finish scripts, and schema reference.
 - [Projects with several repositories](./multi-repo-projects.md) — Multi-repo folders, external folders, submodules, and custom worktree layouts.
 - [Workflows](./workflows.md) — Durable multi-stage TypeScript workflows (Labs) with schedules, webhooks, and approvals.
 - [Text generation models](./text-generation.md) — Fast/cheap API models for titles, commits, PR descriptions, and voice cleanup.

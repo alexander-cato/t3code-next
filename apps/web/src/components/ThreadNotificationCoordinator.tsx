@@ -1,3 +1,4 @@
+import { NEEDS_YOU_LABEL } from "@t3tools/client-runtime/thread-state-copy";
 import { getMessages, msg, mSource } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
@@ -296,7 +297,7 @@ export function startThreadNotifications(
               ? m(msg("Thread failed"))
               : status === "request"
                 ? m(msg("Guest request"))
-                : m(msg("Input needed"));
+                : m(NEEDS_YOU_LABEL);
     const soundEnabled = (current: ClientSettings) =>
       hasNotificationSound(resolveMode(current)) &&
       !current.disabledNotificationSounds.includes(kind) &&

@@ -156,6 +156,9 @@ export const ChatHeader = memo(function ChatHeader({
     ? (scratchProjectDefaultLabel(activeProject, m) ??
       resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings))
     : undefined;
+  // "New thread in No project" names a place that is not one.
+  const isUnnamedScratch =
+    activeProject !== null && scratchProjectDefaultLabel(activeProject, m) !== null;
   const activeProjectCwd = isGlobal ? null : (activeProject?.workspaceRoot ?? null);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
   const canOperateThread = useEnvironmentScope(
@@ -353,7 +356,11 @@ export const ChatHeader = memo(function ChatHeader({
                   render={
                     <button
                       type="button"
-                      aria-label={gt`New thread in ${{ project: activeProjectName }}`}
+                      aria-label={
+                        isUnnamedScratch
+                          ? gt`New chat`
+                          : gt`New thread in ${{ project: activeProjectName }}`
+                      }
                       onClick={onNewThreadInProject}
                       className={cn(
                         breadcrumbControlClass,
@@ -363,11 +370,13 @@ export const ChatHeader = memo(function ChatHeader({
                     />
                   }
                   label={
-                    <>
+                    isUnnamedScratch ? (
+                      gt`New chat`
+                    ) : (
                       <T>
                         New thread in <Var>{activeProjectName}</Var>
                       </T>
-                    </>
+                    )
                   }
                 >
                   {projectLabel}

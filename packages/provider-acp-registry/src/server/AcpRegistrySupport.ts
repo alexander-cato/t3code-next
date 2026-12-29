@@ -35,6 +35,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
@@ -343,13 +344,13 @@ function withPreferredPath(
   };
 }
 
-// Open terminals per npm install root on their PATH. Pruning keeps every listed version until the next
+// Open terminals per install root on their PATH. Pruning keeps every listed version until the next
 // start, even at zero; repairs only wait for open terminals.
-const openTerminalsByNpmRoot = new Map<string, number>();
+const openTerminalsByInstallRoot = new Map<string, number>();
 // Keeps a terminal from looking up a command between a repair's last use check and the end of its swap.
 const npmSwapTurn = Semaphore.makeUnsafe(1);
 
-/** The scope is the terminal's lifetime: its npm installs are not repaired until it closes. */
+/** The scope is the terminal's lifetime: its installs are not repaired until it closes. */
 export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManagedBinaryDirectories")(
   function* (input: {
     readonly cacheDir: string;
@@ -374,14 +375,14 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
         Effect.orElseSucceed(() => []),
       );
     const directories: Array<string> = [];
-    const holdNpmInstall = (root: string) =>
+    const holdInstall = (root: string) =>
       Effect.acquireRelease(
         Effect.sync(() => {
-          openTerminalsByNpmRoot.set(root, (openTerminalsByNpmRoot.get(root) ?? 0) + 1);
+          openTerminalsByInstallRoot.set(root, (openTerminalsByInstallRoot.get(root) ?? 0) + 1);
         }),
         () =>
           Effect.sync(() => {
-            openTerminalsByNpmRoot.set(root, (openTerminalsByNpmRoot.get(root) ?? 1) - 1);
+            openTerminalsByInstallRoot.set(root, (openTerminalsByInstallRoot.get(root) ?? 1) - 1);
           }),
       );
 
@@ -409,7 +410,7 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
           Effect.orElseSucceed(() => false),
           Effect.tap((exists) =>
             exists && receipt.value.distribution === "npx"
-              ? holdNpmInstall(
+              ? holdInstall(
                   input.platform === "win32"
                     ? receipt.value.binDirectory
                     : path.dirname(receipt.value.binDirectory),
@@ -464,6 +465,7 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
               directory === installRoot ||
               (yield* fileSystem.exists(directory).pipe(Effect.orElseSucceed(() => false)))
             ) {
+              yield* holdInstall(installRoot);
               directories.push(directory);
             }
           }
@@ -603,13 +605,14 @@ const layer = (options: AcpRegistryCatalogOptions) =>
 export const layerFromHost = Layer.merge(
   Layer.unwrap(
     Effect.gen(function* () {
-      const { paths, isBaseDirShared } = yield* ProviderHost.ProviderHost;
+      const { paths, isBaseDirShared, otherSettings } = yield* ProviderHost.ProviderHost;
       const path = yield* Path.Path;
       return layer({
         cacheDir: paths.providerStatusCacheDir,
         toolsDir: path.join(paths.baseDir, "tools"),
         // A host that cannot tell may share the tools with a running server.
         isToolsDirShared: isBaseDirShared ?? Effect.succeed(true),
+        otherSettings: otherSettings ?? Effect.succeed(null),
         // Beside the built-in driver's runtime temp, short for Windows' 260-character path limit.
         runtimeTempDir: path.join(paths.stateDir, "antigravity-tmp", "acp-registry"),
       });
@@ -623,8 +626,10 @@ export interface AcpRegistryCatalogOptions {
   readonly toolsDir: string;
   /** Owns the temp files of agents whose unpacker cannot clean up after a kill. */
   readonly runtimeTempDir?: string;
-  /** Whether another process may be running installs from `toolsDir`; old npm installs stay while it does. */
+  /** Whether another process may be running installs from `toolsDir`; old installs stay while it does. */
   readonly isToolsDirShared?: Effect.Effect<boolean>;
+  /** Settings of other servers that use `toolsDir`. No download is pruned when this is null. */
+  readonly otherSettings?: Effect.Effect<ReadonlyArray<unknown> | null>;
   readonly registryUrl?: string;
 }
 
@@ -1574,21 +1579,22 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
 
   // Every registry version installs into its own directory, so upgrades leave the old ones behind.
   const isToolsDirShared = input.isToolsDirShared ?? Effect.succeed(false);
-  const npmLeases = new Map<string, number>();
-  const leaseNpmInstall = (agent: AcpRegistryAgent) => {
-    const root = packageInstallRoot(agent, "npx");
-    return Effect.acquireRelease(
+  const otherSettings = input.otherSettings ?? Effect.succeed([]);
+  const installLeases = new Map<string, number>();
+  const leaseInstall = (root: string) =>
+    Effect.acquireRelease(
       Effect.sync(() => {
-        npmLeases.set(root, (npmLeases.get(root) ?? 0) + 1);
+        installLeases.set(root, (installLeases.get(root) ?? 0) + 1);
       }),
       () =>
         Effect.sync(() => {
-          const remaining = (npmLeases.get(root) ?? 1) - 1;
-          if (remaining > 0) npmLeases.set(root, remaining);
-          else npmLeases.delete(root);
+          const remaining = (installLeases.get(root) ?? 1) - 1;
+          if (remaining > 0) installLeases.set(root, remaining);
+          else installLeases.delete(root);
         }),
     );
-  };
+  const leaseNpmInstall = (agent: AcpRegistryAgent) =>
+    leaseInstall(packageInstallRoot(agent, "npx"));
 
   const readNpmReceiptVersions = Effect.gen(function* () {
     const versions = new Map<string, Set<string>>();
@@ -1623,8 +1629,8 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       const npmRoot = path.join(versionRoot, "npm");
       if (
         keptVersions.has(version) ||
-        npmLeases.has(npmRoot) ||
-        openTerminalsByNpmRoot.has(npmRoot)
+        installLeases.has(npmRoot) ||
+        openTerminalsByInstallRoot.has(npmRoot)
       ) {
         continue;
       }
@@ -1640,8 +1646,195 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     }
   });
 
+  /**
+   * Where the commands and paths in provider settings lead, found the way a launch finds them. Null
+   * when a `PATH` is secret and not readable here, because a command on it can lead to any version.
+   */
+  const listConfiguredPaths = Effect.fn("AcpRegistryCatalog.listConfiguredPaths")(function* (
+    allSettings: ReadonlyArray<unknown>,
+  ) {
+    const commands: Array<readonly [string, NodeJS.ProcessEnv]> = [];
+    let isPathHidden = false;
+    const visit = (value: unknown, environment: NodeJS.ProcessEnv) => {
+      if (typeof value === "string") commands.push([value.trim(), environment]);
+      else if (Array.isArray(value)) for (const item of value) visit(item, environment);
+      else if (Predicate.isObject(value)) {
+        const own = { ...environment };
+        const variables = "environment" in value ? value.environment : undefined;
+        for (const variable of Array.isArray(variables) ? variables : []) {
+          if (typeof variable?.name !== "string") continue;
+          // A running server's own secrets keep the mark but have their value filled in.
+          const isHidden =
+            typeof variable.value !== "string" ||
+            variable.secret !== undefined ||
+            (variable.valueRedacted === true && variable.value === "");
+          if (!isHidden) own[variable.name] = variable.value;
+          else if (variable.name === "PATH") isPathHidden = true;
+        }
+        for (const item of Object.values(value)) visit(item, own);
+      }
+    };
+    for (const settings of allSettings)
+      if (Predicate.isObject(settings))
+        for (const key of ["providers", "providerInstances"])
+          visit((settings as Record<string, unknown>)[key], hostEnvironment);
+    if (isPathHidden) return null;
+    const found = new Set<string>();
+    for (const [command, environment] of commands) {
+      if (command.length === 0) continue;
+      const executable = yield* resolveExecutable(command, environment);
+      const real = yield* fileSystem
+        .realPath(executable ?? expandHomePath(command, homeDirectory))
+        .pipe(Effect.option);
+      if (Option.isSome(real)) found.add(real.value);
+    }
+    return Array.from(found);
+  });
+
+  /** Registry downloads that a newer one replaced and no session, terminal or setting uses. */
+  const listSupersededInstalls = Effect.fn("AcpRegistryCatalog.listSupersededInstalls")(function* (
+    agentId: string,
+    currentVersion: string,
+  ) {
+    const agentRoot = path.join(installsDirectory, agentId);
+    const realAgentRoot = yield* fileSystem.realPath(agentRoot);
+    const targets = resolveAcpRegistryPlatformTargetCandidates(platformTarget);
+    // The index can name a version whose download failed. Until it is here, nothing is superseded.
+    const currentEntries = yield* fileSystem
+      .readDirectory(path.join(agentRoot, encodeURIComponent(currentVersion)))
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    if (!targets.some((target) => currentEntries.includes(target))) return [];
+    const superseded = [];
+    for (const version of yield* fileSystem.readDirectory(agentRoot)) {
+      if (version === encodeURIComponent(currentVersion)) continue;
+      const versionRoot = path.join(agentRoot, version);
+      const realVersionRoot = path.join(realAgentRoot, version);
+      // A linked version folder leads to files CCode did not install.
+      const realPath = yield* fileSystem.realPath(versionRoot).pipe(Effect.option);
+      if (Option.getOrUndefined(realPath) !== realVersionRoot) continue;
+      const info = yield* fileSystem.stat(versionRoot);
+      if (info.type !== "Directory") continue;
+      const entries = yield* fileSystem.readDirectory(versionRoot);
+      superseded.push({
+        versionRoot,
+        realVersionRoot,
+        installs: targets.filter((target) => entries.includes(target)),
+        // Left by an install or a delete that was cut short.
+        leftovers: entries.filter(
+          (entry) =>
+            entry.startsWith(".removing-") ||
+            entry.startsWith(`.${agentId}-install-`) ||
+            targets.some((target) => entry === `${target}.lock`),
+        ),
+        usedAt: Option.match(info.mtime, { onNone: () => 0, onSome: (time) => time.getTime() }),
+      });
+    }
+    // The last one that was installed or launched stays, to go back to.
+    const previous = superseded
+      .filter(({ installs }) => installs.length > 0)
+      .toSorted((left, right) => right.usedAt - left.usedAt)[0];
+    const others = yield* otherSettings;
+    if (others === null) return [];
+    const allSettings = [yield* hostSettings.get, ...others];
+    // Covers command overrides, also ones written with `~`, and links to a download.
+    const configured = encodeUnknownJson(allSettings).replaceAll("\\\\", "/");
+    const configuredPaths = yield* listConfiguredPaths(allSettings);
+    if (configuredPaths === null) return [];
+    return superseded.filter(
+      (version) =>
+        version !== previous &&
+        version.installs.length + version.leftovers.length > 0 &&
+        !configured.includes(`/${agentId}/${path.basename(version.versionRoot)}/`) &&
+        !configuredPaths.some((target) =>
+          target.startsWith(`${version.realVersionRoot}${path.sep}`),
+        ) &&
+        !version.installs.some((target) => {
+          const root = path.join(version.versionRoot, target);
+          return installLeases.has(root) || openTerminalsByInstallRoot.has(root);
+        }),
+    );
+  });
+
+  /**
+   * Deletes superseded downloads that no process uses either: an agent can outlive its session or
+   * the server that started it. If CCode cannot tell, they stay. Only `withPermit` holds off
+   * sessions, so the slow checks and the deletion stay outside it.
+   */
+  const pruneBinaryInstalls = Effect.fn("AcpRegistryCatalog.pruneBinaryInstalls")(
+    function* (
+      agentId: string,
+      currentVersion: string,
+      withPermit: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
+    ) {
+      // Windows has neither of the process checks below.
+      if (platform === "win32" || (yield* isToolsDirShared)) return;
+      const candidates = yield* listSupersededInstalls(agentId, currentVersion);
+      if (candidates.length === 0) return;
+      const processes = yield* runCommand("ps", ["-Aww", "-o", "args="], {
+        timeout: PACKAGE_QUERY_TIMEOUT,
+        maxStdoutBytes: MAX_ARCHIVE_LISTING_BYTES,
+      });
+      for (const { versionRoot, realVersionRoot } of candidates) {
+        if (
+          processes.includes(`${versionRoot}${path.sep}`) ||
+          processes.includes(`${realVersionRoot}${path.sep}`)
+        )
+          continue;
+        // A process can hide its arguments. This succeeds only when lsof ran and found nothing.
+        const isUnused = yield* runCommand(
+          "/bin/sh",
+          [
+            "-c",
+            'ulimit -n 256; found=$(lsof -nP -Fp +D "$1" 2>&1); [ $? -eq 1 ] && [ -z "$found" ]',
+            "lsof",
+            realVersionRoot,
+          ],
+          { timeout: PACKAGE_QUERY_TIMEOUT },
+        ).pipe(Effect.isSuccess);
+        if (!isUnused) continue;
+        yield* Effect.gen(function* () {
+          const removing = yield* withPermit(
+            Effect.gen(function* () {
+              // A session, terminal, setting or other server may have come since.
+              const version = (yield* listSupersededInstalls(agentId, currentVersion)).find(
+                (other) => other.versionRoot === versionRoot,
+              );
+              if (version === undefined || (yield* isToolsDirShared)) return [];
+              const moved = [];
+              // Moved first, so a delete that is cut short cannot pass for a finished install.
+              for (const entry of [...version.installs, ...version.leftovers]) {
+                const target = path.join(versionRoot, `.removing-${yield* random.uuidV4()}`);
+                yield* fileSystem.rename(path.join(versionRoot, entry), target);
+                moved.push(target);
+              }
+              return moved;
+            }),
+          );
+          if (removing.length === 0) return;
+          for (const target of removing)
+            yield* fileSystem.remove(target, { recursive: true, force: true });
+          yield* withPermit(
+            Effect.gen(function* () {
+              if ((yield* fileSystem.readDirectory(versionRoot)).length === 0)
+                yield* fileSystem.remove(versionRoot, { recursive: true });
+            }),
+          );
+        }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not remove an old ACP Registry download.", {
+              agentId,
+              version: path.basename(versionRoot),
+              cause,
+            }),
+          ),
+        );
+      }
+    },
+    (effect) => Effect.ignore(effect),
+  );
+
   // A previous run may have upgraded without pruning. Holding each agent's install permit before
-  // forking keeps sessions off the installs being pruned.
+  // forking keeps sessions off the npm installs being pruned.
   const npmAgentIds = Array.from((yield* readNpmReceiptVersions).keys());
   for (const agentId of npmAgentIds) yield* installPermit(agentId).take(1);
   yield* Effect.forkDetach(
@@ -1651,6 +1844,17 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         pruneNpmInstalls(agentId).pipe(Effect.ensuring(installPermit(agentId).release(1))),
       { discard: true },
     ),
+  );
+  yield* Effect.forkDetach(
+    Effect.gen(function* () {
+      const agentIds = yield* fileSystem.readDirectory(installsDirectory);
+      if (agentIds.length === 0) return;
+      // Without a cached index CCode cannot tell which version is current.
+      const registry = yield* readCachedRegistry;
+      if (Option.isNone(registry)) return;
+      for (const { id, version } of registry.value.agents)
+        if (agentIds.includes(id)) yield* pruneBinaryInstalls(id, version, withInstallPermit(id));
+    }).pipe(Effect.ignore),
   );
 
   const npmPackageEnvironment = (packageRoot: string, environment: NodeJS.ProcessEnv) => ({
@@ -1696,8 +1900,8 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       const requireUnused = Effect.gen(function* () {
         if (
           (yield* isToolsDirShared) ||
-          npmLeases.has(packageRoot) ||
-          (openTerminalsByNpmRoot.get(packageRoot) ?? 0) > 0
+          installLeases.has(packageRoot) ||
+          (openTerminalsByInstallRoot.get(packageRoot) ?? 0) > 0
         ) {
           return yield* new AcpRegistryError({
             reason: "install_failed",
@@ -2170,6 +2374,8 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
               cause,
             }),
       ),
+      // The caller holds the install permit.
+      Effect.tap(() => pruneBinaryInstalls(agent.id, agent.version, (effect) => effect)),
     );
   });
 
@@ -2498,6 +2704,18 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       command = yield* withInstallPermit(agent.id)(
         installBinary(agent, target).pipe(
           Effect.tap(() => consumePreparedBinaryReservation(agent.id)),
+          // Under the permit, so a concurrent upgrade cannot prune this version first.
+          Effect.tap(() => {
+            const { installRoot } = binaryPaths(agent, target)!;
+            return leaseInstall(installRoot).pipe(
+              Effect.andThen(Clock.currentTimeMillis),
+              // Marks the version as launched, which is how pruning picks the one to go back to.
+              Effect.flatMap((now) =>
+                fileSystem.utimes(path.dirname(installRoot), now / 1_000, now / 1_000),
+              ),
+              Effect.ignore,
+            );
+          }),
         ),
       );
       args = distribution.args;

@@ -2,6 +2,7 @@ import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkill
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
+import type { TranscriptWaitKind } from "@t3tools/client-runtime/state/thread-requests";
 import {
   type RuntimeRequestId,
   type EnvironmentId,
@@ -50,6 +51,8 @@ export interface TurnItemSource {
 
 export interface TimelineRowSharedState {
   pendingApprovals: ReadonlyMap<RuntimeRequestId, PendingApproval>;
+  /** Command items an approval holds. */
+  heldCommandIds: ReadonlyArray<string>;
   respondingRequestIds: ReadonlyArray<RuntimeRequestId>;
   canOperateThread: boolean;
   onRespondToApproval:
@@ -132,7 +135,10 @@ export interface TimelineRowActivityState {
   isWorking: boolean;
   isCompacting: boolean;
   isRevertingCheckpoint: boolean;
-  awaitingUser: boolean;
+  /** What the live turn waits on the user for, or null while it works. */
+  awaitingUser: TranscriptWaitKind | null;
+  /** Any open request, whether or not the live turn waits on it. */
+  requestOpen: boolean;
   isPreparingWorktree: boolean;
   providerStartingLabel: string | null;
   providerStarting: NonNullable<ThreadRunSummary["providerStarting"]> | null;

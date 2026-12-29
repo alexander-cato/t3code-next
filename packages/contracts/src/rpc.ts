@@ -2697,7 +2697,11 @@ const WsSubscribeVirtualMachinesRpc = Rpc.make(WS_METHODS.subscribeVirtualMachin
 });
 
 const WsComputerUseStopShareRpc = Rpc.make(WS_METHODS.computerUseStopShare, {
-  payload: Schema.Struct({ threadId: ThreadId }),
+  payload: Schema.Struct({
+    threadId: ThreadId,
+    /** Stops one window. A server that shows no window ids stops the whole share. */
+    windowId: Schema.optionalKey(Schema.String),
+  }),
   success: Schema.Void,
   error: EnvironmentAuthorizationError,
 });

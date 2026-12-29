@@ -47,7 +47,10 @@ import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "./t
 import {
   createQuestionHistoryProjector,
   derivePendingThreadRequests,
+  deriveTranscriptHolds,
+  NO_TRANSCRIPT_HOLDS,
   type PendingThreadRequests,
+  type TranscriptHolds,
 } from "./threadRequests.ts";
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
 import {
@@ -757,6 +760,44 @@ export function makeCheckpointSummariesSelector() {
   };
 }
 
+const isTranscriptHoldItem = (item: TurnItem) =>
+  item.type === "secret_request" ||
+  item.type === "approval_request" ||
+  item.type === "command_execution";
+
+// A streamed row the holds do not read, or more output of a command.
+const keepsTranscriptHolds = (before: TurnItem, after: TurnItem) =>
+  before.type === "command_execution" && after.type === "command_execution"
+    ? before.status === after.status && before.input === after.input
+    : !isTranscriptHoldItem(before) && !isTranscriptHoldItem(after);
+
+/** @public */
+export function makeTranscriptHoldsSelector() {
+  let previous: Pick<OrchestrationV2ThreadProjection, "runtimeRequests" | "turnItems"> | null =
+    null;
+  let value = NO_TRANSCRIPT_HOLDS;
+  return (state: EnvironmentThreadState): TranscriptHolds => {
+    const projection = Option.getOrNull(state.data);
+    if (projection === null) {
+      previous = null;
+      value = NO_TRANSCRIPT_HOLDS;
+      return value;
+    }
+    const { runtimeRequests, turnItems } = projection;
+    const before = previous;
+    previous = { runtimeRequests, turnItems };
+    if (before?.runtimeRequests === runtimeRequests) {
+      if (before.turnItems === turnItems) return value;
+      const index = getProjectionArrayReplacementIndex(before.turnItems, turnItems);
+      if (index !== undefined && keepsTranscriptHolds(before.turnItems[index]!, turnItems[index]!))
+        return value;
+    }
+    const next = deriveTranscriptHolds(previous);
+    if (!sameData(value, next)) value = next;
+    return value;
+  };
+}
+
 /** @public */
 export function makePendingRequestsSelector() {
   let previousSourceRequests: OrchestrationV2ThreadProjection["runtimeRequests"] | null = null;
@@ -1155,6 +1196,11 @@ export function createEnvironmentThreadDetailAtoms<E>(
     "environment-thread-pending-requests",
     makePendingRequestsSelector,
   );
+  const transcriptHoldsAtomFamily = stateFamily(
+    "environment-thread-transcript-holds",
+    makeTranscriptHoldsSelector,
+  );
+  const noTranscriptHolds = Atom.make(NO_TRANSCRIPT_HOLDS);
 
   const statusAtomFamily = Atom.family((key: string) =>
     Atom.make((get) => get(threadStateValueAtomFamily(key)).status).pipe(
@@ -1220,6 +1266,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
     readPositionAtom: (ref: ScopedThreadRef) => readPositionAtomFamily(threadKey(ref)),
     readResetIdAtom: (ref: ScopedThreadRef) => readResetIdAtomFamily(threadKey(ref)),
     pendingRequestsAtom: (ref: ScopedThreadRef) => pendingRequestsAtomFamily(threadKey(ref)),
+    transcriptHoldsAtom: (ref: ScopedThreadRef | null) =>
+      ref ? transcriptHoldsAtomFamily(threadKey(ref)) : noTranscriptHolds,
     queueWorkflowAtom: (ref: ScopedThreadRef) => queueWorkflowAtomFamily(threadKey(ref)),
     stalledQueueRunIdAtom: (ref: ScopedThreadRef | null) =>
       ref ? stalledQueueRunId(threadKey(ref)) : noReport,

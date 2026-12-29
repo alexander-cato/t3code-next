@@ -73,10 +73,12 @@ function buildBackgroundSections(
     .filter((task) => !isPullRequestWatchTask(task))
     .map((task) => {
       const itemKey = task.nativeItemId ?? task.taskId;
+      // An approval card shares the native id of the command it held.
       const item = turnItems.findLast((candidate) =>
         task.itemId === undefined
           ? candidate.id === itemKey ||
-            candidate.nativeItemRef?.nativeId === itemKey ||
+            (candidate.type !== "approval_request" &&
+              candidate.nativeItemRef?.nativeId === itemKey) ||
             (task.kind === "subagent" &&
               candidate.type === "subagent" &&
               candidate.subagentId === task.taskId)

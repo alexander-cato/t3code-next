@@ -414,6 +414,8 @@ export function useSelectedThreadRequests() {
     activePendingApproval,
     activePendingApprovals,
     activePendingUserInput,
+    /** Every open request, for the transcript's own wait. The composer shows only the first. */
+    pendingRequests,
     activePendingUserInputDrafts,
     activePendingUserInputAnswers,
     respondingApprovalId,

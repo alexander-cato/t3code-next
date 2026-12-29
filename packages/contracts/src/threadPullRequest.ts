@@ -54,6 +54,8 @@ export const ThreadPullRequestSnapshot = Schema.Struct({
   changedFiles: Schema.optional(NonNegativeInt),
   reviewDecision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),
   checksState: Schema.optional(Schema.NullOr(PullRequestChecksState)),
+  /** The last CI the host gave, kept while checksState is missing. History, never a current answer. */
+  lastChecksState: Schema.optional(PullRequestChecksState),
   mergeability: Schema.optional(PullRequestMergeability),
   rebaseRequired: Schema.optional(Schema.Boolean),
 });
@@ -107,6 +109,10 @@ export const ThreadPullRequestWatch = Schema.Struct({
   owedChecks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   /** Provider observation time of the latest complete detail used for check ordering. */
   checksUpdatedAt: Schema.optional(IsoDateTime),
+  /** Result of the last complete checks read. Without checksUpdatedAt it is only history. */
+  lastCompleteChecksState: Schema.optional(PullRequestChecksState),
+  /** This head had checks and the host stopped reporting them. Says nothing about their result. */
+  checksUnreported: Schema.optional(Schema.Literal(true)),
   /** Persistent snapshot cutoff, including after a complete answer and rewatch. */
   checksInvalidatedAt: Schema.optional(IsoDateTime),
   approvalObserved: Schema.optional(Schema.Boolean),
@@ -127,6 +133,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
   wakes: NonNegativeInt,
   /** Until the first complete checks read. Merge blockers are actionable even on the first read. */
   awaitingBaseline: Schema.optional(Schema.Literals(["all", "checks"])),
+  /** Checks ran while the baseline was unfinished, so how they end is news to the agent. */
+  baselinePending: Schema.optional(Schema.Literal(true)),
   /**
    * When the head was first read without any check, until a check shows up or the agent is told
    * none did. Null once either happened; absent on watches saved before it existed.
