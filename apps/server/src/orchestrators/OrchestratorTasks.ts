@@ -678,8 +678,13 @@ export function projectTask(
           : undefined;
   // Archiving finishes open work, but keeps the date of work that had already finished.
   const finishedAt = shell.archivedAt
-    ? (projectTask(row, { ...shell, archivedAt: null }, stages, now, canWriteSourceControl)
-        ?.finishedAt ?? DateTime.formatIso(shell.archivedAt))
+    ? (projectTask(
+        row,
+        { ...shell, archivedAt: null },
+        stages,
+        DateTime.toEpochMillis(shell.archivedAt),
+        canWriteSourceControl,
+      )?.finishedAt ?? DateTime.formatIso(shell.archivedAt))
     : state === "complete" || state === "stopped"
       ? shell.settledAt
         ? DateTime.formatIso(shell.settledAt)

@@ -546,10 +546,11 @@ export function workTree(
       !(
         target.state === "working" ||
         ((target.state === "waiting" || target.state === "ready") &&
-          (target.reason === "review" ||
+          // A tracked task with an unwatched draft has no reason.
+          (!target.reason ||
+            target.reason === "review" ||
             target.reason === "checks" ||
-            target.reason === "merge" ||
-            target.reason === "draft"))
+            target.reason === "merge"))
       )
     )
       continue;

@@ -1762,12 +1762,29 @@ it.effect(
         const archived = { latestRunCompletedAt: at(0), archivedAt: at(3) };
         put(ann, finished("run:next", { stage: "building", ...archived }));
         put(ThreadId.make("thread:126"), finished("run:126", { stage: "done", ...archived }));
+        // Snoozed when archived, so the later expiry must not restore the older date.
+        const snoozed = ThreadId.make("thread:125");
+        put(
+          snoozed,
+          finished("run:125", {
+            stage: "done",
+            snoozedAt: at(1),
+            snoozedUntil: at(3.5),
+            ...archived,
+          }),
+        );
         const finishedSince = DateTime.formatIso(at(2));
-        expect(
-          (yield* service.projectTasks({ ...input, group: "finished", finishedSince })).items,
-        ).toMatchObject([
-          { threadId: ann, state: "archived", finishedAt: DateTime.formatIso(at(3)) },
-        ]);
+        const { items } = yield* service.projectTasks({
+          ...input,
+          group: "finished",
+          finishedSince,
+        });
+        expect(new Map(items.map((item) => [item.threadId, item.finishedAt]))).toEqual(
+          new Map([
+            [ann, DateTime.formatIso(at(3))],
+            [snoozed, DateTime.formatIso(at(3))],
+          ]),
+        );
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(layerPlatform)),
 );

@@ -292,13 +292,19 @@ it("only folds a visible one-hop review with no independent action or dependent"
     reviewOf: author.threadId,
     agents: [codex],
   });
-  for (const reason of ["review", "checks", "merge", "draft"] as const) {
-    const active = workView([{ ...author, reason }, reviewer], [], "", mSource);
-    expect(active.waitingCount).toBe(0);
+  const { reason: _, ...unexplained } = author;
+  const unrelated = row("unrelated", { state: "waiting", task: plan({}) });
+  for (const target of [
+    unexplained,
+    { ...unexplained, state: "waiting" as const },
+    ...(["review", "checks", "merge"] as const).map((reason) => ({ ...author, reason })),
+  ]) {
+    const active = workView([unrelated, target, reviewer], [], "", mSource);
+    expect(active.waiting).toMatchObject([{ row: unrelated, helpers: [] }]);
     expect(active.working[0]?.helpers).toEqual([reviewer]);
     expect(workNodeLabel(active.working[0]!, mSource)).toBe("Working");
     expect(workFact(active.working[0]!, context)?.text).toBe(
-      reason === "checks" ? "Checks" : "Review by Codex",
+      "reason" in target && target.reason === "checks" ? "Checks" : "Review by Codex",
     );
   }
   const independent: ProjectWorkRow[][] = [
@@ -312,6 +318,8 @@ it("only folds a visible one-hop review with no independent action or dependent"
     ],
     [{ ...author, projectId: ProjectId.make("other") }, reviewer],
     [{ ...author, ownerThreadId: id("other") }, reviewer],
+    [{ ...unexplained, ownerThreadId: id("other") }, reviewer],
+    [unexplained, row("not a review", { state: "working", agents: [codex] })],
     [row("author", { state: "working" }), reviewer],
     [author, row("without agent", { state: "working", reviewOf: author.threadId })],
     [author, { ...reviewer, state: "needs-you" as const }],
