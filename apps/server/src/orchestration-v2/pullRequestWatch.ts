@@ -342,12 +342,12 @@ export function evaluatePullRequestWatch(
   const awaiting = changes.some((change) => change.kind === "checks-passed") ? held : newlyAwaiting;
   if (awaiting.length > 0) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
 
-  // An empty read is incomplete while a head that has had checks still owes an answer. It shares
-  // the clock of a head that never had any, so checks that never come back end the wait too.
+  // An empty read is incomplete on a head that has had checks, even after they finished, until the
+  // wait ends. It shares the clock of a head that never had any.
   const missingChecks =
     !headMoved &&
     checks.length === 0 &&
-    (checksPending || awaitsChecksConfirmation(watch)) &&
+    (watch.checksUnreported !== true || checksPending || awaitsChecksConfirmation(watch)) &&
     (watch.lastCompleteChecksState !== undefined ||
       watch.passedChecks.length > 0 ||
       watch.failedChecks.length > 0 ||
@@ -376,6 +376,8 @@ export function evaluatePullRequestWatch(
       changes.push({ kind: "no-checks", minutes: Math.round(awaitedMs / 60_000) });
     }
     checksUnreported = missingChecks;
+    // A hold is only remembered while a read may have missed it. Seen again, it is news.
+    if (missingChecks) awaitingApproval = [];
     checksAwaitedSince = null;
     checksExpected = false;
     checksPending = false;

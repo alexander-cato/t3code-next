@@ -1383,6 +1383,7 @@ The guide gains a section called Failed checks.
   it.each([
     ["with a kept result", reopened],
     ["saved before results were kept", legacy],
+    ["with nothing reopened since the pass", observe(watch(), green, 0).next],
   ] as const)("ends the wait for checks that never come back: %s", (_, first) => {
     const missing = observe(first, none, 1);
     assert.deepEqual(missing.kinds, []);
@@ -1429,6 +1430,18 @@ The guide gains a section called Failed checks.
     const moved = observe(gaveUp.next, detail({ headSha: "bbbbbbbbbb", checks: [] }), 62);
     assert.isUndefined(moved.next.checksUnreported);
     assert.isTrue(moved.next.checksPending);
+  });
+
+  it("drops a workflow hold that vanished together with the checks", () => {
+    const deploy = check("deploy", "action-required");
+    const read = detail({ checks: [check("lint", "pending"), deploy] });
+    const missing = observe(observe(watch(), read, 0).next, none, 1);
+    assert.deepEqual(missing.next.awaitingApproval, ["deploy"]);
+    const gaveUp = observe(missing.next, none, 16);
+    assert.isTrue(gaveUp.next.checksUnreported);
+    assert.deepEqual(gaveUp.next.awaitingApproval, []);
+    assert.deepEqual(observe(gaveUp.next, none, 17).kinds, []);
+    assert.deepEqual(observe(gaveUp.next, read, 18).kinds, ["checks-awaiting-approval"]);
   });
 
   it("takes finished checks as the answer when only workflow approval cannot be read", () => {
