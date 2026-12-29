@@ -1,5 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- statfs and lstat with bigint identity are needed for disposable output.
 import * as NodeFSP from "node:fs/promises";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- used by plain async folder checks beside the statfs and lstat calls.
+import * as NodePath from "node:path";
 import * as Path from "effect/Path";
 import { CommandId, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
@@ -8,6 +10,7 @@ import type {
   OrchestratorResourceResult,
 } from "@t3tools/contracts/orchestratorResources";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -19,6 +22,7 @@ import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { forkParked } from "../serverActivation.ts";
+import { MOUNT_TABLE, parseMountPoints, unpatchedFs } from "../vcs/worktreeContentsWorker.ts";
 
 const Request = Schema.Struct({
   leaseId: Schema.String.check(Schema.isPattern(/^build-[a-f0-9-]{36}$/)),
@@ -42,20 +46,36 @@ const Held = Schema.Struct({
   // The current low-disk episode, saved before its warning is sent so a restart reuses its ID.
   low: Schema.optionalKey(Schema.Struct({ at: Schema.Number, floor: Schema.Number })),
 });
+const Kept = Schema.Struct({
+  ...Output.fields,
+  reason: Schema.String,
+  // Null for output its owner asked to keep.
+  retryAt: Schema.NullOr(Schema.Number),
+  /** Checks in a row that did not end in deletion. */
+  failures: Schema.optionalKey(Schema.Number),
+  /** When CCode first saw this folder without a reservation. */
+  foundAt: Schema.optionalKey(Schema.Number),
+});
 // Versions that allowed one build read `held` and drop `second` on their first save. Going back to
-// one loses that lease: its output folder is never deleted, and its build may still be running.
+// one loses that lease while its build may still be running. Its output folder stays, and the next
+// update finds it without a reservation.
 const Saved = Schema.Struct({
   line: Schema.Array(Request),
   held: Schema.NullOr(Held),
   second: Schema.optionalKey(Held),
   pending: Schema.Array(Output),
+  // Apart from `pending`, because older versions delete everything listed there.
+  kept: Schema.optionalKey(Schema.Array(Kept)),
 });
+const isFailure = Schema.is(OrchestratorMcpFailure);
+const isFolder = Schema.is(Request.fields.leaseId);
 const decodeSaved = Schema.decodeSync(Schema.fromJsonString(Saved));
 type Request = typeof Request.Type;
 type State = {
   readonly line: ReadonlyArray<Request>;
   readonly held: ReadonlyArray<typeof Held.Type>;
   readonly pending: ReadonlyArray<typeof Output.Type>;
+  readonly kept: ReadonlyArray<typeof Kept.Type>;
 };
 type Owner = { id: ThreadId; projectId: ProjectId; activeRunId: RunId | null };
 const invalid = (message: string) =>
@@ -83,6 +103,27 @@ export class BuildDisk extends Context.Reference<(directory: string) => Promise<
     },
   },
 ) {}
+
+/** Whether a program has files in the folder open, or null when that cannot be told. */
+export class BuildOpenFiles extends Context.Reference<
+  (
+    directory: string,
+    run: ProcessRunner.ProcessRunner["Service"]["run"],
+  ) => Effect.Effect<boolean | null>
+>("t3/BuildOpenFiles", {
+  defaultValue: () => (directory, run) =>
+    run({
+      command: "/bin/sh",
+      args: ["-c", 'ulimit -n 256; exec lsof -nP -Fp +D "$1"', "lsof", directory],
+      timeout: "20 seconds",
+      maxOutputBytes: 4096,
+    }).pipe(
+      Effect.map(({ stdout, stderr, code }) =>
+        stdout ? true : code === 1 && !stderr ? false : null,
+      ),
+      Effect.orElseSucceed(() => null),
+    ),
+}) {}
 
 const LEASE_MS = 60 * 60_000;
 // A build that just started does not show in the one-minute load average yet.
@@ -114,18 +155,99 @@ const requiredGiB = (request: Request, others: ReadonlyArray<Request>) => {
 const protectedName =
   /^(?:\.git|worktrees?|library|reports?|userdata|cleanshot(?: .*|$)|backups?|snapshots?|vms?|devices|coresimulator|.*\.(?:vmwarevm|pvm|utm|avd|sparsebundle))$/i;
 
-// A mount or checkout nested in scratch is outside the build's disposal authority.
-const disposable = async (dir: string, device: bigint): Promise<boolean> => {
-  const entries = await NodeFSP.opendir(dir);
-  for await (const entry of entries) {
-    if (protectedName.test(entry.name)) return false;
-    if (!entry.isDirectory()) continue;
-    const child = dir + "/" + entry.name;
-    const info = await NodeFSP.lstat(child, { bigint: true });
-    if (!info.isDirectory() || info.dev !== device || !(await disposable(child, device)))
-      return false;
+const MINUTE_MS = 60_000;
+const MAX_RETRY_MS = 6 * 60 * MINUTE_MS;
+const UNCLAIMED_MS = 7 * 24 * 60 * MINUTE_MS;
+const unclaimed = (deleteAt: number) => ({
+  reason: `No build reservation names this folder. CCode deletes it after ${DateTime.formatIso(
+    DateTime.makeUnsafe(deleteAt),
+  )
+    .slice(0, 16)
+    .replace("T", " ")} UTC unless something in it changes. Rename it to keep it.`,
+  retryAt: deleteAt,
+});
+
+/** Without `retryAt`, the check failed or found something to protect, and the wait grows. */
+type Left = { readonly reason: string; readonly retryAt?: number };
+
+/**
+ * Why this folder is not CCode's to delete, or null, with the time of its newest change.
+ * Tests and package managers create repositories and folders such as `Library` deep inside. At the
+ * top level, the same names mean someone put their own work there. Also lists the folders that
+ * must be made writable before their contents can be deleted.
+ */
+const inspect = async (root: string, platform: NodeJS.Platform) => {
+  const fs = unpatchedFs().promises;
+  const rootInfo = await fs.lstat(root, { bigint: true });
+  const readOnly: Array<string> = [];
+  let changedAt = Number(rootInfo.ctimeMs);
+  const uid = process.getuid?.();
+  const isReadOnly = (info: typeof rootInfo) =>
+    uid !== undefined && info.uid === BigInt(uid) && (info.mode & 0o200n) === 0n;
+  const isOutside = async (target: string) => {
+    const real = await fs.realpath(target).catch((error) => {
+      if (!missing(error)) throw error;
+      return target;
+    });
+    return !real.startsWith(root + NodePath.sep);
+  };
+  const visit = async (dir: string): Promise<string | null> => {
+    const inWorktrees = NodePath.basename(NodePath.dirname(dir)) === "worktrees";
+    for await (const entry of await fs.opendir(dir)) {
+      if (dir === root && protectedName.test(entry.name))
+        return `It has "${entry.name}" at its top level, which may be someone's own work.`;
+      const target = NodePath.join(dir, entry.name);
+      const info = await fs.lstat(target, { bigint: true });
+      changedAt = Math.max(changedAt, Number(info.ctimeMs));
+      const place = `"${NodePath.relative(root, target)}"`;
+      if (info.isDirectory()) {
+        if (info.dev !== rootInfo.dev) return `Another disk is mounted at ${place}.`;
+        if (isReadOnly(info)) readOnly.push(target);
+        const reason = await visit(target);
+        if (reason) return reason;
+      } else if (entry.name === ".git") {
+        const link = info.isFile()
+          ? /^gitdir: (.+)/.exec(await fs.readFile(target, "utf8"))?.[1]?.trim()
+          : target;
+        if (link && (await isOutside(NodePath.resolve(dir, link))))
+          return `${place} belongs to a Git worktree of a repository outside this folder.`;
+      } else if (inWorktrees && entry.name === "gitdir" && info.isFile()) {
+        const checkout = NodePath.resolve(dir, (await fs.readFile(target, "utf8")).trim());
+        // Also when it is missing: its disk may only be disconnected.
+        if (await isOutside(checkout))
+          return `${place} is the repository of a Git worktree outside this folder, at "${checkout}".`;
+      }
+    }
+    return null;
+  };
+  if ((await fs.lstat(NodePath.dirname(root), { bigint: true })).dev !== rootInfo.dev)
+    return { reason: "Another disk is mounted at this folder.", changedAt, readOnly };
+  // A Linux bind mount has the folder's own device number, and deleting would empty what it shows.
+  const mounts = await fs.readFile(MOUNT_TABLE, "utf8").catch((error) => {
+    if (platform === "linux" || !missing(error)) throw error;
+    return "";
+  });
+  const mount = parseMountPoints(mounts).find((at) => `${at}/`.startsWith(`${root}/`));
+  if (mount !== undefined) {
+    const place = mount === root ? "this folder" : `"${NodePath.relative(root, mount)}"`;
+    return { reason: `Another folder is mounted at ${place}.`, changedAt, readOnly };
   }
-  return true;
+  if (isReadOnly(rootInfo)) readOnly.push(root);
+  return { reason: await visit(root), changedAt, readOnly };
+};
+
+/** Only folders: a file's mode can be shared with a hard link elsewhere, and deleting it needs none. */
+const makeWritable = async (dir: string) => {
+  const { constants, promises } = unpatchedFs();
+  const handle = await promises.open(
+    dir,
+    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+  );
+  try {
+    await handle.chmod(((await handle.stat()).mode & 0o777) | 0o700);
+  } finally {
+    await handle.close();
+  }
 };
 
 const identity = async (dir: string) => {
@@ -134,6 +256,9 @@ const identity = async (dir: string) => {
     throw invalid("Unsafe build output directory.");
   return [info.dev, info.ino, info.birthtimeNs].join("-");
 };
+// The device number can change when the computer restarts. The folder's own numbers do not.
+const isSameFolder = (left: string, right: string) =>
+  left.slice(left.indexOf("-")) === right.slice(right.indexOf("-"));
 
 export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
   const path = yield* Path.Path;
@@ -143,7 +268,10 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
   const measure = yield* BuildDisk;
   const host = yield* HostResources.HostResources;
   const probes = yield* HostResources.HostSystemProbes;
+  const hasOpenFiles = yield* BuildOpenFiles;
+  const platform = yield* HostProcess.Platform;
   const lock = yield* Semaphore.make(1);
+  const sweepLock = yield* Semaphore.make(1);
   const file = path.join(config.stateDir, "build-queue.json");
   const root = path.join(
     yield* Effect.promise(() =>
@@ -156,13 +284,33 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
   let current: State | undefined;
   const load = io(async (): Promise<State> => {
     try {
-      const { line, held, second, pending } = decodeSaved(await NodeFSP.readFile(file, "utf8"));
-      return { line, held: [held, second].filter((lease) => lease != null), pending };
+      const { line, held, second, pending, kept } = decodeSaved(
+        await NodeFSP.readFile(file, "utf8"),
+      );
+      return {
+        line,
+        held: [held, second].filter((lease) => lease != null),
+        pending,
+        kept: kept ?? [],
+      };
     } catch (error) {
       if (!missing(error)) throw error;
-      return { line: [], held: [], pending: [] };
+      return { line: [], held: [], pending: [], kept: [] };
     }
   });
+  const keptOutput = (state: State) =>
+    state.kept.map(({ folder, reason }) => ({ outputDir: directory(folder), reason }));
+  // Beside the folders, where people and agents look for what fills the disk.
+  const keptFile = path.join(root, "why-these-folders-remain.txt");
+  let explained: string | undefined;
+  const explain = async (state: State) => {
+    const text = keptOutput(state)
+      .map(({ outputDir, reason }) => `${path.basename(outputDir)}: ${reason}\n`)
+      .join("");
+    if (text === explained) return;
+    await (text ? NodeFSP.writeFile(keptFile, text) : NodeFSP.rm(keptFile, { force: true }));
+    explained = text;
+  };
   const write = yield* QueueWrite;
   // Space for the durable handoff even if a build consumes the last free blocks.
   const reserveFile = file + ".reserve";
@@ -179,12 +327,13 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
         if (!missing(error)) throw error;
       });
       const commit = async () => {
-        const { line, held, pending } = next;
+        const { line, held, pending, kept } = next;
         const saved: typeof Saved.Type = {
           line,
           held: held[0] ?? null,
           ...(held[1] ? { second: held[1] } : {}),
           pending,
+          ...(kept.length ? { kept } : {}),
         };
         await write(tmp, JSON.stringify(saved));
         await NodeFSP.rename(tmp, file);
@@ -201,8 +350,18 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
         await commit();
       }
       current = next;
+      // The record above is what counts.
+      await explain(next).catch(() => undefined);
       return next;
     });
+  /** For cleanup records, which this run can act on even while the disk is too full to save them. */
+  const record = (next: State) =>
+    save(next).pipe(
+      Effect.orElseSucceed(() => {
+        current = next;
+        return next;
+      }),
+    );
   const writeReserve = () =>
     NodeFSP.writeFile(reserveFile, new Uint8Array(1024 * 1024), { flag: "wx", mode: 0o600 });
   const restoreReserve = Effect.promise(() =>
@@ -211,32 +370,116 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
         await NodeFSP.unlink(reserveFile).catch(() => undefined);
     }),
   );
+  /** Deletes the folder and returns null, or says why it is still there and when to look again. */
   const clean = Effect.fn("BuildQueue.clean")(
-    function* (output: typeof Output.Type) {
-      if (protectedRoot) return true;
+    function* (
+      output: typeof Output.Type & { readonly foundAt?: number },
+      now: number,
+    ): Effect.fn.Return<Left | null, OrchestratorMcpFailure> {
+      if (protectedRoot) return { reason: "CCode's data folder is in a protected place." };
       const dir = directory(output.folder);
       const check = io(async () => {
         try {
-          return (await identity(dir)) === output.identity;
+          return isSameFolder(await identity(dir), output.identity) ? "same" : "replaced";
         } catch (e) {
-          if (missing(e)) return false;
+          if (missing(e)) return "gone";
+          if (isFailure(e)) return "replaced";
           throw e;
         }
       });
-      if (!(yield* check)) return true;
-      if (!(yield* io(() => disposable(dir, BigInt(output.identity.split("-")[0]!))))) return true;
-      const probe = yield* runner.run({
-        command: "/bin/sh",
-        args: ["-c", 'ulimit -n 256; exec lsof -nP -Fp +D "$1"', "lsof", dir],
-        timeout: "20 seconds",
-        maxOutputBytes: 4096,
+      const replaced = { reason: "Something else now has this folder's name." };
+      const before = yield* check;
+      if (before === "gone") return null;
+      if (before === "replaced") return replaced;
+      const look = io(async () => {
+        const { reason, changedAt, readOnly } = await inspect(dir, platform);
+        const deleteAt =
+          output.foundAt === undefined ? now : Math.max(output.foundAt, changedAt) + UNCLAIMED_MS;
+        const left: Left | null = reason ? { reason } : deleteAt > now ? unclaimed(deleteAt) : null;
+        return { left, changedAt, readOnly };
       });
-      if (probe.code !== 1 || probe.stdout || probe.stderr || !(yield* check)) return false;
-      yield* io(() => NodeFSP.rm(dir, { recursive: true }));
-      return true;
+      const first = yield* look;
+      if (first.left) return first.left;
+      const isOpen = yield* hasOpenFiles(dir, runner.run);
+      if (isOpen === null) return { reason: "CCode could not tell whether its files are in use." };
+      if (isOpen) return { reason: "A program has files in it open." };
+      // The check above can take a while, and it misses a file that was edited and closed again.
+      const last = yield* look;
+      if (last.left) return last.left;
+      if (last.changedAt !== first.changedAt)
+        return { reason: "Something in it changed while CCode was checking it." };
+      if ((yield* check) !== "same") return replaced;
+      return yield* io(async () => {
+        for (const folder of last.readOnly) await makeWritable(folder);
+        await unpatchedFs().promises.rm(dir, { recursive: true });
+      }).pipe(
+        Effect.as(null),
+        Effect.orElseSucceed((): Left => ({ reason: "CCode could not delete all of it." })),
+      );
     },
-    Effect.orElseSucceed(() => false),
+    (effect) =>
+      Effect.orElseSucceed(effect, (): Left => ({ reason: "CCode could not check this folder." })),
   );
+
+  /** Checks one folder. The queue stays free meanwhile, because a check can take a while. */
+  const sweep = Effect.fn("BuildQueue.sweep")(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    // Rechecks wait for output that just became free to delete.
+    const output: (typeof Output.Type & Partial<typeof Kept.Type>) | undefined =
+      current?.pending[0] ??
+      current?.kept.find(({ retryAt }) => retryAt !== null && retryAt <= now);
+    if (!output) return;
+    const { folder, identity, foundAt } = output;
+    const left = yield* clean(output, now);
+    if (left && left.reason !== output.reason)
+      yield* Effect.logWarning("Kept a build output folder", { folder, reason: left.reason });
+    const failures = left && left.retryAt === undefined ? (output.failures ?? 0) + 1 : 0;
+    yield* Effect.suspend(() => {
+      if (!current) return Effect.void;
+      const isOther = (other: typeof Output.Type) => other.folder !== folder;
+      const kept = current.kept.filter(isOther);
+      if (left)
+        kept.push({
+          folder,
+          identity,
+          reason: left.reason,
+          retryAt: left.retryAt ?? now + Math.min(MINUTE_MS * 2 ** (failures - 1), MAX_RETRY_MS),
+          ...(failures ? { failures } : {}),
+          ...(foundAt === undefined ? {} : { foundAt }),
+        });
+      return record({ ...current, pending: current.pending.filter(isOther), kept });
+    }).pipe(Effect.uninterruptible, lock.withPermits(1));
+  }, sweepLock.withPermits(1));
+
+  /**
+   * Puts output folders on record that no reservation names, such as after a crash. Older versions
+   * did not record the output an agent asked to keep, so each waits from when it was found.
+   */
+  const claim = Effect.fn("BuildQueue.claim")(function* (state: State, now: number) {
+    if (protectedRoot) return state;
+    const before = state.kept;
+    const kept = yield* io(async () => {
+      const names = await NodeFSP.readdir(root);
+      const known = [...state.held, ...state.pending, ...before];
+      const kept = before.filter(({ folder }) => names.includes(folder));
+      for (const folder of names) {
+        if (!isFolder(folder) || known.some((output) => output.folder === folder)) continue;
+        const token = await identity(directory(folder)).catch(() => null);
+        if (token)
+          kept.push({
+            folder,
+            identity: token,
+            ...unclaimed(now + UNCLAIMED_MS),
+            retryAt: now,
+            foundAt: now,
+          });
+      }
+      return kept;
+    }).pipe(Effect.orElseSucceed(() => before));
+    const isUnchanged =
+      kept.length === before.length && kept.every((output, index) => output === before[index]);
+    return isUnchanged ? state : yield* record({ ...state, kept });
+  });
 
   /** Why `next` cannot run beside the active build, or null when there is room. */
   const secondBlocked = Effect.fn("BuildQueue.secondBlocked")(function* (
@@ -289,9 +532,9 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
             input: OrchestratorResourceInput;
           },
     ): Effect.fn.Return<OrchestratorResourceResult, OrchestratorMcpFailure> {
-      let state = current ?? (yield* load);
-      current = state;
       const now = yield* Clock.currentTimeMillis;
+      let state = current ?? (yield* claim(yield* load, now));
+      current = state;
       const { owner, input } = call ?? {};
       const id = owner?.id;
       const release = input?.action === "release";
@@ -338,20 +581,23 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
         state = yield* save({
           ...state,
           held: state.held.filter((lease) => lease !== held),
-          pending: keep
-            ? state.pending
-            : [...state.pending, { folder: held.folder, identity: held.identity }],
+          ...(keep
+            ? {
+                kept: [
+                  ...state.kept,
+                  {
+                    folder: held.folder,
+                    identity: held.identity,
+                    reason: "The agent that made it asked to keep it.",
+                    retryAt: null,
+                  },
+                ],
+              }
+            : {
+                pending: [...state.pending, { folder: held.folder, identity: held.identity }],
+              }),
         });
         if (!state.held.length) yield* io(dropReserve);
-      }
-      const pending = state.pending[0];
-      if (pending) {
-        const removed = yield* clean(pending);
-        if (removed || state.pending.length > 1)
-          state = yield* save({
-            ...state,
-            pending: removed ? state.pending.slice(1) : [...state.pending.slice(1), pending],
-          });
       }
       if (state.held.length) yield* restoreReserve;
       const line = yield* Effect.filter(state.line, (r) => stale(r).pipe(Effect.map((v) => !v)));
@@ -407,6 +653,7 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
                   ),
                 }
               : {
+                  ...state,
                   line: [request, ...state.line],
                   held: others,
                   pending: [...state.pending, { folder: lease.folder, identity: lease.identity }],
@@ -575,15 +822,20 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
         if (!waiting) return yield* invalid("Build request cancelled.");
         return { status: "queued", ...waiting };
       }
-      return { status: "listed", leases, queue };
+      const kept = keptOutput(state);
+      return { status: "listed", leases, queue, ...(kept.length ? { kept } : {}) };
     },
     Effect.uninterruptible,
     lock.withPermits(1),
   );
+  const sweepSafely = sweep().pipe(
+    Effect.catchCause((cause) => Effect.logWarning("Build output cleanup failed", { cause })),
+  );
   yield* forkParked(
     Effect.forever(
       Effect.gen(function* () {
-        if (!current || current.held.length || current.line.length || current.pending.length)
+        yield* sweepSafely;
+        if (!current || current.held.length || current.line.length)
           yield* update(undefined).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Build queue reconciliation failed", { cause }),
@@ -593,5 +845,7 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
       }),
     ),
   );
-  return update;
+  /** Without a call, runs what the poll above runs. */
+  return (call: Parameters<typeof update>[0]) =>
+    call ? update(call) : Effect.andThen(sweepSafely, update(undefined));
 });
