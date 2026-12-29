@@ -332,7 +332,7 @@ export function PendingApprovalCard(props: {
                     ? "danger"
                     : "secondary"
               }
-              disabled={responding || props.live === false}
+              disabled={!canRespond || responding || !props.canOperate || props.live === false}
               onPress={() =>
                 void respondToApproval(props.threadRef, approval.requestId, option.decision)
               }
