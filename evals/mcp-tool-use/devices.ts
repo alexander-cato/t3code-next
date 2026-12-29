@@ -41,6 +41,7 @@ import {
 } from "../../apps/server/src/device/AgentDeviceTarget.ts";
 import type * as DeviceHost from "../../apps/server/src/device/DeviceHost.ts";
 import * as DeviceService from "../../apps/server/src/device/DeviceService.ts";
+import * as HostResources from "../../apps/server/src/resourceTelemetry/HostResources.ts";
 import * as VirtualMachineService from "../../apps/server/src/vm/VirtualMachineService.ts";
 import * as McpHttpServer from "../../apps/server/src/mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
@@ -796,6 +797,7 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
       Layer.provideMerge(
         Layer.mergeAll(
           liveThreadsLayer,
+          Layer.mock(HostResources.HostResources)({}),
           Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
           // Device worlds hold simulators and emulators; a host that cannot run macOS VMs
           // keeps them out of every device tool result.

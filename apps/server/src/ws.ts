@@ -4665,6 +4665,7 @@ const layerWsRpc = (
           [WS_METHODS.serverGetHostResources]: (_input) => hostResources.read,
           [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
             processResourceMonitor.readHistory(input),
+          [WS_METHODS.serverGetTurnAccounting]: (input) => usage.readTurnAccounting(input.by),
           [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
           [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
           [WS_METHODS.serverGetWrappedHistory]: () => wrapped.read(),
@@ -5312,7 +5313,8 @@ const layerWsRpc = (
             virtualMachines.screenshot(input.threadId, input.name),
           [WS_METHODS.subscribeVirtualMachines]: () =>
             VirtualMachineService.stateStream(virtualMachines),
-          [WS_METHODS.computerUseStopShare]: ({ threadId }) => computerUse.revoke(threadId),
+          [WS_METHODS.computerUseStopShare]: ({ threadId, windowId }) =>
+            computerUse.revoke(threadId, windowId),
           [WS_METHODS.subscribeComputerUseShare]: () => computerUse.shares,
           [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
             threadViewers.watchPreviewTheme(threadId, theme),

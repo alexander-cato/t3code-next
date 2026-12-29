@@ -108,7 +108,7 @@ export class ThreadSettlementUnsupportedError extends Schema.TaggedError<ThreadS
   get i18nMessage(): MarkedText {
     return [
       msg(
-        "This environment's server does not support settling yet. Update the server to use Settle.",
+        "This environment's server does not support finishing threads yet. Update the server to use Finish.",
       ),
     ];
   }
@@ -146,9 +146,7 @@ export class ThreadSnoozeBlockedError extends Schema.TaggedError<ThreadSnoozeBlo
   }
 
   get i18nMessage(): MarkedText {
-    return [
-      msg("This thread is waiting on you. Respond to the pending request before snoozing it."),
-    ];
+    return [msg("This thread needs you. Respond to the pending request before snoozing it.")];
   }
 }
 
@@ -175,7 +173,7 @@ export class ThreadAutoSettleOptOutUnsupportedError extends Schema.TaggedError<T
   get i18nMessage(): MarkedText {
     return [
       msg(
-        "This environment's server does not support turning auto-settle off per thread yet. Update the server to use it.",
+        "This environment's server does not support turning auto-finish off per thread yet. Update the server to use it.",
       ),
     ];
   }
@@ -1062,7 +1060,7 @@ export function useThreadActions() {
       action: "Settled",
       claim: action,
       undo: () => runUndoPlan(target, undoPlan),
-      failureTitle: msg("Failed to undo settle"),
+      failureTitle: msg("Failed to undo finish"),
     });
     return result;
   };

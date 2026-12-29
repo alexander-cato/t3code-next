@@ -17,11 +17,14 @@ const PREVIEW_INTERVAL_MS = 1000;
 export function HostWindowPreview({
   bridge,
   sessionId,
+  windowId,
   compact = false,
   onFailed,
 }: {
   bridge: HostComputerUseBridge;
   sessionId: string;
+  /** Undefined only from an older desktop app, whose session has one window. */
+  windowId: string | undefined;
   compact?: boolean;
   onFailed?: () => void;
 }) {
@@ -32,7 +35,7 @@ export function HostWindowPreview({
   const bringForward = async () => {
     setRaising(true);
     try {
-      await bridge.act({ sessionId, action: { kind: "focus" } });
+      await bridge.act({ sessionId, windowId, action: { kind: "focus" } });
     } catch (cause) {
       toastManager.add({ type: "error", title: computerUseErrorText(cause, await getMessages()) });
     }
@@ -49,7 +52,7 @@ export function HostWindowPreview({
     const tick = async () => {
       if (view.document.visibilityState === "visible") {
         try {
-          const next = await bridge.preview(sessionId);
+          const next = await bridge.preview(sessionId, windowId);
           if (cancelled) return;
           setPreview(next);
           setError(null);
@@ -68,7 +71,7 @@ export function HostWindowPreview({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [bridge, sessionId, view]);
+  }, [bridge, sessionId, windowId, view]);
 
   return (
     <div className="px-3 py-3 sm:px-4">

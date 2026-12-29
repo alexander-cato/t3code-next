@@ -4,7 +4,7 @@ CCode includes integrated terminals running on the environment's host machine, w
 
 ## Choose a shell
 
-Set `T3CODE_TERMINAL_SHELL` in the CCode server's environment to an executable name or full path (no quotes or arguments) to override the platform default shell for new terminals. This does not affect agent commands or project setup/settle scripts.
+Set `T3CODE_TERMINAL_SHELL` in the CCode server's environment to an executable name or full path (no quotes or arguments) to override the platform default shell for new terminals. This does not affect agent commands or project setup/finish scripts.
 
 Example for Git Bash on Windows (PowerShell, then fully quit and reopen CCode):
 

@@ -13,7 +13,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -21,6 +21,7 @@ import {
 } from "@t3tools/contracts/providerInstance";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
+  type TurnAccountingBy,
   UsageDay,
   UsageReadError,
   type UsageSource,
@@ -566,6 +567,283 @@ describe("Codex usage history", () => {
 });
 
 describe("UsageService", () => {
+  it.effect("counts each recent turn once and never reports a missing count as zero", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      yield* TestClock.setTime(Date.parse("2026-08-02T10:00:00Z"));
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const thread = (id: string, row: object = {}) =>
+          sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+            thread_id: id,
+            project_id: "project",
+            title: `Title ${id}`,
+            default_provider: "codex",
+            runtime_mode: "full-access",
+            interaction_mode: "default",
+            created_at: "2026-08-01T00:00:00.000Z",
+            updated_at: "2026-08-02T09:00:00.000Z",
+            payload_json: "{}",
+            ...row,
+          })}`;
+        const turn = (id: string, threadId: string, turnTokenUsage: unknown, row: object = {}) =>
+          sql`INSERT INTO orchestration_v2_projection_provider_turns ${sql.insert({
+            provider_turn_id: id,
+            thread_id: threadId,
+            provider_thread_id: id,
+            node_id: id,
+            ordinal: 1,
+            status: "completed",
+            completed_at: "2026-08-02T09:00:00.000Z",
+            // The context gauge is cumulative and must not be counted.
+            payload_json: encodeUnknownJsonString({
+              tokenUsage: { usedTokens: 1_000_000 },
+              turnTokenUsage,
+            }),
+            ...row,
+          })}`;
+        const usage = {
+          usageStatus: "complete",
+          models: ["one"],
+          inputTokens: 84,
+          cachedInputTokens: 50,
+          outputTokens: 9,
+        };
+        yield* thread("thread");
+        yield* thread("orchestrator:lead");
+        yield* thread("deleted", { deleted_at: "2026-08-02T09:00:00.000Z" });
+        yield* sql`INSERT INTO orchestration_v2_projection_run_attempts ${sql.insert({
+          attempt_id: "retry",
+          thread_id: "thread",
+          run_id: "run",
+          attempt_ordinal: 2,
+          root_node_id: "node",
+          provider: "codex",
+          provider_thread_id: "native",
+          status: "failed",
+          payload_json: encodeUnknownJsonString({ reason: "retry" }),
+        })}`;
+        yield* turn("first", "thread", usage);
+        yield* turn("failed", "thread", usage, { run_attempt_id: "retry", status: "failed" });
+        yield* turn("no-cache-count", "thread", { usageStatus: "partial", inputTokens: 10 });
+        yield* turn("local", "thread", { ...usage, localCommand: true });
+        yield* turn("yesterday", "thread", usage, { completed_at: "2026-08-01T10:00:00.000Z" });
+        yield* turn("deleted", "deleted", usage);
+        yield* turn("unknown", "orchestrator:lead", undefined);
+
+        const child = (id: string, parentThreadId: string, creationSource: string) =>
+          thread(id, {
+            payload_json: encodeUnknownJsonString({
+              creationSource,
+              lineage: { parentThreadId, relationshipToParent: "subagent" },
+            }),
+          });
+        const nativeTask = (threadId: string, childThreadId: string, row: object = {}) =>
+          sql`INSERT INTO orchestration_v2_projection_subagents ${sql.insert({
+            subagent_id: childThreadId,
+            thread_id: threadId,
+            parent_node_id: "node",
+            provider: "codex",
+            child_thread_id: childThreadId,
+            origin: "provider_native",
+            status: "completed",
+            updated_at: "2026-08-02T09:00:00.000Z",
+            payload_json: "{}",
+            ...row,
+          })}`;
+        const { models: _, ...unnamedModel } = usage;
+        yield* thread("codex");
+        yield* child("native", "codex", "provider");
+        yield* child("nested", "native", "provider");
+        yield* child("delegated", "codex", "mcp");
+        yield* nativeTask("codex", "native");
+        yield* nativeTask("native", "nested");
+        yield* turn("codex", "codex", { ...usage, hasSubagents: true });
+        yield* turn("native", "native", { ...unnamedModel, hasSubagents: true });
+        yield* turn("nested", "nested", unnamedModel);
+        yield* turn("delegated", "delegated", usage);
+        const claude = (id: string, turnTokenUsage: object) =>
+          turn(id, id, undefined, {
+            payload_json: encodeUnknownJsonString({
+              nativeTurnRef: { driver: "claudeAgent" },
+              turnTokenUsage: { ...usage, hasSubagents: true, ...turnTokenUsage },
+            }),
+          });
+        yield* thread("claude");
+        yield* claude("claude", { otherUsage: { inputTokens: 1_000, outputTokens: 5 } });
+        yield* thread("claude-unknown");
+        yield* claude("claude-unknown", {});
+        yield* turn("interrupted", "claude", undefined, {
+          status: "interrupted",
+          payload_json: encodeUnknownJsonString({
+            nativeTurnRef: { driver: "claudeAgent" },
+            turnTokenUsage: {
+              ...usage,
+              usageStatus: "partial",
+              otherUsage: { inputTokens: 200, outputTokens: 2 },
+            },
+          }),
+        });
+        const localCommand = (id: string, otherUsage?: object) =>
+          Effect.andThen(
+            thread(id),
+            claude(id, {
+              localCommand: true,
+              hasSubagents: false,
+              inputTokens: 0,
+              cachedInputTokens: 0,
+              outputTokens: 0,
+              otherUsage,
+            }),
+          );
+        yield* localCommand("compact", { inputTokens: 700, outputTokens: 30 });
+        yield* localCommand("compact-unknown");
+        yield* sql`INSERT INTO orchestration_v2_projection_turn_items ${sql.insert({
+          turn_item_id: "compaction",
+          thread_id: "compact-unknown",
+          provider_turn_id: "compact-unknown",
+          ordinal: 1,
+          type: "compaction",
+          status: "completed",
+          updated_at: "2026-08-02T09:00:00.000Z",
+          payload_json: "{}",
+        })}`;
+        yield* localCommand("cost");
+        yield* localCommand("rename", { inputTokens: 0, outputTokens: 0 });
+        // Claude can leave out the cache counts and still report uncached input.
+        yield* thread("no-cache-split");
+        yield* claude("no-cache-split", {
+          cachedInputTokens: undefined,
+          inputTokens: 7,
+          uncachedInputTokens: 5,
+          cacheCreationTokens: 2,
+          otherUsage: { inputTokens: 0, outputTokens: 0 },
+        });
+        yield* thread("no-cache-writes");
+        yield* claude("no-cache-writes", {
+          cachedInputTokens: 2,
+          inputTokens: 7,
+          uncachedInputTokens: 5,
+          otherUsage: { inputTokens: 0, outputTokens: 0 },
+        });
+        // A subagent whose counts were lost touches only the turn it ran in.
+        yield* thread("lost-earlier");
+        yield* child("lost", "lost-earlier", "provider");
+        yield* child("found", "lost-earlier", "provider");
+        yield* nativeTask("lost-earlier", "lost", {
+          started_at: "2026-08-02T07:10:00.000Z",
+          completed_at: "2026-08-02T07:20:00.000Z",
+          updated_at: "2026-08-02T07:20:00.000Z",
+        });
+        yield* nativeTask("lost-earlier", "found", { started_at: "2026-08-02T08:10:00.000Z" });
+        const spawning = { ...usage, hasSubagents: true };
+        yield* turn("with-lost", "lost-earlier", spawning, {
+          started_at: "2026-08-02T07:00:00.000Z",
+          completed_at: "2026-08-02T07:30:00.000Z",
+        });
+        yield* turn("after-lost", "lost-earlier", spawning, {
+          started_at: "2026-08-02T08:00:00.000Z",
+        });
+        yield* turn("found", "found", usage);
+        const early = {
+          started_at: "2026-08-02T07:00:00.000Z",
+          completed_at: "2026-08-02T07:10:00.000Z",
+          updated_at: "2026-08-02T07:10:00.000Z",
+        };
+        const { updated_at: _updated, ...earlyTurn } = early;
+        const middleTurn = {
+          started_at: "2026-08-02T07:30:00.000Z",
+          completed_at: "2026-08-02T08:00:00.000Z",
+        };
+        const afterMiddle = { started_at: "2026-08-02T08:30:00.000Z" };
+        // Its subagent was saved only after it ended. An earlier subagent's counts are not its own.
+        yield* thread("saved-late");
+        yield* child("late", "saved-late", "provider");
+        yield* child("earlier", "saved-late", "provider");
+        yield* nativeTask("saved-late", "late", afterMiddle);
+        yield* nativeTask("saved-late", "earlier", early);
+        yield* turn("saved-late", "saved-late", spawning, middleTurn);
+        yield* turn("earlier", "earlier", usage, earlyTurn);
+        // Reopening a subagent moves its start past the turn that first ran it.
+        yield* thread("reopened");
+        yield* child("again", "reopened", "provider");
+        yield* nativeTask("reopened", "again", afterMiddle);
+        yield* turn("reopened", "reopened", spawning, middleTurn);
+        yield* turn("again", "again", usage, middleTurn);
+        yield* thread("silent");
+        yield* turn("silent", "silent", { ...usage, hasSubagents: true });
+
+        const service = yield* UsageService.make;
+        const read = (by: TurnAccountingBy) =>
+          Effect.map(service.readTurnAccounting(by), ({ groups }) =>
+            Object.fromEntries(
+              groups.map(({ key, turns, input, uncached, cached, output }) => [
+                key,
+                [turns, ...[input, uncached, cached, output].flatMap((c) => [c.total, c.turns])],
+              ]),
+            ),
+          );
+        const { groups } = yield* service.readTurnAccounting("thread");
+        assert.deepStrictEqual(
+          groups.find((group) => group.key === "thread"),
+          {
+            key: "thread",
+            label: "Title thread",
+            threadId: ThreadId.make("thread"),
+            turns: 3,
+            complete: 2,
+            partial: 1,
+            unfinished: 1,
+            retries: 1,
+            input: { total: 178, turns: 2 },
+            uncached: { total: 68, turns: 2 },
+            cached: { total: 100, turns: 2 },
+            output: { total: 18, turns: 2 },
+          },
+        );
+        // Turns, then the total and how many turns reported all of it, for input, uncached, cached and output.
+        assert.deepStrictEqual(yield* read("thread"), {
+          thread: [3, 178, 2, 68, 2, 100, 2, 18, 2],
+          "orchestrator:lead": [1, null, 0, null, 0, null, 0, null, 0],
+          codex: [3, 252, 3, 102, 3, 150, 3, 27, 3],
+          delegated: [1, 84, 1, 34, 1, 50, 1, 9, 1],
+          claude: [2, 1_368, 1, 68, 0, 100, 0, 25, 1],
+          compact: [1, 700, 1, null, 0, null, 0, 30, 1],
+          "compact-unknown": [1, null, 0, null, 0, null, 0, null, 0],
+          "claude-unknown": [1, 84, 0, 34, 0, 50, 0, 9, 0],
+          "no-cache-split": [1, 7, 0, 7, 1, null, 0, 9, 1],
+          "no-cache-writes": [1, 7, 0, 5, 0, 2, 1, 9, 1],
+          "lost-earlier": [3, 252, 2, 102, 2, 150, 2, 27, 2],
+          "saved-late": [2, 168, 1, 68, 1, 100, 1, 18, 1],
+          reopened: [2, 168, 2, 68, 2, 100, 2, 18, 2],
+          silent: [1, 84, 0, 34, 0, 50, 0, 9, 0],
+        });
+        assert.deepStrictEqual(yield* read("model"), {
+          one: [18, 1_274, 10, 522, 11, 752, 11, 153, 12],
+          null: [7, 2_078, 4, 68, 2, 100, 2, 55, 4],
+        });
+        assert.deepStrictEqual(
+          (yield* service.readTurnAccounting("attempt")).groups.map(({ key, turns }) => [
+            key,
+            turns,
+          ]),
+          [
+            [null, 17],
+            ["subagent", 5],
+            ["retry", 1],
+          ],
+        );
+        assert.deepStrictEqual(
+          (yield* service.readTurnAccounting("role")).groups.map(({ key, turns }) => [key, turns]),
+          [
+            [null, 22],
+            ["coordination", 1],
+          ],
+        );
+      }).pipe(Effect.provide(layerService({ prefix: "turn-accounting", home, settings })));
+    }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "isolates sample receipts when another Codex instance is unasked, denied or disabled",
     () =>

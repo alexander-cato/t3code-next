@@ -496,7 +496,14 @@ import {
   ProviderConsumeResetCreditInput,
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
-import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
+import {
+  TurnAccounting,
+  TurnAccountingInput,
+  UsagePricing,
+  UsageReadError,
+  UsageSummary,
+  UsageSummaryInput,
+} from "./usage.ts";
 import { WrappedHistory, WrappedReadError } from "./wrapped.ts";
 import {
   StorageCleanupReport,
@@ -858,6 +865,7 @@ export const WS_METHODS = {
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
+  serverGetTurnAccounting: "server.getTurnAccounting",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
   serverGetWrappedHistory: "server.getWrappedHistory",
@@ -1550,6 +1558,12 @@ const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
   payload: ServerPrepareTriageInput,
   success: ServerPrepareTriageResult,
   error: Schema.Union([ServerPrepareTriageError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetTurnAccountingRpc = Rpc.make(WS_METHODS.serverGetTurnAccounting, {
+  payload: TurnAccountingInput,
+  success: TurnAccounting,
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
 });
 
 const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
@@ -2683,7 +2697,11 @@ const WsSubscribeVirtualMachinesRpc = Rpc.make(WS_METHODS.subscribeVirtualMachin
 });
 
 const WsComputerUseStopShareRpc = Rpc.make(WS_METHODS.computerUseStopShare, {
-  payload: Schema.Struct({ threadId: ThreadId }),
+  payload: Schema.Struct({
+    threadId: ThreadId,
+    /** Stops one window. A server that shows no window ids stops the whole share. */
+    windowId: Schema.optionalKey(Schema.String),
+  }),
   success: Schema.Void,
   error: EnvironmentAuthorizationError,
 });
@@ -3451,6 +3469,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerReportClientErrorRpc,
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
+  WsServerGetTurnAccountingRpc,
   WsServerGetUsageSummaryRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerGetWrappedHistoryRpc,

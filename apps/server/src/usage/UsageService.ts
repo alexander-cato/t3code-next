@@ -11,6 +11,9 @@ import {
   type ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts/settings";
 import {
+  type TurnAccounting,
+  type TurnAccountingBy,
+  type TurnAccountingGroup,
   type UsageAccessRequest,
   type UsageProviderKind,
   type UsageSource,
@@ -349,9 +352,33 @@ const decodeCachedSources = Schema.decodeUnknownOption(
   }),
 );
 
+const TURN_ACCOUNTING_GROUPS = 100;
+const TURN_ACCOUNTING_COLUMNS = {
+  thread: { key: "owner_id", label: "thread" },
+  project: { key: "project_id", label: "project" },
+  model: { key: "model", label: "model" },
+  role: { key: "role", label: "NULL" },
+  attempt: { key: "attempt", label: "NULL" },
+} satisfies Record<TurnAccountingBy, { readonly key: string; readonly label: string }>;
+
+type TurnAccountingRow = Omit<TurnAccountingGroup, "input" | "uncached" | "cached" | "output"> & {
+  readonly latestAt: string;
+  readonly input: number | null;
+  readonly inputTurns: number;
+  readonly uncached: number | null;
+  readonly uncachedTurns: number;
+  readonly cached: number | null;
+  readonly cachedTurns: number;
+  readonly output: number | null;
+  readonly outputTurns: number;
+};
+
 export class UsageService extends Context.Service<
   UsageService,
   {
+    readonly readTurnAccounting: (
+      by: TurnAccountingBy,
+    ) => Effect.Effect<TurnAccounting, UsageReadError>;
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
     readonly readRates: Effect.Effect<RateTable | null>;
@@ -2775,7 +2802,196 @@ export const make = Effect.gen(function* () {
     return summary;
   });
 
-  return { readSummary, refreshRates, readRates, awaitPersisted } as const;
+  const readTurnAccounting = Effect.fn("UsageService.readTurnAccounting")(function* (
+    by: TurnAccountingBy,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const since = DateTime.formatIso(DateTime.makeUnsafe(now - 24 * 3_600_000));
+    const until = DateTime.formatIso(DateTime.makeUnsafe(now));
+    // Every turn event also moves its thread's updated_at, so older threads hold no recent turns.
+    // The spare hour covers a completion stamped slightly after its event.
+    const threadsSince = DateTime.formatIso(DateTime.makeUnsafe(now - 25 * 3_600_000));
+    const { key, label } = TURN_ACCOUNTING_COLUMNS[by];
+    // Matches isProviderNativeSubagentThread. A delegated task's thread is not one, so it keeps its own row.
+    const nativeParent = sql.literal(`CASE
+      WHEN json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+        AND json_extract(t.payload_json, '$.creationSource') = 'provider'
+      THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END`);
+    const ranDuringTurn =
+      sql.literal(`(s.completed_at IS NULL OR r.started_at IS NULL OR s.updated_at >= r.started_at)
+      AND (s.started_at IS NULL OR s.started_at <= r.completed_at)`);
+    const rows = yield* sql<TurnAccountingRow>`
+      WITH RECURSIVE ancestors(thread_id, owner_id, parent_id) AS (
+        SELECT t.thread_id, t.thread_id, ${nativeParent}
+        FROM orchestration_v2_projection_threads t
+        WHERE t.deleted_at IS NULL AND t.updated_at > ${threadsSince}
+        UNION
+        SELECT ancestors.thread_id, t.thread_id, ${nativeParent}
+        FROM ancestors
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = ancestors.parent_id
+      ), recent AS MATERIALIZED (
+        SELECT r.provider_turn_id AS turn_id, t.thread_id AS owner_id, t.title AS thread,
+          t.project_id, p.title AS project, r.completed_at, r.status,
+          CASE WHEN json_array_length(r.payload_json, '$.turnTokenUsage.models') > 1 THEN NULL
+            ELSE coalesce(json_extract(r.payload_json, '$.turnTokenUsage.models[0]'),
+                          json_extract(r.payload_json, '$.model')) END AS model,
+          CASE WHEN t.thread_id GLOB 'orchestrator:*' THEN 'coordination'
+            WHEN EXISTS (
+              SELECT 1 FROM json_each(t.payload_json, '$.pullRequests') pr
+              WHERE json_extract(pr.value, '$.reviewTarget') = 1
+                AND json_extract(pr.value, '$.linkedAt') <= r.completed_at
+            ) THEN 'review'
+            WHEN agent.added_by = 'orchestrator' AND agent.added_at <= r.completed_at
+              THEN 'execution' END AS role,
+          a.attempt_id,
+          CASE WHEN o.owner_id <> o.thread_id THEN 'subagent'
+            ELSE json_extract(a.payload_json, '$.reason') END AS attempt,
+          json_extract(r.payload_json, '$.turnTokenUsage.localCommand') IS 1 AS local_command,
+          CASE WHEN json_extract(r.payload_json, '$.turnTokenUsage.localCommand') IS 1
+              AND json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.inputTokens') IS NULL
+            THEN 'unavailable'
+            ELSE coalesce(json_extract(r.payload_json, '$.turnTokenUsage.usageStatus'), 'unavailable')
+          END AS coverage,
+          json_extract(r.payload_json, '$.turnTokenUsage.inputTokens') AS input,
+          json_extract(r.payload_json, '$.turnTokenUsage.cachedInputTokens') AS cached,
+          -- Only Claude reports this. It leaves out cache writes.
+          json_extract(r.payload_json, '$.turnTokenUsage.uncachedInputTokens')
+            + coalesce(json_extract(r.payload_json, '$.turnTokenUsage.cacheCreationTokens'), 0)
+            AS reported_uncached,
+          -- Claude's input total leaves out a cache count it did not report.
+          json_extract(r.payload_json, '$.turnTokenUsage.uncachedInputTokens') IS NOT NULL
+            AND json_extract(r.payload_json, '$.turnTokenUsage.cachedInputTokens') IS NULL
+            AS misses_reads,
+          json_extract(r.payload_json, '$.turnTokenUsage.uncachedInputTokens') IS NOT NULL
+            AND json_extract(r.payload_json, '$.turnTokenUsage.cacheCreationTokens') IS NULL
+            AS misses_writes,
+          json_extract(r.payload_json, '$.turnTokenUsage.outputTokens') AS output,
+          json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.inputTokens') AS other_input,
+          json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.outputTokens') AS other_output,
+          -- Claude's main count omits subagents and compaction, so without otherUsage they are unknown.
+          -- Other subagents are known only when each one saved turns of its own.
+          json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.inputTokens') IS NULL AND (
+            coalesce(json_extract(r.payload_json, '$.nativeTurnRef.driver'), '') = 'claudeAgent'
+            OR coalesce(json_extract(r.payload_json, '$.turnTokenUsage.hasSubagents'), 0) = 1 AND (
+              NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_subagents s
+                WHERE s.thread_id = r.thread_id AND s.origin = 'provider_native'
+                  -- Reopening a subagent moves its start, so its own turns can place it here too.
+                  AND (${ranDuringTurn} OR EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_provider_turns c
+                    WHERE c.thread_id = s.child_thread_id
+                      AND (c.completed_at IS NULL OR r.started_at IS NULL OR c.completed_at >= r.started_at)
+                      AND (c.started_at IS NULL OR c.started_at <= r.completed_at)
+                  ))
+              ) OR EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_subagents s
+                WHERE s.thread_id = r.thread_id AND s.origin = 'provider_native'
+                  AND ${ranDuringTurn}
+                  AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_provider_turns c
+                  WHERE c.thread_id = s.child_thread_id
+                )
+              )
+            )
+          ) AS misses_other
+        FROM ancestors o
+        CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = o.owner_id
+        CROSS JOIN orchestration_v2_projection_provider_turns r ON r.thread_id = o.thread_id
+        LEFT JOIN projection_projects p ON p.project_id = t.project_id
+        LEFT JOIN orchestrator_agents agent ON agent.thread_id = t.thread_id
+        LEFT JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id = r.run_attempt_id
+        WHERE o.parent_id IS NULL AND t.deleted_at IS NULL
+          AND r.completed_at > ${since} AND r.completed_at <= ${until}
+          -- A local command's own counts are not model work. Claude's /compact is one, and reports
+          -- its tokens in otherUsage or not at all.
+          AND (
+            json_extract(r.payload_json, '$.turnTokenUsage.localCommand') IS NOT 1
+            OR json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.inputTokens')
+              + json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.outputTokens') > 0
+            OR json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.inputTokens') IS NULL
+              AND EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_turn_items i
+                WHERE i.thread_id = r.thread_id AND i.type = 'compaction'
+                  AND i.provider_turn_id = r.provider_turn_id
+              )
+          )
+      ), counted AS (
+        SELECT turn_id, owner_id, thread, project_id, project, completed_at, status, model, role,
+          attempt_id, attempt, coverage,
+          CASE WHEN coverage <> 'unavailable' THEN input END AS input,
+          CASE WHEN coverage <> 'unavailable' THEN cached END AS cached,
+          CASE WHEN coverage <> 'unavailable' THEN reported_uncached END AS reported_uncached,
+          CASE WHEN coverage <> 'unavailable' THEN output END AS output,
+          coverage <> 'complete' OR misses_other AS short, misses_reads, misses_writes
+        FROM recent WHERE NOT local_command OR other_input IS NULL
+        UNION ALL
+        -- Work beyond the main agent has no reported model or cache split.
+        SELECT turn_id, owner_id, thread, project_id, project, completed_at, status, NULL, role,
+          attempt_id, attempt, coverage, other_input, NULL, NULL, other_output,
+          coverage <> 'complete', 0, 0
+        FROM recent WHERE other_input + other_output > 0
+      ), split AS (
+        SELECT *, CASE WHEN input >= cached THEN input - cached ELSE reported_uncached END AS uncached
+        FROM counted
+      )
+      SELECT ${sql.literal(key)} AS "key", ${sql.literal(label)} AS "label",
+        max(completed_at) AS "latestAt", owner_id AS "threadId",
+        count(DISTINCT turn_id) AS "turns",
+        count(DISTINCT CASE WHEN coverage = 'complete' THEN turn_id END) AS "complete",
+        count(DISTINCT CASE WHEN coverage = 'partial' THEN turn_id END) AS "partial",
+        count(DISTINCT CASE WHEN status <> 'completed' THEN turn_id END) AS "unfinished",
+        count(DISTINCT CASE WHEN attempt = 'retry' THEN attempt_id END) AS "retries",
+        sum(input) AS "input",
+        count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR misses_reads OR misses_writes OR input IS NULL THEN turn_id END) AS "inputTurns",
+        sum(uncached) AS "uncached",
+        count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR misses_writes OR uncached IS NULL THEN turn_id END) AS "uncachedTurns",
+        sum(cached) AS "cached",
+        count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR cached IS NULL THEN turn_id END) AS "cachedTurns",
+        sum(output) AS "output",
+        count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR output IS NULL THEN turn_id END) AS "outputTurns"
+      FROM split
+      GROUP BY ${sql.literal(key)}
+      ORDER BY coalesce(sum(input), 0) + coalesce(sum(output), 0) DESC, "turns" DESC, "key"
+      LIMIT ${TURN_ACCOUNTING_GROUPS + 1}
+    `.pipe(
+      readOnly,
+      Effect.mapError(
+        (cause) =>
+          new UsageReadError({
+            reason: "scanFailed",
+            detail: "Could not read turn counters.",
+            cause,
+          }),
+      ),
+    );
+    return {
+      hasMore: rows.length > TURN_ACCOUNTING_GROUPS,
+      groups: rows
+        .slice(0, TURN_ACCOUNTING_GROUPS)
+        .map(
+          ({
+            latestAt: _,
+            input,
+            inputTurns,
+            uncached,
+            uncachedTurns,
+            cached,
+            cachedTurns,
+            output,
+            outputTurns,
+            ...group
+          }) => ({
+            ...group,
+            input: { total: input, turns: inputTurns },
+            uncached: { total: uncached, turns: uncachedTurns },
+            cached: { total: cached, turns: cachedTurns },
+            output: { total: output, turns: outputTurns },
+          }),
+        ),
+    };
+  });
+
+  return { readTurnAccounting, readSummary, refreshRates, readRates, awaitPersisted } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

@@ -3,7 +3,11 @@ import {
   type MessageReadTarget,
   unreadGapBefore,
 } from "../state/threadVisits.ts";
-import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
+import type {
+  ThreadPendingApproval,
+  ThreadPendingUserInput,
+  TranscriptWaitKind,
+} from "../state/threadRequests.ts";
 import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Projection.ts";
 import type { CutOffRun, ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
@@ -58,6 +62,7 @@ import {
   type WorkLogPresentationEntry,
   type WorkLogToolLifecycleStatus,
   workEntryHiddenByToolCallVisibility,
+  heldCommandLabel,
 } from "./presentation.ts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
@@ -115,6 +120,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, plural, part, type M, type Msg } from "gt-i18n";
 import { runStopReasonLabel, systemNoticeLabel } from "../contractLabels.ts";
+import { NEEDS_YOU_LABEL, WAITING_FOR_APPROVAL_LABEL } from "../threadStateCopy.ts";
 import { IDLE_COMPACTION_TITLES, IDLE_COMPACTING_LABELS } from "../userMessage.ts";
 
 export type PendingApproval = ThreadPendingApproval;
@@ -158,6 +164,8 @@ export interface ThreadFeedActivity {
   readonly workEntry: WorkLogPresentationEntry;
   readonly groupedToolDetail?: boolean;
   readonly live?: boolean;
+  /** Set while an approval holds this command, in place of the row's own label. */
+  readonly heldLabel?: string;
   /** Lone calls carry the group header's label and id until a second call joins. */
   readonly groupStandIn?: { readonly groupId: string; readonly label: string };
   readonly projectedItem: ThreadHistoryRow;
@@ -322,6 +330,8 @@ type ThreadFeedEntryContent =
       readonly deferredWorkItemIds?: ReadonlyArray<string>;
       /** Only live turns with agents can toggle their work. */
       readonly workingSince?: string;
+      /** The live turn waits on the user, so its label says so and its timer does not run. */
+      readonly awaitingUser?: ThreadFeedAwaitingUser;
       readonly agents?: { readonly active: number; readonly total: number };
       readonly agentsOnly?: boolean;
       readonly id: string;
@@ -461,6 +471,8 @@ const presentedActivityGroupsCache = new WeakMap<
     readonly activeTail: boolean;
     readonly failedRun: boolean;
     readonly windowsHost: boolean;
+    readonly awaitingUser: ThreadFeedAwaitingUser | undefined;
+    readonly heldCommandIds: ReadonlyArray<string>;
     readonly locale: string | undefined;
     readonly rows: ReadonlyArray<ThreadFeedEntry>;
   }
@@ -793,7 +805,7 @@ function itemSummary(
         if (item.questionAnswer) return resolve(msg("Decision answered"));
         return resolve(msg("Decision requested"));
       }
-      return resolve(msg("Input requested"));
+      return resolve(msg("Question asked"));
     case "checkpoint":
       return resolve(msg("Checkpoint captured"));
     case "run_interrupt_request":
@@ -2203,6 +2215,8 @@ function presentationRestart(
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.windowsHost !== display.windowsHost ||
     previous.display.cutOffRun !== display.cutOffRun ||
+    previous.display.awaitingUser !== display.awaitingUser ||
+    previous.display.heldCommandIds !== display.heldCommandIds ||
     previous.display.hasSubagents !== display.hasSubagents ||
     previous.display.environmentId !== display.environmentId ||
     previous.display.childThreadInputs !== display.childThreadInputs ||
@@ -2476,7 +2490,15 @@ export interface ThreadFeedDisplay {
   /** Bare commands run in cmd or PowerShell, where `\` separates paths. */
   readonly windowsHost?: boolean;
   readonly cutOffRun?: CutOffRun | undefined;
+  /** A question or an approval is pending, so the live turn waits on the user. */
+  readonly awaitingUser?: ThreadFeedAwaitingUser | undefined;
+  /** Command items an approval holds. Keep the array's identity while they stay the same. */
+  readonly heldCommandIds?: ReadonlyArray<string> | undefined;
 }
+
+const NO_HELD_COMMANDS: ReadonlyArray<string> = [];
+
+export type ThreadFeedAwaitingUser = TranscriptWaitKind;
 
 /** What decides which fold a message lands in. */
 export type ThreadFeedFoldDisplay = Pick<
@@ -2747,7 +2769,7 @@ export function deriveThreadFeedPresentation(
     activeWorkStartedAt !== null &&
     liveRunId !== null &&
     !compactionCommandRunIds.has(liveRunId)
-      ? liveRunFoldRow(liveRunId, activeWorkStartedAt, resolve)
+      ? liveRunFoldRow(liveRunId, activeWorkStartedAt, display.awaitingUser, resolve)
       : null;
   const agentsByRun = new Map<RunId, ReturnType<typeof mobileAgentRows>>();
   const agentRunByEntry = new Map<string, RunId>();
@@ -2941,6 +2963,8 @@ export function deriveThreadFeedPresentation(
           visibleEntry.runId !== activeRunId &&
           failedRunIds.has(visibleEntry.runId),
         windowsHost,
+        display.awaitingUser,
+        display.heldCommandIds ?? NO_HELD_COMMANDS,
         resolve,
         locale,
       );
@@ -2957,6 +2981,7 @@ export function deriveThreadFeedPresentation(
     isWorking &&
     activeWorkStartedAt !== null &&
     latestRun?.turnEnded !== true &&
+    display.awaitingUser === undefined &&
     !replyIsStreaming &&
     (activeRunId === null || !compactionCommandRunIds.has(activeRunId)) &&
     !result.some(
@@ -3105,12 +3130,24 @@ function runningSubagentsAtRunTail(feed: ReadonlyArray<ThreadFeedEntry>, runId: 
 
 let cachedLiveRunFoldRow: Extract<ThreadFeedEntry, { readonly type: "run-fold" }> | null = null;
 
-function liveRunFoldRow(runId: RunId, startedAt: string, resolve: M) {
-  const label = resolve(msg("Working"));
+function liveRunFoldRow(
+  runId: RunId,
+  startedAt: string,
+  awaitingUser: ThreadFeedAwaitingUser | undefined,
+  resolve: M,
+) {
+  const label = resolve(
+    awaitingUser === "input"
+      ? NEEDS_YOU_LABEL
+      : awaitingUser === undefined
+        ? msg("Working")
+        : WAITING_FOR_APPROVAL_LABEL,
+  );
   if (
     cachedLiveRunFoldRow?.runId !== runId ||
     cachedLiveRunFoldRow.workingSince !== startedAt ||
-    cachedLiveRunFoldRow.label !== label
+    cachedLiveRunFoldRow.label !== label ||
+    cachedLiveRunFoldRow.awaitingUser !== awaitingUser
   ) {
     cachedLiveRunFoldRow = {
       type: "run-fold",
@@ -3120,6 +3157,7 @@ function liveRunFoldRow(runId: RunId, startedAt: string, resolve: M) {
       label,
       expanded: false,
       workingSince: startedAt,
+      ...(awaitingUser ? { awaitingUser } : {}),
     };
   }
   return cachedLiveRunFoldRow;
@@ -3173,6 +3211,8 @@ function appendPresentedFeedEntry(
   activeTail: boolean,
   failedRun: boolean,
   windowsHost: boolean,
+  awaitingUser: ThreadFeedAwaitingUser | undefined,
+  heldCommandIds: ReadonlyArray<string>,
   resolve: M,
   locale: string | undefined,
 ): void {
@@ -3217,6 +3257,8 @@ function appendPresentedFeedEntry(
     cached.activeTail !== activeTail ||
     cached.failedRun !== failedRun ||
     cached.windowsHost !== windowsHost ||
+    cached.awaitingUser !== awaitingUser ||
+    cached.heldCommandIds !== heldCommandIds ||
     cached.locale !== locale ||
     cached.rows.some(
       (row) => row.type === "work-toggle" && expandedWorkGroupIds.has(row.groupId) !== row.expanded,
@@ -3232,10 +3274,22 @@ function appendPresentedFeedEntry(
       activeTail,
       failedRun,
       windowsHost,
+      awaitingUser,
+      heldCommandIds,
       resolve,
       locale,
     );
-    cached = { activeRunId, isWorking, activeTail, failedRun, windowsHost, locale, rows };
+    cached = {
+      activeRunId,
+      isWorking,
+      activeTail,
+      failedRun,
+      windowsHost,
+      awaitingUser,
+      heldCommandIds,
+      locale,
+      rows,
+    };
     presentedActivityGroupsCache.set(entry, cached);
   }
   for (const row of cached.rows) {
@@ -3252,6 +3306,8 @@ function appendActivityGroupRows(
   activeTail: boolean,
   failedRun: boolean,
   windowsHost: boolean,
+  awaitingUser: ThreadFeedAwaitingUser | undefined,
+  heldCommandIds: ReadonlyArray<string>,
   resolve: M,
   locale: string | undefined,
 ): void {
@@ -3291,6 +3347,8 @@ function appendActivityGroupRows(
       isWorking,
       activeTail && isTrailingRun,
       windowsHost,
+      awaitingUser,
+      heldCommandIds,
       resolve,
       locale,
     );
@@ -3335,6 +3393,8 @@ function appendToolGroupRows(
   isWorking: boolean,
   activeTail: boolean,
   windowsHost: boolean,
+  awaitingUser: ThreadFeedAwaitingUser | undefined,
+  heldCommandIds: ReadonlyArray<string>,
   resolve: M,
   locale: string | undefined,
 ): void {
@@ -3351,6 +3411,11 @@ function appendToolGroupRows(
     activities.findLast((activity) => activity.projectedItem.item.type !== "notification") ??
     activities.at(-1)!;
   const shimmer = activeTail && (active || latestActivity.status === "success");
+  const heldLabel = (activity: ThreadFeedActivity) =>
+    heldCommandLabel(activity.workEntry, heldCommandIds, windowsHost, resolve);
+  const latestHeldLabel = heldLabel(latestActivity);
+  // Nothing runs while the turn waits on the user, so the row keeps its place without the shine.
+  const shine = shimmer && awaitingUser === undefined && latestHeldLabel === null;
   const singleActivity = activities.length === 1 ? latestActivity : null;
   const groupSummary = summarizeToolGroup(
     activities.map((activity) => activity.workEntry),
@@ -3384,12 +3449,12 @@ function appendToolGroupRows(
       ? latestActivity.lifecycleStatus === "inProgress"
         ? resolve(msg("Thinking"))
         : resolve(msg("Thought"))
-      : liveToolActivitySummary(latestActivity, live, windowsHost, resolve)
+      : (latestHeldLabel ?? liveToolActivitySummary(latestActivity, live, windowsHost, resolve))
     : singleActivity !== null &&
         singleActivity.toolLike &&
         (toolGroupAction(singleActivity.workEntry) !== "edit" ||
           workEntryFileAction(singleActivity.workEntry))
-      ? singleToolCallLabel(singleActivity, expanded, resolve)
+      ? (latestHeldLabel ?? singleToolCallLabel(singleActivity, expanded, resolve))
       : singleActivity !== null && !singleActivity.toolLike
         ? singleActivity.workEntry.label
         : groupSummary.summary;
@@ -3401,7 +3466,7 @@ function appendToolGroupRows(
       id,
       createdAt: singleActivity.createdAt,
       runId: singleActivity.runId,
-      activities: [{ ...singleActivity, live: shimmer, groupStandIn: { groupId, label: summary } }],
+      activities: [{ ...singleActivity, live: shine, groupStandIn: { groupId, label: summary } }],
       // No trailing margin lets Thinking or a growing group replace the row without shifting the feed.
       continuesWorkLog: true,
     });
@@ -3456,7 +3521,7 @@ function appendToolGroupRows(
       );
     })(),
     live,
-    shimmer,
+    shimmer: shine,
   });
   if (!expanded) return;
   result.push({
@@ -3468,9 +3533,12 @@ function appendToolGroupRows(
       groupedDetailActivity(
         activity,
         isWorking &&
+          // A row inside an open group is as still as its header while the run waits.
+          awaitingUser === undefined &&
           activity.id === latestActivity.id &&
           activity.lifecycleStatus === "inProgress" &&
           activity.runId === activeRunId,
+        heldLabel(activity),
       ),
     ),
   });
@@ -3479,10 +3547,20 @@ function appendToolGroupRows(
 // Rows are memoized on their activity, so an unchanged one keeps its copy between updates.
 const groupedDetailActivities = new WeakMap<ThreadFeedActivity, ThreadFeedActivity>();
 
-function groupedDetailActivity(activity: ThreadFeedActivity, live: boolean): ThreadFeedActivity {
+function groupedDetailActivity(
+  activity: ThreadFeedActivity,
+  running: boolean,
+  heldLabel: string | null,
+): ThreadFeedActivity {
+  const live = running && heldLabel === null;
   const known = groupedDetailActivities.get(activity);
-  if (known?.live === live) return known;
-  const detail = { ...activity, groupedToolDetail: true, live };
+  if (known?.live === live && (known.heldLabel ?? null) === heldLabel) return known;
+  const detail = {
+    ...activity,
+    groupedToolDetail: true,
+    live,
+    ...(heldLabel === null ? {} : { heldLabel }),
+  };
   groupedDetailActivities.set(activity, detail);
   return detail;
 }

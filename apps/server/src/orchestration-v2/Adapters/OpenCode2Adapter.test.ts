@@ -2200,7 +2200,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     () =>
       Effect.gen(function* () {
         const child = "ses_f0e5aa64cffelFnoQRL0DAA9BH";
-        const { thread } = yield* openResumed(
+        const { harness, thread } = yield* openResumed(
           [
             ...promptSeq(),
             ev(
@@ -2211,6 +2211,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ev("permission.asked", { ...shellAsk, sessionID: child }),
             ...permReply(shellAsk.id, child),
             ev("permission.replied", { sessionID: child, requestID: shellAsk.id, reply: "once" }),
+            ev("session.tool.input.started", { ...toolOf(SESSION, "call_1"), name: "shell" }),
+            ev("session.tool.called", {
+              ...toolOf(SESSION, "call_1"),
+              name: "shell",
+              input: { command: "cd app && echo FIRST" },
+              executed: false,
+            }),
             ev("permission.asked", shellAsk),
             ...req("session.update", {
               sessionID: SESSION,
@@ -2245,10 +2252,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const r1 = yield* turn.awaitRequest();
         assert.equal(r1.nativeRequestRef?.nativeId, shellAsk.id);
         yield* turn.respond({ requestId: r1.id, decision: "accept" });
-        yield* turn.respond({
-          requestId: (yield* turn.awaitRequest((r) => r.id !== r1.id)).id,
-          decision: "acceptForSession",
-        });
+        const r2 = yield* turn.awaitRequest((r) => r.id !== r1.id);
+        const items = harness.turnItems(turn);
+        const command = items.find((item) => item.type === "command_execution");
+        assert.isDefined(command);
+        // The prompt lists the parsed parts, so only this id names the held command.
+        assert.deepEqual(
+          items.find((item) => item.type === "approval_request" && item.requestId === r2.id)
+            ?.nativeItemRef,
+          command.nativeItemRef,
+        );
+        yield* turn.respond({ requestId: r2.id, decision: "acceptForSession" });
         const term = yield* turn.awaitTerminal();
         assert.equal(term.status, "failed");
         assert.include(term.failure?.message ?? "", "asked for a link to open");

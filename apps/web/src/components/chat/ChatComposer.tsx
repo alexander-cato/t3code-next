@@ -1615,7 +1615,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? {
           apps: hostWindows.apps,
           setupStep: hostWindows.setupStep,
-          mentioned: composerWindowContexts.length > 0,
         }
       : null,
     composerTrigger,
@@ -3027,7 +3026,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     if (item.type === "window") {
-      if (trigger.kind !== "path" || item.unavailable) return;
+      if (trigger.kind !== "path") return;
       const record = windowContextRecord(item.mentionId, item.app, item.title);
       const replacement = `${formatInlineContextReference(windowContextReference(record))} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
@@ -3727,20 +3726,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ]
     : [];
   const sharedWindowBanner = useSharedWindowBanner(environmentId, activeThreadId);
-  const resendMentionedWindow = (notice: WindowShareNotice) =>
+  const resendMentionedWindow = (
+    notice: WindowShareNotice,
+    without: ReadonlyArray<string> | "all",
+  ) => {
+    if (without.length > 0) sendNextWithoutSharing(composerDraftTarget, notice.prompt, without);
     submitComposer(undefined, notice.dispatchMode, notice.submissionIntent);
+  };
   const windowShareNoticeBanner = useWindowShareNoticeBanner({
     target: composerDraftTarget,
     prompt,
-    onShareAndSend: resendMentionedWindow,
-    onSendWithoutSharing: (notice) => {
-      sendNextWithoutSharing(composerDraftTarget, notice.prompt);
-      resendMentionedWindow(notice);
-    },
+    onShareAndSend: (notice) => resendMentionedWindow(notice, notice.leftOut),
+    onShareOthersAndSend: (notice) =>
+      resendMentionedWindow(notice, [
+        ...notice.leftOut,
+        ...notice.windows.map(({ contextId }) => contextId),
+      ]),
+    onSendWithoutSharing: (notice) => resendMentionedWindow(notice, "all"),
     onChooseWindow: (notice) => {
+      const [refused] = notice.windows;
+      if (!refused) return;
       const { prompt: rest, cursor } = removeInlineContextReference(
         promptRef.current,
-        notice.contextId,
+        refused.contextId,
       );
       const before = rest.slice(0, cursor);
       const mention = /(?:^|\s)$/u.test(before) ? "@" : " @";

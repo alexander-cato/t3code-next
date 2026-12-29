@@ -208,5 +208,8 @@
   "0e60bbdfafce1e99": ["¿Compartir esta ventana con «", ["title"], "»?"],
   "a4620bf76d66be52": "Permitir",
   "508f1bedf37dbccf": ["Esto deja de compartir ", ["app"], " con «", ["title"], "»."],
-  "babd8173b3b0095b": "Compartir ventana"
+  "babd8173b3b0095b": "Compartir ventana",
+  "aac88a30f4111794": ["¿Compartir ", ["count"], " ventanas con «", ["title"], "»?"],
+  "330438a677301b84": "Cualquier persona de este chat puede pedir al agente que vea, controle, mueva o cambie de tamaño estas ventanas y use los menús de sus apps. En segundo plano puede pulsar botones, ajustar controles y enviar formularios. Para dejar de compartir, finaliza el chat, haz clic en Detener o pulsa Command+Shift+Escape.",
+  "10775d4113cfa96c": "Compartir ventanas"
 }

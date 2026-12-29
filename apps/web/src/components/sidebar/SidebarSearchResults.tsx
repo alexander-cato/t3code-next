@@ -154,7 +154,11 @@ export function SidebarThreadSearchResults({
             project={props.projectByKey.get(projectKey) ?? null}
             projectIconFallbacks={props.projectIconFallbacksByKey.get(projectKey)}
             projectDisplayName={props.projectDisplayNameByKey.get(projectKey) ?? null}
-            environmentLabel={props.environmentLabelById.get(thread.environmentId) ?? null}
+            environmentLabel={
+              props.environmentLabelById.size > 1
+                ? (props.environmentLabelById.get(thread.environmentId) ?? null)
+                : null
+            }
             environmentMachine={props.environmentMachineById.get(thread.environmentId) ?? "server"}
             providerEntryByInstanceId={
               props.providerEntriesByEnvironment.get(thread.environmentId) ?? EMPTY_PROVIDER_ENTRIES

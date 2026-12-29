@@ -91,7 +91,7 @@ const SECTION_LABELS = {
   pinned: msg({ context: "thread list section" })`Pinned`,
   active: msg({ context: "thread list section" })`Active`,
   snoozed: msg({ context: "thread list section" })`Snoozed`,
-  settled: msg({ context: "thread list section" })`Settled`,
+  settled: msg({ context: "thread list section" })`Finished`,
 } as const;
 
 function ArrangementRow(props: {
@@ -486,7 +486,7 @@ export function ThreadArrangementSheet() {
           paddingBottom: 10,
         }}
       >
-        {m(msg("Drag to reorder, pin, or settle. Changes save when you drop."))}
+        {m(msg("Drag to reorder, pin, or finish. Changes save when you drop."))}
       </Text>
       <View ref={containerRef} layout={{ flex: 1, overflow: "hidden" }}>
         <ScrollView contentInsetAdjustmentBehavior="never" layout={{ flex: 1 }}>
@@ -645,8 +645,8 @@ export function ThreadArrangementSheet() {
                                 msg`${plural(
                                   { count: settledCount - visibleSettled.length },
                                   {
-                                    one: part`Show more (${{ count: settledCount - visibleSettled.length }} settled hidden)`,
-                                    other: part`Show more (${{ count: settledCount - visibleSettled.length }} settled hidden)`,
+                                    one: part`Show more (${{ count: settledCount - visibleSettled.length }} finished hidden)`,
+                                    other: part`Show more (${{ count: settledCount - visibleSettled.length }} finished hidden)`,
                                   },
                                 )}`,
                               )}

@@ -24,7 +24,7 @@ In the desktop app, change **Settings → About → Update track** to switch con
 **Settings → Maintenance → Continue threads after restarts** is enabled by default. On mobile, look for **Continue after restart**. You can change it for a machine or a project. After an update, crash, or reboot, the server automatically resumes eligible work when it starts again. You don't need to open each chat. The same setting applies when an agent stops unexpectedly mid-turn while CCode keeps running.
 
 - The update dialog shows which settings apply. The server checks each turn again after restart. A request to resume can still pause if the provider can't confirm what happened. Check the previous turn and any actions it started before continuing.
-- Stopped, archived, snoozed, and settled threads stay put. A thread waiting for an approval, answer, or secret may still need your input. An approval tied to the old session can expire.
+- Stopped, archived, snoozed, and finished threads stay put. A thread waiting for an approval, answer, or secret may still need your input. An approval tied to the old session can expire.
 - CCode tells threads waiting on subagents or monitors when the restart stopped their background work.
 - [Messages you queued](./composer.md#queued-messages) wait for review. Sending a new message can release them too. Check for actions that may already have run before you choose **Resume**, **Retry queue**, or send another message.
 - After 3 consecutive crash recoveries of an unfinished turn, the thread waits for your next message.

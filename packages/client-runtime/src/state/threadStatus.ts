@@ -89,8 +89,20 @@ export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolea
   return completedAtMs > lastVisitedAtMs;
 }
 
+/**
+ * A finished run the user has read. Rows keep a quiet mark for it, so a thread that did its work
+ * does not look like one that never ran. Callers show it only where no other status shows.
+ */
+export function hasSeenCompletion(thread: ThreadUnseenCompletionInput): boolean {
+  return (
+    thread.latestRun?.status === "completed" &&
+    thread.source?.latestRunQuiet !== true &&
+    !hasUnseenCompletion(thread)
+  );
+}
+
 /** Input with no question to answer: the agent waits on work only the user can finish. */
-export function waitsOnlyOnUserAction(
+function waitsOnlyOnUserAction(
   thread: Pick<
     ThreadListStatusInput,
     "pendingSubagentRequest" | "source" | "pendingBackgroundTasks"

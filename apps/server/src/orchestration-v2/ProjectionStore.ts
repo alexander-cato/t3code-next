@@ -13588,7 +13588,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             if (projection.thread.deletedAt !== null)
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
             const detachedPrompt = yield* readDetachedPrompt(threadId, projection, options);
-            // Pending requests outlive their turn's window; clients read their prompt from the card.
+            // Pending requests and secret cards outlive their turn's window; clients read them from the card.
             const retainedIds = new Set(projection.turnItems.map((item) => item.id));
             const pendingCards = (yield* decodeRows(
               decodeTurnItemPayload,
@@ -13603,6 +13603,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND json_extract(item.payload_json, '$.requestId') = request.runtime_request_id
                 WHERE request.thread_id = ${threadId} AND request.status = 'pending'
                   AND item.thread_id = ${threadId}
+                UNION ALL
+                SELECT secret.payload_json
+                FROM orchestration_v2_projection_runs AS run
+                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                CROSS JOIN orchestration_v2_projection_turn_items AS secret
+                  INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
+                WHERE run.thread_id = ${threadId}
+                  AND run.status IN ('preparing', 'starting', 'running', 'waiting')
+                  AND secret.thread_id = ${threadId} AND secret.run_id = run.run_id
+                  AND secret.status IN ('pending', 'running', 'waiting')
+                  AND secret.type = 'secret_request' AND secret.status = 'waiting'
               `,
             )).filter((item) => !retainedIds.has(item.id));
             const windowProjection =

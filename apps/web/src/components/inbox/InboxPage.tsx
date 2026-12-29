@@ -162,7 +162,7 @@ function InboxWork() {
     );
   return (
     <>
-      <InboxSection title={gt`Waiting on you`} threads={requests} />
+      <InboxSection title={gt`Needs you`} threads={requests} />
       <InboxDueTodos todos={due} today={today} />
     </>
   );

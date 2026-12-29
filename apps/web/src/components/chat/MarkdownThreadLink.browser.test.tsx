@@ -310,7 +310,7 @@ it.for([
     run: "completed",
     input: true,
     online: true,
-    status: "Input needed",
+    status: "Needs you",
     stage: "testing",
     stageLabel: "Testing",
   },

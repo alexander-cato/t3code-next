@@ -149,6 +149,8 @@ import {
   pullRequestWatchChecksRunning,
   extendQueuedApproval,
   type PullRequestWatchWake,
+  restoredChecks,
+  withLastChecksState,
 } from "./pullRequestWatch.ts";
 import { outputRequestProblem, wasCutOwingOutput } from "./runOutput.ts";
 import { BACKGROUND_WORK_REFUSALS, userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
@@ -1407,17 +1409,25 @@ function syncedPullRequestWatch(
 ): ThreadPullRequestWatch | undefined {
   if (command.watch === null) return undefined;
   // Only the agent sets these, so a read in flight keeps what the watch has now.
-  const watch = withUntil(
+  const read = withUntil(
     existing?.requestedAt === undefined
       ? command.watch
       : { ...command.watch, requestedAt: existing.requestedAt },
     existing?.until ?? "checks",
   );
+  // A push during the read moved the cutoff, which the read's copy predates.
+  const watch =
+    existing?.checksInvalidatedAt === undefined
+      ? read
+      : { ...read, checksInvalidatedAt: existing.checksInvalidatedAt };
   // A push cleared the answer while this read was in flight, so its answer is the old head's.
   if (command.checksPendingBefore === undefined || existing?.checksPending !== undefined) {
     return watch;
   }
-  return withoutChecksAnswer(watch);
+  const { lastCompleteChecksState: _raced, ...unanswered } = withoutChecksAnswer(watch);
+  return existing?.lastCompleteChecksState === undefined
+    ? unanswered
+    : { ...unanswered, lastCompleteChecksState: existing.lastCompleteChecksState };
 }
 
 function withUntil(
@@ -1436,6 +1446,9 @@ const withoutChecksAnswer = (
 ): ThreadPullRequestWatch => {
   const {
     checksPending: _answer,
+    checksUpdatedAt: _updated,
+    checksUnreported: _unreported,
+    baselinePending: _baseline,
     pendingCheckCount: _count,
     totalCheckCount: _total,
     pendingCheckNames: _names,
@@ -1446,6 +1459,10 @@ const withoutChecksAnswer = (
   return {
     ...rest,
     ...(pullRequestWatchChecksRunning(watch) && { checksExpected: true }),
+    // Checks this head had are owed a full wait again. A head without any keeps its first clock, or
+    // pushes to other branches would put off its notice.
+    ...(watch.lastCompleteChecksState !== undefined &&
+      watch.checksAwaitedSince != null && { checksAwaitedSince: null }),
     ...(pushedAt !== undefined && { pushedAt }),
   };
 };
@@ -7612,7 +7629,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     ...(command.url !== undefined && {
                       url: canonicalizeGitCafePullRequestUrl(command.url),
                     }),
-                    snapshot: command.snapshot,
+                    snapshot: withLastChecksState(link.snapshot, command.snapshot),
                     stack: command.stack,
                   }
                 : link,
@@ -7671,14 +7688,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.pull-request-watch.checks-reopen": {
           const linked = threadPullRequestsOf(thread);
-          const pushedAt = command.afterPush ? DateTime.formatIso(now) : undefined;
+          const checksInvalidatedAt = DateTime.formatIso(now);
+          const pushedAt = command.afterPush ? checksInvalidatedAt : undefined;
           let changed = false;
           const pullRequests = linked.map((link) => {
             if (!link.watch || (!command.afterPush && link.watch.checksPending === undefined)) {
               return link;
             }
             changed = true;
-            return { ...link, watch: withoutChecksAnswer(link.watch, pushedAt) };
+            return {
+              ...link,
+              watch: { ...withoutChecksAnswer(link.watch, pushedAt), checksInvalidatedAt },
+            };
           });
           return changed ? { ...thread, pullRequests } : thread;
         }
@@ -7761,17 +7782,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         awaitingApproval: existing.endedWatch.awaitingApproval,
                       }),
                       // CI pending with no failure yet at the start may fail before the first
-                      // read. A caller's fresh read beats the link's last sync; a finished-checks
-                      // answer kept from the last watch may be an older head's.
-                      ...((command.type === "thread.pull-request.watch" &&
-                      command.checksPending !== undefined
-                        ? command.checksPending
-                        : existing.snapshot?.checksState === "pending" ||
-                          existing.endedWatch?.checksPending === true) && { checksPending: true }),
+                      // read.
+                      ...restoredChecks(existing, command.checksPending),
                       ...(existing.endedWatch?.checksAwaitedSince !== undefined && {
                         checksAwaitedSince: existing.endedWatch.checksAwaitedSince,
                       }),
-                      ...(existing.endedWatch?.checksExpected && { checksExpected: true }),
                       remarksThrough: startedAt,
                       remarkIds: [],
                       wakes: 0,
@@ -7781,7 +7796,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (watch === existing.watch && links === linked) return thread;
           const final =
             command.type === "thread.pull-request-watch.sync" && watch === undefined
-              ? command.endedWatch
+              ? command.endedWatch &&
+                syncedPullRequestWatch(existing.watch, { ...command, watch: command.endedWatch })
               : undefined;
           return {
             ...thread,

@@ -1,6 +1,6 @@
 # Computer use on your Mac
 
-Share one Mac window with a chat to let its agent work in that window. You choose the window, approve access and can stop it from any app with **Command-Shift-Escape**. Computer use is off by default and requires the macOS desktop app.
+Share one or more Mac windows with a chat to let its agent work in them. You choose the windows, approve access and can stop it from any app with **Command-Shift-Escape**. Computer use is off by default and requires the macOS desktop app.
 
 ## Turn it on
 
@@ -11,13 +11,13 @@ Share one Mac window with a chat to let its agent work in that window. You choos
 
 In the desktop app, type **@** in the message box and the name of an app or window you have open, then pick it. If the app has several windows, pick the one you mean. The message then shows the app and window it names.
 
-When you send the message, CCode asks you once to approve sharing that window with the chat. If you don't, the message stays in the box, and you can send it without sharing instead. If computer use is off or needs a permission, the **@** menu shows the next step.
+Mention as many windows as the task needs, from one app or several. When you send the message, CCode asks you once, naming every window it would share with the chat. If you don't approve, the message stays in the box, and you can send it without sharing instead. If one of the windows can't be shared, for example because you closed it, nothing is shared yet. A notice names that window and lets you share the rest and send. If computer use is off or needs a permission, the **@** menu shows the next step.
 
 A mention only names a window. It gives access when you pick the window, send the message yourself from the desktop app on this Mac, and approve. A mention that was pasted, or sent from your phone, by an agent or by a scheduled task, shares nothing.
 
-Picking an app shares its front window. Its other windows aren't shared, but the agent can use the app's menus. You can share one window at a time. Sharing another one replaces it after you approve. CCode doesn't bring the window forward when you send.
+Picking an app shares its front window. Its other windows aren't shared, but the agent can use the app's menus. Mention another window in a later message to add it. The ones already shared stay shared, and CCode asks only about the new one. One chat has shared windows at a time, so sharing from another chat ends the first chat's access after you approve. CCode doesn't bring the window forward when you send.
 
-While a window is shared, its chat shows it above the message box in every client, with **Stop**. In the desktop app, **View** shows a live picture of it. A small window icon marks the chat in the chat list, so you can find it from anywhere.
+While a window is shared, its chat shows it above the message box in every client, with **Stop**. If several are shared, choose **Windows** to see each one and stop only that one, or **Stop all**. In the desktop app, **View** shows a live picture of a window. A small window icon marks the chat in the chat list, so you can find it from anywhere.
 
 The list of open windows stays on your Mac. The app and window title you pick become part of the message, and while it's shared, the chat shows the title from when you shared it, so anyone who can read the chat can see them.
 
@@ -27,7 +27,7 @@ The list of open windows stays on your Mac. The app and window title you pick be
 2. CCode asks you to approve the session. Nothing is controlled until you do.
 3. Choose **Share with agent** and pick a thread on this Mac. CCode asks you to approve it.
 
-The agent gets a new picture after an action or short sequence. It can also wait for a named control or zoom in on part of the window. It sees only that window, even when another app covers it, and it can't click where another app's normal window is on top. It can't type, paste, press keys or use menus while a password field is focused, or while another app has secure keyboard entry on. It also can't paste your clipboard with Command-V or a **Paste** menu command, though it can click a paste button the app shows in the window.
+The agent gets a new picture after an action or short sequence. It can also wait for a named control or zoom in on part of the window. It sees only the windows you shared, even when another app covers them, and it can't click where another normal window is on top. It can't type, paste, press keys or use menus while a password field is focused, or while another app has secure keyboard entry on. It also can't paste your clipboard with Command-V or a **Paste** menu command, though it can click a paste button the app shows in the window.
 
 Only that thread gets access. Child threads it starts don't, but subagents that run inside the thread itself do. Sharing with another thread moves access there after you approve again. Anyone who can send messages in the thread, such as you on your phone, can ask its agent to use the window while it is shared.
 
@@ -57,7 +57,8 @@ Sharing works with threads on the environment the desktop app runs itself. Threa
 
 ## Stop it
 
-- **End the session:** choose **Stop** in the chat or on the settings page, or press **Command-Shift-Escape** in any app.
+- **End access to one of several windows:** choose **Windows** in the chat, then **Stop** next to it. The others stay shared.
+- **End the session:** choose **Stop** or **Stop all** in the chat or on the settings page, or press **Command-Shift-Escape** in any app.
 - **Keep the session but end the thread's access:** choose **Share with agent → Stop sharing with this thread**. Copied instructions keep working until they expire or you end the session.
 
 **Stop** in the chat also works from your phone, a browser or any other client that can send messages in the chat.
@@ -66,9 +67,10 @@ Stop interrupts work in progress. An action the app has already received can sti
 
 A window shared with a chat has **no five-minute limit**. It stays shared even while the agent is idle. A session without a chat ends after five minutes. While your Mac is locked, the agent can't see or control the window.
 
-Access also ends when any of these happen.
+Closing a window, or quitting its app, ends access to that window, even if you open it again. Other shared windows stay shared.
 
-- you close the window or quit its app, even if you open the window again
+All access ends when any of these happen.
+
 - CCode finds Accessibility or Screen Recording turned off, even if you turn it back on
 - you archive, delete or finish the thread
 - you quit CCode, or it or its environment restarts

@@ -25,9 +25,11 @@ function pendingSidebarRouteReveal(
 ): string | null {
   if (routeKey === null) return null;
   if (reveal.observedKey !== routeKey) {
+    // The thread the app loads on is no move the user made, so the list stays at its top.
+    const loadedHere = reveal.observedKey === null;
     reveal.observedKey = routeKey;
     reveal.pendingKey = routeKey;
-    reveal.pendingInPlace = inPlace;
+    reveal.pendingInPlace = inPlace || loadedHere;
   }
   return reveal.pendingKey;
 }
@@ -36,7 +38,33 @@ function completeSidebarRouteReveal(reveal: SidebarRouteReveal): void {
   reveal.pendingKey = null;
 }
 
-// Each route change and each mount scroll to the open thread once. Render records
+const REVEAL_MARGIN_PX = 48;
+
+function scrollerOf(row: HTMLElement): HTMLElement | null {
+  for (let node = row.parentElement; node !== null; node = node.parentElement) {
+    const overflowY = getComputedStyle(node).overflowY;
+    if (overflowY === "auto" || overflowY === "scroll") return node;
+  }
+  return null;
+}
+
+/**
+ * Scrolls the list only for a row none of which shows, and stops a margin short of the edge so the
+ * row is not cut off there. A row that shows at all is found, and moving the list would only lose
+ * the user's place in it.
+ */
+function scrollHiddenRowIntoView(row: HTMLElement): void {
+  const scroller = scrollerOf(row);
+  if (scroller === null) return;
+  const view = scroller.getBoundingClientRect();
+  const box = row.getBoundingClientRect();
+  if (box.bottom > view.top && box.top < view.bottom) return;
+  const margin = Math.max(0, Math.min(REVEAL_MARGIN_PX, (view.height - box.height) / 2));
+  scroller.scrollTop +=
+    box.top < view.top ? box.top - view.top - margin : box.bottom - view.bottom + margin;
+}
+
+// Each route change and each later mount scroll to the open thread once. Render records
 // the route, so a thread left before its row mounted still counts as a change.
 // The row can mount after the route, once its shells arrive, so its ref scrolls.
 export function useActiveRowReveal(
@@ -95,7 +123,7 @@ export function useActiveRowReveal(
       completeSidebarRouteReveal(reveal);
       mountRevealOwed.current = false;
       // Keyboard activation can come from a focused row scrolled out of view.
-      row.scrollIntoView({ block: "nearest" });
+      scrollHiddenRowIntoView(row);
     };
     // Defer out of React's commit phase so layout runs once before paint rather than forcing
     // a synchronous reflow mid-commit, while still revealing content-visibility:auto rows.

@@ -511,7 +511,7 @@ function SubagentRowItem(props: {
     attentionKind === "approval"
       ? gt`Needs approval`
       : attentionKind === "user_input"
-        ? gt`Needs input`
+        ? gt`Needs you`
         : null;
   const preview = formatCompactPreview(
     (subagent ? subagentDetailPreview(subagent) : null) ??

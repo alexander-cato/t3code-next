@@ -45,6 +45,7 @@ import {
   liveThreadShell,
   liveThreadsLayer,
 } from "../mcp/McpToolAccess.testkit.ts";
+import { layerIdleHost } from "../../testkit/McpToolkitSupport.ts";
 import * as Resources from "../orchestrators/OrchestratorResources.ts";
 import * as Vms from "../vm/VirtualMachineService.ts";
 import { revokeAgentDeviceLauncher } from "./AgentDeviceShim.ts";
@@ -4661,7 +4662,7 @@ describe("locating a device id across hosts", () => {
           Effect.provideService(DeviceService.DeviceService, service),
           Effect.provide(
             Layer.merge(
-              Resources.layer.pipe(Layer.provide(liveThreadsLayer)),
+              Resources.layer.pipe(Layer.provide([liveThreadsLayer, layerIdleHost])),
               layerVirtualMachines,
             ),
           ),
