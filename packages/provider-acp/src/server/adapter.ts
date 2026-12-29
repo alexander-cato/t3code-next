@@ -78,6 +78,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -2208,6 +2209,19 @@ interface ActiveAcpTurn {
 const PROMPT_OUTCOME_CHECK_TIMEOUT = Duration.seconds(5);
 /** Bounds `readPromptBackgroundActivity`; send and steer hold runtime permits while it runs. */
 const PROMPT_BACKGROUND_ACTIVITY_READ_TIMEOUT = Duration.seconds(5);
+
+/** The agent failed to hand the prompt to its session, so its error does not answer the prompt. */
+function acpErrorReportsMissingSession(error: EffectAcpErrors.AcpRequestError): boolean {
+  const data = Predicate.isObject(error.data) ? Object.values(error.data) : [error.data];
+  // Not plain "unknown session": Antigravity says "Unknown session config option".
+  return [error.errorMessage, ...data].some(
+    (text) =>
+      typeof text === "string" &&
+      /\bsession(?: \S+)? (?:was )?not found\b|\bno session with id\b|\bunknown session ?id\b/iu.test(
+        text,
+      ),
+  );
+}
 
 /** Tool updates are excluded: the previous prompt's tools can still report their end. */
 function acpUpdateStartsReply(notification: EffectAcpSchema.SessionNotification): boolean {
@@ -9452,10 +9466,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             !(yield* Deferred.isDone(context.promptDispatched))
           )
             return;
-          if (
-            flavor.cancelAfterPromptStarts?.isStart(notification.update) === true ||
-            (context.outputConfirmsOpening && acpUpdateStartsReply(notification))
-          )
+          if (context.outputConfirmsOpening && acpUpdateStartsReply(notification))
             yield* confirmOpeningPrompt(context);
         });
         // The client offers a suggestion only while its run is the thread's latest completed run,
@@ -12756,6 +12767,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         !interrupted &&
                         !sessionLost &&
                         agentAnswered &&
+                        !acpErrorReportsMissingSession(error.success) &&
                         error.success.code !== -32800,
                     },
                   ).pipe(

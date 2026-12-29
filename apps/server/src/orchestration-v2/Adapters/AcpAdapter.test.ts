@@ -4152,20 +4152,51 @@ describe("AcpAdapter", () => {
     { reply: "refusal", confirms: true },
     { reply: "error", confirms: true },
     { reply: "lost session error", confirms: false },
+    { reply: "missing session error", confirms: false },
+    { reply: "missing session details", confirms: false },
+    { reply: "missing session field", confirms: false },
+    { reply: "unknown session id", confirms: false },
+    { reply: "unknown session option", confirms: true },
     { reply: "lost", confirms: false },
   ])("knows whether the agent took a prompt from its $reply", ({ reply, confirms }) =>
     Effect.gen(function* () {
       const receipts: Array<string> = [];
       const answered = yield* Deferred.make<void>();
       const acp = yield* openAcpHarness({
-        flavor: { restartRuntimeAfterPromptError: () => reply === "lost session error" },
+        flavor: {
+          restartRuntimeAfterPromptError: () => reply === "lost session error",
+          // Kiro's Stop marker also accepts late updates, so it must not confirm delivery.
+          cancelAfterPromptStarts: { isStart: () => true, bound: "2 seconds" },
+        },
         runtime: {
           onPrompt: Effect.fnUntraced(function* (_payload, _options, controller) {
             if (reply === "refusal") return { stopReason: "refusal" as const };
             if (reply === "error")
               return yield* EffectAcpErrors.AcpRequestError.internalError("Quota used up");
             if (reply === "lost session error")
-              return yield* EffectAcpErrors.AcpRequestError.internalError("Session not found");
+              return yield* EffectAcpErrors.AcpRequestError.internalError(
+                "Session lock unavailable",
+              );
+            if (reply === "missing session error")
+              return yield* acpRequestError({ code: -32002, message: "Session abc not found" });
+            if (reply === "missing session details")
+              return yield* EffectAcpErrors.AcpRequestError.internalError("Internal error", {
+                details: "Session not found: abc",
+              });
+            if (reply === "missing session field")
+              return yield* EffectAcpErrors.AcpRequestError.invalidParams("Invalid params", {
+                session_id: "Session not found",
+              });
+            if (reply === "unknown session id")
+              return yield* acpRequestError({
+                code: -32002,
+                message: "Resource not found: Unknown sessionId: abc",
+              });
+            if (reply === "unknown session option")
+              return yield* acpRequestError({
+                code: -32602,
+                message: "Unknown session config option: model",
+              });
             if (reply === "lost") return yield* acpTransportError("Reply lost after delivery");
             yield* controller.emitSessionUpdate(
               reply === "text"
