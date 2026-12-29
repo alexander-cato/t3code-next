@@ -96,7 +96,7 @@ export function SideChatSettingsRows() {
                 instanceEntries={entries}
                 modelOptionsByInstance={modelOptions}
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                triggerAriaLabel={gt`Side chat model`}
+                settingLabel={gt`Side chat model`}
                 {...(mixedModel
                   ? { triggerLabel: gt({ context: "values differ across targets" })`Mixed` }
                   : settings.sideChatModelSelection === null

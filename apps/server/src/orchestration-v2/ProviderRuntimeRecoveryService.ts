@@ -12,6 +12,7 @@ import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2RestartCancelledBackgroundWork,
+  type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   RESTART_PROMPT_UNCONFIRMED,
@@ -70,6 +71,8 @@ import {
   latestStartedRun,
   restartContinuationBlocked,
   neverStarted,
+  rosterTaskOfItem,
+  withRosterTask,
 } from "./RestartBackgroundNote.ts";
 
 export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRuntimeRecoveryError>()(
@@ -126,6 +129,28 @@ export class ProviderRuntimeRecoveryService extends Context.Service<
     readonly recover: Effect.Effect<ProviderRuntimeRecoverySummary, ProviderRuntimeRecoveryError>;
   }
 >()("t3/orchestration-v2/ProviderRuntimeRecoveryService") {}
+
+type ContinueRequest = Extract<
+  EffectOutbox.PendingOrchestrationEffectV2["request"],
+  { readonly type: "provider-runtime.continue" }
+>;
+
+/** Its continuation only reports lost background work, so it never retries a compaction. */
+function isSettledRun(run: OrchestrationV2Run): boolean {
+  return run.status === "completed" || run.status === "waiting";
+}
+
+/** An earlier restart already paused its runs, so its record is the only trace that they waited. */
+function restartQueue(
+  runs: OrchestrationV2ThreadProjection["runs"],
+  previous: ContinueRequest | undefined,
+) {
+  const unheldQueuedRunIds = [
+    ...(previous?.unheldQueuedRunIds ?? []),
+    ...runs.flatMap((run) => (run.status === "queued" && run.queueHeld !== true ? [run.id] : [])),
+  ];
+  return unheldQueuedRunIds.length > 0 ? { unheldQueuedRunIds } : {};
+}
 
 function nonterminalRuns(projection: ProjectionStore.ProjectionRuntimeRecoveryState) {
   return projection.runs.filter((run) => {
@@ -229,6 +254,15 @@ export const make = Effect.gen(function* () {
   const ids = yield* IdAllocator.IdAllocatorV2;
   const outbox = yield* EffectOutbox.EffectOutboxV2;
   const sql = yield* SqlClient.SqlClient;
+  const previousContinuation = Effect.fn("ProviderRuntimeRecoveryService.previousContinuation")(
+    (threadId: ThreadId, run: OrchestrationV2Run) =>
+      EffectOutbox.previousContinueRequest(outbox, run.restartContinuationOfRunId).pipe(
+        Effect.mapError(
+          (cause) => new ProviderRuntimeRecoveryError({ operation: "reconcile", threadId, cause }),
+        ),
+      ),
+  );
+
   // Turn publication can lag native acceptance. Rewind only after checking
   // durable turn history and the identity recorded before a protected send.
   const rewindUnacceptedRuns = Effect.fn("ProviderRuntimeRecoveryService.rewindUnacceptedRuns")(
@@ -569,19 +603,13 @@ export const make = Effect.gen(function* () {
         );
         if (work === undefined) return;
         const nativeId = item.nativeItemRef?.nativeId;
-        // The roster lists this shell too, by its own id or the item's: record it once, keeping its wait.
-        const rosterTask =
-          item.type === "command_execution" && nativeId != null
-            ? projection.providerThreads
-                ?.find((candidate) => candidate.id === awaitingId)
-                ?.pendingBackgroundTasks?.find(
-                  (task) => task.taskId === nativeId || task.nativeItemId === nativeId,
-                )
-            : undefined;
-        recordCancelledBackgroundWork(
-          awaitingId,
-          rosterTask?.awaited === true ? { ...work, awaited: true } : work,
+        // The roster can list this work too: record it once, keeping its wait.
+        const rosterTask = rosterTaskOfItem(
+          item,
+          projection.providerThreads?.find((candidate) => candidate.id === awaitingId)
+            ?.pendingBackgroundTasks ?? [],
         );
+        recordCancelledBackgroundWork(awaitingId, withRosterTask(work, rosterTask));
         if (nativeId != null) {
           cancelledBackgroundNativeIds.add(nativeId);
         }
@@ -1611,26 +1639,14 @@ export const make = Effect.gen(function* () {
           ? reserved.request.processLossCount
           : undefined;
       let processLossCount = reservedCount ?? (trigger === "shutdown" ? 0 : 1);
-      // Normal upgrades must not exhaust an unfinished turn's crash allowance.
-      if (
-        continuationRun?.restartContinuationOfRunId !== undefined &&
-        reservedCount === undefined &&
-        (trigger === "shutdown" ||
-          (continuationRun.status !== "completed" && continuationRun.status !== "waiting"))
-      ) {
-        processLossCount += yield* EffectOutbox.previousProcessLossCount(
-          outbox,
-          continuationRun.restartContinuationOfRunId,
-        ).pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProviderRuntimeRecoveryError({
-                operation: "reconcile",
-                threadId: projection.thread.id,
-                cause,
-              }),
-          ),
-        );
+      let waitingRuns: ReturnType<typeof restartQueue> = {};
+      if (continuationRun) {
+        const settled = isSettledRun(continuationRun);
+        const previous = yield* previousContinuation(projection.thread.id, continuationRun);
+        // Normal upgrades must not exhaust an unfinished turn's crash allowance.
+        if (reservedCount === undefined && (trigger === "shutdown" || !settled))
+          processLossCount += previous?.processLossCount ?? 0;
+        if (!settled) waitingRuns = restartQueue(queuedRuns, previous);
       }
       const effects: Array<EffectOutbox.PendingOrchestrationEffectV2> = continuationRun
         ? [
@@ -1648,6 +1664,7 @@ export const make = Effect.gen(function* () {
                 type: "provider-runtime.continue",
                 sourceRunId: continuationRun.id,
                 processLossCount,
+                ...waitingRuns,
               },
             },
           ]
@@ -1919,6 +1936,8 @@ export const make = Effect.gen(function* () {
             (yield* restartStopRequested(projections.getThreadRecords, current.thread, run))
           )
             return;
+          const previous = yield* previousContinuation(threadId, run);
+          const waitingRuns = isSettledRun(run) ? {} : restartQueue(projection.runs, previous);
           const commandId = CommandId.make(`command:restart-prepare:${run.id}`);
           yield* eventSink.writeWithEffects({
             commandId,
@@ -1932,10 +1951,8 @@ export const make = Effect.gen(function* () {
                   type: "provider-runtime.continue",
                   sourceRunId: run.id,
                   ...(monitor ? { cleanup: monitor.cleanup } : {}),
-                  processLossCount: yield* EffectOutbox.previousProcessLossCount(
-                    outbox,
-                    run.restartContinuationOfRunId,
-                  ),
+                  processLossCount: previous?.processLossCount ?? 0,
+                  ...waitingRuns,
                 },
               },
             ],

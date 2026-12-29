@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -73,13 +74,19 @@ export class DeliveryAttempts extends Context.Service<
 >()("t3code-relay/agentActivity/DeliveryAttempts") {}
 
 const SOURCE_JOB_CLAIM_LEASE_MINUTES = 10;
-export const DELIVERY_ATTEMPT_RETENTION_DAYS = 1;
+// A blocked run's alert has a stable job ID and no maximum age, so its claim must outlast the 10
+// minutes a job lives. Otherwise a host that republishes the same wait would ring again.
+const DELIVERY_ATTEMPT_RETENTION_DAYS = 1;
 export const DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE = 5_000;
-// Caps each cron run so draining the pre-retention backlog cannot monopolize the database.
-export const DELIVERY_ATTEMPT_PRUNE_MAX_BATCHES = 4;
+// Up to ~250k rows a run, so deletes stay ahead of inserts: a 20k cap let the table grow far past
+// its retention. Pauses spread the WAL; the limit ends a run before the next 5-minute cron.
+const PRUNE_BATCH_PAUSE_MS = 2_000;
+const PRUNE_TIME_LIMIT_MS = 2 * 60_000;
+// Batches normally take ~400 ms. A slow one means the database is busy; the next run resumes.
+const PRUNE_SLOW_BATCH_MS = 2_000;
 
 function insertValues(
-  input: DeliveryAttemptInput,
+  input: DeliveryAttemptInput & { readonly sourceJobId: string },
   id: string,
   createdAt: string,
 ): typeof relayDeliveryAttempts.$inferInsert {
@@ -91,7 +98,7 @@ function insertValues(
     threadId: input.threadId,
     deviceId: input.deviceId,
     kind: input.kind,
-    sourceJobId: input.sourceJobId ?? null,
+    sourceJobId: input.sourceJobId,
     tokenSuffix: input.token?.slice(-8) ?? null,
     apnsStatus: input.apnsStatus ?? null,
     apnsReason: input.apnsReason ?? null,
@@ -201,64 +208,80 @@ const make = Effect.gen(function* () {
     }),
     completeSourceJob: Effect.fn("relay.delivery_attempts.complete_source_job")(function* (input) {
       yield* Effect.annotateCurrentSpan({ "relay.delivery.job_id": input.sourceJobId });
-      // Keep the skipped attempt for diagnostics, but free its stable key if no send
-      // was attempted. A worker whose lease expired cannot release a successor's key.
-      yield* db
-        .update(relayDeliveryAttempts)
-        .set({
-          ...(input.releaseUnsent ? { sourceJobId: null } : {}),
-          apnsStatus: input.apnsStatus ?? null,
-          apnsReason: input.apnsReason ?? null,
-          apnsId: input.apnsId ?? null,
-          transportError: input.transportError ?? null,
-        })
-        .where(
-          and(
-            eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId),
-            eq(relayDeliveryAttempts.id, input.attemptId),
-          ),
-        )
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new DeliveryAttemptRecordPersistenceError({
-                operation: "complete-source-job",
-                sourceJobId: input.sourceJobId,
-                userId: null,
-                environmentId: null,
-                threadId: null,
-                deviceId: null,
-                kind: null,
-                cause,
-              }),
-          ),
-        );
+      const claimed = and(
+        eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId),
+        eq(relayDeliveryAttempts.id, input.attemptId),
+      );
+      // Free the stable key if no send was attempted, so a retry can claim it. A worker whose
+      // lease expired cannot release a successor's claim.
+      yield* (
+        input.releaseUnsent
+          ? db.delete(relayDeliveryAttempts).where(claimed)
+          : db
+              .update(relayDeliveryAttempts)
+              .set({
+                apnsStatus: input.apnsStatus ?? null,
+                apnsReason: input.apnsReason ?? null,
+                apnsId: input.apnsId ?? null,
+                transportError: input.transportError ?? null,
+              })
+              .where(claimed)
+      ).pipe(
+        Effect.mapError(
+          (cause) =>
+            new DeliveryAttemptRecordPersistenceError({
+              operation: "complete-source-job",
+              sourceJobId: input.sourceJobId,
+              userId: null,
+              environmentId: null,
+              threadId: null,
+              deviceId: null,
+              kind: null,
+              cause,
+            }),
+        ),
+      );
     }),
     pruneExpired: Effect.gen(function* () {
       const before = DateTime.formatIso(
         DateTime.subtract(yield* DateTime.now, { days: DELIVERY_ATTEMPT_RETENTION_DAYS }),
       );
       yield* Effect.annotateCurrentSpan({ "relay.delivery_attempts_prune.before": before });
+      const startedMs = yield* Clock.currentTimeMillis;
       let deleted = 0;
-      for (let batch = 0; batch < DELIVERY_ATTEMPT_PRUNE_MAX_BATCHES; batch += 1) {
+      let caughtUp = false;
+      while (true) {
+        const batchStartedMs = yield* Clock.currentTimeMillis;
         const rows = yield* db
           .delete(relayDeliveryAttempts)
           .where(
             inArray(
-              relayDeliveryAttempts.id,
+              relayDeliveryAttempts.sourceJobId,
               // The Worker's db is a proxy whose builders render as nothing inside another query.
               new QueryBuilder()
-                .select({ id: relayDeliveryAttempts.id })
+                .select({ sourceJobId: relayDeliveryAttempts.sourceJobId })
                 .from(relayDeliveryAttempts)
                 .where(lt(relayDeliveryAttempts.createdAt, before))
                 .limit(DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE),
             ),
           )
-          .returning({ id: relayDeliveryAttempts.id });
+          .returning({ sourceJobId: relayDeliveryAttempts.sourceJobId });
         deleted += rows.length;
-        if (rows.length < DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE) break;
+        caughtUp = rows.length < DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE;
+        const nowMs = yield* Clock.currentTimeMillis;
+        if (
+          caughtUp ||
+          nowMs - batchStartedMs >= PRUNE_SLOW_BATCH_MS ||
+          nowMs - startedMs >= PRUNE_TIME_LIMIT_MS
+        ) {
+          break;
+        }
+        yield* Effect.sleep(PRUNE_BATCH_PAUSE_MS);
       }
-      yield* Effect.annotateCurrentSpan({ "relay.delivery_attempts_prune.deleted": deleted });
+      yield* Effect.annotateCurrentSpan({
+        "relay.delivery_attempts_prune.deleted": deleted,
+        "relay.delivery_attempts_prune.caught_up": caughtUp,
+      });
       return deleted;
     }).pipe(
       Effect.mapError(

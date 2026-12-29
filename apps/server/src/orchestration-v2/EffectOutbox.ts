@@ -120,6 +120,8 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     sourceRunId: RunId,
     cleanup: Schema.optional(MonitorCleanup),
     monitorSource: Schema.optional(MonitorSource),
+    /** Queued runs only a restart paused, including those from earlier restarts of the same turn. */
+    unheldQueuedRunIds: Schema.optional(Schema.Array(RunId)),
     processLossCount: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
     /** Set when the provider process exited under a live server; absent means a server restart. */
     cause: Schema.optional(Schema.Literal("provider_exit")),
@@ -510,22 +512,16 @@ export class EffectOutboxV2 extends Context.Service<EffectOutboxV2, EffectOutbox
   "t3/orchestration-v2/EffectOutbox/EffectOutboxV2",
 ) {}
 
-/** A graceful update or an unaccepted start carries the previous crash budget forward. */
-export const previousProcessLossCount = (
-  outbox: Pick<EffectOutboxV2Shape, "get">,
-  source?: RunId,
-) =>
+/** The request that started a continuation run, whose crash budget and waiting runs carry forward. */
+export const previousContinueRequest = (outbox: Pick<EffectOutboxV2Shape, "get">, source?: RunId) =>
   source === undefined
-    ? Effect.succeed(0)
-    : outbox
-        .get(`effect:restart-continuation:${source}`)
-        .pipe(
-          Effect.map((row) =>
-            Option.isSome(row) && row.value.request.type === "provider-runtime.continue"
-              ? (row.value.request.processLossCount ?? 0)
-              : 0,
-          ),
-        );
+    ? Effect.undefined
+    : outbox.get(`effect:restart-continuation:${source}`).pipe(
+        Effect.map((row) => {
+          const request = Option.getOrUndefined(row)?.request;
+          return request?.type === "provider-runtime.continue" ? request : undefined;
+        }),
+      );
 
 type EffectRow = {
   readonly effect_id: string;

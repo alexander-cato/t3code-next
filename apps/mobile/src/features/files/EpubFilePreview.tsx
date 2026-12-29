@@ -3,7 +3,11 @@ import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 import { WebView } from "react-native-webview";
-import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
+import {
+  useContentBottomInset,
+  useContentTopInset,
+  useUnadjustedBottomInset,
+} from "../../components/ui/useBarInset";
 import { isPinnedTlsAddress } from "../../native/pinnedTlsAddress";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { ProtectedDocumentPreview } from "./ProtectedDocumentPreview";
@@ -18,7 +22,7 @@ export function EpubFilePreview(props: {
 }) {
   const gt = useGT();
   const header = useContentTopInset();
-  const bottom = useContentBottomInset();
+  const bottom = useContentBottomInset() + useUnadjustedBottomInset();
   const pinned = props.uri !== null && isPinnedTlsAddress(props.uri);
   const url = props.uri && !pinned ? epubPreviewUrl(props.uri, props.name) : null;
   const [failed, setFailed] = useState(false);

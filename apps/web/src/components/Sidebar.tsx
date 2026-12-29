@@ -475,6 +475,12 @@ type SidebarOptimisticDrop = {
   readonly group?: { readonly from: string | null; readonly to: ThreadGroup | null };
 };
 
+/** Stays in the section its rename began in, so a run or a settle does not take the typed title. */
+interface SidebarRenamingRow {
+  readonly key: string;
+  readonly section: SidebarSection;
+}
+
 interface SidebarThreadPartitionInput {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly scopedProjectKeys: ReadonlySet<string> | null;
@@ -485,6 +491,7 @@ interface SidebarThreadPartitionInput {
   readonly serverConfigs: ReadonlySet<EnvironmentId>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
+  readonly renamingRow: SidebarRenamingRow | null;
   readonly workingShelfEnabled: boolean;
   // Snooze wakes and the Working shelf's exit grace depend on the clock, so the
   // precise snooze-wake tick and the inbox tracker's expiry version are inputs:
@@ -597,6 +604,7 @@ function useSidebarThreads(input: {
   readonly serverConfigs: ReadonlySet<EnvironmentId>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
+  readonly renamingRow: SidebarRenamingRow | null;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly scratchProjectKeys: ReadonlySet<string>;
@@ -611,6 +619,7 @@ function useSidebarThreads(input: {
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
+    renamingRow,
     threads,
     delegatedUnderParent,
     scratchProjectKeys,
@@ -661,6 +670,7 @@ function useSidebarThreads(input: {
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
+    renamingRow,
     workingShelfEnabled,
     clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
@@ -771,6 +781,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     scratchProjectKeys,
     serverConfigs,
     optimisticDrop,
+    renamingRow,
     workingShelfEnabled,
   } = input;
   const preciseNow = new Date().toISOString();
@@ -789,6 +800,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     isWorking: inboxObservation.isWorking,
     inboxReturnAt: inboxObservation.returnedAt,
     sortSettled,
+    heldRow: renamingRow,
     overrideThread:
       optimisticDrop === null
         ? undefined
@@ -1216,6 +1228,7 @@ export default function Sidebar({
     renamingThreadRef !== null && canOperateRenamingThread
       ? scopedThreadKey(renamingThreadRef)
       : null;
+  const [renamingSection, setRenamingSection] = useState<SidebarSection>("active");
   const [renamingTitle, setRenamingTitle] = useState("");
   const renamingOriginalTitleRef = useRef("");
   const settlingThreadKeysRef = useRef(new Set<string>());
@@ -1235,6 +1248,8 @@ export default function Sidebar({
     /** The group the dragged thread would join or stay in. */
     readonly targetGroup: string | null;
     readonly contextDrag: boolean;
+    /** The pointer is on a project the thread can move to. */
+    readonly overProject: boolean;
     /** How far drop hints and a row turning into a card can reach past the list end. */
     readonly reach: number;
   } | null>(null);
@@ -1556,6 +1571,8 @@ export default function Sidebar({
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
+    renamingRow:
+      renamingThreadKey === null ? null : { key: renamingThreadKey, section: renamingSection },
     threads: listedThreads,
     delegatedUnderParent,
     scratchProjectKeys,
@@ -1723,6 +1740,11 @@ export default function Sidebar({
       settledThreads,
       loadedThreads: threads,
     });
+  // An archived, deleted or filtered row takes its editor along without a blur. End the rename, or
+  // the editor would take focus when the row returns.
+  if (renamingThreadKey !== null && !orderedThreadKeys.includes(renamingThreadKey)) {
+    setRenamingThreadRef(null);
+  }
   const pinnedByGroup = pinnedThreadsByGroup(threads);
   const groupPinTargets = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) =>
     threadGroupPinTargets(
@@ -2013,6 +2035,7 @@ export default function Sidebar({
   const startThreadRename = useStableCallback((threadRef: ScopedThreadRef, title: string) => {
     if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
     setRenamingThreadRef(threadRef);
+    setRenamingSection(sectionByThreadKey.get(scopedThreadKey(threadRef)) ?? "active");
     setRenamingTitle(title);
     renamingOriginalTitleRef.current = title;
   });
@@ -2283,7 +2306,10 @@ export default function Sidebar({
   };
 
   const isContextDrag = dragState?.contextDrag === true || dragState?.activeSection === "working";
-  const dragTargetSection = isContextDrag ? null : (dragState?.targetSection ?? null);
+  // Over a project that takes the thread, the lifted row goes home so it does not cover the project.
+  // The section labels stay, or the project would move away from the pointer.
+  const rowsAtRest = isContextDrag || dragState?.overProject === true;
+  const dragTargetSection = rowsAtRest ? null : (dragState?.targetSection ?? null);
   const showProjectMoveTarget = (row: HTMLElement | null) => {
     if (projectMoveRowRef.current === row) return;
     projectMoveRowRef.current?.removeAttribute("data-thread-move-over");
@@ -2336,8 +2362,10 @@ export default function Sidebar({
     ) {
       return null;
     }
+    // A lifted row can lie between the pointer and the project.
     const row = document
-      .elementFromPoint(point.x, point.y)
+      .elementsFromPoint(point.x, point.y)
+      .find((element) => element.closest("[data-project-drop]"))
       ?.closest<HTMLElement>("[data-project-drop]");
     if (!row) return null;
     const project = projectGroupsRef.current
@@ -2370,17 +2398,19 @@ export default function Sidebar({
   const moveThreadContextDrag = (point: { x: number; y: number }) => {
     // Search results cannot reorder, so their context preview starts inside the list.
     const contextDrag = searchResultsListRef.current !== null || pointerOutsideThreadList(point);
+    const projectMove = contextDrag ? null : resolveProjectMove(point);
+    const overProject = projectMove !== null;
     const scroll = dragScrollRef.current;
     const updateDragState = () =>
       setDragState((current) =>
-        current === null || current.contextDrag === contextDrag
+        current === null ||
+        (current.contextDrag === contextDrag && current.overProject === overProject)
           ? current
-          : { ...current, contextDrag },
+          : { ...current, contextDrag, overProject },
       );
     // The list regains the labels' room before the scroll back, or a short list clamps it.
     if (!contextDrag && scroll?.outside) flushSync(updateDragState);
     else updateDragState();
-    const projectMove = contextDrag ? null : resolveProjectMove(point);
     showProjectMoveTarget(projectMove?.row ?? null);
     if (!contextDrag) {
       if (scroll?.outside) {
@@ -2679,6 +2709,7 @@ export default function Sidebar({
       targetSection: activeSection,
       targetGroup: outlines.get(activeKey)?.group.id ?? null,
       contextDrag: false,
+      overProject: false,
       // Two labels, the hints, and a slim row turning into a card, less the space above the shelves
       // and the room the list gains for the labels.
       reach:
@@ -2872,7 +2903,7 @@ export default function Sidebar({
   };
 
   // Keep non-drag orders constant to preserve sorting strategy and row identity during streaming.
-  const sortableEnabled = dragState !== null && dragCategory !== undefined && !isContextDrag;
+  const sortableEnabled = dragState !== null && dragCategory !== undefined && !rowsAtRest;
   const draggedSettledOrder =
     dragState === null
       ? NO_DRAGGED_ORDER
@@ -4296,7 +4327,7 @@ export default function Sidebar({
               {showThreadList ? (
                 <DndContext
                   sensors={dndSensors}
-                  autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}
+                  autoScroll={rowsAtRest ? false : SIDEBAR_AUTO_SCROLL}
                   collisionDetection={dndCollisionDetection}
                   modifiers={dndModifiers}
                   onDragStart={handleThreadDragStart}
@@ -4356,7 +4387,7 @@ export default function Sidebar({
                             <MemoSortableThreadRow
                               key={threadKey}
                               sortableId={threadKey}
-                              contextDrag={isContextDrag}
+                              contextDrag={rowsAtRest}
                               sortableDisabled={
                                 renamingThreadKey === threadKey ||
                                 !draggableThreadKeys.has(threadKey) ||
@@ -4369,7 +4400,7 @@ export default function Sidebar({
                               }
                               followsGroupDrag={outline !== undefined && outline === draggedOutline}
                               dragInGroup={
-                                dragState?.activeKey === threadKey && !isContextDrag
+                                dragState?.activeKey === threadKey && !rowsAtRest
                                   ? dragState.targetSection !== "settled" &&
                                     dragState.targetGroup !== null
                                   : null
@@ -4525,7 +4556,7 @@ export default function Sidebar({
                                   canOperateThreads(pinTargets)
                                 }
                                 onPin={pinThreadGroup}
-                                contextDrag={isContextDrag}
+                                contextDrag={rowsAtRest}
                                 draggable={
                                   (item.section === "pinned" || item.section === "active") &&
                                   optimisticDrop === null

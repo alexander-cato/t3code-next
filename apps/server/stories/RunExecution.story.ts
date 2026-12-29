@@ -845,11 +845,34 @@ describe("Regressions: Run Execution", () => {
       const streamEndStory = Story.make({
         name: `run-execution-stream-eof-${String(continues)}`,
         continueThreadsAfterServerUpdate: continues,
+        responseStreamingMode: "paragraph",
       });
       return streamEndStory(
         Story.runningTurn(t1, "work"),
         Story.emit(Provider.turnRunning(t1, 100)),
         Story.emit(Provider.noWait(Provider.turnRunning(t1, 125))),
+        // Paragraph streaming shows the first paragraph and holds the rest back.
+        Story.emit(
+          Provider.assistantSnapshot(t1, {
+            id: "reply",
+            text: "Shown.\n\nHeld back",
+            streaming: true,
+          }),
+        ),
+        Story.emit(
+          Provider.turnItem(t1, {
+            id: "compaction",
+            type: "compaction",
+            driver: null,
+            status: "running",
+          }),
+        ),
+        Story.projection(t1, (p) => {
+          assert.deepEqual(
+            p.messages.filter((message) => message.streaming).map((message) => message.text),
+            ["Shown.\n\n"],
+          );
+        }),
         Story.emit(Provider.streamEnded(t1)),
         Story.call(Provider.interruptTurn, { threadId: t1 }),
         Story.succeed(Provider.interruptTurn),
@@ -865,6 +888,18 @@ describe("Regressions: Run Execution", () => {
           assert.equal(p.providerTurns[0]?.status, continues ? "cancelled" : "interrupted");
           assert.isTrue(
             p.providerThreads.every((providerThread) => providerThread.status === "idle"),
+          );
+          assert.deepEqual(
+            p.messages
+              .filter((message) => message.role === "assistant")
+              .map((message) => [message.text, message.streaming]),
+            [["Shown.\n\n", false]],
+          );
+          assert.deepEqual(
+            p.turnItems.flatMap((item) =>
+              item.type === "assistant_message" || item.type === "compaction" ? [item.status] : [],
+            ),
+            ["interrupted", "interrupted"],
           );
           assert.equal(p.messages.filter((message) => message.createdBy === "user").length, 1);
           // The continuation waits for the failed turn's rollback point.

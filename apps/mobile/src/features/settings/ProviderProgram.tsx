@@ -8,6 +8,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { type ReactNode, useRef, useState } from "react";
 
@@ -23,6 +24,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ProblemRow, useReasonAlert } from "./components/ProblemRow";
 import { SettingsSection } from "./components/SettingsSection";
 import type { SettingsTarget } from "./settings-environment-filter";
+import { pushSettingsPage } from "./settings-navigation";
 
 type Environment = Pick<SettingsTarget, "environmentId" | "label">;
 
@@ -57,7 +59,7 @@ const PROVIDER_VERSION_ICONS = {
   explain: "info.circle",
 } as const;
 
-/** One row that updates a provider whose version is behind or unsupported. */
+/** Updates a provider whose version is behind or unsupported, and links to what changed. */
 export function ProviderVersionSection({
   environment,
   provider,
@@ -71,6 +73,7 @@ export function ProviderVersionSection({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
   const showReason = useReasonAlert();
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider, COMMAND_OPTIONS);
   const { pending, error, run } = useCommandRunner(
@@ -82,7 +85,27 @@ export function ProviderVersionSection({
     { enabled, locked, dispatching: pending, error, environment: environment.label },
     m,
   );
-  if (row === null) return null;
+  const latestStatus = provider.compatibilityAdvisory?.latestVersionStatus;
+  const releaseNotes =
+    provider.versionAdvisory?.status === "behind_latest" &&
+    provider.versionAdvisory.latestVersion !== null &&
+    latestStatus !== "broken" &&
+    latestStatus !== "unsupported" ? (
+      <ListActionRow
+        icon="doc.text"
+        label={gt`What's new in ${{ provider: provider.displayName ?? provider.driver }}`}
+        onPress={() =>
+          pushSettingsPage(navigation, "SettingsProviderReleaseNotes", {
+            environmentId: environment.environmentId,
+            instanceId: provider.instanceId,
+            providerName: provider.displayName ?? provider.driver,
+          })
+        }
+      />
+    ) : null;
+  if (row === null) {
+    return releaseNotes === null ? null : <SettingsSection>{releaseNotes}</SettingsSection>;
+  }
   const { does, failure } = row;
   const update = (targetVersion: string | undefined) =>
     void run(() =>
@@ -117,6 +140,7 @@ export function ProviderVersionSection({
         problem={failure === null || does.kind !== "update" ? undefined : gt`Update failed`}
         onPress={press}
       />
+      {releaseNotes}
     </SettingsSection>
   );
 }
