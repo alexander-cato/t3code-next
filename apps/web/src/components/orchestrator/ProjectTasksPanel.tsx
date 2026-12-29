@@ -1,9 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
-import {
-  projectWorkPage,
-  projectWorkStateLabel,
-} from "@t3tools/client-runtime/orchestrator-presentation";
+import { projectWorkPage } from "@t3tools/client-runtime/orchestrator-presentation";
 import {
   startOfToday,
   workStanding,
@@ -16,6 +13,9 @@ import {
   type WorkNode,
   type WorkView,
   workViewNodes,
+  workFinishedCount,
+  workNodeLabel,
+  workNodeState,
 } from "@t3tools/client-runtime/project-work";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
@@ -409,7 +409,7 @@ function ProjectTasks({
               label={gt`Finished`}
               icon={<CheckIcon aria-hidden className="size-3" />}
               finished
-              count={String(view.done.length + view.otherOutcomes.length)}
+              count={workFinishedCount(view, !!closed.next, closed.pages.length > 0)}
               open={finishedOpen}
               onOpenChange={setFinishedOpen}
             >
@@ -538,7 +538,7 @@ export function WorkPane({
     ? "text-warning-foreground"
     : row.state === "blocked"
       ? "text-destructive-foreground"
-      : row.state === "working"
+      : workNodeState(node) === "working"
         ? "text-info-foreground"
         : "text-muted-foreground";
   return (
@@ -553,7 +553,7 @@ export function WorkPane({
             ? view.answers.length > 1
               ? gt`Needs you · ${{ index: at + 1 }} of ${{ total: view.answers.length }}`
               : gt`Needs you`
-            : projectWorkStateLabel(row, m)}
+            : workNodeLabel(node, m)}
         </p>
         <h3 aria-live="polite" dir="auto" className="wrap-anywhere font-semibold text-lg">
           {row.title}

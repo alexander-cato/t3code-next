@@ -50,6 +50,8 @@ import {
   workStanding,
   type WorkView,
   workViewNodes,
+  workFinishedCount,
+  workNodeLabel,
 } from "@t3tools/client-runtime/project-work";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectWorkCreation } from "@t3tools/client-runtime/orchestrator-presentation";
@@ -60,7 +62,7 @@ import {
   FoldGroup,
   GroupTitle,
   Prompt,
-  rowTone,
+  nodeTone,
   toneColor,
   WorkCard,
   WorkDetail,
@@ -409,7 +411,7 @@ function TaskPages({
           key="finished"
           label={m(msg("Finished"))}
           finished
-          count={String(view.done.length + view.otherOutcomes.length)}
+          count={workFinishedCount(view, closed.next !== null, closed.pages.length > 0)}
           open={finishedOpen}
           onOpenChange={(open) => setPlace({ ...place, finishedOpen: open })}
         >
@@ -605,9 +607,9 @@ export function WorkPane({
         <Text
           fontSize={size("footnote")}
           fontWeight="medium"
-          color={toneColor(theme, answer ? "need" : rowTone(row))}
+          color={toneColor(theme, answer ? "need" : nodeTone(node))}
         >
-          {answer ? m(msg("Needs you")) : projectWorkStateLabel(row, m)}
+          {answer ? m(msg("Needs you")) : workNodeLabel(node, m)}
         </Text>
         <Text fontSize={size("title")} fontWeight="bold" color={theme.foreground} numberOfLines={0}>
           {row.title}

@@ -1457,10 +1457,6 @@ const TASK_REASON_COPY = {
   "dependency-missing": msg("A task it depends on is unavailable"),
   "usage-reset": msg("Waiting for usage reset"),
   provider: msg("Usage limit reached"),
-  restart: msg("Restart needs confirmation"),
-  closed: msg("Closed without merging"),
-  cancelled: msg("Cancelled"),
-  interrupted: msg("Interrupted"),
   recovery: msg("Recovery attempts exhausted"),
   failed: STATUS_COPY.failed,
   agents: STATUS_COPY["agent-wait"],
@@ -1477,6 +1473,20 @@ const TASK_REASON_COPY = {
   plan: STATUS_COPY.plan,
   draft: STATUS_COPY.draft,
 } as const satisfies Record<NonNullable<ProjectTask["reason"]>, unknown>;
+
+const TASK_CAUSE_COPY = {
+  restart: msg("Restart needs confirmation"),
+  closed: msg("Closed without merging"),
+  cancelled: msg("Cancelled"),
+  interrupted: msg("Interrupted"),
+} as const;
+
+/** What the task itself reports, or undefined when only its state is known. */
+export function projectTaskCauseLabel({ cause, reason }: ProjectTask, m: M) {
+  if (cause && Object.hasOwn(TASK_CAUSE_COPY, cause))
+    return m(TASK_CAUSE_COPY[cause as keyof typeof TASK_CAUSE_COPY]);
+  return reason && projectTaskReasonLabel(reason, m);
+}
 
 export function projectTaskReasonLabel(reason: NonNullable<ProjectTask["reason"]>, m: M) {
   return m(TASK_REASON_COPY[reason]);
@@ -1508,8 +1518,9 @@ export function projectTaskDetails(item: ProjectTask, m: M): readonly string[] {
   ) {
     const wait = item.task.waitFor;
     if (wait === "external" || wait === "approval") parts.push(m(TASK_REASON_COPY[wait]));
-  } else if (item.reason && !(item.reason === "turn-ended" && item.state === "complete")) {
-    parts.push(m(TASK_REASON_COPY[item.reason]));
+  } else if (!(item.reason === "turn-ended" && item.state === "complete")) {
+    const cause = projectTaskCauseLabel(item, m);
+    if (cause) parts.push(cause);
   }
   if (item.snoozedUntil && item.state === "snoozed") {
     const at = DateTime.toDate(DateTime.makeUnsafe(item.snoozedUntil));
@@ -1968,7 +1979,7 @@ export function projectWorkPage(
     if (!current && !childRequest && receipt && !newerRun) continue;
     if (current && !current.queuedLaunch) {
       if (childRequest && current.state !== "needs-you") {
-        const { reason: _reason, ...rest } = current;
+        const { reason: _reason, cause: _cause, ...rest } = current;
         if (!included("needs-you")) rows.delete(threadId);
         else rows.set(threadId, { ...rest, state: "needs-you" });
       }

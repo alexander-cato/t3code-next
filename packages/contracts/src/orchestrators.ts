@@ -242,10 +242,6 @@ export const ProjectTask = Schema.Struct({
       "dependency-missing",
       "usage-reset",
       "provider",
-      "restart",
-      "closed",
-      "cancelled",
-      "interrupted",
       "recovery",
       "failed",
       "agents",
@@ -263,6 +259,11 @@ export const ProjectTask = Schema.Struct({
       "draft",
     ]),
   ),
+  /**
+   * A more exact reason, read before `reason`. Released clients reject a page whose `reason` they
+   * do not know, so new values go here as open text.
+   */
+  cause: Schema.optionalKey(Schema.String),
   snoozedUntil: Schema.optionalKey(IsoDateTime),
   /** When the reported stage began. Absent for inferred stages and older threads. */
   since: Schema.optionalKey(IsoDateTime),

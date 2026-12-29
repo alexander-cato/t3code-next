@@ -12,7 +12,6 @@ import {
   type ProjectWorkCreation,
   projectWorkPage,
   projectTaskStateLabel,
-  projectWorkStateLabel,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import {
   initialWorkBrowse,
@@ -26,6 +25,8 @@ import {
   workStanding,
   type WorkView,
   workViewNodes,
+  workFinishedCount,
+  workNodeLabel,
 } from "@t3tools/client-runtime/project-work";
 import {
   type ProjectTaskCursor,
@@ -64,7 +65,7 @@ import {
   AnswerBlock,
   FoldGroup,
   Prompt,
-  rowTone,
+  nodeTone,
   WORK_TONE_CLASS,
   WorkDetail,
   WorkRow,
@@ -453,7 +454,7 @@ function TaskPages({
           <FoldGroup
             label={gt`Finished`}
             finished
-            count={String(view.done.length + view.otherOutcomes.length)}
+            count={workFinishedCount(view, closed.next !== null, closed.pages.length > 0)}
             open={finishedOpen}
             onOpenChange={(open) => setPlace({ ...place, finishedOpen: open })}
           >
@@ -612,7 +613,7 @@ export function WorkPane({
   const answer = view.answers.find(({ tasks }) =>
     tasks.some((task) => task.threadId === row.threadId),
   );
-  const tone: WorkTone = answer ? "need" : rowTone(row);
+  const tone: WorkTone = answer ? "need" : nodeTone(node);
   return (
     <ScrollView
       {...fieldAnchor}
@@ -624,7 +625,7 @@ export function WorkPane({
     >
       <View className="gap-1">
         <Text textRole="footnote" className={cn("font-t3-medium", WORK_TONE_CLASS[tone])}>
-          {answer ? gt`Needs you` : projectWorkStateLabel(row, m)}
+          {answer ? gt`Needs you` : workNodeLabel(node, m)}
         </Text>
         <Text accessibilityRole="header" textRole="title" className="text-foreground">
           {row.title}

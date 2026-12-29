@@ -146,6 +146,7 @@ export function taskStatus(
   readonly state: State;
   readonly nextAction: string;
   readonly reason?: NonNullable<ProjectTask["reason"]>;
+  readonly cause?: string;
   readonly recover?: boolean;
   readonly pullRequest?: ThreadPullRequestLink;
 } {
@@ -204,7 +205,7 @@ export function taskStatus(
   if (shell.status === "failed" && shell.lastErrorCode === RESTART_PROMPT_UNCONFIRMED)
     return {
       state: "blocked",
-      reason: "restart",
+      cause: "restart",
       nextAction: "Check the last run and authorization.",
     };
   if (shell.status === "failed" && shell.lastErrorClass === "usage_limit")
@@ -552,6 +553,16 @@ export function projectTask(
   const deliveredAt = latestDelivery(row.task, links);
   const stageStartedAt =
     stage?.key === shell.stage && stage?.key === reported ? row.stageStartedAt : null;
+  const cause =
+    state !== "stopped"
+      ? state === status.state
+        ? status.cause
+        : undefined
+      : interrupted
+        ? shell.status
+        : closed && shell.status !== "failed"
+          ? "closed"
+          : undefined;
   const finishedAt =
     state === "complete" || state === "stopped" || state === "archived"
       ? shell.settledAt
@@ -594,18 +605,13 @@ export function projectTask(
     ...(delivery ? { delivery } : {}),
     ...(state === "queued" && row.held
       ? { reason: "held" }
-      : state === "stopped" && shell.status === "cancelled"
-        ? { reason: "cancelled" }
-        : state === "stopped" && shell.status === "interrupted"
-          ? { reason: "interrupted" }
-          : (state === "stopped" || (state === "blocked" && !status.reason)) &&
-              shell.status === "failed"
-            ? { reason: "failed" }
-            : state === "stopped" && closed
-              ? { reason: "closed" }
-              : status.reason && (state === status.state || (state === "blocked" && problem))
-                ? { reason: status.reason }
-                : {}),
+      : (state === "stopped" || (state === "blocked" && !status.reason)) &&
+          shell.status === "failed"
+        ? { reason: "failed" }
+        : status.reason && (state === status.state || (state === "blocked" && problem))
+          ? { reason: status.reason }
+          : {}),
+    ...(cause ? { cause } : {}),
     ...(state === "snoozed" && shell.snoozedUntil
       ? { snoozedUntil: DateTime.formatIso(shell.snoozedUntil) }
       : {}),

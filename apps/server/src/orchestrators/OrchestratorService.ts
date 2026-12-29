@@ -2089,9 +2089,10 @@ export const make = Effect.fnUntraced(function* ({
     const shells = yield* pageShells([...ids]);
     const reviews = candidates.flatMap(({ threadId, reviewOf, ownerThreadId }) => {
       if (!reviewOf || !ownerThreadId) return [];
-      const links = shells
-        .get(threadId)
-        ?.pullRequests?.filter((pr) => pr.reviewTarget && pr.source === "agent");
+      const shell = shells.get(threadId);
+      // Clients group only a running review, and matching reads every agent of its lead.
+      if (!shell || !isAgentBusy(shell)) return [];
+      const links = shell.pullRequests?.filter((pr) => pr.reviewTarget && pr.source === "agent");
       return links?.length === 1
         ? [{ owner: ownerThreadId, reviewer: threadId, target: links[0]! }]
         : [];
@@ -2195,9 +2196,11 @@ export const make = Effect.fnUntraced(function* ({
         includeGlobal: true,
         ...(input.finishedSince
           ? { group: "finished" as const }
-          : !query && !input.deliveredSince && !input.state
-            ? { group: "open" as const }
-            : {}),
+          : input.state
+            ? { group: projectTaskGroup(input.state) }
+            : !query && !input.deliveredSince
+              ? { group: "open" as const }
+              : {}),
       },
       canWriteSourceControl,
     );

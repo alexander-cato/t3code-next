@@ -11,6 +11,7 @@ import {
   type WorkAnswer,
   workAgents,
   workFact,
+  workNodeState,
   type WorkFactContext,
   type WorkNode,
   type WorkPrompt,
@@ -200,12 +201,14 @@ const TONE_BY_STATE = {
   working: "working",
 } as const satisfies Partial<Record<ProjectWorkRow["state"], WorkTone>>;
 
-export const rowTone = (row: ProjectWorkRow): WorkTone =>
-  successful(row)
+export const nodeTone = (node: WorkNode): WorkTone => {
+  const state = workNodeState(node);
+  return successful(node.row)
     ? "finished"
-    : row.state in TONE_BY_STATE
-      ? TONE_BY_STATE[row.state as keyof typeof TONE_BY_STATE]
+    : state in TONE_BY_STATE
+      ? TONE_BY_STATE[state as keyof typeof TONE_BY_STATE]
       : "waiting";
+};
 
 function useTaskStages(environmentId: EnvironmentId, row: ProjectWorkRow) {
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
@@ -224,7 +227,7 @@ export function WorkRow({
   readonly node: WorkNode;
   readonly tone?: WorkTone;
 }) {
-  const tone = given ?? rowTone(node.row);
+  const tone = given ?? nodeTone(node);
   const m = useMessages();
   const theme = useTheme();
   const size = useTextRoles();
@@ -243,7 +246,7 @@ export function WorkRow({
   const lively = tone === "working" || tone === "need" || tone === "blocked";
   const selected = select !== undefined && context.selectedThreadId === row.threadId;
   const open = !select && opened;
-  const under = description(context.tagged ? context.project : null, fact?.text);
+  const under = description(context.tagged && !node.follows ? context.project : null, fact?.text);
   return (
     <View>
       <View

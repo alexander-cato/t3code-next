@@ -23,6 +23,7 @@ import {
   type WorkPrompt,
   workProgress,
   workFact,
+  workNodeLabel,
   workStanding,
   workSummary,
   workTree,
@@ -164,10 +165,14 @@ it("states one fact from recorded state and never the plan's text", () => {
       deliveredAt: "2026-12-27T13:00:00.000Z",
       updatedAt: "2026-12-27T14:40:00.000Z",
     }),
+    row("restart", { state: "blocked", reason: "failed", cause: "restart" }),
+    row("newer", { state: "stopped", cause: "a later server's cause" }),
     row("asked", { state: "needs-you", reason: "question", task: plan({}) }),
     row("plain", { task: plan({}) }),
   ];
   expect(fact(rows, "build")).toBe("Building · 12m");
+  expect(fact(rows, "restart")).toBe("Restart needs confirmation");
+  expect(fact(rows, "newer")).toBe("Stopped");
   expect(fact(rows, "checks")).toBe("Checks on #312 · 3 of 5");
   expect(fact(rows, "unwatched")).toBe("Checks on #312");
   expect(fact(rows, "limit")).toMatch(/^Usage resets /);
@@ -266,9 +271,12 @@ it("only folds a visible one-hop review with no independent action or dependent"
     reviewOf: author.threadId,
     agents: [codex],
   });
-  const active = workView([author, reviewer], [], "", mSource);
-  expect(active.waitingCount).toBe(0);
-  expect(active.working[0]?.helpers).toEqual([reviewer]);
+  for (const reason of ["review", "checks"] as const) {
+    const active = workView([{ ...author, reason }, reviewer], [], "", mSource);
+    expect(active.waitingCount).toBe(0);
+    expect(active.working[0]?.helpers).toEqual([reviewer]);
+    expect(workNodeLabel(active.working[0]!, mSource)).toBe("Working");
+  }
   const independent: ProjectWorkRow[][] = [
     [reviewer],
     [author, { ...reviewer, reviewOf: reviewer.threadId }],

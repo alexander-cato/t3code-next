@@ -41,6 +41,7 @@ import {
   ownThreadPullRequests,
   type ProjectStanding,
   projectStandingKey,
+  projectTaskCauseLabel,
   projectTaskReasonLabel,
   projectTaskStateLabel,
   projectWorkStateLabel,
@@ -480,13 +481,24 @@ export interface WorkNode {
   readonly helpers: ReadonlyArray<ProjectWorkRow>;
   readonly kids: ReadonlyArray<WorkNode>;
   /** How it follows the row it hangs under. */
-  readonly follows?: "next" | "then" | "dependency";
+  readonly follows?: "next" | "then" | "answer" | "dependency";
   readonly directDependents?: number;
   readonly needsYou?: true;
 }
 
 const isFinished = ({ state }: ProjectWorkRow) =>
   state === "complete" || state === "stopped" || state === "archived";
+/** An idle task with a review running counts as working. */
+export const workNodeState = ({ row, helpers }: WorkNode): ProjectTaskState =>
+  helpers.length && !isLoud(row) ? "working" : row.state;
+
+export function workNodeLabel(node: WorkNode, m: M) {
+  const state = workNodeState(node);
+  return state === node.row.state
+    ? projectWorkStateLabel(node.row, m)
+    : projectTaskStateLabel(state, m);
+}
+
 const isLoud = ({ state }: ProjectWorkRow) => state === "needs-you" || state === "blocked";
 
 /**
@@ -533,7 +545,8 @@ export function workTree(
       reviewers.has(row.threadId) ||
       !(
         target.state === "working" ||
-        ((target.state === "waiting" || target.state === "ready") && target.reason === "review")
+        ((target.state === "waiting" || target.state === "ready") &&
+          (target.reason === "review" || target.reason === "checks"))
       )
     )
       continue;
@@ -588,7 +601,7 @@ export function workTree(
       const [node] = build(row, 0);
       const asks = row.state === "needs-you" || pinned.has(row.threadId);
       return asks
-        ? { ...node!, kids: node!.kids.map((kid) => ({ ...kid, follows: "dependency" as const })) }
+        ? { ...node!, kids: node!.kids.map((kid) => ({ ...kid, follows: "answer" as const })) }
         : node!;
     });
 }
@@ -680,6 +693,11 @@ export function workView(
     otherOutcomes: finished.filter((row) => !successful(row)).map(leaf),
     empty: rows.length === 0 && sections.answers.length === 0,
   };
+}
+
+/** Only the loaded page is counted, so more pages make it "40+" and later pages show no count. */
+export function workFinishedCount(view: WorkView, more: boolean, laterPage: boolean) {
+  return laterPage ? "" : `${view.done.length + view.otherOutcomes.length}${more ? "+" : ""}`;
 }
 
 export type WorkView = ReturnType<typeof workView>;
@@ -787,6 +805,7 @@ export function workFact(node: WorkNode, context: WorkFactContext): WorkFact | n
     return { text: m(msg({ context: "the task that starts next" })`Next`) };
   if (node.follows === "then")
     return { text: m(msg({ context: "the task after the next" })`Then`) };
+  if (node.follows === "answer") return { text: m(msg("After your answer")) };
   if (node.follows === "dependency" && !row.waitsOn?.length)
     return { text: m(msg("Another task")) };
   const ago = row.deliveredAt ? formatRelativeTimeLabel(row.deliveredAt, m, now) : null;
@@ -797,18 +816,14 @@ export function workFact(node: WorkNode, context: WorkFactContext): WorkFact | n
     case "blocked": {
       const text =
         number === undefined
-          ? row.reason
-            ? projectTaskReasonLabel(row.reason, m)
-            : projectWorkStateLabel(row, m)
+          ? (projectTaskCauseLabel(row, m) ?? projectWorkStateLabel(row, m))
           : row.reason === "checks-failed"
             ? m(msg`Checks failed on #${{ number }}`)
             : row.reason === "conflicts"
               ? m(msg`Conflicts on #${{ number }}`)
               : row.reason === "changes-requested"
                 ? m(msg`Changes requested on #${{ number }}`)
-                : row.reason
-                  ? projectTaskReasonLabel(row.reason, m)
-                  : projectWorkStateLabel(row, m);
+                : (projectTaskCauseLabel(row, m) ?? projectWorkStateLabel(row, m));
       return { text, bad: true };
     }
     case "working": {
@@ -836,7 +851,7 @@ export function workFact(node: WorkNode, context: WorkFactContext): WorkFact | n
     case "stopped":
     case "archived":
       return {
-        text: row.reason ? projectTaskReasonLabel(row.reason, m) : projectWorkStateLabel(row, m),
+        text: projectTaskCauseLabel(row, m) ?? projectWorkStateLabel(row, m),
       };
     case "snoozed":
       return {
@@ -889,9 +904,7 @@ export function workFact(node: WorkNode, context: WorkFactContext): WorkFact | n
   if (row.reason && row.reason in SHORT_REASON)
     return { text: m(SHORT_REASON[row.reason as keyof typeof SHORT_REASON]) };
   return {
-    text: row.reason
-      ? projectTaskReasonLabel(row.reason, m)
-      : (stageLabel(row, m) ?? projectWorkStateLabel(row, m)),
+    text: projectTaskCauseLabel(row, m) ?? stageLabel(row, m) ?? projectWorkStateLabel(row, m),
   };
 }
 
@@ -984,7 +997,7 @@ export function workSummary(node: WorkNode, context: WorkFactContext) {
     const elapsed = formatCompactRelativeTime(row.since, m, now);
     parts.push(elapsed ? m(msg`${{ stage }} for ${{ elapsed }}.`) : stage);
   } else if (row.state === "needs-you") {
-    parts.push(row.reason ? projectTaskReasonLabel(row.reason, m) : projectWorkStateLabel(row, m));
+    parts.push(projectTaskCauseLabel(row, m) ?? projectWorkStateLabel(row, m));
   } else {
     const { follows: _, ...detail } = node;
     const fact = workFact(detail, context);

@@ -14,6 +14,7 @@ import {
   workPullRequest,
   successful,
   workFact,
+  workNodeState,
   type WorkFactContext,
   type WorkNode,
   type WorkPrompt,
@@ -315,12 +316,14 @@ const TONE_BY_STATE = {
   working: "working",
 } as const satisfies Partial<Record<ProjectWorkRow["state"], WorkTone>>;
 
-const rowTone = (row: ProjectWorkRow): WorkTone =>
-  successful(row)
+const nodeTone = (node: WorkNode): WorkTone => {
+  const state = workNodeState(node);
+  return successful(node.row)
     ? "finished"
-    : row.state in TONE_BY_STATE
-      ? TONE_BY_STATE[row.state as keyof typeof TONE_BY_STATE]
+    : state in TONE_BY_STATE
+      ? TONE_BY_STATE[state as keyof typeof TONE_BY_STATE]
       : "waiting";
+};
 
 /** One task: its stage, its title, the one fact about it and its agents. Chains hang under it. */
 export function WorkRow({
@@ -332,7 +335,7 @@ export function WorkRow({
   readonly node: WorkNode;
   readonly tone?: WorkTone;
 }) {
-  const tone = given ?? rowTone(node.row);
+  const tone = given ?? nodeTone(node);
   const gt = useGT();
   const m = useMessages();
   const id = useId();
@@ -396,7 +399,7 @@ export function WorkRow({
             >
               {row.title}
             </SharedTooltipTrigger>
-            {context.projectTag?.(row)}
+            {node.follows ? null : context.projectTag?.(row)}
           </span>
           {fact || agents.length ? (
             <span className="flex min-w-0 max-w-full shrink-0 items-center gap-1.5 text-muted-foreground text-xs @min-[21rem]:max-w-[50%]">
