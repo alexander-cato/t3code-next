@@ -65,6 +65,7 @@ import { useWrappedUnopened } from "../../state/wrapped-notice";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
+import { TurnUsage } from "./TurnUsage";
 import { UsageAccessCard } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
@@ -499,6 +500,15 @@ function UsageScreen(props: {
                         ) : null}
                       </UsageUpdating>
                     </>
+                  )}
+                  {selectedEnvironments.map((environment) =>
+                    !isPending && environment.isConnected ? (
+                      <TurnUsage
+                        key={environment.environmentId}
+                        environmentId={environment.environmentId}
+                        label={selectedEnvironments.length > 1 ? environment.label : null}
+                      />
+                    ) : null,
                   )}
                 </>
               )}

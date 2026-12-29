@@ -292,7 +292,6 @@ function SidebarRailButton({
   tooltip = label,
   isActive,
   tooltipSide,
-  badge,
   onClick,
 }: {
   readonly icon: ReactNode;
@@ -300,7 +299,6 @@ function SidebarRailButton({
   readonly tooltip?: ReactNode;
   readonly isActive: boolean;
   readonly tooltipSide: "right" | "bottom";
-  readonly badge?: ReactNode;
   readonly onClick: () => void;
 }) {
   return (
@@ -321,7 +319,6 @@ function SidebarRailButton({
         label={tooltip}
         side={tooltipSide}
       />
-      {badge}
     </SidebarMenuItem>
   );
 }
@@ -357,17 +354,6 @@ function SidebarInboxButton({
       tooltip={inboxTooltip}
       isActive={isActive}
       tooltipSide={tooltipSide}
-      badge={
-        needsYouCount > 0 ? (
-          <span
-            aria-hidden
-            data-testid="sidebar-rail-inbox-badge"
-            className="pointer-events-none absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-warning px-0.5 text-4xs leading-none font-semibold tabular-nums text-foreground dark:text-background"
-          >
-            {needsYouCount > 9 ? "9+" : needsYouCount}
-          </span>
-        ) : null
-      }
       onClick={onClick}
     />
   );

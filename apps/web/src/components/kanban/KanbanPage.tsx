@@ -186,7 +186,7 @@ export function KanbanPage() {
                 project={projectOf(thread.environmentId, thread.projectId)}
                 status={
                   awaitingUser
-                    ? { label: gt`Awaiting you`, tone: "attention" }
+                    ? { label: gt`Needs you`, tone: "attention" }
                     : { label: gt`Working`, tone: "working" }
                 }
               />
@@ -329,8 +329,8 @@ function ThreadCard(props: {
     );
   };
   const handleMove = async () => {
-    if (props.move === "settle") report(await settleThread(threadRef), gt`Failed to settle thread`);
-    else report(await unsettleThread(threadRef), gt`Failed to un-settle thread`);
+    if (props.move === "settle") report(await settleThread(threadRef), gt`Failed to finish thread`);
+    else report(await unsettleThread(threadRef), gt`Failed to reopen thread`);
   };
   return (
     <li className="group/card relative list-none">
@@ -380,7 +380,7 @@ function ThreadCard(props: {
       {props.move ? (
         <span className="absolute top-2 end-2 opacity-0 group-hover/card:opacity-100 has-focus-visible:opacity-100 pointer-coarse:opacity-100">
           <Button size="xs" variant="ghost" onClick={() => void handleMove()}>
-            {props.move === "settle" ? <T>Mark done</T> : <T>Reopen</T>}
+            {props.move === "settle" ? <T context="verb, thread action">Finish</T> : <T>Reopen</T>}
           </Button>
         </span>
       ) : null}

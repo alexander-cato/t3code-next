@@ -114,8 +114,11 @@ export function arrangeSidebarOrchestrators(input: {
     };
   });
   const scoped = allRows.filter(({ key }) => input.scopedProjectKeys?.has(key) !== false);
+  // The sidebar's Needs you row lists what waits on the user, so a project that needs them leads
+  // the group it would be in anyway instead of forming a second list of the same requests.
+  const needsYou = (row: SidebarOrchestratorRow) => row.status?.kind === "needs-you";
   const shelfOf = (row: SidebarOrchestratorRow) =>
-    projectShelf(row.status, input.standings.get(row.key), row.project);
+    needsYou(row) ? "working" : projectShelf(row.status, input.standings.get(row.key), row.project);
   let quietCount = 0;
   const short = scoped.filter(
     (row) =>
@@ -125,9 +128,11 @@ export function arrangeSidebarOrchestrators(input: {
       (row.threadRef !== null &&
         input.keptThreadKeys?.has(scopedThreadKey(row.threadRef)) === true),
   );
-  const shelves = projectShelves(input.showAll ? scoped : short, (row) => ({
-    shelf: shelfOf(row),
-  }));
+  const listed = input.showAll ? scoped : short;
+  const shelves = projectShelves(
+    [...listed.filter(needsYou), ...listed.filter((row) => !needsYou(row))],
+    (row) => ({ shelf: shelfOf(row) }),
+  );
   return {
     shelves,
     rows: shelves.flatMap(({ rows }) => rows),

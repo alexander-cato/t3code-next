@@ -7,6 +7,7 @@ import { mSource, msg, plural, part, type M } from "gt-i18n";
 import { threadNeedsUser } from "./state/inboxBuckets.ts";
 import type { EnvironmentThreadShell } from "./state/models.ts";
 import { isThreadWorking } from "./state/threadInbox.ts";
+import { NEEDS_YOU_LABEL } from "./threadStateCopy.ts";
 import { wikiLinkFor } from "./wikiLinks.ts";
 
 const EXCERPT_LENGTH = 200;
@@ -36,7 +37,7 @@ function recapStatus(thread: EnvironmentThreadShell): RecapStatus {
 function statusLabel(status: RecapStatus, resolve: M): string {
   switch (status) {
     case "waiting":
-      return resolve(msg("Waiting on you"));
+      return resolve(NEEDS_YOU_LABEL);
     case "running":
       return resolve(msg("Still running"));
     case "failed":

@@ -332,7 +332,6 @@ export function childThreadInputsTitle(
           sideChat: part`${select(
             { need },
             {
-              input: "Side chat needs input",
               approval: "Side chat needs approval",
               other: "Side chat needs you",
             },
@@ -340,7 +339,6 @@ export function childThreadInputsTitle(
           other: part`${select(
             { need },
             {
-              input: "Subagent needs input",
               approval: "Subagent needs approval",
               other: "Subagent needs you",
             },
@@ -356,7 +354,6 @@ export function childThreadInputsTitle(
         sideChat: part`${select(
           { need },
           {
-            input: part`${{ count: String(count) }} side chats need input`,
             approval: part`${{ count: String(count) }} side chats need approval`,
             other: part`${{ count: String(count) }} side chats need you`,
           },
@@ -364,7 +361,6 @@ export function childThreadInputsTitle(
         subagent: part`${select(
           { need },
           {
-            input: part`${{ count: String(count) }} subagents need input`,
             approval: part`${{ count: String(count) }} subagents need approval`,
             other: part`${{ count: String(count) }} subagents need you`,
           },
@@ -372,7 +368,6 @@ export function childThreadInputsTitle(
         other: part`${select(
           { need },
           {
-            input: part`${{ count: String(count) }} threads need input`,
             approval: part`${{ count: String(count) }} threads need approval`,
             other: part`${{ count: String(count) }} threads need you`,
           },

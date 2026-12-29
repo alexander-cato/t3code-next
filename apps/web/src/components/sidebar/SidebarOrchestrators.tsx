@@ -138,17 +138,8 @@ export function useSidebarOrchestrators(input: {
     const status = projectRowStatus(undefined, shell ? { shell } : null, {
       canWriteSourceControl: sourceControlWriters.has(row.ref.environmentId),
     });
-    const requests = arranged.allRows.reduce(
-      (count, project) =>
-        project.ref.environmentId === row.ref.environmentId && project.status?.kind === "needs-you"
-          ? count + project.status.count
-          : count,
-      status?.kind === "needs-you" ? status.count : 0,
-    );
-    return {
-      ...row,
-      status: requests > 0 ? { kind: "needs-you" as const, count: requests } : status,
-    };
+    // Each project's row and the Needs you row already show what its chats ask for.
+    return { ...row, status };
   });
   return {
     globalRows,

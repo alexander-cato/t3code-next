@@ -536,7 +536,7 @@ function projectedWorkEntry(
           title ??
           (item.questionAnswer
             ? resolve(msg("Answered questions"))
-            : resolve(msg("Input requested"))),
+            : resolve(msg("Question asked"))),
         ...(item.questionAnswer ? { questionAnswer: item.questionAnswer } : {}),
         toolData: item,
       };

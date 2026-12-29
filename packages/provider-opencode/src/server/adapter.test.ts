@@ -1572,6 +1572,10 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           ["interrupted", "failed"],
         );
         assert.isTrue(harness.requests().some((r) => r.kind === "file-read"));
+        assert.equal(
+          items.find((i) => i.type === "approval_request")?.nativeItemRef?.nativeId,
+          "part-read",
+        );
         assert.deepInclude(items.filter((i) => i.type === "assistant_message").at(-1), {
           text: "Tool results received",
           status: "completed",

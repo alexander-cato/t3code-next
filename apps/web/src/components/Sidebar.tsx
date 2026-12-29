@@ -2172,7 +2172,7 @@ export default function Sidebar({
           toastManager.add(
             stackedThreadToast({
               type: "error",
-              title: gt`Failed to settle thread`,
+              title: gt`Failed to finish thread`,
               description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
             }),
           );
@@ -2220,7 +2220,7 @@ export default function Sidebar({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt`Failed to un-settle thread`,
+            title: gt`Failed to reopen thread`,
             description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
           }),
         );
@@ -3085,7 +3085,7 @@ export default function Sidebar({
           settlingThreadKeysRef.current.add(activeKey);
           const navigateAfterSettle = planForwardNavigation(activeKey);
           if (navigateAfterSettle) departRouteThread(activeKey);
-          const settled = await run(settleThread(threadRef), gt`Failed to settle thread`).finally(
+          const settled = await run(settleThread(threadRef), gt`Failed to finish thread`).finally(
             () => settlingThreadKeysRef.current.delete(activeKey),
           );
           if (
@@ -3105,10 +3105,7 @@ export default function Sidebar({
         case "move-active":
           if (plan.unpin && !(await run(unpinThread(threadRef), gt`Failed to unpin thread`)))
             return;
-          if (
-            plan.unsettle &&
-            !(await run(unsettleThread(threadRef), gt`Failed to un-settle thread`))
-          )
+          if (plan.unsettle && !(await run(unsettleThread(threadRef), gt`Failed to reopen thread`)))
             return;
           if (plan.unsnooze && !(await run(unsnoozeThread(threadRef), gt`Failed to wake thread`)))
             return;
@@ -3359,7 +3356,7 @@ export default function Sidebar({
                 : []),
               {
                 id: "settle",
-                label: gt`Settle (${{ count: settlingThreads.length }})`,
+                label: gt`Finish (${{ count: settlingThreads.length }})`,
                 disabled: settlingThreads.length === 0 || !canOperateThreads(settlingThreads, true),
               },
               ...(markUnreadThreads.length > 0
@@ -4437,8 +4434,11 @@ export default function Sidebar({
                               jumpLabel={
                                 showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null
                               }
+                              // One machine is the same on every row, and says nothing there.
                               environmentLabel={
-                                environmentLabelById.get(thread.environmentId) ?? null
+                                environmentLabelById.size > 1
+                                  ? (environmentLabelById.get(thread.environmentId) ?? null)
+                                  : null
                               }
                               environmentMachine={
                                 environmentMachineById.get(thread.environmentId) ?? "server"
@@ -4731,8 +4731,11 @@ export default function Sidebar({
                                     workingThreads.length + snoozedThreads.length === 0 &&
                                       "mt-auto",
                                   )}
-                                  label={gt({ context: "sidebar section" })`Settled`}
+                                  label={gt({ context: "sidebar section" })`Finished`}
                                   count={settledCount}
+                                  // An empty shelf is only a place to drop a thread. It keeps its
+                                  // room, so the list does not move when a drag shows it.
+                                  hidden={settledCount === 0 && from === null}
                                   dragging={from !== null}
                                   isDropTarget={dragTargetSection === "settled"}
                                   toggle={{
@@ -4747,7 +4750,7 @@ export default function Sidebar({
                                 <SidebarSectionPlaceholder
                                   key="settled-placeholder"
                                   marker="settled-placeholder"
-                                  label={gt({ context: "sidebar section" })`Settled`}
+                                  label={gt({ context: "sidebar section" })`Finished`}
                                   showHint={
                                     from !== null &&
                                     (renderedSettledThreads.length === 0 ||
