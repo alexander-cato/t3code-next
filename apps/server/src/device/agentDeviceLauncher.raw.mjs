@@ -4,8 +4,17 @@ import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
-const { entry, bound, valueFlags, staleRuntime, node, platform, iosSimulator, simulator } =
-  __options__;
+const {
+  entry,
+  bound,
+  valueFlags,
+  staleRuntime,
+  node,
+  platform,
+  iosSimulator,
+  simulator,
+  crashReports,
+} = __options__;
 const refused = new Map([
   ["cdp", ["--platform", "--udid", "--config", "--session"]],
   ["connection", ["--platform", "--udid"]],
@@ -153,6 +162,126 @@ const valueOf = (flag) => {
   const index = options.indexOf(flag);
   return index >= 0 ? options[index + 1] : undefined;
 };
+// Each crash of the iOS test runner puts a macOS alert on the user's screen, and agent-device starts
+// another runner for the next command. A crash report is the only proof of a crash: failed commands,
+// timeouts and idle runners that exit leave none.
+const udid = informational || name === "close" ? undefined : valueOf("--udid");
+const reportNames = () => {
+  try {
+    return NodeFS.readdirSync(crashReports)
+      .filter(
+        (file) => file.startsWith("AgentDeviceRunnerUITests-Runner-") && file.endsWith(".ips"),
+      )
+      .sort()
+      .reverse();
+  } catch {
+    return [];
+  }
+};
+const installedAt = () => {
+  try {
+    return NodeFS.statSync(NodePath.resolve(entry, "../../../../.install-complete")).mtimeMs;
+  } catch {
+    return 0;
+  }
+};
+const readCrash = (report) => {
+  const file = NodePath.join(crashReports, report);
+  try {
+    // An updated agent-device builds a new runner, so earlier crashes no longer count.
+    if (NodeFS.statSync(file).mtimeMs < installedAt()) return undefined;
+    const text = NodeFS.readFileSync(file, "utf8");
+    if (!text.includes("SimDevice." + udid)) return undefined;
+    const { sharedCache, usedImages } = JSON.parse(text.slice(text.indexOf("\n") + 1));
+    return {
+      file,
+      cache: sharedCache?.uuid,
+      loader: usedImages?.find((image) => image.name === "dyld_sim")?.uuid,
+    };
+  } catch {
+    return undefined;
+  }
+};
+const findRuntime = () => {
+  try {
+    const list = JSON.parse(
+      NodeChildProcess.execFileSync("xcrun", ["simctl", "list", "-j", "devices", "runtimes"], {
+        encoding: "utf8",
+        maxBuffer: 32 * 1024 * 1024,
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 10_000,
+      }),
+    );
+    for (const [identifier, devices] of Object.entries(list.devices)) {
+      const device = devices.find((candidate) => candidate.udid === udid);
+      const runtime = list.runtimes.find((candidate) => candidate.identifier === identifier);
+      if (device && runtime) return { ...runtime, device: device.name };
+    }
+  } catch {}
+  return undefined;
+};
+let foundRuntime;
+const simulatorRuntime = () => {
+  if (foundRuntime === undefined) foundRuntime = findRuntime() ?? null;
+  return foundRuntime;
+};
+const uuidBytes = (uuid) => Buffer.from(uuid.replaceAll("-", ""), "hex");
+const cacheUuids = (runtimeRoot) => {
+  const dir = NodePath.join(runtimeRoot, "System/Library/Caches/com.apple.dyld");
+  try {
+    return NodeFS.readdirSync(dir)
+      .filter((file) => /^dyld_sim_shared_cache_[^.]+$/.test(file))
+      .map((file) => {
+        const fd = NodeFS.openSync(NodePath.join(dir, file), "r");
+        try {
+          // dyld_cache_header.uuid
+          const uuid = Buffer.alloc(16);
+          NodeFS.readSync(fd, uuid, 0, 16, 0x58);
+          return uuid;
+        } finally {
+          NodeFS.closeSync(fd);
+        }
+      });
+  } catch {
+    return [];
+  }
+};
+const sameRuntime = (crash) => {
+  const runtime = simulatorRuntime();
+  if (!runtime) return true;
+  const caches = crash.cache ? cacheUuids(runtime.runtimeRoot) : [];
+  if (caches.length > 0) return caches.some((uuid) => uuid.equals(uuidBytes(crash.cache)));
+  if (!crash.loader) return true;
+  try {
+    return NodeFS.readFileSync(NodePath.join(runtime.runtimeRoot, "usr/lib/dyld_sim")).includes(
+      uuidBytes(crash.loader),
+    );
+  } catch {
+    return true;
+  }
+};
+const reportCrash = (crash, dispatch) => {
+  const runtime = simulatorRuntime();
+  console.error(
+    "Error (RUNNER_CRASHED): The iOS test runner crashed on " +
+      (runtime
+        ? runtime.device + " (" + runtime.name + ", build " + runtime.buildversion + ")"
+        : "simulator " + udid) +
+      ". " +
+      dispatch +
+      " CCode will not start the runner on this simulator again, because each crash shows an alert on the user's screen. Do not retry. " +
+      "Next: tell the user, and use a simulator with another iOS version or ask them to update this iOS runtime. A beta runtime older than the installed Xcode can cause this. device_screenshot still works. " +
+      "Only the user may allow another try here, by moving the AgentDeviceRunnerUITests-Runner crash reports to the Trash. Do not move or delete them yourself. Newest: " +
+      crash.file,
+  );
+};
+const knownReports = udid && crashReports ? reportNames() : [];
+for (const report of knownReports) {
+  const crash = readCrash(report);
+  if (!crash || !sameRuntime(crash)) continue;
+  reportCrash(crash, "Not dispatched.");
+  process.exit(1);
+}
 const endpoint = () => {
   try {
     const url = new URL(
@@ -237,13 +366,35 @@ const clearSignalListeners = () => {
   for (const signal of forwardedSignals) process.off(signal, forwardSignal);
 };
 for (const signal of forwardedSignals) process.on(signal, forwardSignal);
+// agent-device may restart a crashed runner within one command. Ending the client cancels that.
+let crashed = false;
+const crashWatch =
+  udid && crashReports
+    ? setInterval(() => {
+        const crash = reportNames()
+          .filter((report) => !knownReports.includes(report))
+          .map(readCrash)
+          .find(Boolean);
+        if (!crash) return;
+        clearInterval(crashWatch);
+        crashed = true;
+        child.kill("SIGTERM");
+        reportCrash(crash, "The command may have reached the device.");
+      }, 500)
+    : undefined;
 child.on("error", (error) => {
   clearSignalListeners();
+  clearInterval(crashWatch);
   console.error(error.message);
   process.exitCode = 1;
 });
 child.on("exit", (code, signal) => {
   clearSignalListeners();
+  clearInterval(crashWatch);
+  if (crashed) {
+    process.exitCode = 1;
+    return;
+  }
   if (signal && platform !== "win32") {
     process.kill(process.pid, signal);
     return;
