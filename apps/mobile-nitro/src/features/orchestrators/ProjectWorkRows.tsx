@@ -194,7 +194,9 @@ export function WorkRow({
     : undefined;
   const state = projectWorkStateLabel(row, m);
   const progress =
-    tone === "blocked" && row.reason ? projectTaskReasonLabel(row.reason, m) : (stage ?? state);
+    tone === "blocked" && row.reason
+      ? projectTaskReasonLabel(row.reason, m, row.checksUnreported)
+      : (stage ?? state);
   const current =
     shell?.runtime?.providerInstanceId ?? shell?.modelSelection.instanceId ?? row.agents?.[0];
   const openChat = () =>
