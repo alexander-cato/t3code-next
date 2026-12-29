@@ -165,7 +165,9 @@ const valueOf = (flag) => {
 // Each crash of the iOS test runner puts a macOS alert on the user's screen, and agent-device starts
 // another runner for the next command. A crash report is the only proof of a crash: failed commands,
 // timeouts and idle runners that exit leave none.
-const udid = informational || name === "close" ? undefined : valueOf("--udid");
+// Closing and saving a simulator recording never start the runner, so both stay available.
+const stopsRecording = name === "record" && args[args.indexOf(name) + 1] === "stop";
+const udid = informational || name === "close" || stopsRecording ? undefined : valueOf("--udid");
 const reportNames = () => {
   try {
     return NodeFS.readdirSync(crashReports)
@@ -205,7 +207,7 @@ const readCrash = (report) => {
 const findRuntime = () => {
   try {
     const list = JSON.parse(
-      NodeChildProcess.execFileSync("xcrun", ["simctl", "list", "-j", "devices", "runtimes"], {
+      NodeChildProcess.execFileSync("xcrun", ["simctl", "list", "--json"], {
         encoding: "utf8",
         maxBuffer: 32 * 1024 * 1024,
         stdio: ["ignore", "pipe", "ignore"],

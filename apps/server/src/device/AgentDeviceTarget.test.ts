@@ -339,10 +339,10 @@ else console.log("dispatched");`,
           iosSimulator: true,
         }).pipe(Effect.provideService(HostProcess.Environment, { HOME: home }));
         const PATH = `${home}:${(yield* HostProcess.Environment).PATH ?? ""}`;
-        const run = (command: string) =>
+        const run = (...command: string[]) =>
           exec(
             process.execPath,
-            [path.join(path.dirname(launcher), "agent-device-launcher.mjs"), command],
+            [path.join(path.dirname(launcher), "agent-device-launcher.mjs"), ...command],
             { env: { PATH, HOME: home } },
           );
         const blocked = (text: string) => ({ code: 1, stderr: expect.stringContaining(text) });
@@ -356,6 +356,8 @@ else console.log("dispatched");`,
             blocked("Test iPhone (iOS 27.2, build 24B5084k). Not dispatched."),
           );
           await run("close");
+          await run("record", "stop");
+          await expect(run("record", "start")).rejects.toMatchObject({ code: 1 });
         });
         yield* setRuntime("11111111-2222-3333-4444-555555555555");
         yield* Effect.promise(() => run("press"));
