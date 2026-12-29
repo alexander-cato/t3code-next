@@ -1551,6 +1551,8 @@ it.effect("runs a second build only with room, keeping saved leases and output a
         for (const reading of [13.9, 12.9, null, 12.9]) {
           free = reading;
           yield* TestClock.adjust("1 minute");
+          // The poll may still be cleaning up. This pass reads the disk before it changes again.
+          yield* queue(undefined);
         }
         expect(warned).toEqual([a, b]);
         free = 5.5;
@@ -1563,6 +1565,7 @@ it.effect("runs a second build only with room, keeping saved leases and output a
         expect(yield* fs.exists(second.outputDir)).toBe(false);
         free = null;
         yield* TestClock.adjust("1 minute");
+        yield* queue(undefined);
         expect(warned).toEqual([a, b]);
         // The warning at b's floor must not use up the one at a's, even if the server stops between
         // sending a warning and saving it.
@@ -1580,6 +1583,7 @@ it.effect("runs a second build only with room, keeping saved leases and output a
     expect(warned).toEqual([a, b, a]);
     free = 20;
     yield* TestClock.adjust("1 minute");
+    yield* queue(undefined);
     free = 4;
     yield* queue(undefined);
     expect(warned).toEqual([a, b, a, a]);
@@ -1836,6 +1840,7 @@ it.effect("retries build output it cannot check or delete less and less often", 
         stderrInvalidUtf8: false,
       });
     const unchecked = yield* build(queue);
+    yield* write(`${unchecked.dir}/notes`);
     result = Effect.fail(
       new ProcessRunner.ProcessTimeoutError({
         command: "lsof",
@@ -1869,10 +1874,16 @@ it.effect("retries build output it cannot check or delete less and less often", 
     const pass = yield* Effect.forkChild(queue(undefined));
     yield* Deferred.await(checking);
     expect(yield* queue({ owner, input: { action: "list" } })).toMatchObject({ status: "listed" });
+    // Someone edits a file and closes it before the check gets to it.
+    yield* write(`${unchecked.dir}/notes`, "edited");
     yield* Deferred.succeed(checked, false);
     yield* Fiber.join(pass);
-    expect(yield* fs.exists(unchecked.dir)).toBe(false);
+    expect(yield* kept(queue, unchecked.dir)).toContain("changed while CCode was checking");
+    expect(yield* fs.readFileString(`${unchecked.dir}/notes`)).toBe("edited");
     openFiles.check = () => Effect.succeed(false);
+    clock.minutes += 60;
+    yield* queue(undefined);
+    expect(yield* fs.exists(unchecked.dir)).toBe(false);
 
     // Read-only folders go, and nothing they link to changes.
     const readOnly = yield* build(queue);
@@ -1910,7 +1921,29 @@ it.effect("retries build output it cannot check or delete less and less often", 
     clock.minutes += 1;
     yield* withDiskAt(`${mounted.dir}/disk`);
     expect(yield* kept(queue, mounted.dir)).toContain('mounted at "disk"');
-    clock.minutes += 2;
+    // A Linux bind mount has the same device number, so only the mount table shows it.
+    const withMountTable = (table: string | undefined) =>
+      fixture.withUnpatchedFs(
+        {
+          readFile: (async (file: string, encoding: "utf8") => {
+            if (file !== "/proc/self/mountinfo") return NodeFSP.readFile(file, encoding);
+            if (table === undefined) throw new Error("unreadable");
+            return table;
+          }) as typeof NodeFSP.readFile,
+        },
+        queue(undefined),
+      );
+    const mountAt = (dir: string) => `36 25 8:1 /cache ${dir} rw,relatime - ext4 /dev/sda1 rw\n`;
+    for (const [table, reason] of [
+      [mountAt(`${mounted.dir}/my\\040disk`), 'mounted at "my disk"'],
+      [mountAt(mounted.dir), "mounted at this folder"],
+      [undefined, "could not check"],
+    ] as const) {
+      clock.minutes += 60;
+      yield* withMountTable(table);
+      expect(yield* kept(queue, mounted.dir)).toContain(reason);
+    }
+    clock.minutes += 60;
     yield* queue(undefined);
     expect(yield* fs.exists(mounted.dir)).toBe(false);
   }).pipe(Effect.scoped, Effect.provide(layerSupport)),

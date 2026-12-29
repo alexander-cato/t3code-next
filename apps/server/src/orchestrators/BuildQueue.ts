@@ -10,6 +10,7 @@ import type {
   OrchestratorResourceResult,
 } from "@t3tools/contracts/orchestratorResources";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -21,7 +22,7 @@ import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { forkParked } from "../serverActivation.ts";
-import { unpatchedFs } from "../vcs/worktreeContentsWorker.ts";
+import { MOUNT_TABLE, parseMountPoints, unpatchedFs } from "../vcs/worktreeContentsWorker.ts";
 
 const Request = Schema.Struct({
   leaseId: Schema.String.check(Schema.isPattern(/^build-[a-f0-9-]{36}$/)),
@@ -175,7 +176,7 @@ type Left = { readonly reason: string; readonly retryAt?: number };
  * top level, the same names mean someone put their own work there. Also lists the folders that
  * must be made writable before their contents can be deleted.
  */
-const inspect = async (root: string) => {
+const inspect = async (root: string, platform: NodeJS.Platform) => {
   const fs = unpatchedFs().promises;
   const rootInfo = await fs.lstat(root, { bigint: true });
   const readOnly: Array<string> = [];
@@ -221,6 +222,16 @@ const inspect = async (root: string) => {
   };
   if ((await fs.lstat(NodePath.dirname(root), { bigint: true })).dev !== rootInfo.dev)
     return { reason: "Another disk is mounted at this folder.", changedAt, readOnly };
+  // A Linux bind mount has the folder's own device number, and deleting would empty what it shows.
+  const mounts = await fs.readFile(MOUNT_TABLE, "utf8").catch((error) => {
+    if (platform === "linux" || !missing(error)) throw error;
+    return "";
+  });
+  const mount = parseMountPoints(mounts).find((at) => `${at}/`.startsWith(`${root}/`));
+  if (mount !== undefined) {
+    const place = mount === root ? "this folder" : `"${NodePath.relative(root, mount)}"`;
+    return { reason: `Another folder is mounted at ${place}.`, changedAt, readOnly };
+  }
   if (isReadOnly(rootInfo)) readOnly.push(root);
   return { reason: await visit(root), changedAt, readOnly };
 };
@@ -258,6 +269,7 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
   const host = yield* HostResources.HostResources;
   const probes = yield* HostResources.HostSystemProbes;
   const hasOpenFiles = yield* BuildOpenFiles;
+  const platform = yield* HostProcess.Platform;
   const lock = yield* Semaphore.make(1);
   const sweepLock = yield* Semaphore.make(1);
   const file = path.join(config.stateDir, "build-queue.json");
@@ -379,18 +391,26 @@ export const makeBuildQueue = Effect.fn("BuildQueue.make")(function* () {
       const before = yield* check;
       if (before === "gone") return null;
       if (before === "replaced") return replaced;
-      const { reason, changedAt, readOnly } = yield* io(() => inspect(dir));
-      if (reason) return { reason };
-      if (output.foundAt !== undefined) {
-        const deleteAt = Math.max(output.foundAt, changedAt) + UNCLAIMED_MS;
-        if (deleteAt > now) return unclaimed(deleteAt);
-      }
+      const look = io(async () => {
+        const { reason, changedAt, readOnly } = await inspect(dir, platform);
+        const deleteAt =
+          output.foundAt === undefined ? now : Math.max(output.foundAt, changedAt) + UNCLAIMED_MS;
+        const left: Left | null = reason ? { reason } : deleteAt > now ? unclaimed(deleteAt) : null;
+        return { left, changedAt, readOnly };
+      });
+      const first = yield* look;
+      if (first.left) return first.left;
       const isOpen = yield* hasOpenFiles(dir, runner.run);
       if (isOpen === null) return { reason: "CCode could not tell whether its files are in use." };
       if (isOpen) return { reason: "A program has files in it open." };
+      // The check above can take a while, and it misses a file that was edited and closed again.
+      const last = yield* look;
+      if (last.left) return last.left;
+      if (last.changedAt !== first.changedAt)
+        return { reason: "Something in it changed while CCode was checking it." };
       if ((yield* check) !== "same") return replaced;
       return yield* io(async () => {
-        for (const folder of readOnly) await makeWritable(folder);
+        for (const folder of last.readOnly) await makeWritable(folder);
         await unpatchedFs().promises.rm(dir, { recursive: true });
       }).pipe(
         Effect.as(null),

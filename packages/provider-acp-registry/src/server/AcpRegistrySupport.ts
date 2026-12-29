@@ -35,6 +35,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
@@ -604,13 +605,14 @@ const layer = (options: AcpRegistryCatalogOptions) =>
 export const layerFromHost = Layer.merge(
   Layer.unwrap(
     Effect.gen(function* () {
-      const { paths, isBaseDirShared } = yield* ProviderHost.ProviderHost;
+      const { paths, isBaseDirShared, otherSettings } = yield* ProviderHost.ProviderHost;
       const path = yield* Path.Path;
       return layer({
         cacheDir: paths.providerStatusCacheDir,
         toolsDir: path.join(paths.baseDir, "tools"),
         // A host that cannot tell may share the tools with a running server.
         isToolsDirShared: isBaseDirShared ?? Effect.succeed(true),
+        otherSettings: otherSettings ?? Effect.succeed(null),
         // Beside the built-in driver's runtime temp, short for Windows' 260-character path limit.
         runtimeTempDir: path.join(paths.stateDir, "antigravity-tmp", "acp-registry"),
       });
@@ -626,6 +628,8 @@ export interface AcpRegistryCatalogOptions {
   readonly runtimeTempDir?: string;
   /** Whether another process may be running installs from `toolsDir`; old installs stay while it does. */
   readonly isToolsDirShared?: Effect.Effect<boolean>;
+  /** Settings of other servers that use `toolsDir`. No download is pruned when this is null. */
+  readonly otherSettings?: Effect.Effect<ReadonlyArray<unknown> | null>;
   readonly registryUrl?: string;
 }
 
@@ -1575,6 +1579,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
 
   // Every registry version installs into its own directory, so upgrades leave the old ones behind.
   const isToolsDirShared = input.isToolsDirShared ?? Effect.succeed(false);
+  const otherSettings = input.otherSettings ?? Effect.succeed([]);
   const installLeases = new Map<string, number>();
   const leaseInstall = (root: string) =>
     Effect.acquireRelease(
@@ -1641,6 +1646,51 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     }
   });
 
+  /**
+   * Where the commands and paths in provider settings lead, found the way a launch finds them. Null
+   * when a `PATH` is secret and not readable here, because a command on it can lead to any version.
+   */
+  const listConfiguredPaths = Effect.fn("AcpRegistryCatalog.listConfiguredPaths")(function* (
+    allSettings: ReadonlyArray<unknown>,
+  ) {
+    const commands: Array<readonly [string, NodeJS.ProcessEnv]> = [];
+    let isPathHidden = false;
+    const visit = (value: unknown, environment: NodeJS.ProcessEnv) => {
+      if (typeof value === "string") commands.push([value.trim(), environment]);
+      else if (Array.isArray(value)) for (const item of value) visit(item, environment);
+      else if (Predicate.isObject(value)) {
+        const own = { ...environment };
+        const variables = "environment" in value ? value.environment : undefined;
+        for (const variable of Array.isArray(variables) ? variables : []) {
+          if (typeof variable?.name !== "string") continue;
+          // A running server's own secrets keep the mark but have their value filled in.
+          const isHidden =
+            typeof variable.value !== "string" ||
+            variable.secret !== undefined ||
+            (variable.valueRedacted === true && variable.value === "");
+          if (!isHidden) own[variable.name] = variable.value;
+          else if (variable.name === "PATH") isPathHidden = true;
+        }
+        for (const item of Object.values(value)) visit(item, own);
+      }
+    };
+    for (const settings of allSettings)
+      if (Predicate.isObject(settings))
+        for (const key of ["providers", "providerInstances"])
+          visit((settings as Record<string, unknown>)[key], hostEnvironment);
+    if (isPathHidden) return null;
+    const found = new Set<string>();
+    for (const [command, environment] of commands) {
+      if (command.length === 0) continue;
+      const executable = yield* resolveExecutable(command, environment);
+      const real = yield* fileSystem
+        .realPath(executable ?? expandHomePath(command, homeDirectory))
+        .pipe(Effect.option);
+      if (Option.isSome(real)) found.add(real.value);
+    }
+    return Array.from(found);
+  });
+
   /** Registry downloads that a newer one replaced and no session, terminal or setting uses. */
   const listSupersededInstalls = Effect.fn("AcpRegistryCatalog.listSupersededInstalls")(function* (
     agentId: string,
@@ -1649,6 +1699,11 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     const agentRoot = path.join(installsDirectory, agentId);
     const realAgentRoot = yield* fileSystem.realPath(agentRoot);
     const targets = resolveAcpRegistryPlatformTargetCandidates(platformTarget);
+    // The index can name a version whose download failed. Until it is here, nothing is superseded.
+    const currentEntries = yield* fileSystem
+      .readDirectory(path.join(agentRoot, encodeURIComponent(currentVersion)))
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    if (!targets.some((target) => currentEntries.includes(target))) return [];
     const superseded = [];
     for (const version of yield* fileSystem.readDirectory(agentRoot)) {
       if (version === encodeURIComponent(currentVersion)) continue;
@@ -1678,13 +1733,21 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     const previous = superseded
       .filter(({ installs }) => installs.length > 0)
       .toSorted((left, right) => right.usedAt - left.usedAt)[0];
-    // Covers command overrides, also ones written with `~`.
-    const configured = encodeUnknownJson(yield* hostSettings.get).replaceAll("\\\\", "/");
+    const others = yield* otherSettings;
+    if (others === null) return [];
+    const allSettings = [yield* hostSettings.get, ...others];
+    // Covers command overrides, also ones written with `~`, and links to a download.
+    const configured = encodeUnknownJson(allSettings).replaceAll("\\\\", "/");
+    const configuredPaths = yield* listConfiguredPaths(allSettings);
+    if (configuredPaths === null) return [];
     return superseded.filter(
       (version) =>
         version !== previous &&
         version.installs.length + version.leftovers.length > 0 &&
         !configured.includes(`/${agentId}/${path.basename(version.versionRoot)}/`) &&
+        !configuredPaths.some((target) =>
+          target.startsWith(`${version.realVersionRoot}${path.sep}`),
+        ) &&
         !version.installs.some((target) => {
           const root = path.join(version.versionRoot, target);
           return installLeases.has(root) || openTerminalsByInstallRoot.has(root);

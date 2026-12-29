@@ -59,8 +59,9 @@ CCode keeps a build folder when:
 
 - An agent asked to keep it.
 - A program has files in it open.
-- It is tied to a Git worktree or repository outside it, or another disk is mounted in it.
+- It is tied to a Git worktree or repository outside it, or another disk or folder is mounted in it.
 - Its top level has something named `.git`, `worktree`, `worktrees`, `library`, `report`, `reports`, `userdata`, `backup`, `backups`, `snapshot`, `snapshots`, `vm`, `vms`, `devices` or `CoreSimulator`, a CleanShot capture, or a virtual machine or disk image (`.vmwarevm`, `.pvm`, `.utm`, `.avd` or `.sparsebundle`). Upper and lower case count the same, and these names have no effect deeper inside.
+- Something in it changed while CCode was checking it.
 - CCode cannot check or delete it. It tries again later, waiting longer each time.
 
 To check for open files, CCode uses `lsof`. Where that is missing, as on Windows, it deletes no build folders.

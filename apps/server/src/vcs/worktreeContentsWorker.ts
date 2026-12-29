@@ -8,6 +8,19 @@ export const unpatchedFs = () =>
   (process.getBuiltinModule("original-fs") as typeof NodeFS | undefined) ??
   process.getBuiltinModule("node:fs");
 
+export const MOUNT_TABLE = "/proc/self/mountinfo";
+export const parseMountPoints = (table: string) =>
+  table.split("\n").flatMap((line) => {
+    const mountPoint = line.split(" ")[4];
+    return mountPoint
+      ? [
+          mountPoint.replace(/\\([0-7]{3})/g, (_, octal: string) =>
+            String.fromCharCode(parseInt(octal, 8)),
+          ),
+        ]
+      : [];
+  });
+
 /**
  * Removes a worktree's folder, or puts it back. Everything first moves into a folder beside it,
  * which `mark` names so `undoStoppedRemoval` can finish for a killed worker. If a move fails, it
@@ -91,15 +104,10 @@ export function removeWorktreeContents(
   // Deleting it must not stop partway, so whatever would have refused to move refuses here.
   const moveWhole = (to: string) => {
     // A bind mount has the worktree's own device number, and deleting would empty the folder it shows.
-    const mounts = "/proc/self/mountinfo";
-    if (fs.existsSync(mounts)) {
+    if (fs.existsSync(MOUNT_TABLE)) {
       const root = `${fs.realpathSync(worktreePath)}/`;
-      for (const line of fs.readFileSync(mounts, "utf8").split("\n")) {
-        const mountPoint = line
-          .split(" ")[4]
-          ?.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8)));
-        if (mountPoint?.startsWith(root)) throw new Error(`'${mountPoint}' is a mount point`);
-      }
+      for (const mountPoint of parseMountPoints(fs.readFileSync(MOUNT_TABLE, "utf8")))
+        if (mountPoint.startsWith(root)) throw new Error(`'${mountPoint}' is a mount point`);
     }
     const { dev } = fs.lstatSync(worktreePath);
     // Setting the mode a path already has fails for an immutable or append-only one and for another

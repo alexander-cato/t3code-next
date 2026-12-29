@@ -18,7 +18,7 @@ CCode negotiates ACP v2 preview when supported and falls back to ACP v1 automati
 
 ## Installation and updates
 
-Registry agents run on your CCode server (including when accessed remotely) and install under `<t3-home>/tools/<agent-id>/<version>/` with SHA-256 verification when provided. CCode checks for Registry updates in the background and installs them on the next provider refresh. It keeps the previous downloaded version to go back to and removes older ones that no session, terminal, setting or running program uses. Where it cannot check for running programs, as on Windows or without `lsof`, it keeps them all. Set **Executable override** to use your own local binary instead.
+Registry agents run on your CCode server (including when accessed remotely) and install under `<t3-home>/tools/<agent-id>/<version>/` with SHA-256 verification when provided. CCode checks for Registry updates in the background and installs them on the next provider refresh. It keeps the previous downloaded version to go back to and removes older ones that no session, terminal, setting or running program uses. Where it cannot check for running programs, as on Windows or without `lsof`, or cannot read a secret `PATH` in the provider settings, it keeps them all. Set **Executable override** to use your own local binary instead.
 
 Enabled registry agents prepare automatically when the environment starts, including after importing settings. If a download fails, choose **Prepare agent** in the provider's settings to retry without removing its saved configuration. If an installed agent stops working, **Repair installation** downloads and installs it again.
 
