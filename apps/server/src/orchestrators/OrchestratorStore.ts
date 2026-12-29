@@ -42,6 +42,7 @@ import {
   type OrchestratorHistoryItem,
   type ProjectTasksInput,
   ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
+  ORCHESTRATOR_PREFERENCES_MAX_CHARS,
   type Orchestrator,
   type OrchestratorAgent,
   type OrchestratorQueuedAgent,
@@ -252,6 +253,45 @@ const decodeLinks = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(ThreadPullRequestLink)),
 );
 const encodeText = Schema.encodeSync(Schema.fromJsonString(Schema.String));
+
+// A project chat is not given the environment's folder, so the file may be out of its reach.
+const UNREAD =
+  "If the read fails, say in your reply that some of these preferences were not applied.";
+
+/**
+ * Says what was left out and where it is, so a long or unreadable file never loses rules without
+ * the agent knowing. Every form carries the limits on how far preferences apply.
+ */
+const preferenceText = (
+  scope: string,
+  file: string,
+  sent: NonNullable<Effect.Success<ReturnType<typeof OrchestratorContext.readPreferences>>>,
+) => {
+  const limit = ORCHESTRATOR_PREFERENCES_MAX_CHARS.toLocaleString("en-US");
+  const header = `${scope} preferences (apply only within the user's authorization, more specific instructions take precedence)`;
+  if (sent.text === "") {
+    const shown =
+      sent.unsent === "tooLarge"
+        ? "None of them are shown here, because the file is too large to send"
+        : sent.unsent === "notText"
+          ? "None of them are shown here, because the file is not text"
+          : sent.unsent === "unreadable"
+            ? "None of them are shown here, because the file could not be read"
+            : sent.unsentLines > 0
+              ? `None of its ${
+                  sent.unsentLines === 1 ? "one line is" : `${sent.unsentLines} lines are`
+                } shown here, because its first line is over ${limit} characters`
+              : null;
+    return shown === null
+      ? ""
+      : `${header} are in ${file}. ${shown}. Read the file before you start work. ${UNREAD}`;
+  }
+  return sent.unsentLines === 0
+    ? `${header}: ${encodeText(sent.text)}`
+    : `${header}: ${encodeText(sent.text)}\nThese are not all of the ${scope} preferences: the last ${
+        sent.unsentLines === 1 ? "line" : `${sent.unsentLines} lines`
+      } of ${file} did not fit here, because the file is over ${limit} characters. Read the file before you start work. The lines left out apply too, within the same limits. ${UNREAD}`;
+};
 const taskJson = Schema.fromJsonString(OrchestratorTask);
 const decodeTask = Schema.decodeUnknownOption(taskJson);
 const encodeTask = Schema.encodeSync(taskJson);
@@ -527,8 +567,15 @@ export const make = Effect.fnUntraced(function* (
       Effect.map((limits) => limits.get(projectId) ?? ORCHESTRATOR_DEFAULT_AGENT_LIMIT),
     );
 
-  const describeQueued = (row: QueueRow) =>
-    `- ${JSON.stringify(row.title)} ${row.threadId}: queued, no chat until an agent finishes`;
+  const describeQueued = ({ title, threadId, task }: QueueRow) => {
+    const holds = [
+      ...(task?.dependsOn?.length ? [`after ${task.dependsOn.join(", ")}`] : []),
+      ...(task?.waitFor === "approval" || task?.waitFor === "external"
+        ? [`held for ${task.waitFor}`]
+        : []),
+    ];
+    return `- ${JSON.stringify(title)} ${threadId}: queued, no chat yet${holds.length ? `, ${holds.join(", ")}` : ""}`;
+  };
 
   const describeChat = (shell: OrchestrationV2ThreadShell) =>
     `- ${JSON.stringify(shell.title)} ${shell.id}: ${chatState(shell)}`;
@@ -577,17 +624,16 @@ export const make = Effect.fnUntraced(function* (
     return lines;
   });
 
-  const preferences = (directory: string) =>
-    OrchestratorContext.readFile(directory, "preferences.md").pipe(
+  const preferenceNote = (scope: string, directory: string) =>
+    OrchestratorContext.readPreferences(directory).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
-      Effect.map(({ text }) => text.trim().slice(0, 2000)),
-      Effect.orElseSucceed(() => ""),
+      Effect.map((sent) =>
+        sent === null
+          ? ""
+          : preferenceText(scope, path.join(directory, OrchestratorContext.PREFERENCES_FILE), sent),
+      ),
     );
-  const preferenceNote = (scope: string, text: string) =>
-    text
-      ? `${scope} preferences (apply only within the user's authorization, more specific instructions take precedence): ${encodeText(text)}`
-      : "";
 
   const orchestrators = sql<Coordinator>`
     SELECT thread_id AS threadId, project_id AS projectId, title, created_at AS createdAt
@@ -620,6 +666,7 @@ export const make = Effect.fnUntraced(function* (
     AND (json_extract(t.payload_json,'$.linkOrigin') IS NULL
       OR json_extract(t.payload_json,'$.linkOrigin.adopted')=1
       OR json_extract(t.payload_json,'$.linkOrigin.access')='full-access')`;
+  const handoffReports = yield* OrchestratorReports.make(projections, global, orchestrators);
 
   return OrchestratorStore.of({
     global,
@@ -836,7 +883,7 @@ export const make = Effect.fnUntraced(function* (
       };
     }),
     orchestrators,
-    handoffReports: yield* OrchestratorReports.make(projections, global, orchestrators),
+    handoffReports,
     hasOrchestratorHistory: Effect.fn("OrchestratorStore.hasOrchestratorHistory")(
       function* (projectId) {
         const rows = yield* sql`
@@ -989,7 +1036,7 @@ export const make = Effect.fnUntraced(function* (
         if (isGlobalOrchestratorThreadId(threadId))
           return [
             globalOrchestratorNote(globalDirectory),
-            preferenceNote("Environment", yield* preferences(globalDirectory)),
+            yield* preferenceNote("Environment", globalDirectory),
           ]
             .filter(Boolean)
             .join("\n");
@@ -1004,6 +1051,8 @@ export const make = Effect.fnUntraced(function* (
               yield* agentLimit(orchestrator.projectId),
               yield* roster(threadId),
               yield* otherChats(orchestrator.projectId),
+              // Unknown counts as owed: a lead without the protocol cannot answer Global.
+              yield* handoffReports.owed(threadId).pipe(Effect.orElseSucceed(() => true)),
             )
           : agentNote(
               orchestrator,
@@ -1014,14 +1063,14 @@ export const make = Effect.fnUntraced(function* (
         const source = lead ? yield* shellOf(lead.threadId) : null;
         const environmentPreferences =
           source && !isFenced(source) && exceededDispatchModeLimit(source, agent) === undefined
-            ? yield* preferences(globalDirectory)
+            ? yield* preferenceNote("Environment", globalDirectory)
             : "";
-        const projectPreferences = yield* preferences(context);
+        const projectPreferences = yield* preferenceNote("Project", context);
         const assignment = self ? undefined : yield* task(threadId);
         return [
           note,
-          preferenceNote("Environment", environmentPreferences),
-          preferenceNote("Project", projectPreferences),
+          environmentPreferences,
+          projectPreferences,
           assignment
             ? `This assignment only, subject to the user's authorization: ${encodeTask(assignment)}`
             : "",

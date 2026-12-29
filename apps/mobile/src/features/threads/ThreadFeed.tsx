@@ -556,6 +556,9 @@ export interface ThreadFeedProps {
   readonly contentPresentation: ThreadContentPresentation;
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly activeWorkStartedAt: string | null;
+  /** A question or an approval is pending, so the live turn says Needs you and stops its timer. */
+  readonly awaitingUser?: ThreadFeedDisplay["awaitingUser"];
+  readonly heldCommandIds?: ThreadFeedDisplay["heldCommandIds"];
   readonly runlessWorkActive?: boolean;
   readonly listRef: RefObject<LegendListRef | null>;
   readonly freeze: SharedValue<boolean>;
@@ -2157,9 +2160,14 @@ function compactionLabel(
 function RunFoldWorking(props: {
   environmentId: EnvironmentId;
   startedAt: string;
+  /** Set while the turn waits on the user: shown in place of the timer, which stops. */
+  awaitingLabel: string | null;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
 }) {
-  const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(true));
+  const nowMs = toServerClock(
+    props.environmentId,
+    useVisibleSecondClock(props.awaitingLabel === null),
+  );
   const gt = useGT();
   const messages = useMessages();
   return (
@@ -2168,9 +2176,10 @@ function RunFoldWorking(props: {
       numberOfLines={1}
       className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
     >
-      {gt`Working for ${{
-        duration: formatWholeSecondsDuration(nowMs - Date.parse(props.startedAt), messages),
-      }}`}
+      {props.awaitingLabel ??
+        gt`Working for ${{
+          duration: formatWholeSecondsDuration(nowMs - Date.parse(props.startedAt), messages),
+        }}`}
     </Text>
   );
 }
@@ -2238,6 +2247,7 @@ function RunFoldButton({
           <RunFoldWorking
             environmentId={environmentId}
             startedAt={entry.workingSince}
+            awaitingLabel={entry.awaitingUser ? entry.label : null}
             rowSizing={rowSizing}
           />
         ) : (
@@ -2546,6 +2556,7 @@ function renderFeedEntry(
             <RunFoldWorking
               environmentId={props.environmentId}
               startedAt={entry.workingSince}
+              awaitingLabel={entry.awaitingUser ? entry.label : null}
               rowSizing={props.workRowSizing}
             />
           </View>
@@ -3698,6 +3709,8 @@ function useThreadFeedPresentation(
         revealedMessageId,
         windowsHost: props.windowsHost ?? false,
         cutOffRun: props.cutOffRun,
+        awaitingUser: props.awaitingUser,
+        heldCommandIds: props.heldCommandIds,
       },
       messages,
       locale,

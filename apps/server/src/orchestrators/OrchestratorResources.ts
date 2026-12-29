@@ -97,9 +97,7 @@ const candidates = Effect.fn("OrchestratorResources.candidates")(function* (
     return yield* invalid("Only a device reservation takes a hostId.");
   if (!deviceResource(kind)) {
     if (targets !== undefined)
-      return yield* invalid(
-        "Build and display share one slot each across this environment. Omit targets.",
-      );
+      return yield* invalid("The display is one slot across this environment. Omit targets.");
     return [{ resource: { kind }, warm: false, holders: [] }];
   }
   if (!targets?.length) return yield* invalid("Pass compatible targets from device_list.");
@@ -344,7 +342,7 @@ const make = Effect.gen(function* () {
           : release(owner, input, deviceAccess);
       if (input.kind === "build") {
         if (input.targets || input.hostId)
-          return yield* invalid("Build uses one slot. Omit targets and hostId.");
+          return yield* invalid("A build reservation takes no targets or hostId.");
         return yield* builds({ owner, input });
       }
       if (input.action === "list" && !input.kind) {

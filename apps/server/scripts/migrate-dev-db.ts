@@ -212,6 +212,7 @@ const RECOVERY_KIND_SET = {
   "delegated-completions": true,
   "delegated-workers": true,
   "unread-steers": true,
+  "open-goals": true,
 } satisfies Record<ProjectionStore.ProjectionRecoveryKind, true>;
 const RECOVERY_KINDS = Object.keys(
   RECOVERY_KIND_SET,

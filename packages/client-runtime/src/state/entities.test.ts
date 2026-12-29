@@ -441,6 +441,7 @@ describe("V2 client presentation", () => {
         requestId,
         requestKind: "command",
         createdAt: "2026-06-20T01:00:00.000Z",
+        runId: null,
         detail: "Allow command?",
         responseCapability: "not_resumable",
       },

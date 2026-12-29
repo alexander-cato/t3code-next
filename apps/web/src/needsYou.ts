@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/question-inbox";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { NEEDS_YOU_LABEL } from "@t3tools/client-runtime/thread-state-copy";
 import { msg, type Msg } from "gt-react";
 
 import { isLatestRunSettled } from "./session-logic";
@@ -33,7 +34,7 @@ export const NEEDS_YOU_REASON_LABELS: Record<NeedsYouReason, string | Msg> = {
   approval: msg({ context: "a thread waits for the user to approve an action" })`Approval`,
   input: msg({ context: "a thread waits for the user to answer a question" })`Question`,
   request: msg("Guest request"),
-  blocked: msg("Needs you"),
+  blocked: NEEDS_YOU_LABEL,
   worker: msg({ context: "a thread's delegated worker stopped making progress" })`Worker stuck`,
   plan: msg("Plan ready"),
   failed: msg({ context: "a thread's last run failed" })`Failed`,

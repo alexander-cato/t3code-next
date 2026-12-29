@@ -52,6 +52,8 @@ If a tracked task ends early, the lead can follow up with its owner within the s
 
 Agents can reserve a device, VM, exclusive display or heavy build slot across projects in the same environment. Reservations coordinate participating agents. They do not prevent unrelated programs from using the machine. Releasing a reservation leaves the resource running unless the agent also requests cleanup of a session it started.
 
+Build reservations are for native app builds, full test suites and packaged builds. Formatting, lint, scoped type checks and focused tests run without one. Builds start in the order they were requested. A second build can run beside the first when there is enough free disk for both to finish and the machine has processor time and memory to spare. Two native builds never overlap. When CCode can't measure the machine, as on Windows, one build runs at a time. If disk space runs low, every active build is told to pause.
+
 ## Task stages
 
 Each agent shows how far its task has come, such as **Building 3/7**, beside its current activity. The stages are Queued, Planning, Building, Testing, In review, Done and Released. Done reads **Merged** once the agent's pull request merges.
@@ -70,7 +72,7 @@ To correct a stage on web or desktop, open the agent's chat and choose a stage f
 
 Use **Context** in the global orchestrator for preferences that apply across this environment. Use the project orchestrator’s `preferences.md` for conventions specific to that project. Keep one-time constraints with the task. A preference never grants permission to merge, release or install a change.
 
-Each project also has a shared folder outside the repository. Agents use `notes.md` for the plan and progress, `workflows/` for repeatable steps, and `library/` for deliverables such as reports and specs. Read these files in the project’s **Context** view. You can edit them on web and desktop.
+Each project also has a shared folder outside the repository. The plan and progress live in the project's task list. The orchestrator keeps `notes.md` for standing decisions and architecture notes, `workflows/` for repeatable steps, and `library/` for deliverables such as reports and specs. Read these files in the project’s **Context** view. You can edit them on web and desktop.
 
 ## Start over
 

@@ -708,7 +708,10 @@ describe("OrchestratorWorkspace", () => {
       await expect
         .element(dialog.getByRole("heading", { name: "Needs you · 1", exact: true }))
         .toBeVisible();
-      await expect.element(dialog.getByRole("button", { name: /Skip for now/ })).toBeDisabled();
+      // One item has nothing to skip to, so the dialog offers no way to step.
+      await expect
+        .element(dialog.getByRole("button", { name: /Skip for now/ }))
+        .not.toBeInTheDocument();
       await expect.element(dialog.getByText("Message delivery was not confirmed.")).toBeVisible();
       await expect
         .element(
@@ -1417,7 +1420,7 @@ describe("OrchestratorWorkspace", () => {
 
     workspace.dispatch.mockReturnValueOnce(Effect.fail(rejected()));
     await userEvent.click(screen.getByRole("button", { name: `Finish ${idleAgent.title}` }));
-    await expect.element(page.getByText("Could not finish thread")).toBeVisible();
+    await expect.element(page.getByText("Failed to finish thread")).toBeVisible();
     expect(workspace.dispatched("thread.settle")).toMatchObject([{ threadId: idleAgent.id }]);
 
     await userEvent.click(

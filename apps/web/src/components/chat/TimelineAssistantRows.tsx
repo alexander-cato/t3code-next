@@ -523,7 +523,7 @@ export function HtmlRenderTimelineRow({
 
 export function McpAppTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "mcp-app" }> }) {
   const ctx = use(TimelineRowCtx);
-  const { awaitingUser } = use(TimelineRowActivityCtx);
+  const { requestOpen } = use(TimelineRowActivityCtx);
 
   return (
     <div className="min-w-0 px-1">
@@ -536,7 +536,7 @@ export function McpAppTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "
         revision={row.revision}
         app={row.mcpApp}
         onSendMessage={ctx.onSendAppMessage}
-        awaitingUser={awaitingUser}
+        awaitingUser={requestOpen}
         onFullscreenChange={(fullscreen) => ctx.onAppFullscreenChange(row.id, fullscreen)}
       />
     </div>

@@ -457,8 +457,8 @@ export function useManagedChatActions(
             action === "wake"
               ? gt`Failed to wake thread`
               : action === "reopen"
-                ? gt`Could not reopen thread`
-                : gt`Could not finish thread`,
+                ? gt`Failed to reopen thread`
+                : gt`Failed to finish thread`,
           description: formatEnvironmentQueryError(result.cause, messages),
         }),
       );

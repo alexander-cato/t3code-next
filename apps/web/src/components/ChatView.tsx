@@ -1,4 +1,5 @@
 import { deriveAvailableRevertTurnCounts } from "@t3tools/client-runtime/state/thread-rewind";
+import { deriveTranscriptWait } from "@t3tools/client-runtime/state/thread-requests";
 import { openWork } from "./orchestrator/orchestratorPanelStore";
 import {
   isWorkSurface,
@@ -1815,6 +1816,24 @@ export default function ChatView(props: ChatViewProps) {
     composerRef,
     setThreadError,
   });
+  const transcriptHolds = useAtomValue(
+    environmentThreadDetails.transcriptHoldsAtom(routeThreadDetailRef),
+  );
+  // Separate from the composer's question and the inbox: only what stops this run counts.
+  const transcriptWait = deriveTranscriptWait({
+    requests: serverPendingRequests,
+    runId: activeActivityRun?.runId,
+    secretCards: transcriptHolds.secretCards,
+  });
+  // Any request with a card in this chat, whoever asked: a full-screen app must not cover it.
+  // Background work that waits on the user and a subagent's question have no card here.
+  const requestOpen =
+    activePendingApproval !== null ||
+    activePendingUserInput !== null ||
+    activeThreadShell?.hasPendingApprovals === true ||
+    activeThreadShell?.source.pendingRuntimeRequest?.kind === "user_input" ||
+    (activeThreadShell?.pendingDecisionCount ?? 0) > 0 ||
+    activeThreadShell?.pendingSubagentRequest === "approval";
   const [heldApprovalRequestIds, setHeldApprovalRequestIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -4749,18 +4768,10 @@ export default function ChatView(props: ChatViewProps) {
                   isWorking={isWorking && !hideLiveProgress}
                   runlessWorkActive={runlessWorkStartedAt !== null}
                   isCompacting={isCompacting && !backgroundReport}
-                  awaitingUser={
-                    activePendingApproval !== null
-                      ? "approval"
-                      : activePendingUserInput !== null ||
-                          // A secret request has no runtime request; the shell carries it.
-                          activeThreadShell?.hasPendingUserInput === true
-                        ? "input"
-                        : null
-                  }
-                  awaitingRequestId={
-                    activePendingApproval?.requestId ?? activePendingUserInput?.requestId ?? null
-                  }
+                  awaitingUser={transcriptWait?.kind ?? null}
+                  awaitingRequestId={transcriptWait?.requestId ?? null}
+                  heldCommandIds={transcriptHolds.heldCommandIds}
+                  requestOpen={requestOpen}
                   activeTurnStartedAt={hideLiveProgress ? null : activeWorkStartedAt}
                   providerStartingLabel={
                     providerStartingRun?.providerStartingLabelMsg
@@ -5284,7 +5295,9 @@ export default function ChatView(props: ChatViewProps) {
                   {...(draftId ? { draftId } : {})}
                   composerDraftTarget={composerDraftTarget}
                   activeProjectName={activeProject?.title}
-                  activeProjectScripts={activeProject ? activeProjectScripts : undefined}
+                  activeProjectScripts={
+                    activeProject && !activeProject.isScratch ? activeProjectScripts : undefined
+                  }
                   preferredScriptId={
                     activeProject ? (lastInvokedScriptByProjectId[activeProject.id] ?? null) : null
                   }

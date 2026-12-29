@@ -31,6 +31,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
+import { appGoalId } from "../../src/orchestration-v2/AppGoal.ts";
 import { clip } from "./Match.ts";
 import { StepFailed } from "./Report.ts";
 
@@ -96,6 +97,22 @@ const queuedRunId = (
 
 const orFail = <A>(value: A | undefined, message: string): Effect.Effect<A, StepFailed> =>
   value === undefined ? Effect.fail(new StepFailed({ message })) : Effect.succeed(value);
+
+const limitedRun = Effect.fn("Story.limitedRun")(function* (
+  projection: OrchestrationV2ThreadProjection,
+) {
+  const run = projection.runs.findLast((candidate) => candidate.status === "failed");
+  const resetAt = projection.turnItems.findLast(
+    (item) => item.type === "error" && item.runId === run?.id,
+  );
+  return {
+    runId: yield* orFail(run?.id, `${projection.thread.id} has no failed run`),
+    resetAt: yield* orFail(
+      resetAt?.type === "error" ? (resetAt.failure.resetAt ?? undefined) : undefined,
+      `${projection.thread.id} has no usage limit with a reset time`,
+    ),
+  };
+});
 
 const delegatedTask = (
   projection: OrchestrationV2ThreadProjection,
@@ -279,6 +296,86 @@ export const Thread = {
         },
         options,
       );
+    }),
+  }),
+
+  /** The agent's report, from its running turn, on the goal CCode keeps. */
+  reportGoal: (
+    threadId: ThreadId,
+    type: "achieve" | "block",
+    note: string,
+    goalId?: string | (() => string),
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `goal ${type} ${quote(note)}`,
+    threadId,
+    build: Effect.fn("Story.Thread.reportGoal")(function* (ctx, tid) {
+      const projection = yield* projectionOf(ctx.orchestrator, tid);
+      const runId = yield* orFail(
+        activeRunId(projection),
+        `Thread.reportGoal: ${tid} has no run to report from`,
+      );
+      return {
+        type: "thread.goal.update" as const,
+        commandId: ctx.nextCommandId("goal"),
+        threadId: tid,
+        change: {
+          type,
+          runId,
+          note,
+          goalId:
+            (typeof goalId === "function" ? goalId() : goalId) ??
+            appGoalId(projection.thread.goal ?? {}),
+        },
+      };
+    }),
+  }),
+
+  /** Schedules the continuation that runs once the limit on the last run resets. */
+  armLimitResume: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "resume when the usage limit resets",
+    threadId,
+    build: Effect.fn("Story.Thread.armLimitResume")(function* (ctx, tid) {
+      const { runId, resetAt } = yield* limitedRun(yield* projectionOf(ctx.orchestrator, tid));
+      return {
+        type: "thread.metadata.update" as const,
+        commandId: ctx.nextCommandId("limit-arm"),
+        threadId: tid,
+        limitRecovery: { runId, resetAt, autoResume: true, snooze: false },
+      };
+    }),
+  }),
+
+  /** What the recovery worker sends: at the reset, or at once on another account. */
+  limitResume: (threadId: ThreadId, switchTo?: ModelSelection): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: switchTo === undefined ? "usage limit reset" : `switch to ${switchTo.instanceId}`,
+    threadId,
+    build: Effect.fn("Story.Thread.limitResume")(function* (ctx, tid) {
+      const projection = yield* projectionOf(ctx.orchestrator, tid);
+      const { runId } = yield* limitedRun(projection);
+      const requestId = projection.thread.limitRecovery?.requestId;
+      return {
+        ...dispatchMessage(
+          ctx,
+          tid,
+          "limit-resume",
+          "Continue where you left off.",
+          { type: "start_immediately" },
+          {
+            createdBy: "agent",
+            creationSource: "server",
+            ...(switchTo === undefined ? {} : { modelSelection: switchTo }),
+          },
+        ),
+        usageLimitContinuationOfRunId: runId,
+        ...(switchTo === undefined
+          ? requestId === undefined
+            ? {}
+            : { usageLimitRecoveryRequestId: requestId }
+          : { usageLimitSwitchAccountName: switchTo.instanceId }),
+      };
     }),
   }),
 
@@ -739,6 +836,38 @@ export const Thread = {
       }),
   }),
 
+  /** Ends a watch the way PullRequestWatchReactor does when the agent merged or closed it itself. */
+  endPrWatchSilently: (threadId: ThreadId, number: number): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `endPrWatchSilently (#${number})`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.flatMap(projectionOf(ctx.orchestrator, tid), (projection) => {
+        const link = (projection.thread.pullRequests ?? []).find(
+          (candidate) =>
+            candidate.host === "github.com" &&
+            candidate.repository === "pingdotgg/t3code" &&
+            candidate.number === number &&
+            candidate.watch !== undefined,
+        );
+        if (link === undefined || link.watch === undefined) {
+          return Effect.fail(
+            new StepFailed({ message: `${tid} has no active watch on pull request #${number}` }),
+          );
+        }
+        return Effect.succeed({
+          type: "thread.pull-request-watch.sync" as const,
+          commandId: ctx.nextCommandId("end-pr-watch"),
+          threadId: tid,
+          host: link.host,
+          repository: link.repository,
+          number: link.number,
+          startedAt: link.watch.startedAt,
+          watch: null,
+        });
+      }),
+  }),
+
   visit: (threadId: ThreadId): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "thread.visit",
@@ -776,6 +905,35 @@ export const Thread = {
         type: "thread.archive",
         commandId: ctx.nextCommandId("archive"),
         threadId: tid,
+      }),
+  }),
+
+  setInteractionMode: (
+    threadId: ThreadId,
+    interactionMode: ProviderInteractionMode,
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `interaction mode ${interactionMode}`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.interaction-mode.set",
+        commandId: ctx.nextCommandId("interaction-mode"),
+        threadId: tid,
+        interactionMode,
+      }),
+  }),
+
+  dismissQuestion: (threadId: ThreadId, requestId: string): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `dismiss question ${requestId}`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.user-input.dismiss",
+        commandId: ctx.nextCommandId("dismiss"),
+        threadId: tid,
+        requestId: RuntimeRequestId.make(requestId),
       }),
   }),
 

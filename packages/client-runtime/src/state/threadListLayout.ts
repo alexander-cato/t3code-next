@@ -571,7 +571,7 @@ function snoozeBlockedReason(thread: EnvironmentThreadShell) {
     thread.pendingSubagentRequest != null ||
     (request != null && request.kind !== "user_input")
   ) {
-    return msg("This thread is waiting on you. Respond to the pending request before snoozing it.");
+    return msg("This thread needs you. Respond to the pending request before snoozing it.");
   }
   if ((thread.pendingGuestMessageCount ?? 0) > 0) {
     return msg("A guest sent this thread a message. Review it before snoozing the thread.");

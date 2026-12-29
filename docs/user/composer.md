@@ -222,12 +222,26 @@ such as `.claude/skills`, are not managed here.
 
 ## Goals
 
-Send `/goal <criteria>` (for example, `/goal all tests in packages/api pass`) so the agent keeps working toward it. Codex, Claude, and OpenCode 2.2.5+ keep a native goal across turns; other providers get the objective as an instruction in the current turn.
+Send `/goal <criteria>` (for example, `/goal all tests in packages/api pass`) so the agent keeps working toward it. Write the goal as an outcome the agent can check, since it starts turns on its own until the goal is met.
+
+Codex, Claude, OpenCode 2.2.5+, and recent Antigravity versions run goals themselves. An external OpenCode server needs version 2.2.5 or later because it cannot report completion to CCode. Switching to an external OpenCode server pauses a goal CCode keeps. Switch back to resume it, or set a new native goal there.
+
+For providers without native goals that can report completion, CCode keeps the goal on the thread:
+
+- After each turn that ends well, CCode starts another one. It waits for queued messages, open questions, background work, delegated tasks, and watched pull requests. If that wait ends without another turn, CCode checks the goal again.
+- The goal ends when the agent reports it achieved. It stops as blocked when the agent reports a blocker three turns in a row, and pauses after 25 automatic turns. The goal row shows the agent's last report and why a goal paused.
+- Stopping the agent pauses the goal. So does a failed turn, Plan mode, or a held message queue. Send `/goal resume` to continue.
+- After a server restart, goals continue only if **Continue after restart** is enabled. Any recovery turn goes first. If recovery cannot continue, the goal pauses and shows Resume instead of starting fresh work.
+- A usage limit stops the goal until you resume it, or until CCode continues the thread after the reset or on another account.
+- You can send messages while a goal is active. The agent answers, then goes back to the goal.
+- The goal stays on the thread when you switch providers, unless you set a new one there. Before starting a goal CCode keeps, clear any active native goal with its original provider. Forks and delegated tasks start without their parent's goal.
+
+Commands:
 
 - `/goal` shows the current goal; `/goal clear` removes it.
-- Codex and OpenCode support `/goal pause` and `/goal resume` (stopping pauses the goal).
+- `/goal pause` and `/goal resume` work on Codex, OpenCode, and goals CCode keeps. The goal row above the composer has the same controls.
 - On Claude, stopping ends the current turn but keeps the goal active for your next message.
-- Sending a new goal or `/goal resume` while working interrupts the current turn unless queued; `/goal clear` and `/goal pause` interrupt only when the agent is actively working on the goal.
+- Sending a new goal or `/goal resume` while working interrupts the current turn unless queued; `/goal clear` and `/goal pause` interrupt only when the agent is actively working on the goal. A queued new goal replaces the old one when its turn starts.
 
 ## Context in your message
 

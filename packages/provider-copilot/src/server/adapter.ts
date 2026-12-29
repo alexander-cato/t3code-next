@@ -1089,6 +1089,12 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         });
         const nodeId = idAllocator.derive.approvalNode({ requestId });
         const questions = item.type === "user_input_request";
+        const { toolCallId } = request;
+        // Clients find the command an approval holds by this id.
+        const heldItemId =
+          questions || toolCallId === undefined
+            ? undefined
+            : ((agent?.lane ?? lane).tools.get(toolCallId)?.nativeItemId ?? toolCallId);
         const runtimeRequest: OrchestrationV2RuntimeRequest = {
           id: requestId,
           nodeId,
@@ -1111,7 +1117,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           nodeId,
           providerThreadId: lane.providerThreadId,
           providerTurnId: lane.providerTurnId,
-          nativeItemRef: nativeRef(request.nativeRequestId),
+          nativeItemRef: nativeRef(heldItemId ?? request.nativeRequestId),
           parentItemId: null,
           ordinal: laneOrdinal(lane, `request:${request.nativeRequestId}`),
           status: "waiting",

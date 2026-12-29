@@ -4458,6 +4458,7 @@ it.effect("SQL snapshot windows keep cards for requests still pending", () =>
             ordinal: turn,
             userMessageId: MessageId.make(`message:pending-request-window:${turn}`),
             rootNodeId: nodeId,
+            ...(turn === 1 ? { status: "running" as const, completedAt: null } : {}),
           }),
         ),
       );
@@ -4497,6 +4498,14 @@ it.effect("SQL snapshot windows keep cards for requests still pending", () =>
             prompt: "rm -rf build",
           },
           {
+            ...itemBase(runId, nodeId, "secret:pending"),
+            status: "waiting",
+            type: "secret_request",
+            label: "Token",
+            reason: "Sign in",
+            secretStatus: "pending",
+          },
+          {
             ...itemBase(runId, nodeId, "question:resolved"),
             type: "user_input_request",
             requestId: request("question:resolved", nodeId, "user_input").id,
@@ -4533,6 +4542,7 @@ it.effect("SQL snapshot windows keep cards for requests still pending", () =>
     const pendingCardIds = [
       TurnItemId.make("item:pending-request-window:question:pending"),
       TurnItemId.make("item:pending-request-window:approval:pending"),
+      TurnItemId.make("item:pending-request-window:secret:pending"),
     ];
     const { statements, tracer } = traceSqlStatements();
     const snapshot = yield* store
@@ -4551,14 +4561,14 @@ it.effect("SQL snapshot windows keep cards for requests still pending", () =>
     const plan = (yield* sql.unsafe<{ readonly detail: string }>(
       `EXPLAIN QUERY PLAN ${query}`,
     )).map((row) => row.detail);
-    assert.include(
-      plan[0],
+    const searches = plan.filter((detail) => /^(?:SCAN|SEARCH)/.test(detail));
+    for (const [index, expected] of [
       "SEARCH request USING INDEX orchestration_v2_projection_runtime_requests_thread_status_idx",
-    );
-    assert.include(
-      plan[1],
       "SEARCH item USING INDEX orchestration_v2_projection_turn_items_node_ordinal_idx",
-    );
+      "SEARCH run USING INDEX orchestration_v2_projection_runs_thread_status_idx",
+      "SEARCH secret USING INDEX orchestration_v2_projection_turn_items_active_run_idx",
+    ].entries())
+      assert.include(searches[index], expected);
     const bounded = buildBoundedThreadProjection({
       projection: snapshot.projection,
       snapshotSequence: snapshot.snapshotSequence,

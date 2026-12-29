@@ -12,6 +12,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2PendingBackgroundTask,
+  OrchestrationV2ProviderGoal,
   OrchestrationV2ProviderFailure,
   OrchestrationV2ProviderRetry,
   OrchestrationV2ProviderTurn,
@@ -1112,6 +1113,35 @@ export const ProviderEvents = {
             (event.payload.pendingBackgroundTasks ?? []).every(
               (task) => !endedTaskIds.includes(task.taskId),
             ),
+        };
+      }),
+    ),
+
+  /** The provider's own goal on its conversation. */
+  nativeGoal: (threadId: ThreadId, goal: OrchestrationV2ProviderGoal) =>
+    builder(
+      threadId,
+      `native goal ${goal.status}`,
+      Effect.fn("Story.Provider.nativeGoal")(function* (turn, ctx) {
+        const { providerThreads } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const providerThread = providerThreads.find((pt) => pt.id === turn.providerThreadId);
+        if (providerThread === undefined) {
+          return yield* new StepFailed({
+            message: `Provider.nativeGoal: no provider thread ${turn.providerThreadId}`,
+          });
+        }
+        return {
+          events: [
+            {
+              type: "provider_thread.updated",
+              driver: turn.driver,
+              providerThread: { ...providerThread, goal, updatedAt: yield* DateTime.now },
+            },
+          ],
+          ingested: (event) =>
+            event.type === "provider-thread.updated" &&
+            event.payload.id === turn.providerThreadId &&
+            event.payload.goal?.status === goal.status,
         };
       }),
     ),

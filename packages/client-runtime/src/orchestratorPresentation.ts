@@ -66,6 +66,7 @@ import type {
   ThreadStructureVisibleTurnItem,
 } from "./state/models.ts";
 import { effectiveSnoozed, hasBlockedCompletion } from "./state/threadSettled.ts";
+import { FINISHED_LABEL, NEEDS_YOU_LABEL } from "./threadStateCopy.ts";
 import { asLaunchingThread, isThreadWorking } from "./state/threadInbox.ts";
 import type { PendingThreadRequests } from "./state/threadRequests.ts";
 import { childThreadUserRequest } from "./state/threadShell.ts";
@@ -307,7 +308,7 @@ type OrchestratorChatStatus = ReturnType<typeof orchestratorChatStatus>;
 const STATUS_COPY = {
   approval: msg("Approval needed"),
   blocked: msg("Blocked on you"),
-  question: msg("Input needed"),
+  question: NEEDS_YOU_LABEL,
   plan: msg("Plan ready"),
   guest: msg("Guest message"),
   "ci-approval": msg("CI approval needed"),
@@ -328,7 +329,7 @@ const STATUS_COPY = {
   waiting: msg("Waiting"),
   complete: msg("Turn complete"),
   idle: msg("Idle"),
-  settled: msg("Settled"),
+  settled: FINISHED_LABEL,
 } as const satisfies Record<OrchestratorChatStatus["phase"], unknown>;
 
 export function orchestratorChatStatusLabel(status: OrchestratorChatStatus, m: M) {
@@ -1186,7 +1187,7 @@ function projectWait(chat: EnvironmentThreadShell): ProjectWait {
 const PROJECT_SHELVES = ["needs-you", "working", "projects"] as const;
 export type ProjectShelf = (typeof PROJECT_SHELVES)[number];
 export const PROJECT_SHELF_LABELS = {
-  "needs-you": msg("Inbox"),
+  "needs-you": NEEDS_YOU_LABEL,
   // The group also holds idle projects, so it does not say work is running.
   working: msg({ context: "sidebar section" })`Active`,
   projects: msg("Projects"),
@@ -1432,10 +1433,10 @@ const TASK_STATE_COPY = {
   queued: STATUS_COPY.queued,
   working: STATUS_COPY.working,
   waiting: STATUS_COPY.waiting,
-  "needs-you": msg("Needs you"),
+  "needs-you": NEEDS_YOU_LABEL,
   ready: ORCHESTRATOR_WORK_LABELS.ready,
   blocked: ORCHESTRATOR_PROGRESS_LABELS.blocked,
-  complete: msg("Finished"),
+  complete: FINISHED_LABEL,
   stopped: msg("Stopped"),
   archived: msg("Archived"),
   snoozed: msg("Snoozed"),

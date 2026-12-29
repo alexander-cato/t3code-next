@@ -21,6 +21,7 @@ import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { mSource, msg, T, Var } from "gt-react";
 import {
+  CircleCheckIcon,
   CircleDashedIcon,
   CircleStopIcon,
   GitBranchIcon,
@@ -146,7 +147,7 @@ export function goalNowItem(
   });
   return {
     id: `goal:${input.threadId}`,
-    icon: <TargetIcon />,
+    icon: input.goal.status === "complete" ? <CircleCheckIcon /> : <TargetIcon />,
     title: (
       <Popover>
         <PopoverTrigger openOnHover render={<InlineButton />}>
@@ -159,6 +160,11 @@ export function goalNowItem(
           aria-label={resolve(msg("Goal objective"))}
         >
           <p className="whitespace-pre-wrap wrap-anywhere text-sm">{presentation.objective}</p>
+          {presentation.note === null ? null : (
+            <p className="mt-2 whitespace-pre-wrap wrap-anywhere text-muted-foreground text-sm">
+              {presentation.note}
+            </p>
+          )}
           {presentation.usage ? (
             <p className="mt-1.5 text-muted-foreground text-xs">{presentation.usage}</p>
           ) : null}
@@ -179,6 +185,18 @@ export function goalNowItem(
               }
             >
               <T context="verb, resumes the goal">Resume</T>
+            </InlineButton>
+            <span aria-hidden>·</span>
+          </>
+        ) : null}
+        {controls.canPause ? (
+          <>
+            <InlineButton
+              onClick={() =>
+                void onSendCommand("/goal pause", resolve(msg("Failed to pause goal.")))
+              }
+            >
+              <T context="verb, pauses the goal">Pause</T>
             </InlineButton>
             <span aria-hidden>·</span>
           </>
@@ -293,7 +311,10 @@ function backgroundWorkNowItem(
       input.tasks.find((pending) => pending.taskId === task.taskId)?.nativeItemId ?? task.taskId;
     // Same key derivePendingBackgroundWork gives turn-item tasks; subagent items carry progress.
     const item = input.turnItems.findLast(
-      (candidate) => (candidate.nativeItemRef?.nativeId || candidate.id) === itemKey,
+      (candidate) =>
+        // An approval card shares the native id of the command it held.
+        candidate.type !== "approval_request" &&
+        (candidate.nativeItemRef?.nativeId || candidate.id) === itemKey,
     );
     const subagent = item?.type === "subagent" ? item : undefined;
     return {
@@ -362,7 +383,7 @@ function backgroundWorkNowItem(
       <CircleDashedIcon />
     ),
     title: forUser ? (
-      <T>Waiting on you</T>
+      <T>Needs you</T>
     ) : watching?.startedAt ? (
       <>
         <span className="text-info-foreground">{resolve(msg("Watching"))}</span>{" "}

@@ -337,8 +337,8 @@ function SettledAgents({
       ) : null}
       <p className="mt-2 text-muted-foreground">
         <T>
-          Chats can finish automatically after inactivity or when a pull request closes or merges.
-          You can reopen a chat from its conversation.
+          Chats can finish automatically after inactivity or when a pull request merges. You can
+          reopen a chat from its conversation.
         </T>
       </p>
       {olderAgentCount > 0 ? (

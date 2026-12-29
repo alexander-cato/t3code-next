@@ -137,7 +137,7 @@ function CatchUpStrip({
     <AppText className="shrink text-xs text-foreground-muted">{catchUp}</AppText>
   ) : null;
   if (onOpen === null) return <View className={className}>{text}</View>;
-  const decisions = `${gt`Decisions`} · ${decisionCount}`;
+  const decisions = `${gt({ context: "list of threads waiting on the user" })`Needs you`} · ${decisionCount}`;
   return (
     <Pressable
       accessibilityRole="button"
@@ -283,7 +283,9 @@ function DecisionQueue({
       <View className="shrink-0 flex-row items-center border-b border-border-subtle py-1 pe-1 ps-4">
         <View accessible accessibilityRole="header" className="min-w-0 flex-1 py-1">
           <AppText className="font-t3-medium text-sm text-foreground" numberOfLines={1}>
-            {source ? source.title : gt`Decisions`}
+            {source
+              ? source.title
+              : gt({ context: "list of threads waiting on the user" })`Needs you`}
           </AppText>
           {source ? (
             <AppText className="text-xs text-foreground-muted" numberOfLines={1}>

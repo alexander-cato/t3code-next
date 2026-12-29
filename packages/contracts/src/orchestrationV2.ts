@@ -398,6 +398,8 @@ export type OrchestrationV2ThreadCapabilities = typeof OrchestrationV2ThreadCapa
 
 export const OrchestrationV2TurnCapabilities = Schema.Struct({
   supportsNativeGoals: Schema.optional(Schema.Boolean),
+  // False when the provider cannot receive CCode's goal reporting tool.
+  supportsGoalReports: Schema.optional(Schema.Boolean),
   exposesNativeTurnId: Schema.Boolean,
   emitsTurnStarted: Schema.Boolean,
   emitsTurnCompleted: Schema.Boolean,
@@ -600,6 +602,56 @@ export function missingWorkspacePath(message: string | null | undefined): string
     : cwd;
 }
 
+export const OrchestrationV2ProviderGoalStatus = Schema.Literals([
+  "active",
+  "paused",
+  "blocked",
+  "usage_limited",
+  "budget_limited",
+  "complete",
+]);
+export type OrchestrationV2ProviderGoalStatus = typeof OrchestrationV2ProviderGoalStatus.Type;
+
+/** Why CCode paused a goal it keeps. Absent when the user paused or stopped it. */
+export const OrchestrationV2GoalPauseReason = Schema.Literals([
+  "restart",
+  "turn_limit",
+  "turn_failed",
+  "plan_mode",
+  "thread_inactive",
+  "queue_held",
+  "native_goal",
+]);
+export type OrchestrationV2GoalPauseReason = typeof OrchestrationV2GoalPauseReason.Type;
+
+export const OrchestrationV2ProviderGoal = Schema.Struct({
+  objective: TrimmedNonEmptyString,
+  status: OrchestrationV2ProviderGoalStatus,
+  /** Tells a watch this goal started from an older one; absent when the provider does not say. */
+  startedAt: Schema.optional(IsoDateTime),
+  resumeOnWake: Schema.optional(Schema.Literal(true)),
+  tokensUsed: Schema.optional(NonNegativeInt),
+  tokenBudget: Schema.optional(Schema.NullOr(NonNegativeInt)),
+  timeUsedSeconds: Schema.optional(NonNegativeInt),
+  checks: Schema.optional(NonNegativeInt),
+  lastCheck: Schema.optional(Schema.String),
+  /** CCode keeps this goal for a provider without native goals and continues it after clean turns. */
+  appOwned: Schema.optional(Schema.Literal(true)),
+  pauseReason: Schema.optional(OrchestrationV2GoalPauseReason),
+  goalId: Schema.optional(TrimmedNonEmptyString),
+  /** When the user set this objective. */
+  setAt: Schema.optional(IsoDateTime),
+  /** Start of the current active stretch; `timeUsedSeconds` holds the time before it. */
+  activeSince: Schema.optional(IsoDateTime),
+  achievedAt: Schema.optional(IsoDateTime),
+  /** Consecutive goal turns the agent reported blocked, and the last such run. */
+  blockedTurns: Schema.optional(NonNegativeInt),
+  blockedRunId: Schema.optional(RunId),
+  /** Turns CCode started on its own since the user last set or resumed the goal. */
+  continuations: Schema.optional(NonNegativeInt),
+});
+export type OrchestrationV2ProviderGoal = typeof OrchestrationV2ProviderGoal.Type;
+
 // A group is joined across environments by id. A name alone can collide on unrelated machines.
 export const ThreadGroup = Schema.Struct({
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(64), Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),
@@ -696,6 +748,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   toolOverrides: Schema.optional(ThreadToolOverrides),
   /** When the last result before the latest quiet scheduled runs came in. Read only while `latestRunQuiet`. */
   lastResultAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** A goal CCode keeps for providers without native goals. */
+  goal: Schema.optional(Schema.NullOr(OrchestrationV2ProviderGoal)),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -840,6 +894,9 @@ export type OrchestrationV2GoalCommand =
   | { readonly type: "pause" }
   | { readonly type: "resume" }
   | { readonly type: "set"; readonly objective: string };
+
+/** Starts the message id of every turn CCode starts by itself for a goal. */
+export const GOAL_CONTINUATION_MESSAGE_PREFIX = "message:goal-continue:";
 
 /** Reads a `/goal` control message. Messages with attachments are ordinary prompts. */
 export function parseGoalCommand(message: {
@@ -1543,30 +1600,6 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
 export type OrchestrationV2ProviderThreadNativeMetadata =
   typeof OrchestrationV2ProviderThreadNativeMetadata.Type;
 
-export const OrchestrationV2ProviderGoalStatus = Schema.Literals([
-  "active",
-  "paused",
-  "blocked",
-  "usage_limited",
-  "budget_limited",
-  "complete",
-]);
-export type OrchestrationV2ProviderGoalStatus = typeof OrchestrationV2ProviderGoalStatus.Type;
-
-export const OrchestrationV2ProviderGoal = Schema.Struct({
-  objective: TrimmedNonEmptyString,
-  status: OrchestrationV2ProviderGoalStatus,
-  /** Tells a watch this goal started from an older one; absent when the provider does not say. */
-  startedAt: Schema.optional(IsoDateTime),
-  resumeOnWake: Schema.optional(Schema.Literal(true)),
-  tokensUsed: Schema.optional(NonNegativeInt),
-  tokenBudget: Schema.optional(Schema.NullOr(NonNegativeInt)),
-  timeUsedSeconds: Schema.optional(NonNegativeInt),
-  checks: Schema.optional(NonNegativeInt),
-  lastCheck: Schema.optional(Schema.String),
-});
-export type OrchestrationV2ProviderGoal = typeof OrchestrationV2ProviderGoal.Type;
-
 export const OrchestrationV2ProviderThread = Schema.Struct({
   id: ProviderThreadId,
   driver: ProviderDriverKind,
@@ -1986,6 +2019,8 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   senderThreadId: Schema.optional(ThreadId),
   linkedSender: Schema.optional(OrchestrationV2LinkedSender),
   idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
+  /** A `/goal` for the goal CCode keeps, so it never reaches a native provider goal. */
+  appGoal: Schema.optional(Schema.Literal(true)),
   /**
    * The message is the script a provider-native workflow run executes, not prose. Clients show
    * the workflow's opening instead and keep the script behind a disclosure.
@@ -2872,6 +2907,34 @@ export const OrchestrationV2NativeSubagentMessage = Schema.Struct({
 });
 export type OrchestrationV2NativeSubagentMessage = typeof OrchestrationV2NativeSubagentMessage.Type;
 
+/** Events whose payload is the whole updated thread. */
+export const ORCHESTRATION_V2_APP_THREAD_UPDATE_EVENTS = [
+  "thread.archived",
+  "thread.unarchived",
+  "thread.deleted",
+  "thread.settled",
+  "thread.unsettled",
+  "thread.snoozed",
+  "thread.unsnoozed",
+  "thread.pinned",
+  "thread.auto-settle-set",
+  "thread.unpinned",
+  "thread.pin-reordered",
+  "thread.active-reordered",
+  "thread.tags-updated",
+  "thread.tool-overrides-updated",
+  "thread.visited",
+  "thread.marked-unread",
+  "thread.metadata-updated",
+  "thread.pull-request-synced",
+  "thread.issue-synced",
+  "thread.runtime-mode-updated",
+  "thread.interaction-mode-updated",
+  "thread.model-selection-updated",
+  "thread.provider-switched",
+  "thread.guest-share-updated",
+] as const;
+
 export const OrchestrationV2DomainEvent = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
@@ -2885,32 +2948,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
-    type: Schema.Literals([
-      "thread.archived",
-      "thread.unarchived",
-      "thread.deleted",
-      "thread.settled",
-      "thread.unsettled",
-      "thread.snoozed",
-      "thread.unsnoozed",
-      "thread.pinned",
-      "thread.auto-settle-set",
-      "thread.unpinned",
-      "thread.pin-reordered",
-      "thread.active-reordered",
-      "thread.tags-updated",
-      "thread.tool-overrides-updated",
-      "thread.visited",
-      "thread.marked-unread",
-      "thread.metadata-updated",
-      "thread.pull-request-synced",
-      "thread.issue-synced",
-      "thread.runtime-mode-updated",
-      "thread.interaction-mode-updated",
-      "thread.model-selection-updated",
-      "thread.provider-switched",
-      "thread.guest-share-updated",
-    ]),
+    type: Schema.Literals(ORCHESTRATION_V2_APP_THREAD_UPDATE_EVENTS),
     payload: OrchestrationV2AppThread,
   }),
   Schema.Struct({
@@ -4668,6 +4706,32 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     attention: Schema.NullOr(DelegatedWorkerAttention),
+  }),
+  // Changes the goal CCode keeps: what the agent reported, or what the idle thread means for it.
+  Schema.Struct({
+    type: Schema.Literal("thread.goal.update"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    change: Schema.Union([
+      Schema.Struct({
+        type: Schema.Literals(["achieve", "block"]),
+        runId: RunId,
+        /** Names the goal reported on, from the prompt that gave it. */
+        goalId: TrimmedNonEmptyString,
+        note: TrimmedNonEmptyString,
+      }),
+      Schema.Struct({
+        type: Schema.Literal("settle"),
+        /** The server restarted, so the goal continues only where the user's settings allow it. */
+        afterRestart: Schema.optional(Schema.Literal(true)),
+        /** The run whose restart continuation was declined. */
+        declinedRunId: Schema.optional(RunId),
+      }),
+      Schema.Struct({
+        type: Schema.Literal("pause"),
+        reason: Schema.optional(OrchestrationV2GoalPauseReason),
+      }),
+    ]),
   }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({

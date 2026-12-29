@@ -296,7 +296,7 @@ describe("projectThreadAwarenessV2", () => {
     };
     expect(projectThreadAwarenessV2(input)).toMatchObject({
       phase: "waiting_for_input",
-      headline: "Waiting for input",
+      headline: "Needs you",
     });
   });
 

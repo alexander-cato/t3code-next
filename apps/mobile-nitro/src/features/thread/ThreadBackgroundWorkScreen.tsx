@@ -143,10 +143,12 @@ function backgroundWorkSections(input: {
     .map((item) => {
       const pending = byTask.get(item.taskId);
       const itemKey = pending?.nativeItemId ?? item.taskId;
+      // An approval card shares the native id of the command it held.
       const turnItem = input.turnItems.findLast((candidate) =>
         pending?.itemId === undefined
           ? candidate.id === itemKey ||
-            candidate.nativeItemRef?.nativeId === itemKey ||
+            (candidate.type !== "approval_request" &&
+              candidate.nativeItemRef?.nativeId === itemKey) ||
             (candidate.type === "subagent" && candidate.subagentId === item.taskId)
           : candidate.id === pending.itemId,
       );
@@ -413,7 +415,7 @@ function WorkRow(props: {
           >
             {item.needsUserAction
               ? m(
-                  msg`Waiting on you · ${{ kind: title ?? m(msg({ context: "noun, a running shell command" })`Command`) }}`,
+                  msg`Needs you · ${{ kind: title ?? m(msg({ context: "noun, a running shell command" })`Command`) }}`,
                 )
               : (title ?? "")}
           </Text>

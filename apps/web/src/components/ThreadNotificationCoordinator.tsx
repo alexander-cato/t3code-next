@@ -1,3 +1,4 @@
+import { NEEDS_YOU_LABEL } from "@t3tools/client-runtime/thread-state-copy";
 import { getMessages, msg, mSource } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
@@ -11,7 +12,10 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
-import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  goalHoldsCompletion,
+  monitorHoldsWakeCompletion,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import {
   CircleAlertIcon,
@@ -293,7 +297,7 @@ export function startThreadNotifications(
               ? m(msg("Thread failed"))
               : status === "request"
                 ? m(msg("Guest request"))
-                : m(msg("Input needed"));
+                : m(NEEDS_YOU_LABEL);
     const soundEnabled = (current: ClientSettings) =>
       hasNotificationSound(resolveMode(current)) &&
       !current.disabledNotificationSounds.includes(kind) &&
@@ -444,7 +448,9 @@ export function startThreadNotifications(
           : `${thread.latestRun?.runId ?? ""}:${status}`;
       const completed = status === "ready" && thread.latestRun?.status === "completed";
       const blocked = completed && hasUnseenPermissionDenial(thread);
-      const settled = completed && (blocked || !monitorHoldsWakeCompletion(rawThread));
+      const settled =
+        completed &&
+        (blocked || (!monitorHoldsWakeCompletion(rawThread) && !goalHoldsCompletion(rawThread)));
       const parsedCompletedAt = Date.parse(thread.latestRun?.completedAt ?? "");
       const completedAt = Number.isFinite(parsedCompletedAt) ? parsedCompletedAt : null;
       const state = {

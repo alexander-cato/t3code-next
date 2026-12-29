@@ -125,6 +125,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
 import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-state";
 import { useSelectedThreadRequests } from "../../state/use-selected-thread-requests";
+import { deriveTranscriptWait } from "@t3tools/client-runtime/state/thread-requests";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { threadComposerErrorsAtom } from "../../state/thread-composer-error";
@@ -133,6 +134,7 @@ import type {
   ThreadStructure,
   ThreadStructureVisibleTurnItem,
 } from "@t3tools/client-runtime/state/models";
+import { lateGoalStopTarget } from "@t3tools/client-runtime/state/thread-execution";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
@@ -141,7 +143,11 @@ import {
   SYNCING_SHOW_DELAY_MS,
 } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
-import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
+import {
+  environmentThreadDetails,
+  threadEnvironment,
+  unconfirmedEnvironmentAtom,
+} from "../../state/threads";
 import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
@@ -785,6 +791,9 @@ function ThreadRouteContent(
     AuthTerminalOperateScope,
   );
   const selectedThreadDetail = useSelectedThreadOutline()?.projection ?? null;
+  const transcriptHolds = useAtomValue(
+    environmentThreadDetails.transcriptHoldsAtom(selectedThreadDetailRef),
+  );
   const retryablePreparation = useThreadStructureValue(
     selectedThreadDetailRef,
     selectRetryablePreparation,
@@ -1456,8 +1465,27 @@ function ThreadRouteContent(
           composer.interruptibleRunId ?? worktreeSetup?.startedAt,
         ])
       : null;
-  const stopConfirmedRun = useStableCallback(async (target: string) => {
-    if (!selectedThread || target !== stopTarget) return;
+  const stopGoal = selectedThread?.goal;
+  const stopConfirmedRun = useStableCallback(async (target: string, goal: typeof stopGoal) => {
+    if (!selectedThread) return;
+    if (target !== stopTarget) {
+      const late = lateGoalStopTarget({
+        requestedGoal: goal,
+        goal: selectedThread.goal,
+        liveRunId: composer.interruptibleRunId,
+        runs: selectedThreadDetail?.runs,
+      });
+      if (
+        late !== null &&
+        readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope)
+      ) {
+        void interruptThreadTurn({
+          environmentId: selectedThread.environmentId,
+          input: { threadId: selectedThread.id, ...late },
+        });
+      }
+      return;
+    }
     confirmedStopTargetsRef.current.add(target);
     if (awaitingBootstrapTurn) {
       const result = await handleCancelWorktreeSetup();
@@ -1471,7 +1499,7 @@ function ThreadRouteContent(
   const handleRequestStopThread = () => {
     if (!selectedThread || stopTarget === null) return;
     if (confirmedStopTargetsRef.current.has(stopTarget)) {
-      void stopConfirmedRun(stopTarget);
+      void stopConfirmedRun(stopTarget, stopGoal);
       return;
     }
     Dialog.confirm({
@@ -1479,7 +1507,7 @@ function ThreadRouteContent(
       message: gt`Stop ${{ label: selectedThread.title }}?`,
       confirmText: gt({ context: "verb, confirm button" })`Stop`,
       destructive: true,
-      onConfirm: () => void stopConfirmedRun(stopTarget),
+      onConfirm: () => void stopConfirmedRun(stopTarget, stopGoal),
     });
   };
   const startLocalThread = useAtomCommand(threadEnvironment.startTurn, "work locally");
@@ -1720,6 +1748,12 @@ function ThreadRouteContent(
     selectedThreadDetail.runs.findLast((run) => run.workspacePreparation !== undefined)
       ?.workspacePreparation?.type === "worktree";
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
+  // Separate from the composer's question and the inbox: only what stops this run counts.
+  const transcriptWait = deriveTranscriptWait({
+    requests: requests.pendingRequests,
+    runId: composer.selectedThreadActivityRun?.runId,
+    secretCards: transcriptHolds.secretCards,
+  });
   return (
     <>
       {inspectorHeader}
@@ -1819,6 +1853,8 @@ function ThreadRouteContent(
         activePendingApprovals={requests.activePendingApprovals}
         respondingApprovalId={requests.respondingApprovalId}
         activePendingUserInput={requests.activePendingUserInput}
+        awaitingUser={transcriptWait?.kind}
+        heldCommandIds={transcriptHolds.heldCommandIds}
         activePendingUserInputDrafts={requests.activePendingUserInputDrafts}
         activePendingUserInputAnswers={requests.activePendingUserInputAnswers}
         respondingUserInputId={requests.respondingUserInputId}

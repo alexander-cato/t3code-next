@@ -103,10 +103,12 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
     .map((item) => {
       const pending = byTask.get(item.taskId);
       const itemKey = pending?.nativeItemId ?? item.taskId;
+      // An approval card shares the native id of the command it held.
       const turnItem = turnItems.findLast((candidate) =>
         pending?.itemId === undefined
           ? candidate.id === itemKey ||
-            candidate.nativeItemRef?.nativeId === itemKey ||
+            (candidate.type !== "approval_request" &&
+              candidate.nativeItemRef?.nativeId === itemKey) ||
             (candidate.type === "subagent" && candidate.subagentId === item.taskId)
           : candidate.id === pending.itemId,
       );
@@ -242,7 +244,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                         <Text className="min-w-0 flex-1 font-t3-medium text-sm" numberOfLines={2}>
                           {item.needsUserAction ? (
                             <T>
-                              Waiting on you · <Var>{actionLabel}</Var>
+                              Needs you · <Var>{actionLabel}</Var>
                             </T>
                           ) : (
                             title

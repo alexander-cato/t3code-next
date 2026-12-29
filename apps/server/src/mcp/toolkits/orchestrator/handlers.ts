@@ -141,6 +141,7 @@ const handlers = {
         maxRuns,
         maxConsecutiveFailures,
         sendMode,
+        gateScript,
       }) =>
         Effect.gen(function* () {
           if (scheduledTaskId === undefined) return yield* Effect.die("unreachable");
@@ -158,6 +159,7 @@ const handlers = {
             maxRuns,
             maxConsecutiveFailures,
             sendMode,
+            gateScript,
           });
         }),
     ),

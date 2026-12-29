@@ -43,9 +43,13 @@ import {
   deriveThreadStructureRuntime,
   formatModelSelectionEffort,
   isBackgroundWorkRefusal,
+  lateGoalStopTarget,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
-import type { ThreadPendingUserInput } from "@t3tools/client-runtime/state/thread-requests";
+import {
+  deriveTranscriptWait,
+  type ThreadPendingUserInput,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
@@ -76,6 +80,7 @@ import {
   messageFoldRunId,
   feedReplyIsInProgress,
   terminalAnswerIds,
+  type ThreadFeedAwaitingUser,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
   type WorkRowCopyCoordinator,
@@ -223,6 +228,7 @@ import {
   type ThreadInspectorPreviewTarget,
 } from "./threadInspectorContext.ts";
 import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
+import { ThreadGoalRow } from "./ThreadGoalRow.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { ThreadSharedWindowBar } from "./ThreadSharedWindowBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
@@ -682,6 +688,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview || global ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
+  const transcriptHolds = useAtomValue(environmentThreadDetails.transcriptHoldsAtom(threadRef));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const approval = requests?.approvals[0] ?? null;
   const userInput = requests?.userInputs.find((request) => !request.decisionCard) ?? null;
@@ -701,6 +708,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     const runId = runControls.interruptibleRunId;
     if (runId === null) return;
     if (!confirmedStopRunIds.current.has(runId)) {
+      const goal = shell?.goal;
       const confirmed = await confirm({
         title: m(msg("Stop agent?")),
         message: m(msg`Stop ${{ label: shell?.title ?? params.title }}?`),
@@ -711,7 +719,19 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       // The run can end, or another start, while the alert is up.
       const current = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef));
       const runtime = current === null ? null : deriveThreadRuntime(current.projection);
-      if (!threadRuntimeHasInterruptibleRun(runtime) || runtime?.activeRunId !== runId) return;
+      const liveRunId = threadRuntimeHasInterruptibleRun(runtime)
+        ? (runtime?.activeRunId ?? null)
+        : null;
+      if (liveRunId !== runId) {
+        const late = lateGoalStopTarget({
+          requestedGoal: goal,
+          goal: appAtomRegistry.get(environmentThreadShells.threadShellAtom(threadRef))?.goal,
+          liveRunId,
+          runs: current?.projection.runs,
+        });
+        if (late !== null) void stopThread(threadRef, late.runId);
+        return;
+      }
       confirmedStopRunIds.current.add(runId);
     }
     void stopThread(threadRef, runId);
@@ -1512,6 +1532,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     dismissKeyboard();
     setDecisionsRequested(open);
   }, []);
+  const goalDriver = providers?.find(
+    (candidate) => candidate.instanceId === shell?.modelSelection.instanceId,
+  )?.driver;
   const composerAccessory = useMemo(
     () => (
       <>
@@ -1529,6 +1552,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ) : null}
         {decisionsReplaceCards ? null : <ChildThreadApprovals threadRef={threadRef} />}
         <ThreadSharedWindowBar threadRef={threadRef} />
+        {shell?.goal && hasComposer ? (
+          <ThreadGoalRow
+            thread={shell}
+            goal={shell.goal}
+            driver={goalDriver}
+            busy={runControls.busy}
+            canOperate={canOperate}
+          />
+        ) : null}
         {guestShare !== null ? (
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
         ) : null}
@@ -1584,12 +1616,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       decisionsOpen,
       decisionsReplaceCards,
       environmentId,
+      goalDriver,
       guestShare,
       hasSubagents,
+      hasComposer,
       hideAccessory,
       loaded,
       missingWorkspace,
       openThreadReview,
+      runControls.busy,
       runControls.queuedCount,
       shell,
       sideChatsShown,
@@ -1687,6 +1722,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           latestRun={latestRun}
           runlessWorkStartedAt={runlessWorkStartedAt}
           activeWorkStartedAt={activeWorkStartedAt}
+          awaitingUser={
+            deriveTranscriptWait({
+              requests,
+              runId: latestRun?.runId,
+              secretCards: transcriptHolds.secretCards,
+            })?.kind
+          }
+          heldCommandIds={transcriptHolds.heldCommandIds}
           hasSubagents={hasSubagents}
           cwd={cwd}
           canQuoteBase={hasComposer && canOperate}
@@ -1791,6 +1834,9 @@ interface ThreadTimelinePaneProps {
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly runlessWorkStartedAt: string | null;
   readonly activeWorkStartedAt: string | null;
+  /** A question or an approval is pending, so the live turn says Needs you and stops its timer. */
+  readonly awaitingUser: ThreadFeedAwaitingUser | undefined;
+  readonly heldCommandIds: ReadonlyArray<string>;
   readonly hasSubagents: boolean;
   readonly cwd: string | null;
   readonly canQuoteBase: boolean;
@@ -1820,6 +1866,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     latestRun,
     runlessWorkStartedAt,
     activeWorkStartedAt,
+    awaitingUser,
+    heldCommandIds,
     hasSubagents,
     cwd,
     canQuoteBase,
@@ -2248,6 +2296,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           hasSubagents,
           environmentId,
           childThreadInputs,
+          awaitingUser,
+          heldCommandIds,
         },
         m,
         locale,
@@ -2608,6 +2658,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     };
   }, [
     activeWorkStartedAt,
+    awaitingUser,
+    heldCommandIds,
     stalledQueueRunId,
     embedWidth,
     environmentId,

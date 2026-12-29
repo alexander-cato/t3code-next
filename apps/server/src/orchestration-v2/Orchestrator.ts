@@ -22,6 +22,7 @@ import {
 import type { GuestShareListResult } from "@t3tools/contracts/guestShare";
 import { threadIssueKeysEqual } from "@t3tools/contracts/issue";
 import { managedRuntimeModeCeilingMessage } from "@t3tools/contracts/managedPolicy";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   type OrchestrationV2ThreadLinkMetadata,
@@ -34,6 +35,9 @@ import {
   type OrchestrationV2Notification,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2AppThread,
+  type OrchestrationV2GoalPauseReason,
+  type OrchestrationV2ProviderGoal,
+  ORCHESTRATION_V2_APP_THREAD_UPDATE_EVENTS,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ContextSourcePoint,
   type OrchestrationV2ContextTransfer,
@@ -82,6 +86,8 @@ import {
   parseDebugCommand,
   parseGoalCommand,
   orchestrationV2RunWorkStartedAt,
+  GOAL_CONTINUATION_MESSAGE_PREFIX,
+  RESTART_PROMPT_UNCONFIRMED,
   RUN_STOPPED_BY_USER_REASON,
   WORKSPACE_MISSING_ERROR_CODE,
   queueRetryCandidate,
@@ -194,6 +200,18 @@ import {
   SHARED_WORKSPACE_RESTORE_MESSAGE,
 } from "./CheckpointRestoreSafety.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
+import {
+  appGoalAfterCommand,
+  appGoalAfterContinuation,
+  appGoalAfterReport,
+  appGoalId,
+  controlsAppGoal,
+  goalContinuationPrompt,
+  isOpenAppGoal,
+  pausedAppGoal,
+  recoveredAppGoal,
+  usageLimitedAppGoal,
+} from "./AppGoal.ts";
 import {
   CanRememberProjectApproval,
   PersonScopes,
@@ -311,6 +329,7 @@ import {
   endRunlessRootTurns,
   makeSubagentChildThread,
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
+  subagentHoldsCompletion,
   subagentResultForRun,
   delegatedTaskProgress,
   delegatedTaskReportRuns,
@@ -375,6 +394,11 @@ export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDi
   override get message(): string {
     return `Failed to dispatch orchestration command ${this.commandType} (${this.commandId}).`;
   }
+}
+
+// A command that became invalid while queued must not put later messages on provider failure hold.
+class GoalCommandRejected extends OrchestratorDispatchError {
+  readonly goalCommandRejected = true;
 }
 
 export class OrchestratorThreadAlreadyExistsError extends Schema.TaggedError<OrchestratorThreadAlreadyExistsError>()(
@@ -981,6 +1005,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "subagent.stop":
     case "run.interrupt":
     case "run.output.submit":
+    case "thread.goal.update":
     case "queued-message.promote-to-steer":
     case "queued-run.start":
     case "queue.resume":
@@ -1170,6 +1195,11 @@ function threadCreateInitialMessage(
   };
 }
 
+type ThreadGoalUpdateCommand = Extract<
+  OrchestrationV2ServerCommand,
+  { readonly type: "thread.goal.update" }
+>;
+
 // Provider wakes can start follow-up work; monitor updates only report progress.
 // Dispatch takes the parent's lock for follow-ups because intake writes the parent.
 function mayStartSubagentFollowup(
@@ -1187,6 +1217,95 @@ function mayStartSubagentFollowup(
     command.creationSource === "mcp" ||
     command.usageLimitContinuationOfRunId !== undefined
   );
+}
+
+const APP_THREAD_UPDATE_EVENTS: ReadonlySet<string> = new Set([
+  "thread.created",
+  ...ORCHESTRATION_V2_APP_THREAD_UPDATE_EVENTS,
+]);
+
+/** The thread as the events decided so far in this command leave it. */
+function latestThreadUpdate(
+  events: ReadonlyArray<OrchestrationV2DomainEvent>,
+  threadId: ThreadId,
+): OrchestrationV2AppThread | undefined {
+  const update = events.findLast(
+    (event) => event.threadId === threadId && APP_THREAD_UPDATE_EVENTS.has(event.type),
+  );
+  return update?.payload as OrchestrationV2AppThread | undefined;
+}
+
+/**
+ * Whether something still pending wakes the thread, so its goal waits instead of starting a turn.
+ * List only what ends in a run, a command, or settled background work: those settle the goal again.
+ */
+function appGoalWaits(
+  projection: ProjectionRecords<"runs" | "runtimeRequests" | "subagents" | "providerThreads">,
+  goal: OrchestrationV2ProviderGoal,
+): boolean {
+  const { thread } = projection;
+  return (
+    // The run that recovers from the limit makes the goal active again.
+    goal.status === "usage_limited" ||
+    projection.runs.some((run) => run.status === "queued" && run.queueHeld !== true) ||
+    projection.runtimeRequests.some((request) => request.status === "pending") ||
+    (thread.handoff !== undefined && thread.handoff.state !== "failed") ||
+    // The agent ended its turn to wait for these.
+    projection.subagents.some(subagentHoldsCompletion) ||
+    projection.providerThreads.some((providerThread) =>
+      backgroundWorkHoldsCompletion(providerThread.pendingBackgroundTasks ?? []),
+    ) ||
+    (thread.pullRequests ?? []).some((link) => link.watch !== undefined)
+  );
+}
+
+/** A provider's own goal on this thread, which that provider continues when it next loads it. */
+function activeNativeGoal(
+  threadId: ThreadId,
+  providerThreads: ReadonlyArray<OrchestrationV2ThreadProjection["providerThreads"][number]>,
+) {
+  return providerThreads.find(
+    ({ appThreadId, ownerNodeId, goal }) =>
+      appThreadId === threadId &&
+      ownerNodeId === null &&
+      (goal?.status === "active" || goal?.resumeOnWake === true),
+  );
+}
+
+/** Why an idle thread's goal needs the user before it starts another turn. */
+function appGoalPauseReason(
+  projection: ProjectionRecords<"runs" | "providerThreads">,
+): OrchestrationV2GoalPauseReason | undefined {
+  const { thread } = projection;
+  if (
+    thread.archivedAt !== null ||
+    thread.deletedAt !== null ||
+    thread.settledOverride === "settled"
+  )
+    return "thread_inactive";
+  if (thread.interactionMode === "plan") return "plan_mode";
+  if (projection.runs.some((run) => run.status === "queued")) return "queue_held";
+  if (activeNativeGoal(thread.id, projection.providerThreads) !== undefined) return "native_goal";
+  return undefined;
+}
+
+/** Events that can end what an idle goal waits for. Run ends and settled work react on their own. */
+function mayIdleAppGoal({ event }: OrchestrationV2StoredEvent): boolean {
+  if (event.type === "runtime-request.updated") return event.payload.status !== "pending";
+  // A watch the agent ended itself is removed quietly, without the wake that would settle the goal.
+  if (event.type === "thread.pull-request-link-updated") return event.payload.watch === undefined;
+  return (
+    APP_THREAD_UPDATE_EVENTS.has(event.type) &&
+    isOpenAppGoal((event.payload as OrchestrationV2AppThread).goal)
+  );
+}
+
+function withAppGoal(
+  message: OrchestrationV2ConversationMessage,
+  appGoal: boolean,
+): OrchestrationV2ConversationMessage {
+  const { appGoal: _appGoal, ...rest } = message;
+  return appGoal ? { ...rest, appGoal: true } : rest;
 }
 
 /** Waiting runs only drain post-terminal output; their agent turn is over and still needs a wake. */
@@ -2251,8 +2370,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           maxRuntimeMode: managedPolicy.limits.maxRuntimeMode,
         };
 
-  /** The driver when this provider runs `/goal` natively, else undefined. */
-  const goalDriverFor = Effect.fn("Orchestrator.goalDriverFor")(function* (
+  const goalSupportFor = Effect.fn("Orchestrator.goalSupportFor")(function* (
     command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
     providerInstanceId: ProviderInstanceId,
   ) {
@@ -2260,38 +2378,407 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const { driver } = adapter;
     if (driver === "opencode" || driver === "antigravity") {
       const capabilities = yield* adapter.getCapabilities().pipe(mapDispatchError(command));
-      return capabilities.turns.supportsNativeGoals === true ? driver : undefined;
+      return {
+        native: capabilities.turns.supportsNativeGoals === true ? driver : undefined,
+        reports: capabilities.turns.supportsGoalReports !== false,
+      };
     }
-    return driver === "codex" || driver === "claudeAgent" ? driver : undefined;
+    return {
+      native: driver === "codex" || driver === "claudeAgent" ? driver : undefined,
+      reports: true,
+    };
   });
 
-  /** Unsupported goal controls can become new objectives in native providers. */
-  const ensureGoalCommandSupported = Effect.fn("Orchestrator.ensureGoalCommandSupported")(
-    function* (
-      command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
-      message: { readonly text: string; readonly attachments: ReadonlyArray<ChatAttachment> },
-      providerInstanceId: ProviderInstanceId,
-    ) {
-      const goalCommand = parseGoalCommand(message);
-      if (goalCommand === null || goalCommand.type === "set") return;
-      const driver = yield* goalDriverFor(command, providerInstanceId);
-      if (driver === "antigravity") {
-        return yield* new OrchestratorDispatchError({
+  /**
+   * Whether CCode keeps the goal this message is about, instead of the provider. Refuses controls
+   * the provider lacks, which it could take for a new objective.
+   */
+  const routeGoalCommand = Effect.fn("Orchestrator.routeGoalCommand")(function* (
+    command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
+    message: Pick<OrchestrationV2ConversationMessage, "text" | "attachments" | "appGoal">,
+    providerInstanceId: ProviderInstanceId,
+    { id: threadId, goal: threadGoal }: Pick<OrchestrationV2AppThread, "id" | "goal">,
+  ) {
+    const goalCommand = parseGoalCommand(message);
+    if (goalCommand === null) return false;
+    const appControl =
+      (goalCommand.type !== "set" && message.appGoal === true) ||
+      controlsAppGoal(goalCommand, threadGoal);
+    if (appControl && goalCommand.type !== "resume") return true;
+    const { native: driver, reports } = yield* goalSupportFor(command, providerInstanceId);
+    // No provider can end its goal while the thread runs elsewhere, and it would pick the goal up
+    // again on the next load, so both would run.
+    const validateAppGoal = Effect.gen(function* () {
+      if (goalCommand.type !== "set" && goalCommand.type !== "resume") return true;
+      if (!reports) {
+        return yield* new GoalCommandRejected({
           commandId: command.commandId,
           commandType: command.type,
           cause:
-            "Antigravity accepts /goal followed by an objective. Interrupt the running turn, then ask Antigravity to stop the current goal.",
+            "This external OpenCode server cannot report progress on a goal CCode keeps. Switch to a local provider or start a native goal on OpenCode 2.2.5 or later.",
         });
       }
-      if (goalCommand.type !== "pause" && goalCommand.type !== "resume") return;
-      if (driver !== "claudeAgent") return;
-      return yield* new OrchestratorDispatchError({
+      const { providerThreads } = yield* projectionStore
+        .getThreadRecords(threadId, ["providerThreads"])
+        .pipe(
+          Effect.catchTags({
+            // The first message of a new thread.
+            ProjectionStoreThreadNotFoundError: () => Effect.succeed({ providerThreads: [] }),
+          }),
+          mapDispatchError(command),
+        );
+      const native = activeNativeGoal(threadId, providerThreads);
+      if (native?.goal == null) return true;
+      const name = PROVIDER_DISPLAY_NAMES[native.driver] ?? native.driver;
+      return yield* new GoalCommandRejected({
         commandId: command.commandId,
         commandType: command.type,
-        cause: "Claude goals cannot be paused or resumed. Send /goal clear to remove the goal.",
+        cause: `${name} is still working toward its own goal in this chat: "${native.goal.objective}". Switch back to ${name} and send /goal clear first.`,
       });
-    },
-  );
+    });
+    if (appControl || driver === undefined) return yield* validateAppGoal;
+    if (goalCommand.type === "set") return false;
+    if (driver === "antigravity") {
+      return yield* new GoalCommandRejected({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          "Antigravity accepts /goal followed by an objective. Interrupt the running turn, then ask Antigravity to stop the current goal.",
+      });
+    }
+    if (driver !== "claudeAgent") return false;
+    if (goalCommand.type !== "pause" && goalCommand.type !== "resume") return false;
+    return yield* new GoalCommandRejected({
+      commandId: command.commandId,
+      commandType: command.type,
+      cause: "Claude goals cannot be paused or resumed. Send /goal clear to remove the goal.",
+    });
+  });
+
+  const goalStopsRun = Effect.fn("Orchestrator.goalStopsRun")(function* (
+    command: OrchestrationV2ServerCommand,
+    projection: ProjectionRecords<"runs" | "messages" | "providerThreads">,
+    control: NonNullable<ReturnType<typeof parseGoalCommand>>,
+    target: OrchestrationV2Run,
+    queuedAppGoal = false,
+  ) {
+    // A queued Pause or Clear can already have paused or removed the goal before promotion.
+    if (
+      (control.type !== "pause" && control.type !== "clear") ||
+      (!queuedAppGoal && !controlsAppGoal(control, projection.thread.goal))
+    ) {
+      const native = projection.providerThreads.find(
+        (candidate) => candidate.id === target.providerThreadId,
+      )?.goal;
+      return goalCommandStopsActiveRun(control, native?.status ?? null);
+    }
+
+    // Dispatch reads a bounded projection. A recovery chain can reach beyond its oldest run.
+    let run = target;
+    const seen = new Set<RunId>();
+    while (true) {
+      const sourceId = run.restartContinuationOfRunId ?? run.usageLimitContinuationOfRunId;
+      if (sourceId === undefined) break;
+      seen.add(run.id);
+      if (seen.has(sourceId)) return false;
+      const source =
+        projection.runs.find((candidate) => candidate.id === sourceId) ??
+        (yield* loadProjectionForCommand(command, ["runs"], { runIds: [sourceId] })).runs[0];
+      if (source === undefined) return false;
+      run = source;
+    }
+    if (run.userMessageId.startsWith(GOAL_CONTINUATION_MESSAGE_PREFIX)) return true;
+    const message =
+      projection.messages.find((candidate) => candidate.id === run.userMessageId) ??
+      (yield* loadProjectionForCommand(command, ["messages"], { messageIds: [run.userMessageId] }))
+        .messages[0];
+    if (message?.appGoal !== true) return false;
+    const origin = parseGoalCommand(message);
+    return origin?.type === "set" || origin?.type === "resume";
+  });
+
+  /** The thread goal as a `/goal` message's turn starts. Undefined leaves it as it is. */
+  const goalAtTurnStart = (
+    message: Pick<OrchestrationV2ConversationMessage, "text" | "attachments">,
+    appGoal: boolean,
+    current: OrchestrationV2ProviderGoal | null | undefined,
+    now: DateTime.Utc,
+    goalId: string,
+  ) => {
+    const goalCommand = parseGoalCommand(message);
+    if (goalCommand === null) return undefined;
+    if (appGoal) return appGoalAfterCommand(current, goalCommand, now, goalId);
+    // A native goal replaces the one CCode keeps.
+    return goalCommand.type === "set" && current != null ? null : undefined;
+  };
+
+  /**
+   * Applies a sent message to the goal CCode keeps. The turn that recovers from a usage limit
+   * makes the goal active again. `/goal pause` and `/goal clear` apply at once, before their turn;
+   * the rest apply when their turn starts, so a queued one can still be edited or cancelled.
+   */
+  const updateAppGoalForMessage = Effect.fn("Orchestrator.updateAppGoalForMessage")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const goalCommand = parseGoalCommand(command);
+    if (goalCommand === null) {
+      if (command.usageLimitContinuationOfRunId === undefined) return;
+      const decided = yield* Ref.get(events);
+      // A stale continuation starts no run.
+      if (!decided.some(({ type }) => type === "run.created")) return;
+      const thread =
+        latestThreadUpdate(decided, command.threadId) ??
+        (yield* loadProjectionForCommand(command, [])).thread;
+      const now = yield* DateTime.now;
+      const goal = recoveredAppGoal(thread.goal, now);
+      if (goal === undefined) return;
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: thread.id,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: now,
+        payload: { ...thread, goal },
+      });
+      return;
+    }
+    const decided = yield* Ref.get(events);
+    const message = decided.findLast(
+      (event) => event.type === "message.updated" && event.payload.id === command.messageId,
+    );
+    if (message?.type !== "message.updated") return;
+    const run = decided.findLast(
+      (event) =>
+        (event.type === "run.created" || event.type === "run.updated") &&
+        event.payload.id === message.payload.runId,
+    );
+    const waits =
+      (run?.type === "run.created" || run?.type === "run.updated") &&
+      run.payload.status === "queued";
+    if (waits && goalCommand.type !== "pause" && goalCommand.type !== "clear") return;
+    const thread =
+      latestThreadUpdate(decided, command.threadId) ??
+      (yield* loadProjectionForCommand(command, [])).thread;
+    const now = yield* DateTime.now;
+    const goal = goalAtTurnStart(
+      command,
+      message.payload.appGoal === true,
+      thread.goal,
+      now,
+      command.commandId,
+    );
+    if (goal === undefined) return;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "thread.metadata-updated",
+      threadId: thread.id,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: now,
+      payload: { ...thread, goal },
+    });
+  });
+
+  const dispatchThreadGoalUpdate = Effect.fn("Orchestrator.dispatchThreadGoalUpdate")(function* (
+    command: ThreadGoalUpdateCommand,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const { change } = command;
+    const now = yield* DateTime.now;
+    const { thread } = yield* loadProjectionForCommand(command, []);
+    const { goal } = thread;
+    const emitGoal = (next: OrchestrationV2ProviderGoal | undefined) =>
+      next === undefined
+        ? Effect.void
+        : emit(
+            events,
+            command,
+          )({
+            type: "thread.metadata-updated",
+            threadId: thread.id,
+            providerInstanceId: thread.providerInstanceId,
+            occurredAt: now,
+            payload: { ...thread, goal: next, updatedAt: now },
+          });
+    if (change.type === "pause") return yield* emitGoal(pausedAppGoal(goal, now, change.reason));
+    if (change.type === "settle") {
+      if (!isOpenAppGoal(goal)) return;
+      return yield* advanceAppGoal(command, change, thread, goal, events, effects);
+    }
+    const fail = (cause: string) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    if (goal?.appOwned !== true) {
+      return yield* fail(
+        "This thread has no goal that CCode tracks. A goal set with the provider's own /goal reports completion there.",
+      );
+    }
+    if (change.goalId !== appGoalId(goal)) {
+      return yield* fail(
+        "That goal id is not the current goal's. Report only on the goal in the latest goal message, with its id.",
+      );
+    }
+    const { runs } = yield* loadProjectionForCommand(command, ["runs"]);
+    // Run ordinals can disagree with execution order once the queue is reordered.
+    const previous = latestExecutedRun(runs.filter((run) => run.id !== change.runId));
+    const next = appGoalAfterReport(goal, change, previous?.id, now);
+    if (next === undefined) {
+      return yield* fail(
+        goal.status === "complete"
+          ? "The goal is already achieved."
+          : `The goal is ${goal.status.replace("_", " ")}, so there is nothing to report as blocked.`,
+      );
+    }
+    yield* emitGoal(next);
+  });
+
+  /**
+   * The one place that decides an idle goal's next step: start a turn, wait for something that
+   * wakes the thread, or stop. An open goal leaves here with a turn or a wake ahead of it.
+   */
+  const advanceAppGoal = Effect.fn("Orchestrator.advanceAppGoal")(function* (
+    command: ThreadGoalUpdateCommand,
+    change: Extract<ThreadGoalUpdateCommand["change"], { readonly type: "settle" }>,
+    thread: OrchestrationV2AppThread,
+    goal: OrchestrationV2ProviderGoal,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const projection = yield* loadProjectionForCommand(
+      command,
+      ["runs", "runtimeRequests", "subagents", "providerThreads"],
+      {
+        runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+        includeLatestExecutedRun: true,
+        runtimeRequestStatuses: ["pending"],
+      },
+    );
+    const run = latestExecutedRun(projection.runs);
+    // The run's own reaction settles the goal once its checkpoint is captured. That reaction does
+    // not know of a restart, so a goal the restart pauses must pause here first.
+    const capture = run === null ? undefined : yield* checkpointCaptureStatus(run);
+    const capturing = capture === "pending" || capture === "running";
+    if (
+      projection.runs.some(isActiveRun) ||
+      (change.declinedRunId !== undefined && change.declinedRunId !== run?.id) ||
+      (capturing && change.afterRestart !== true)
+    )
+      return;
+    const now = yield* DateTime.now;
+    const emitGoal = (next: OrchestrationV2ProviderGoal) =>
+      emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: thread.id,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: now,
+        payload: { ...thread, goal: next, updatedAt: now },
+      });
+    const pause = (reason?: OrchestrationV2GoalPauseReason) => {
+      const next = pausedAppGoal(goal, now, reason);
+      return next === undefined ? Effect.void : emitGoal(next);
+    };
+    const newest = (yield* loadProjectionForCommand(command, ["runs"], {
+      latestRunLimit: 1,
+    })).runs[0];
+    const unstartedCandidate =
+      newest !== undefined && (newest.id === run?.id || newest.ordinal > (run?.ordinal ?? 0))
+        ? newest
+        : undefined;
+    const { turnItems } = yield* loadProjectionForCommand(command, ["turnItems"], {
+      turnItemTypes: ["run_interrupt_request", "error"],
+      turnItemRunIds: [run, unstartedCandidate].flatMap((ended) =>
+        ended == null ? [] : [ended.id],
+      ),
+    });
+    const unstarted =
+      unstartedCandidate !== undefined &&
+      (cancelledBeforeStart(unstartedCandidate) ||
+        (unstartedCandidate.status === "failed" &&
+          unstartedCandidate.startedAt === null &&
+          latestRootProviderFailure(unstartedCandidate, turnItems)?.code ===
+            RESTART_PROMPT_UNCONFIRMED))
+        ? unstartedCandidate
+        : undefined;
+    const stopped = turnItems.some((item) => item.type === "run_interrupt_request");
+    const startsNext = projection.runs.some(
+      (candidate) => candidate.status === "queued" && candidate.queueHeld !== true,
+    );
+    // A message that replaced this turn carries the goal on, and so does a restart continuation:
+    // one that is still owed goes before any goal turn.
+    if (
+      (startsNext && run?.status !== "failed") ||
+      (run !== null &&
+        change.declinedRunId === undefined &&
+        (yield* awaitsRestartContinuation(run).pipe(mapDispatchError(command))))
+    )
+      return;
+    if (stopped) return yield* pause();
+    // A restart cancelled the goal's turn as it was being sent. The provider may have it, so
+    // another one could repeat its work.
+    if (unstarted?.userMessageId.startsWith(GOAL_CONTINUATION_MESSAGE_PREFIX) === true) {
+      const paused = pausedAppGoal(goal, now, "restart");
+      if (paused !== undefined)
+        yield* emitGoal({ ...paused, continuations: Math.max(0, (goal.continuations ?? 0) - 1) });
+      return;
+    }
+    if (run?.status === "failed" || run === null) {
+      if (latestRootProviderFailure(run, turnItems)?.class !== "usage_limit")
+        return yield* pause("turn_failed");
+      if (goal.status !== "usage_limited") yield* emitGoal(usageLimitedAppGoal(goal, now));
+      return;
+    }
+    if (run.status !== "completed")
+      return yield* pause(change.afterRestart === true ? "restart" : undefined);
+    if (
+      change.afterRestart === true &&
+      goal.status === "active" &&
+      (change.declinedRunId !== undefined ||
+        !resolveProjectSettings(
+          yield* serverSettings.getSettings.pipe(mapDispatchError(command)),
+          thread.projectId,
+        ).settings.continueThreadsAfterServerUpdate)
+    )
+      return yield* pause("restart");
+    if (change.afterRestart === true && capture === "failed") return yield* pause("restart");
+    if (capturing || appGoalWaits(projection, goal)) return;
+    const pauseReason = appGoalPauseReason(projection);
+    if (pauseReason !== undefined) return yield* pause(pauseReason);
+    const support = yield* goalSupportFor(command, thread.modelSelection.instanceId);
+    if (!support.reports) return yield* pause();
+    const continued = appGoalAfterContinuation(goal, now);
+    yield* emitGoal(continued.goal);
+    if (!continued.continues) return;
+    const message = {
+      type: "message.dispatch",
+      commandId: command.commandId,
+      threadId: thread.id,
+      messageId: MessageId.make(`${GOAL_CONTINUATION_MESSAGE_PREFIX}${command.commandId}`),
+      text: goalContinuationPrompt(goal),
+      notification: {
+        source: { kind: "system" },
+        outcome: "updated",
+        summary: "Continuing toward the goal",
+      },
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    } as const;
+    yield* dispatchMessage(message, events, effects);
+    // A parent waiting on this thread hears the result once the goal stops.
+    yield* recordSubagentFollowup(message, events).pipe(mapDispatchError(command));
+  });
 
   const mapDispatchError =
     (command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">) =>
@@ -3022,6 +3509,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       cause !== null &&
       "_tag" in cause &&
       cause._tag === "CommandPolicyCapabilityUnsupportedError";
+    const goalRejected = isOrchestratorDispatchError(cause) && "goalCommandRejected" in cause;
     const failureCause =
       typeof cause === "object" &&
       cause !== null &&
@@ -3033,7 +3521,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const failure = makeProviderFailure({
       cause: failureCause,
       code: handoffUnsupported ? "context_handoff_unsupported" : "queued_start_failed",
-      class: handoffUnsupported ? "validation_error" : "unknown",
+      class: handoffUnsupported || goalRejected ? "validation_error" : "unknown",
     });
     yield* writeSystemEvents([
       ...retainedUserItems.map((item) => {
@@ -3520,13 +4008,50 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       // A scheduled delivery starts on the thread's current pick, so /goal must suit that provider.
-      yield* ensureGoalCommandSupported(
+      const appGoal = yield* routeGoalCommand(
         { commandId, type: "message.dispatch" },
         queuedMessage,
         queuedRun.providerInstanceId,
+        projection.thread,
       );
 
       const now = yield* DateTime.now;
+      const startedGoal = goalAtTurnStart(
+        queuedMessage,
+        appGoal,
+        projection.thread.goal,
+        now,
+        commandId,
+      );
+      const goalEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> = [
+        ...(appGoal === (queuedMessage.appGoal === true)
+          ? []
+          : [
+              {
+                type: "message.updated" as const,
+                threadId,
+                runId: queuedRun.id,
+                nodeId: rootNodeId,
+                providerInstanceId: queuedRun.providerInstanceId,
+                occurredAt: now,
+                payload: withAppGoal(queuedMessage, appGoal),
+              },
+            ]),
+        ...(startedGoal === undefined
+          ? []
+          : [
+              {
+                type: "thread.metadata-updated" as const,
+                threadId,
+                providerInstanceId: projection.thread.providerInstanceId,
+                occurredAt: now,
+                payload: { ...projection.thread, goal: startedGoal },
+              },
+            ]),
+      ];
+      if (startedGoal !== undefined) {
+        projection = { ...projection, thread: { ...projection.thread, goal: startedGoal } };
+      }
       const targetAdapter = yield* providerAdapters.get(queuedRun.providerInstanceId).pipe(
         Effect.mapError(
           (cause) =>
@@ -4142,6 +4667,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const thread = yield* threadWithLastResult(projection, queuedMessage);
       yield* writeSystemEvents(
         [
+          ...goalEvents,
           ...(thread === projection.thread
             ? []
             : [
@@ -4481,15 +5007,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // completed, and one Stop dropped cancelled. It runs next, in its place among waiting messages.
   // A run completes before its turn-end checkpoint capture. Steers and queued turns advance when
   // the capture commits and repeats the update, after the deliveries ahead of it on the lane.
-  const awaitsCheckpointCapture = (run: OrchestrationV2Run) =>
+  const checkpointCaptureStatus = (run: OrchestrationV2Run) =>
     run.status !== "completed" || run.checkpointId !== null
-      ? Effect.succeed(false)
+      ? Effect.undefined
       : effectOutbox.get(`effect:checkpoint.capture:${run.id}`).pipe(
-          Effect.map(
-            Option.exists((effect) => effect.status === "pending" || effect.status === "running"),
-          ),
-          Effect.orElseSucceed(() => false),
+          Effect.map((capture) => Option.getOrUndefined(capture)?.status),
+          Effect.orElseSucceed(() => undefined),
         );
+
+  const awaitsCheckpointCapture = (run: OrchestrationV2Run) =>
+    checkpointCaptureStatus(run).pipe(
+      Effect.map((status) => status === "pending" || status === "running"),
+    );
 
   const hasUnsettledCheckpointCapture = Effect.fn("Orchestrator.hasUnsettledCheckpointCapture")(
     (threadId: ThreadId) =>
@@ -9949,14 +10478,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
-    // Native goal commands must not steer an existing turn.
-    const parsedGoalCommand = parseGoalCommand(command);
+    // Goal commands must not steer an existing turn.
+    const goalCommand = parseGoalCommand(command);
     const portableDebug = parseDebugCommand(command.text) !== null;
-    const goalCommand =
-      parsedGoalCommand === null ||
-      (yield* goalDriverFor(command, modelSelection.instanceId)) === undefined
-        ? null
-        : parsedGoalCommand;
     // A goal command keeps the run it was sent at; the goal handling below queues it.
     let dispatchMode =
       goalCommand === null
@@ -10162,11 +10686,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const output = outputSchema === undefined ? {} : { outputSchema };
     if (
-      (freshContext ||
-        command.outputSchema !== undefined ||
-        answersCutRun ||
-        portableDebug ||
-        (parsedGoalCommand !== null && goalCommand === null)) &&
+      (freshContext || command.outputSchema !== undefined || answersCutRun || portableDebug) &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
       dispatchMode = { type: "queue_after_active" };
@@ -10187,16 +10707,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? projection.runs.findLast(isLiveRun)
             : undefined;
       if (target !== undefined) {
-        const goal = projection.providerThreads.find(
-          (candidate) => candidate.id === target.providerThreadId,
-        )?.goal;
         const targetMessage = projection.messages.find(
           (message) => message.id === target.userMessageId,
         );
         if (
           !unattended &&
           isLiveRun(target) &&
-          goalCommandStopsActiveRun(goalCommand, goal?.status ?? null) &&
+          (yield* goalStopsRun(command, projection, goalCommand, target)) &&
           (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
           !(yield* stopReachedRun(command, command.threadId, target.id))
         ) {
@@ -10502,7 +11019,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
-      yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
+      yield* routeGoalCommand(command, command, modelSelection.instanceId, projection.thread);
       yield* dispatchSteerIntoRun({
         command,
         events,
@@ -10612,7 +11129,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? tail
         : projection.thread.modelSelection;
     }
-    yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
+    const appGoal = yield* routeGoalCommand(
+      command,
+      command,
+      modelSelection.instanceId,
+      projection.thread,
+    );
     // A client send resumes a held queue. Answering a question leaves it paused.
     // Provider failure or usage limits re-hold the queue.
     const worktreeSetupUnresolved = worktreeSetupPending(projection);
@@ -10871,6 +11393,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         completedAt: null,
       };
       const message: OrchestrationV2ConversationMessage = {
+        ...(appGoal ? { appGoal: true as const } : {}),
         createdBy: command.createdBy,
         creationSource: command.creationSource,
         ...(command.scheduledTaskId === undefined
@@ -11321,6 +11844,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         completedAt: null,
       };
       const message: OrchestrationV2ConversationMessage = {
+        ...(appGoal ? { appGoal: true as const } : {}),
         createdBy: command.createdBy,
         creationSource: command.creationSource,
         ...(command.scheduledTaskId === undefined
@@ -12213,6 +12737,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       completedAt: null,
     };
     const message: OrchestrationV2ConversationMessage = {
+      ...(appGoal ? { appGoal: true as const } : {}),
       createdBy: command.createdBy,
       creationSource: command.creationSource,
       ...(command.scheduledTaskId === undefined
@@ -12908,6 +13433,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : { type: "defer_start", workspaceStrategy: command.workspaceStrategy },
       } satisfies Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
       yield* dispatchMessage(childMessageCommand, events, effects);
+      yield* updateAppGoalForMessage(childMessageCommand, events);
 
       const childProjection = yield* getProjectionWithPendingEvents(childThreadId, events);
       const childRun = childProjection.runs[0];
@@ -15514,12 +16040,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const emitEvent = emit(events, command);
     // A scheduled delivery steers on the thread's current pick, so /goal must suit that provider.
     const modelSelection = queuedRunModelSelection(projection, queuedRun);
-    const parsedGoalCommand = parseGoalCommand(queuedMessage);
-    const goalCommand =
-      parsedGoalCommand === null ||
-      (yield* goalDriverFor(command, modelSelection.instanceId)) === undefined
-        ? null
-        : parsedGoalCommand;
+    const goalCommand = parseGoalCommand(queuedMessage);
     const target = projection.runs.find((run) => run.id === command.targetRunId);
     const targetMessage = projection.messages.find(
       (message) => message.id === target?.userMessageId,
@@ -15532,7 +16053,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Unlike Send now, a scheduled task's promotion never skips, stops, reorders or restarts.
     if (
       command.unattended === true &&
-      (parsedGoalCommand !== null ||
+      (goalCommand !== null ||
         isSlashCommand(queuedMessage) ||
         !unattendedSteerAllowed(
           projection,
@@ -15571,7 +16092,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       if (startsReleased) yield* Ref.set(startsQueuedRun, true);
       if (goalCommand !== null) {
-        yield* ensureGoalCommandSupported(command, queuedMessage, modelSelection.instanceId);
+        yield* routeGoalCommand(
+          command,
+          queuedMessage,
+          modelSelection.instanceId,
+          projection.thread,
+        );
       }
       const stops =
         isLiveRun(target) && !(yield* stopReachedRun(command, command.threadId, target.id));
@@ -15634,16 +16160,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (isCommand || needsOwnTurn || answerForAnotherSession) {
       if (command.unattended === true) return yield* unattendedRefusal;
       if (goalCommand !== null) {
-        yield* ensureGoalCommandSupported(command, queuedMessage, modelSelection.instanceId);
+        yield* routeGoalCommand(
+          command,
+          queuedMessage,
+          modelSelection.instanceId,
+          projection.thread,
+        );
       }
-      const goal = projection.providerThreads.find(
-        (candidate) => candidate.id === target?.providerThreadId,
-      )?.goal;
       const stops =
         goalCommand !== null &&
         target !== undefined &&
         isLiveRun(target) &&
-        goalCommandStopsActiveRun(goalCommand, goal?.status ?? null) &&
+        (yield* goalStopsRun(
+          command,
+          projection,
+          goalCommand,
+          target,
+          queuedMessage.appGoal === true,
+        )) &&
         (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
         !(yield* stopReachedRun(command, command.threadId, target.id));
       const alreadyFirst =
@@ -16054,10 +16588,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ? withQueuedContextLinks(command, queuedMessage)
       : command.text;
     const modelSelection = command.modelSelection ?? queuedRunModelSelection(projection, queuedRun);
-    yield* ensureGoalCommandSupported(
+    const editedAppGoal = yield* routeGoalCommand(
       command,
       { text: command.text, attachments: command.attachments ?? queuedMessage.attachments },
       modelSelection.instanceId,
+      projection.thread,
     );
     const editProblem =
       queuedRun.outputSchema === undefined
@@ -16107,7 +16642,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
-    const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
+    const unroutedMessage = withAppGoal(queuedMessage, editedAppGoal);
+    const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = unroutedMessage;
     yield* emitEvent({
       type: "message.updated",
       threadId: command.threadId,
@@ -16116,7 +16652,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerInstanceId: queuedRun.providerInstanceId,
       occurredAt: now,
       payload: withoutGuestAttribution({
-        ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
+        ...(command.modelSelection === undefined ? unroutedMessage : pinnedMessage),
         text,
         ...editedAttachments,
         ...(command.context ? { context: command.context } : {}),
@@ -17286,6 +17822,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
         updatedAt: input.now,
       };
+      yield* emitEvent({
+        type: "thread.metadata-updated",
+        threadId: thread.id,
+        occurredAt: input.now,
+        payload: thread,
+      });
+    }
+    const pausedGoal = pausedAppGoal(thread.goal, input.now);
+    if (pausedGoal !== undefined) {
+      thread = { ...thread, goal: pausedGoal, updatedAt: input.now };
       yield* emitEvent({
         type: "thread.metadata-updated",
         threadId: thread.id,
@@ -19069,50 +19615,60 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return nodes.some((node) => node.runId === resultRun.id);
   });
 
-  const childAwaitsFollowUp = (
-    child: Pick<DelegatedChildControls, "thread" | "runs" | "turnItems"> & {
-      readonly runtimeRequests?: ReadonlyArray<OrchestrationV2RuntimeRequest>;
-    },
+  const childAwaitsFollowUp = Effect.fn("Orchestrator.childAwaitsFollowUp")(function* (
+    child: Pick<
+      DelegatedChildControls,
+      "thread" | "runs" | "subagents" | "providerThreads" | "turnItems"
+    > & { readonly runtimeRequests?: ReadonlyArray<OrchestrationV2RuntimeRequest> },
     runs: ReadonlyArray<OrchestrationV2Run>,
     resultRun: OrchestrationV2Run,
     settledContinuationOf?: RunId,
     onPendingContinuation?: (run: OrchestrationV2Run) => void,
     taskCancelled = false,
-  ) => {
+  ) {
     // A background task can settle before the terminal reaction has queued an unread steer.
     // The same snapshot must show either the pending steer or its follow-up run.
     if (child.turnItems.some((item) => item.runId === resultRun.id && isUnreadSteer(item))) {
-      return Effect.succeed(true);
+      return true;
+    }
+    // A goal decides on its next turn only after this run's checkpoint is captured.
+    const { goal } = child.thread;
+    if (
+      isOpenAppGoal(goal) &&
+      resultRun.status === "completed" &&
+      latestExecutedRun(child.runs)?.id === resultRun.id
+    ) {
+      const runtimeRequests =
+        child.runtimeRequests ??
+        (yield* projectionStore.getThreadRecords(child.thread.id, ["runtimeRequests"], {
+          runtimeRequestStatuses: ["pending"],
+        })).runtimeRequests;
+      if (!appGoalWaits({ ...child, runtimeRequests }, goal)) return true;
     }
     const runIds = new Set(runs.map((run) => run.id));
-    return awaitsRecoveredQuestion(
-      child.thread.id,
-      resultRun,
-      taskCancelled,
-      child.runtimeRequests,
-    ).pipe(
-      Effect.flatMap((waiting) =>
-        waiting
-          ? Effect.succeed(true)
-          : Effect.findFirst(
-              child.runs.filter(
-                (run) =>
-                  run.id !== settledContinuationOf &&
-                  (runIds.has(run.id)
-                    ? run.id === resultRun.id || runRanAfter(run, resultRun)
-                    : carriesAwaitedWorkOf(run, (runId) => runIds.has(runId))),
-              ),
-              awaitsRestartContinuation,
-            ).pipe(
-              Effect.map((pending) => {
-                if (Option.isNone(pending)) return false;
-                onPendingContinuation?.(pending.value);
-                return true;
-              }),
-            ),
+    if (
+      yield* awaitsRecoveredQuestion(
+        child.thread.id,
+        resultRun,
+        taskCancelled,
+        child.runtimeRequests,
+      )
+    )
+      return true;
+    const pending = yield* Effect.findFirst(
+      child.runs.filter(
+        (run) =>
+          run.id !== settledContinuationOf &&
+          (runIds.has(run.id)
+            ? run.id === resultRun.id || runRanAfter(run, resultRun)
+            : carriesAwaitedWorkOf(run, (runId) => runIds.has(runId))),
       ),
+      awaitsRestartContinuation,
     );
-  };
+    if (Option.isNone(pending)) return false;
+    onPendingContinuation?.(pending.value);
+    return true;
+  });
 
   const planDelegatedCompletionDelivery = Effect.fn(
     "orchestrationV2.planDelegatedCompletionDelivery",
@@ -20433,6 +20989,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             events,
             effects,
           );
+          yield* updateAppGoalForMessage(initialMessage, events);
         }
         break;
       }
@@ -20821,6 +21378,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 context: { version: 1 as const, records: [], guest: guestSend.guest },
               };
         cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
+        yield* updateAppGoalForMessage(dispatched, events);
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
         break;
       }
@@ -21050,6 +21608,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "run.output.submit":
         yield* dispatchRunOutputSubmit(command, events);
+        break;
+      case "thread.goal.update":
+        yield* dispatchThreadGoalUpdate(command, events, effects);
         break;
       case "checkpoint.rollback":
         yield* dispatchCheckpointRollback(command, events, effects);
@@ -21366,6 +21927,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           pendingRestartStop !== undefined ||
           isUnobservedAcknowledgement(command) ||
           command.type === "thread.background-work.settle" ||
+          // A goal that should not continue yet changes nothing.
+          command.type === "thread.goal.update" ||
           // A stale visit changes no read state.
           command.type === "thread.visit" ||
           // Another client may have already recorded and delivered the answer.
@@ -21682,6 +22245,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
+    // What an idle goal waited for can end here without a run, such as a dismissed question.
+    if (command.type !== "thread.goal.update") {
+      for (const threadId of new Set(
+        committed.storedEvents.filter(mayIdleAppGoal).map(({ event }) => event.threadId),
+      )) {
+        yield* threadReactions.run(
+          threadId,
+          settleAppGoal(threadId).pipe(
+            Effect.andThen(parentUpdates.run(threadId, updateDelegatedParentTask(threadId))),
+          ),
+        );
+      }
+    }
+
     return {
       sequence: committed.receipt.resultSequence,
       storedEvents: committed.storedEvents,
@@ -21890,8 +22467,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? withSubagentParentLock(message.threadId, dispatch)
           : dispatch,
       );
-    // Answering a message-mode question can also start a follow-up.
-    return yield* command.type === "runtime-request.respond"
+    // Answering a message-mode question or continuing a goal can also start a follow-up.
+    return yield* command.type === "runtime-request.respond" ||
+    (command.type === "thread.goal.update" && command.change.type === "settle")
       ? withSubagentParentLock(command.threadId, dispatch)
       : dispatch;
   });
@@ -22085,6 +22663,46 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
   const activated = (yield* ServerActivation) ?? Effect.void;
+  /** Starts, waits for or stops the next step of the goal CCode keeps. Callers hold no thread lock. */
+  const settleAppGoal = Effect.fn("Orchestrator.settleAppGoal")(
+    function* (
+      threadId: ThreadId,
+      options?: Omit<
+        Extract<ThreadGoalUpdateCommand["change"], { readonly type: "settle" }>,
+        "type"
+      >,
+    ) {
+      const { goal } = yield* projectionStore.getThread(threadId);
+      if (!isOpenAppGoal(goal)) return;
+      // Startup recovery cancels turns started before it ends, then decides on open goals itself.
+      if (options?.afterRestart !== true) yield* activated;
+      // Steers the ended turn never read go before another goal turn.
+      yield* threadDispatch.withLock(threadId, requeueUnreadSteers(threadId));
+      const update = (change: ThreadGoalUpdateCommand["change"]) =>
+        idAllocator.allocate
+          .command({ fixtureName: "thread-goal", commandName: change.type })
+          .pipe(
+            Effect.flatMap((commandId) =>
+              dispatchWithReceipt({ type: "thread.goal.update", commandId, threadId, change }),
+            ),
+          );
+      yield* update({ type: "settle", ...options }).pipe(
+        Effect.catchCause((cause) =>
+          // A goal that cannot start its next turn, as on a disabled provider, must not look active.
+          Effect.logWarning("Pausing a thread goal that could not continue", {
+            threadId,
+            cause,
+          }).pipe(Effect.andThen(update({ type: "pause", reason: "turn_failed" }))),
+        ),
+      );
+    },
+    (effect, threadId, _options?) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to settle a thread goal", { threadId, cause }),
+        ),
+      ),
+  );
   const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
     function* (stored: OrchestrationV2StoredEvent, afterCaptureFailure = false) {
       if (stored.event.type !== "run.updated") return;
@@ -22096,7 +22714,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const terminal = delegatedTaskTerminalStatus(run.status) !== null;
       if (terminal) checkedSteers.delete(threadId);
       const awaitingCapture = terminal && (yield* awaitsCheckpointCapture(run));
-      if (awaitingCapture) yield* reactAfterFailedCapture(stored);
+      if (awaitingCapture)
+        yield* reactAfterFailedCapture(
+          threadId,
+          run.id,
+          Effect.suspend((): Effect.Effect<void> => handleRunUpdate(stored, true)),
+        );
       if (terminal && !awaitingCapture) {
         // Startup recovery ends by cancelling every unsettled provider start, so a queued run
         // promoted before that would never start.
@@ -22167,6 +22790,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               Effect.logWarning("Failed to start the next queued V2 run", { threadId, cause }),
             ),
           );
+        // Before the parent hears of the run: a goal turn started here keeps its task open.
+        yield* settleAppGoal(threadId);
         // Outside this thread's lock: the notice takes the sender's.
         yield* notifyDroppedSteerSenders(threadId, run.id).pipe(
           Effect.catchCause((cause) =>
@@ -22196,25 +22821,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // A failed capture writes no run update, so react again once it gives up; a successful one
   // repeats the update itself.
   const failedCaptureWaits = yield* FiberMap.make<RunId>();
-  const reactAfterFailedCapture = (stored: OrchestrationV2StoredEvent): Effect.Effect<void> => {
-    if (stored.event.type !== "run.updated") return Effect.void;
-    const { threadId, payload: run } = stored.event;
-    const captureId = `effect:checkpoint.capture:${run.id}`;
+  const reactAfterFailedCapture = (
+    threadId: ThreadId,
+    runId: RunId,
+    reaction: Effect.Effect<void>,
+  ): Effect.Effect<void> => {
+    const captureId = `effect:checkpoint.capture:${runId}`;
     return effectOutbox.awaitSettled(captureId).pipe(
       Effect.andThen(effectOutbox.get(captureId)),
       Effect.flatMap((capture) =>
         Option.exists(capture, (effect) => effect.status === "failed")
-          ? threadReactions.run(threadId, handleRunUpdate(stored, true))
+          ? threadReactions.run(threadId, reaction)
           : Effect.void,
       ),
       Effect.catchCause((cause) =>
         Effect.logWarning("Failed to react to a failed checkpoint capture", {
           threadId,
-          runId: run.id,
+          runId,
           cause,
         }),
       ),
-      FiberMap.run(failedCaptureWaits, run.id, { onlyIfMissing: true }),
+      FiberMap.run(failedCaptureWaits, runId, { onlyIfMissing: true }),
       Effect.asVoid,
     );
   };
@@ -22392,7 +23019,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Let the child's terminal reaction requeue unread steers before reporting its result.
       threadReactions.run(
         threadId,
-        parentUpdates.run(threadId, updateDelegatedParentTask(threadId)),
+        // Work that ends without waking the agent leaves the goal to continue from here.
+        settleAppGoal(threadId).pipe(
+          Effect.andThen(parentUpdates.run(threadId, updateDelegatedParentTask(threadId))),
+        ),
       ),
     ),
     withoutParentSpan,
@@ -22421,6 +23051,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  const recoverAppGoal = Effect.fn("Orchestrator.recoverAppGoal")(function* (threadId: ThreadId) {
+    yield* settleAppGoal(threadId, { afterRestart: true });
+    // Historical run updates are not replayed. Reattach the failure reaction even if the
+    // capture settled between the goal decision and registering the wait.
+    const { thread, runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+      runStatuses: [],
+      includeLatestExecutedRun: true,
+    });
+    const run = latestExecutedRun(runs);
+    if (!isOpenAppGoal(thread.goal) || run?.status !== "completed" || run.checkpointId !== null)
+      return;
+    yield* reactAfterFailedCapture(
+      threadId,
+      run.id,
+      activated.pipe(
+        Effect.andThen(settleAppGoal(threadId, { afterRestart: true })),
+        Effect.andThen(parentUpdates.run(threadId, updateDelegatedParentTask(threadId))),
+      ),
+    );
+  });
+
   const recoverDelegatedTasks = Effect.gen(function* () {
     // Settle unread steers first. Stop can discard one without another run update to notify the parent.
     yield* projectionStore.getRecoveryThreadIds("unread-steers").pipe(
@@ -22441,6 +23092,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catchCause((cause) =>
         Effect.logWarning("Failed to inspect unread steers during recovery", { cause }),
+      ),
+    );
+    // A restart can land between a goal's turns, or cut one short that nothing resumes.
+    yield* projectionStore.getRecoveryThreadIds("open-goals").pipe(
+      Effect.flatMap((threadIds) =>
+        Effect.forEach(
+          threadIds,
+          (threadId) =>
+            recoverAppGoal(threadId).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to recover a thread goal", { threadId, cause }),
+              ),
+            ),
+          { concurrency: 8, discard: true },
+        ),
+      ),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to inspect thread goals during recovery", { cause }),
       ),
     );
     yield* projectionStore.getRecoveryThreadIds("subagent-results").pipe(
@@ -22613,6 +23282,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
         if (!runs.some((run) => run.restartContinuationOfRunId === sourceRunId)) {
           yield* endRestartLoad(threadId, sourceRunId);
+          yield* settleAppGoal(threadId, { afterRestart: true, declinedRunId: sourceRunId });
         }
       }
       const parentThreadId = yield* appOwnedSubagentParentThreadId(threadId);

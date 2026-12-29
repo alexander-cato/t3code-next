@@ -65,8 +65,8 @@ const ACTION_FAILURES: Record<ThreadListAction, string> = {
   archive: msg("The thread could not be archived."),
   unarchive: msg("The thread could not be unarchived."),
   delete: msg("The thread could not be deleted."),
-  settle: msg("The thread could not be settled."),
-  unsettle: msg("The thread could not be un-settled."),
+  settle: msg("The thread could not be finished."),
+  unsettle: msg("The thread could not be reopened."),
 };
 
 function actionFailureMessage(action: ThreadListAction, cause: Cause.Cause<unknown>, m: M): string {
@@ -84,8 +84,8 @@ function selectionHaptic(): void {
 function actionFailureTitle(m: M, action: ThreadListAction): string {
   if (action === "archive") return m(msg("Could not archive thread"));
   if (action === "unarchive") return m(msg("Could not unarchive thread"));
-  if (action === "settle") return m(msg("Could not settle thread"));
-  if (action === "unsettle") return m(msg("Could not un-settle thread"));
+  if (action === "settle") return m(msg("Could not finish thread"));
+  if (action === "unsettle") return m(msg("Could not reopen thread"));
   return m(msg("Could not delete thread"));
 }
 
@@ -186,7 +186,7 @@ function useThreadActionExecutor(
           actionFailureTitle(m, action),
           m(
             msg(
-              "This environment's server does not support settling yet. Update the server to use Settle.",
+              "This environment's server does not support finishing threads yet. Update the server to use Finish.",
             ),
           ),
         );
@@ -383,7 +383,7 @@ export function useThreadListActions(): {
                 ? m(msg("Could not restore snooze"))
                 : action === "Unpinned"
                   ? m(msg("Could not undo unpin"))
-                  : m(msg("Could not undo settle"));
+                  : m(msg("Could not undo finish"));
             if (!checkThreadOperationPermission(m, thread, failureTitle, true)) return false;
             const result = await ThreadUndo.restoreSnooze(plan, step, () =>
               snoozeMutation({
@@ -520,11 +520,7 @@ export function useThreadListActions(): {
         Dialog.alert(
           m(msg("Could not snooze thread")),
           thread.hasPendingApprovals || thread.pendingSubagentRequest != null
-            ? m(
-                msg(
-                  "This thread is waiting on you. Respond to the pending request before snoozing it.",
-                ),
-              )
+            ? m(msg("This thread needs you. Respond to the pending request before snoozing it."))
             : m(msg("This thread is still starting a turn. Try again once it's running.")),
         );
         return false;
@@ -712,10 +708,10 @@ export function useThreadListActions(): {
   const setThreadAutoSettle = async (thread: EnvironmentThreadShell, enabled: boolean) => {
     if (!environmentSupportsAutoSettleOptOut(thread.environmentId)) {
       Dialog.alert(
-        m(msg("Could not update auto-settle")),
+        m(msg("Could not update auto-finish")),
         m(
           msg(
-            "This environment's server does not support turning auto-settle off per thread yet. Update the server to use it.",
+            "This environment's server does not support turning auto-finish off per thread yet. Update the server to use it.",
           ),
         ),
       );
@@ -729,10 +725,10 @@ export function useThreadListActions(): {
     if (result._tag === "Failure") {
       const error = Cause.squash(result.cause);
       Dialog.alert(
-        m(msg("Could not update auto-settle")),
+        m(msg("Could not update auto-finish")),
         error instanceof Error && errorDisplayMessage(error, m) !== null
           ? (errorDisplayMessage(error, m) ?? error.message)
-          : m(msg("The auto-settle setting could not be changed.")),
+          : m(msg("The auto-finish setting could not be changed.")),
       );
       return false;
     }
@@ -1005,7 +1001,7 @@ export function useThreadListActions(): {
         failures.push(
           m(
             msg(
-              "This environment's server does not support settling yet. Update the server to use Settle.",
+              "This environment's server does not support finishing threads yet. Update the server to use Finish.",
             ),
           ),
         );
@@ -1049,8 +1045,8 @@ export function useThreadListActions(): {
               msg`${plural(
                 { count },
                 {
-                  one: part`Could not settle ${{ count }} thread`,
-                  other: part`Could not settle ${{ count }} threads`,
+                  one: part`Could not finish ${{ count }} thread`,
+                  other: part`Could not finish ${{ count }} threads`,
                 },
               )}`,
             ),
@@ -1074,7 +1070,7 @@ export function useThreadListActions(): {
         failures.push(
           m(
             msg(
-              "This environment's server does not support settling yet. Update the server to use Settle.",
+              "This environment's server does not support finishing threads yet. Update the server to use Finish.",
             ),
           ),
         );
@@ -1108,8 +1104,8 @@ export function useThreadListActions(): {
               msg`${plural(
                 { count },
                 {
-                  one: part`Could not un-settle ${{ count }} thread`,
-                  other: part`Could not un-settle ${{ count }} threads`,
+                  one: part`Could not reopen ${{ count }} thread`,
+                  other: part`Could not reopen ${{ count }} threads`,
                 },
               )}`,
             ),
@@ -1148,11 +1144,7 @@ export function useThreadListActions(): {
       if (!canSnooze(thread, { now: nowIso })) {
         failures.push(
           thread.hasPendingApprovals || thread.pendingSubagentRequest != null
-            ? m(
-                msg(
-                  "This thread is waiting on you. Respond to the pending request before snoozing it.",
-                ),
-              )
+            ? m(msg("This thread needs you. Respond to the pending request before snoozing it."))
             : m(msg("This thread is still starting a turn. Try again once it's running.")),
         );
         continue;

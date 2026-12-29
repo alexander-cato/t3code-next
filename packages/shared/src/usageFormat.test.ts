@@ -60,6 +60,13 @@ describe("token formatting", () => {
     expect(
       [2_665, 2_675, 10_350, 100_500, 10_350_000, 999_500, -10_350].map((n) => formatTokens(n)),
     ).toEqual(["2.67K", "2.68K", "10.4K", "101K", "10.4M", "1M", "-10.4K"]);
+    // A lower bound must not exceed the count.
+    expect([999, 2_679, 1_235_500, 999_999].map((n) => formatTokens(n, "en", "down"))).toEqual([
+      "999",
+      "2.67K",
+      "1.23M",
+      "999K",
+    ]);
   });
 });
 
