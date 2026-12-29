@@ -53,6 +53,21 @@ Agents can reserve a device, VM, exclusive display or heavy build slot across pr
 
 Build reservations are for native app builds, full test suites and packaged builds. Formatting, lint, scoped type checks and focused tests run without one. Builds start in the order they were requested. A second build can run beside the first when there is enough free disk for both to finish and the machine has processor time and memory to spare. Two native builds never overlap. When CCode can't measure the machine, as on Windows, one build runs at a time. If disk space runs low, every active build is told to pause.
 
+Each heavy build gets its own output folder in CCode's data folder, and CCode deletes it when the reservation ends. **Repositories inside the folder are deleted too, with any uncommitted or unpushed work.** Agents that need the output can ask to keep it.
+
+CCode keeps a build folder when:
+
+- An agent asked to keep it.
+- A program has files in it open.
+- It is tied to a Git worktree or repository outside it, or another disk or folder is mounted in it.
+- Its top level has something named `.git`, `worktree`, `worktrees`, `library`, `report`, `reports`, `userdata`, `backup`, `backups`, `snapshot`, `snapshots`, `vm`, `vms`, `devices` or `CoreSimulator`, a CleanShot capture, or a virtual machine or disk image (`.vmwarevm`, `.pvm`, `.utm`, `.avd` or `.sparsebundle`). Upper and lower case count the same, and these names have no effect deeper inside.
+- Something in it changed while CCode was checking it.
+- CCode cannot check or delete it. It tries again later, waiting longer each time.
+
+To check for open files, CCode uses `lsof`. Where that is missing, as on Windows, it deletes no build folders.
+
+The file `why-these-folders-remain.txt` beside the folders says which ones remain and why. If no build reservation names a folder, CCode lists it there with the date it will go: 7 days after CCode found it or something in it last changed, whichever is later. Rename the folder to keep it.
+
 ## Task stages
 
 Each agent shows how far its task has come, such as **Building 3/7**, beside its current activity. The stages are Queued, Planning, Building, Testing, In review, Done and Released. Done reads **Merged** once the agent's pull request merges.
