@@ -13232,6 +13232,8 @@
   "16168a57b56cd61b": "Merge conflicts",
   "d03f0261e0fef489": "Rebase required",
   "eb25e783391a191f": "CI failed",
+  "ecdecaf6f707f2a5": "Checks no longer reported",
+  "559d87eae9d4821f": "Approval status unknown",
   "996080586fda2494": "Draft pull request",
   "5fd976cf4c845daa": "Awaiting merge",
   "4882257026f24af1": "Turn complete",

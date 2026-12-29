@@ -1733,12 +1733,383 @@ const link = (checksState: string, state = "open", watch?: object, number = 7) =
     snapshot: {
       state,
       checksState,
+      syncedAt: DateTime.formatIso(at(0)),
       mergeability: "mergeable",
       reviewDecision: "approved",
       isDraft: false,
     },
     watch,
   }) as ThreadPullRequestLink;
+
+function legacyRecoveryReport(reported: string) {
+  const match = /^recover:[a-f0-9]{64}:([a-f0-9]{64}):(run:.+)$/.exec(reported);
+  if (!match) throw new Error("Expected a recovery budget, action and run event");
+  const [, action, event] = match;
+  return {
+    legacyKey: `recover:${"0".repeat(64)}:${event}`,
+    actionAndEvent: `${action}:${event}`,
+  };
+}
+
+it.effect("keeps spent recovery attempts through Stop, missing CI and a rewatch", () =>
+  Effect.gen(function* () {
+    const { layer, put, change, reports } = yield* setup;
+    yield* Effect.gen(function* () {
+      const service = yield* Orchestrators.OrchestratorService;
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      put(ann, working("run:pr"));
+      yield* launched(ann);
+      yield* service.updateTask(lead, ann, {
+        plan: { outcome: "merged", nextAction: "Merge after authorization" },
+      });
+      const watch = {
+        startedAt: DateTime.formatIso(at(1)),
+        headSha: "abcdef",
+        failedChecks: [],
+        awaitingApproval: [],
+        passed: true,
+        passedChecks: ["lint"],
+        remarksThrough: DateTime.formatIso(at(1)),
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+        checksPending: false,
+        checksUpdatedAt: DateTime.formatIso(at(2)),
+        lastCompleteChecksState: "passing",
+      } as const satisfies ThreadPullRequestWatch;
+      const green = link("passing");
+      const withoutCi = { ...green, snapshot: { ...green.snapshot!, checksState: null } };
+      const update = (pr: ThreadPullRequestLink) =>
+        change(ann, finished("run:pr", { pullRequests: [pr] }));
+      const saved = Effect.map(store.agents, (agents) => {
+        const row = agents.find((agent) => agent.threadId === ann);
+        return { attempts: row?.task?.attempts, reported: row?.reported };
+      });
+
+      yield* update(green);
+      expect((yield* Queue.take(reports)).text).toContain("Recovery check 1 of 2");
+      const spent = yield* saved;
+      expect(spent).toMatchObject({
+        attempts: 1,
+        reported: expect.stringMatching(/^recover:/),
+      });
+
+      // Upgrade an existing recovery report without sending it again.
+      const agent = (yield* store.agents).find((row) => row.threadId === ann)!;
+      const { recoveryChecks: _, ...legacy } = agent.task!;
+      yield* store.saveTask(ann, legacy);
+      const { legacyKey } = legacyRecoveryReport(spent.reported!);
+      yield* store.setReported(agent, legacyKey);
+
+      const rewatch = { ...watch, startedAt: DateTime.formatIso(at(30)) };
+      for (const pr of [
+        { ...green, watch },
+        { ...green, watch: { ...watch, headSha: "fedcba" } },
+        { ...green, endedWatch: watch },
+        { ...withoutCi, endedWatch: watch },
+        { ...withoutCi, watch: rewatch },
+      ]) {
+        yield* update(pr);
+        yield* sweepThrough("6 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+        expect(yield* saved).toEqual(spent);
+      }
+
+      const failed = {
+        ...rewatch,
+        checksUpdatedAt: DateTime.formatIso(at(31)),
+        failedChecks: ["lint"],
+        passed: false,
+        lastCompleteChecksState: "failing",
+      } as const;
+      yield* update({ ...withoutCi, watch: failed });
+      yield* sweepThrough("1 minute");
+      expect((yield* saved).attempts).toBe(0);
+      yield* update({ ...withoutCi, endedWatch: failed });
+      expect((yield* Queue.take(reports)).text).toContain("Recovery check 1 of 2");
+      yield* sweepThrough("6 minutes");
+      expect(yield* Queue.size(reports)).toBe(0);
+      expect((yield* saved).attempts).toBe(1);
+
+      const exhausted = (yield* store.task(ann))!;
+      yield* store.saveTask(ann, { ...exhausted, attempts: 2 });
+      const red = { ...link("failing").snapshot!, syncedAt: DateTime.formatIso(at(36)) };
+      const extra = {
+        ...failed,
+        failedChecks: ["lint", "build"],
+        checksUpdatedAt: DateTime.formatIso(at(35)),
+      };
+      const { checksUpdatedAt: _read, ...pushed } = failed;
+      for (const pr of [
+        {
+          ...green,
+          snapshot: {
+            ...red,
+            isDraft: true,
+            reviewDecision: "review-required" as const,
+            mergeability: "conflicting" as const,
+          },
+        },
+        {
+          ...green,
+          snapshot: { ...green.snapshot!, syncedAt: DateTime.formatIso(at(32)) },
+          watch: { ...pushed, checksInvalidatedAt: DateTime.formatIso(at(33)) },
+        },
+        {
+          ...green,
+          snapshot: { ...green.snapshot!, syncedAt: DateTime.formatIso(at(34)) },
+          watch: { ...pushed, checksInvalidatedAt: DateTime.formatIso(at(33)) },
+        },
+        { ...green, snapshot: { ...red, checksState: "pending" as const } },
+        { ...green, snapshot: red },
+        {
+          ...green,
+          snapshot: red,
+          watch: { ...extra, checksUpdatedAt: DateTime.formatIso(at(30)) },
+        },
+        { ...green, snapshot: red, watch: { ...extra, headSha: "fedcba" } },
+      ]) {
+        yield* change(ann, finished("run:pr", { stage: "testing", pullRequests: [pr] }));
+        yield* sweepThrough("1 minute");
+        expect((yield* saved).attempts).toBe(2);
+        expect(yield* Queue.size(reports)).toBe(0);
+      }
+      const carried = { ...failed, headSha: "fedcba", checksUpdatedAt: DateTime.formatIso(at(37)) };
+      const carriedSummary = { ...red, syncedAt: DateTime.formatIso(at(38)) };
+      yield* update({ ...green, snapshot: carriedSummary, watch: carried });
+      yield* sweepThrough("1 minute");
+      expect((yield* saved).attempts).toBe(2);
+      expect((yield* store.task(ann))?.recoveryChecks?.results).toMatchObject([
+        { headSha: carried.headSha, changedAt: carried.checksUpdatedAt, failed: ["lint"] },
+      ]);
+      yield* update({ ...green, snapshot: carriedSummary, watch: extra });
+      yield* sweepThrough("1 minute");
+      expect((yield* saved).attempts).toBe(2);
+      const additional = {
+        ...extra,
+        headSha: carried.headSha,
+        checksUpdatedAt: DateTime.formatIso(at(39)),
+      };
+      const newer = { ...red, syncedAt: DateTime.formatIso(at(40)) };
+      yield* update({ ...green, snapshot: newer, watch: additional });
+      yield* sweepThrough("1 minute");
+      expect((yield* saved).attempts).toBe(0);
+      expect(yield* Queue.size(reports)).toBe(0);
+      yield* update({ ...green, snapshot: newer, endedWatch: additional });
+      expect((yield* Queue.take(reports)).text).toContain("Recovery check 1 of 2");
+      const once = yield* saved;
+      expect(once.attempts).toBe(1);
+      yield* update({
+        ...green,
+        snapshot: newer,
+        watch: { ...additional, failedChecks: ["build", "lint"] },
+      });
+      yield* sweepThrough("1 minute");
+      expect(yield* saved).toEqual(once);
+      expect(yield* Queue.size(reports)).toBe(0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("reports a resolved conflict in the same run without restoring the recovery budget", () =>
+  Effect.gen(function* () {
+    const { layer, put, change, reports } = yield* setup;
+    yield* Effect.gen(function* () {
+      const service = yield* Orchestrators.OrchestratorService;
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      put(ann, working("run:conflict"));
+      yield* launched(ann);
+      yield* service.updateTask(lead, ann, {
+        plan: { outcome: "merged", nextAction: "Merge when ready" },
+      });
+      const green = link("passing");
+      const conflict = {
+        ...green,
+        snapshot: { ...green.snapshot!, mergeability: "conflicting" as const },
+      };
+      const update = (...pullRequests: ThreadPullRequestLink[]) =>
+        change(ann, finished("run:conflict", { pullRequests }));
+      yield* update(conflict);
+      expect((yield* Queue.take(reports)).text).toContain("Recovery check 1 of 2");
+      yield* update(green);
+      yield* sweepThrough("6 minutes");
+      const merge = yield* Queue.take(reports);
+      expect(merge.text).toContain("Recovery check 2 of 2");
+      expect(merge.text).toContain("before merging");
+      expect((yield* store.task(ann))?.attempts).toBe(2);
+
+      const red = link("failing", "open", undefined, 8);
+      yield* update(green, red);
+      expect((yield* Queue.take(reports)).text).toContain("Recovery check 1 of 2");
+      const spent = (yield* store.task(ann))!;
+      yield* store.saveTask(ann, { ...spent, attempts: 2 });
+      yield* update(link("passing", "closed"), red);
+      yield* sweepThrough("6 minutes");
+      expect((yield* store.task(ann))?.attempts).toBe(2);
+      expect(yield* Queue.size(reports)).toBe(0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("keeps an exhausted legacy budget across missing CI, restart and the same failure", () =>
+  Effect.gen(function* () {
+    const { layer, put, change, reports } = yield* setup;
+    const red = link("failing");
+    const missing = { ...red, snapshot: { ...red.snapshot!, checksState: null } };
+    const actionAndEvent = yield* Effect.gen(function* () {
+      const service = yield* Orchestrators.OrchestratorService;
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      put(ann, working("run:legacy"));
+      yield* launched(ann);
+      yield* service.updateTask(lead, ann, { plan: { outcome: "merged", nextAction: "Fix CI" } });
+      yield* change(ann, finished("run:legacy", { pullRequests: [red] }));
+      yield* Queue.take(reports);
+      const row = (yield* store.agents).find((agent) => agent.threadId === ann)!;
+      const { recoveryChecks: _, ...legacy } = row.task!;
+      yield* store.saveTask(ann, { ...legacy, attempts: 2 });
+      const fixture = legacyRecoveryReport(row.reported!);
+      yield* store.setReported(row, fixture.legacyKey);
+      put(ann, finished("run:legacy", { pullRequests: [missing] }));
+      return fixture.actionAndEvent;
+    }).pipe(Effect.provide(layer));
+    yield* Effect.gen(function* () {
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      for (const pr of [missing, red, link("pending"), red, link("passing")]) {
+        yield* change(ann, finished("run:legacy", { pullRequests: [pr] }));
+        yield* sweepThrough("1 minute");
+        const migrated = (yield* store.agents).find((agent) => agent.threadId === ann)!;
+        expect(migrated.task?.attempts).toBe(2);
+        expect(migrated.reported?.replace(/^recover:[a-f0-9]{64}:/, "")).toBe(actionAndEvent);
+        expect(yield* Queue.size(reports)).toBe(0);
+      }
+      yield* change(ann, finished("run:legacy", { pullRequests: [red] }));
+      expect((yield* Queue.take(reports)).text).toContain("Recovery check 1 of 2");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("spends no recovery attempt on checks that drop out, return or are never reported", () =>
+  Effect.gen(function* () {
+    const { layer, put, change, reports } = yield* setup;
+    yield* Effect.gen(function* () {
+      const service = yield* Orchestrators.OrchestratorService;
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      const { projectId } = liveThreadShell(lead);
+      for (const id of [lead, ann]) yield* insertThread(id, { projectId });
+      put(ann, working("run:pr"));
+      yield* launched(ann);
+      yield* service.updateTask(lead, ann, {
+        plan: { outcome: "merged", nextAction: "Merge after authorization" },
+      });
+      const green = link("passing");
+      const update = (pr: ThreadPullRequestLink) =>
+        change(ann, finished("run:pr", { pullRequests: [pr] }));
+      const saved = Effect.map(store.agents, (agents) => {
+        const row = agents.find((agent) => agent.threadId === ann);
+        return { attempts: row?.task?.attempts, reported: row?.reported };
+      });
+
+      // Never watched, so only the summary knows CI.
+      yield* update(green);
+      expect((yield* Queue.take(reports)).text).toContain("Recovery check 1 of 2");
+      const spent = yield* saved;
+      expect(spent.attempts).toBe(1);
+      const missing = {
+        ...green,
+        snapshot: { ...green.snapshot!, checksState: null, lastChecksState: "passing" as const },
+      };
+      for (const pr of [missing, link("pending"), green]) {
+        yield* update(pr);
+        yield* sweepThrough("1 minute");
+        expect(yield* saved).toEqual(spent);
+      }
+      expect(yield* Queue.size(reports)).toBe(0);
+
+      const watch = {
+        startedAt: DateTime.formatIso(at(1)),
+        headSha: "abcdef",
+        failedChecks: [],
+        passed: true,
+        passedChecks: ["lint"],
+        remarksThrough: DateTime.formatIso(at(1)),
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+        checksPending: false,
+        checksUpdatedAt: DateTime.formatIso(at(2)),
+        lastCompleteChecksState: "passing",
+        checksUnreported: true,
+      } as const satisfies ThreadPullRequestWatch;
+      for (const evidence of [{ watch }, { endedWatch: watch }]) {
+        yield* update({ ...green, ...evidence });
+        yield* sweepThrough("6 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+        const { items } = yield* service.projectTasks({ projectId, query: "", state: "blocked" });
+        expect(items).toMatchObject([{ threadId: ann, reason: "checks", checksUnreported: true }]);
+      }
+
+      // After Stop, only the summary can tell that a new commit failed.
+      const failing = { ...green.snapshot!, checksState: "failing" as const };
+      yield* update({
+        ...green,
+        snapshot: { ...failing, syncedAt: DateTime.formatIso(at(3)) },
+        endedWatch: watch,
+      });
+      expect((yield* Queue.take(reports)).text).toContain("Recovery check 1 of 2");
+
+      const afterFailure = yield* saved;
+      expect(afterFailure.attempts).toBe(1);
+      const summary = (state: string) => ({
+        ...green,
+        snapshot: { ...link(state).snapshot!, syncedAt: DateTime.formatIso(at(4)) },
+      });
+      for (const pr of [
+        { ...missing, endedWatch: { ...watch, checksUnreported: undefined } },
+        summary("failing"),
+        missing,
+        summary("failing"),
+        summary("pending"),
+        summary("failing"),
+        summary("passing"),
+      ]) {
+        yield* update(pr);
+        yield* sweepThrough("6 minutes");
+        expect(yield* saved).toEqual(afterFailure);
+        expect(yield* Queue.size(reports)).toBe(0);
+      }
+      yield* update(summary("failing"));
+      expect((yield* Queue.take(reports)).text).toContain("Recovery check 1 of 2");
+      expect((yield* saved).reported).not.toBe(afterFailure.reported);
+
+      // An unreadable approval holds back neither result.
+      const unknownApproval = {
+        ...watch,
+        checksUnreported: undefined,
+        awaitingBaseline: "checks",
+        readIssue: "incomplete",
+      } as const;
+      const shell = (pr: ThreadPullRequestLink) => ({
+        ...liveThreadShell(ann),
+        ...finished("run:pr", { pullRequests: [pr] }),
+      });
+      expect(taskStatus(shell({ ...green, watch: unknownApproval }))).toMatchObject({
+        state: "ready",
+      });
+      expect(
+        taskStatus(
+          shell({
+            ...green,
+            watch: {
+              ...unknownApproval,
+              failedChecks: ["lint"],
+              lastCompleteChecksState: "failing",
+            },
+          }),
+        ),
+      ).toMatchObject({ reason: "checks-failed" });
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
 
 it.effect("a recovery report keeps a merge observed by another agent in the same sweep", () =>
   Effect.gen(function* () {
