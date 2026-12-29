@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { createComputerUseEnvironmentAtoms } from "@t3tools/client-runtime/state/computer-use";
+import {
+  createComputerUseEnvironmentAtoms,
+  sharedWindowApps,
+} from "@t3tools/client-runtime/state/computer-use";
 import {
   type ComputerUseShare,
   type HostComputerUseBridge,
@@ -123,6 +126,15 @@ export function useSharesHostWindows(environmentId: EnvironmentId): boolean {
   );
 }
 
+const windowsOf = ({ targets: [first, ...rest] }: HostComputerUseSession) => {
+  const window = ({ id, name, title }: typeof first) => ({
+    ...(id === undefined ? {} : { id }),
+    app: name,
+    title,
+  });
+  return [window(first), ...rest.map(window)] as const;
+};
+
 export interface ThreadComputerUseShare {
   readonly key: string;
   readonly windows: ComputerUseShare["windows"];
@@ -130,7 +142,7 @@ export interface ThreadComputerUseShare {
   readonly session: HostComputerUseSession | null;
 }
 
-/** The window shared with this thread, from this desktop app or from the thread's server. */
+/** The windows shared with this thread, from this desktop app or from the thread's server. */
 export function useThreadComputerUseShare(
   environmentId: EnvironmentId,
   threadId: ThreadId | null,
@@ -150,18 +162,16 @@ export function useThreadComputerUseShare(
   if (threadId === null) return null;
   if (local) {
     if (localSession?.threadId !== threadId) return null;
-    const [first, ...rest] = localSession.targets;
-    const window = ({ name, title }: typeof first) => ({ app: name, title });
     return {
       key: localSession.id,
-      windows: [window(first), ...rest.map(window)],
+      windows: windowsOf(localSession),
       session: localSession,
     };
   }
   return remote && { key: remote.shareId, windows: remote.windows, session: null };
 }
 
-/** The app whose window this thread has, for list rows. Only the row it changes for re-renders. */
+/** The apps whose windows this thread has, for list rows. Only the row it changes for re-renders. */
 export function useThreadSharedApp(threadRef: ScopedThreadRef | null): string | null {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const local =
@@ -169,14 +179,14 @@ export function useThreadSharedApp(threadRef: ScopedThreadRef | null): string | 
     threadRef.environmentId === primaryEnvironmentId &&
     getHostComputerUseBridge()?.shareMentions !== undefined;
   const localApp = useSyncExternalStore(subscribeHostComputerUseSession, () =>
-    local && session?.threadId === threadRef.threadId ? session.targets[0].name : null,
+    local && session?.threadId === threadRef.threadId ? sharedWindowApps(windowsOf(session)) : null,
   );
   const remote = useAtomValue(
     local || threadRef === null
       ? NO_SHARE_ATOM
       : computerUseEnvironment.threadShare(scopedThreadKey(threadRef)),
   );
-  return local ? localApp : (remote?.windows[0].app ?? null);
+  return local ? localApp : remote && sharedWindowApps(remote.windows);
 }
 
 /** Threads with a window, by `scopedThreadKey`. The sidebar keeps their rows in view. */

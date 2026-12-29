@@ -30,6 +30,7 @@ import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { lastKnownChecksState } from "../orchestration-v2/pullRequestWatch.ts";
 import { questionHandoffInstructions } from "../orchestration-v2/questionHandoff.ts";
 import { workerToolTypes } from "../orchestration-v2/workerHealth.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -46,6 +47,7 @@ import {
   observeTaskLinks,
   ownsReviewTarget,
   latestDelivery,
+  observeRecoveryChecks,
   taskStatus,
   publicTask,
   projectTask,
@@ -182,33 +184,70 @@ const progressKey = (
   shell: OrchestrationV2ThreadShell,
   task?: OrchestratorTask,
   assignmentId?: string | null,
-) =>
-  OrchestratorContext.digest(
+  recovery = false,
+) => {
+  const links = taskPullRequests(shell, task);
+  const openChecks =
+    recovery &&
+    links.some(({ snapshot }) => snapshot?.state !== "merged" && snapshot?.state !== "closed");
+  return OrchestratorContext.digest(
     JSON.stringify([
       shell.id,
       ...(assignmentId ? [assignmentId] : []),
       shell.latestUserAuthoredMessageAt &&
         DateTime.toEpochMillis(shell.latestUserAuthoredMessageAt),
-      shell.stage,
+      openChecks ? null : shell.stage,
       task?.outcome,
       task?.target,
       task?.evidence,
       task?.waitFor,
       task?.dependsOn,
-      taskPullRequests(shell, task).map(({ url, snapshot, watch }) => [
-        url,
-        snapshot?.state,
-        snapshot?.checksState,
-        snapshot?.reviewDecision,
-        snapshot?.mergeability,
-        snapshot?.isDraft,
-        snapshot?.rebaseRequired,
-        watch?.headSha,
-        watch?.awaitingApproval,
-        watch?.failedChecks,
-      ]),
+      // Closing a sibling does not replenish the budget for a remaining open PR.
+      openChecks
+        ? ["checks", task?.recoveryChecks?.revision]
+        : links.map((link) => {
+            const { url, snapshot, watch, endedWatch } = link;
+            // Stopping a watch or losing CI from the summary is not progress on an open pull request.
+            // A finished one keeps its key, or its delivery would be reported again.
+            const finished = snapshot?.state === "merged" || snapshot?.state === "closed";
+            const checks = watch ?? (finished ? undefined : endedWatch);
+            return [
+              url,
+              snapshot?.state,
+              finished ? snapshot?.checksState : lastKnownChecksState(link, checks),
+              snapshot?.reviewDecision,
+              snapshot?.mergeability,
+              snapshot?.isDraft,
+              snapshot?.rebaseRequired,
+              checks?.headSha,
+              checks?.awaitingApproval,
+              checks?.failedChecks,
+            ];
+          }),
     ]),
   );
+};
+
+// A different action can warrant another notice in the same run without restoring attempts.
+// Summary gaps and watch lifecycle changes must leave the notice alone.
+function recoveryActionKey(shell: OrchestrationV2ThreadShell, task: OrchestratorTask) {
+  const actions = taskPullRequests(shell, task)
+    .filter(({ snapshot }) => !snapshot || snapshot.state === "open")
+    .map(
+      ({ url, snapshot }) =>
+        [
+          url,
+          snapshot?.mergeability === "conflicting",
+          !!snapshot?.rebaseRequired,
+          snapshot?.reviewDecision === "changes-requested",
+          snapshot?.reviewDecision === "review-required",
+          !!snapshot?.isDraft,
+        ] as const,
+    )
+    .toSorted(([a], [b]) => a.localeCompare(b));
+  return actions.length ? OrchestratorContext.digest(JSON.stringify(actions)) + ":" : "";
+}
+
 const reportDigest = (
   shell: OrchestrationV2ThreadShell,
   news: News,
@@ -1033,17 +1072,39 @@ export const make = Effect.fnUntraced(function* ({
         if (task.priorDelivery?.stage && task.priorDelivery.stage !== shell.stage) {
           task = { ...task, priorDelivery: { ...task.priorDelivery, stage: null } };
         }
-        if (
-          task.attempts > 0 &&
-          candidate.reported?.startsWith("recover:") &&
-          !candidate.reported.startsWith(
-            `recover:${progressKey(shell, task, candidate.assignmentId)}:`,
-          )
-        ) {
-          task = { ...task, attempts: 0, updatedAt: DateTime.formatIso(DateTime.makeUnsafe(now)) };
+        task = observeRecoveryChecks(task, shell);
+        if (task.attempts > 0) {
+          const prefix = `recover:${progressKey(shell, task, candidate.assignmentId, true)}:`;
+          const reported = candidate.reported?.startsWith("recover:") ? candidate.reported : null;
+          if (
+            reported &&
+            !saved.recoveryChecks &&
+            saved.observedLinks?.length &&
+            task.recoveryChecks
+          ) {
+            // Old reports hashed watch fields. Preserve their event and spent budget on upgrade.
+            row = {
+              ...candidate,
+              reported: reported.replace(
+                /^recover:[^:]+:/,
+                prefix + recoveryActionKey(shell, task),
+              ),
+            };
+            yield* store.setReported(row, row.reported);
+          } else if (
+            (reported && !reported.startsWith(prefix)) ||
+            (saved.recoveryChecks &&
+              saved.recoveryChecks.revision !== task.recoveryChecks?.revision)
+          ) {
+            task = {
+              ...task,
+              attempts: 0,
+              updatedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+            };
+          }
         }
         if (task !== saved) yield* store.saveTask(candidate.threadId, task);
-        row = { ...candidate, task };
+        row = { ...row, task };
       }
       if (isSnoozed(shell, now)) {
         watched.add(row.threadId);
@@ -1056,7 +1117,7 @@ export const make = Effect.fnUntraced(function* ({
         const task = row.task;
         const status = taskStatus(shell, task);
         if (status.state !== "needs-you") waitingForVisit.delete(shell.id);
-        const key = progressKey(shell, task, row.assignmentId);
+        const key = progressKey(shell, task, row.assignmentId, !!status.recover);
         const event = news?.key ?? `idle:${shell.id}`;
         if (
           shell.settledOverride === "settled" ||
@@ -1070,7 +1131,7 @@ export const make = Effect.fnUntraced(function* ({
         if (status.recover) {
           news = {
             ...news,
-            key: `recover:${key}:${event}`,
+            key: `recover:${key}:${recoveryActionKey(shell, task)}${event}`,
             text: `has not reached the requested outcome (${task.outcome}${task.target ? ` on ${task.target}` : ""}). Recovery check ${task.attempts + 1} of ${ORCHESTRATOR_RECOVERY_LIMIT}. Verify the latest state and the user's authorization. Resume the same agent only within that scope. Next action: ${status.nextAction}`,
             dueAt: Math.max(
               news?.dueAt ?? 0,

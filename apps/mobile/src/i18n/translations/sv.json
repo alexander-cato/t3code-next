@@ -8169,6 +8169,8 @@
   "16168a57b56cd61b": "Sammanslagningskonflikter",
   "d03f0261e0fef489": "Rebase krävs",
   "eb25e783391a191f": "CI misslyckades",
+  "ecdecaf6f707f2a5": "Kontroller rapporteras inte längre",
+  "559d87eae9d4821f": "Okänd godkännandestatus",
   "996080586fda2494": "Utkast till pull request",
   "5fd976cf4c845daa": "Väntar på sammanslagning",
   "4882257026f24af1": "Omgången är klar",
@@ -8650,5 +8652,8 @@
   "31c607186d32634e": "Andra utfall",
   "e622ef8b278a3af0": "Sök i allt avslutat arbete",
   "aa151eecad58577e": "Omgången avslutad",
-  "1c57740a33049061": "Avslutat arbete och historik"
+  "1c57740a33049061": "Avslutat arbete och historik",
+  "6a39051696f42b38": "Sluta dela alla fönster",
+  "1314d970a09ef930": "Delade fönster",
+  "005c7440a9cbd87e": "Fönster"
 }

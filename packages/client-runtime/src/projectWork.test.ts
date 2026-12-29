@@ -23,6 +23,7 @@ import {
   type WorkPrompt,
   workProgress,
   workFact,
+  workFinishedCount,
   workNodeLabel,
   workStanding,
   workSummary,
@@ -167,12 +168,28 @@ it("states one fact from recorded state and never the plan's text", () => {
     }),
     row("restart", { state: "blocked", reason: "failed", cause: "restart" }),
     row("newer", { state: "stopped", cause: "a later server's cause" }),
+    row("vanished", {
+      state: "blocked",
+      reason: "checks",
+      checksUnreported: true,
+      pullRequest: pr,
+    }),
+    row("merge", { state: "ready", reason: "merge", pullRequest: pr }),
+    row("unsure", {
+      state: "ready",
+      reason: "merge",
+      cause: "approval-unknown",
+      pullRequest: pr,
+    }),
     row("asked", { state: "needs-you", reason: "question", task: plan({}) }),
     row("plain", { task: plan({}) }),
   ];
   expect(fact(rows, "build")).toBe("Building · 12m");
   expect(fact(rows, "restart")).toBe("Restart needs confirmation");
   expect(fact(rows, "newer")).toBe("Stopped");
+  expect(fact(rows, "vanished")).toBe("Checks no longer reported");
+  expect(fact(rows, "merge")).toBe("Awaiting merge #312");
+  expect(fact(rows, "unsure")).toBe("Approval status unknown");
   expect(fact(rows, "checks")).toBe("Checks on #312 · 3 of 5");
   expect(fact(rows, "unwatched")).toBe("Checks on #312");
   expect(fact(rows, "limit")).toMatch(/^Usage resets /);
@@ -207,7 +224,11 @@ it("groups the view, folds a long waiting list and says what it waits on", () =>
   expect(long.waitingCount).toBe(7);
   expect(long.waitingOpen).toBe(false);
   expect(long.waitingDigest).toBe("checks, a review");
-  expect(workView([], [], "", mSource).empty).toBe(true);
+  const none = workView([], [], "", mSource);
+  expect(none.empty).toBe(true);
+  expect(workFinishedCount(none, false, false)).toBe("0");
+  expect(workFinishedCount(none, true, false)).toBe("");
+  expect(workFinishedCount(short, true, false)).toBe("2+");
 });
 
 it("words the standing line and the selected task's summary", () => {

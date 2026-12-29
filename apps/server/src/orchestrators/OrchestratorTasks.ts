@@ -7,8 +7,11 @@ import {
   taskStagePosition,
 } from "@t3tools/shared/taskStages";
 import {
+  currentPullRequestChecksState,
   hasCurrentWorkflowApproval,
+  hasUnknownWorkflowApproval,
   hasUnresolvedPullRequestChecks,
+  pullRequestChecksUnreported,
 } from "@t3tools/shared/threadPullRequests";
 import { hasUnseenBlockedRun } from "@t3tools/shared/agentAwareness";
 import * as DateTime from "effect/DateTime";
@@ -44,6 +47,87 @@ export function observeTaskLinks(task: OrchestratorTask, shell: OrchestrationV2T
   return observed.size === (task.observedLinks?.length ?? 0)
     ? task
     : { ...task, observedLinks: [...observed] };
+}
+
+export function observeRecoveryChecks(
+  task: OrchestratorTask,
+  shell: OrchestrationV2ThreadShell,
+): OrchestratorTask {
+  const links = taskPullRequests(shell, task);
+  if (!links.length) return task;
+  const previous = task.recoveryChecks;
+  let revision = previous?.revision ?? 0;
+  const results = new Map(previous?.results.map((result) => [result.url, result]));
+  for (const link of links) {
+    const { url, snapshot, watch, endedWatch } = link;
+    if (snapshot?.state === "merged" || snapshot?.state === "closed") continue;
+    // An old report has no failure identity. Until a pass establishes a baseline,
+    // the first failure we see may be the one that spent these attempts.
+    if (!previous && task.attempts && task.observedLinks?.includes(assignmentPullRequestId(link))) {
+      results.set(url, { url, changedAt: snapshot?.syncedAt ?? task.updatedAt, failed: [] });
+    }
+    if (pullRequestChecksUnreported(link)) continue;
+    const evidence = watch ?? endedWatch;
+    const cutoff = evidence?.checksInvalidatedAt
+      ? Date.parse(evidence.checksInvalidatedAt)
+      : -Infinity;
+    const readAt = evidence?.checksUpdatedAt;
+    const read =
+      readAt && Date.parse(readAt) > cutoff && !hasUnresolvedPullRequestChecks(link)
+        ? evidence?.lastCompleteChecksState
+        : undefined;
+    const summary =
+      snapshot?.checksState && Date.parse(snapshot.syncedAt) > cutoff ? snapshot : undefined;
+    const useWatch =
+      read && readAt && (!summary || Date.parse(readAt) >= Date.parse(summary.syncedAt));
+    const state = useWatch ? read : summary?.checksState;
+    const changedAt = useWatch ? readAt : summary?.syncedAt;
+    const prior = results.get(url);
+    if (!state || !changedAt || (prior && Date.parse(changedAt) < Date.parse(prior.changedAt)))
+      continue;
+    if (state === "passing") {
+      // A summary has no head SHA. After invalidation only a confirmed read can
+      // establish that the previous failure cleared.
+      if (hasUnresolvedPullRequestChecks(link)) continue;
+      if (prior?.failed !== null) results.set(url, { url, changedAt, failed: null });
+      continue;
+    }
+    if (state !== "failing") continue;
+    // A nameless failing summary cannot date the watch's job list. A fresh read
+    // carrying the same failures can establish a new head even behind that summary.
+    const known = prior?.failed;
+    const carried =
+      known &&
+      known.length > 0 &&
+      evidence &&
+      prior?.headSha !== evidence.headSha &&
+      known.length === new Set(evidence.failedChecks).size &&
+      known.every((name) => evidence.failedChecks.includes(name));
+    const named =
+      read === "failing" &&
+      readAt &&
+      evidence?.headSha &&
+      Date.parse(readAt) > Date.parse(evidence.startedAt) &&
+      (!prior || Date.parse(readAt) >= Date.parse(prior.changedAt)) &&
+      (!known ||
+        !prior?.headSha ||
+        prior.headSha === evidence.headSha ||
+        ((useWatch || carried) && Date.parse(readAt) > Date.parse(prior.changedAt)));
+    const names = named ? (evidence?.failedChecks ?? []) : [];
+    const failed = [...new Set([...(known ?? []), ...names])];
+    // Carry the same failed jobs to a confirmed new head without spending a revision.
+    const moved = named && prior?.headSha !== evidence?.headSha;
+    if (known && known.length === failed.length && !moved) continue;
+    if (!known || (known.length > 0 && failed.length > known.length)) revision++;
+    results.set(url, {
+      url,
+      changedAt: named && readAt ? readAt : changedAt,
+      failed,
+      ...(named && evidence?.headSha ? { headSha: evidence.headSha } : {}),
+    });
+  }
+  const recoveryChecks = { revision, results: [...results.values()] };
+  return Equal.equals(previous, recoveryChecks) ? task : { ...task, recoveryChecks };
 }
 
 export function changeAssignment(
@@ -149,6 +233,7 @@ export function taskStatus(
   readonly cause?: string;
   readonly recover?: boolean;
   readonly pullRequest?: ThreadPullRequestLink;
+  readonly checksUnreported?: true;
 } {
   const action = task?.nextAction;
   if (shell.archivedAt)
@@ -262,11 +347,11 @@ export function taskStatus(
         };
   }
   const checking = open.find(
-    ({ watch, snapshot }) =>
-      watch?.checksPending ||
-      watch?.awaitingBaseline ||
-      watch?.checksAwaitedSince ||
-      snapshot?.checksState === "pending",
+    (link) =>
+      ((link.watch?.checksPending || link.watch?.awaitingBaseline) &&
+        !hasUnknownWorkflowApproval(link.watch)) ||
+      link.watch?.checksAwaitedSince ||
+      currentPullRequestChecksState(link) === "pending",
   );
   if (checking)
     return {
@@ -282,7 +367,9 @@ export function taskStatus(
     ({ watch, snapshot }) => watch?.rebaseRequired || snapshot?.rebaseRequired,
   );
   const failed = open.find(
-    ({ watch, snapshot }) => watch?.failedChecks.length || snapshot?.checksState === "failing",
+    (link) =>
+      !pullRequestChecksUnreported(link) &&
+      (link.watch?.failedChecks.length || currentPullRequestChecksState(link) === "failing"),
   );
   const changes = open.find(({ snapshot }) => snapshot?.reviewDecision === "changes-requested");
   const problem = conflict
@@ -307,6 +394,17 @@ export function taskStatus(
           ? "Waiting for checks."
           : "Use Watch for changes on the linked pull request to verify checks before merging.",
       };
+    // Asking again cannot bring the checks back, so this never spends a recovery attempt.
+    const unreported = open.find(pullRequestChecksUnreported);
+    if (unreported)
+      return {
+        state: "blocked",
+        pullRequest: unreported,
+        reason: "checks",
+        checksUnreported: true,
+        nextAction:
+          "Checks are no longer reported on the linked pull request. Confirm them on the host before merging.",
+      };
   }
   const review = open.find((pr) => pr.snapshot?.reviewDecision === "review-required");
   if (!problem && review)
@@ -320,9 +418,15 @@ export function taskStatus(
     open.length > 0 &&
     !problem &&
     open.every(
-      ({ snapshot: pr }) =>
-        pr?.mergeability === "mergeable" && !pr.isDraft && pr.checksState === "passing",
+      (link) =>
+        link.snapshot?.mergeability === "mergeable" &&
+        !link.snapshot.isDraft &&
+        currentPullRequestChecksState(link) === "passing",
     );
+  const unknownApproval = green
+    ? open.find((pr) => hasUnknownWorkflowApproval(pr.watch ?? pr.endedWatch))
+    : undefined;
+  const approval = unknownApproval && { cause: "approval-unknown", pullRequest: unknownApproval };
   if (task?.waitFor === "review" && !green && !problem && !facts?.merged)
     return { state: "ready", reason: "review", nextAction: task.nextAction };
   if (task && task.attempts >= ORCHESTRATOR_RECOVERY_LIMIT)
@@ -339,7 +443,10 @@ export function taskStatus(
       return {
         state: "ready",
         reason: "merge",
-        nextAction: `Check current head, policy, review and authorization before merging. ${task.nextAction}`,
+        ...approval,
+        nextAction: `Check current head, policy, review and authorization before merging. ${
+          approval ? "Whether workflows await approval is unknown, so check that too. " : ""
+        }${task.nextAction}`,
         recover: true,
       };
     const watched = open.find((pr) => pr.watch);
@@ -368,6 +475,7 @@ export function taskStatus(
       state: "ready",
       reason: green ? "merge" : draft ? "draft" : "review",
       ...(draft && !green ? { pullRequest: draft } : {}),
+      ...approval,
       nextAction: "Check the pull request.",
     };
   }
@@ -401,7 +509,12 @@ export function taskStatus(
 }
 
 // Keep one-time instructions within the assignment and its owner.
-export function publicTask({ instructions: _, observedLinks: __, ...task }: OrchestratorTask) {
+export function publicTask({
+  instructions: _,
+  observedLinks: __,
+  recoveryChecks: ___,
+  ...task
+}: OrchestratorTask) {
   return task;
 }
 
@@ -609,7 +722,10 @@ export function projectTask(
           shell.status === "failed"
         ? { reason: "failed" }
         : status.reason && (state === status.state || (state === "blocked" && problem))
-          ? { reason: status.reason }
+          ? {
+              reason: status.reason,
+              ...(status.checksUnreported ? { checksUnreported: true } : {}),
+            }
           : {}),
     ...(cause ? { cause } : {}),
     ...(state === "snoozed" && shell.snoozedUntil

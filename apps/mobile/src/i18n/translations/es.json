@@ -8400,6 +8400,8 @@
   "16168a57b56cd61b": "Conflictos de fusión",
   "d03f0261e0fef489": "Se requiere rebase",
   "eb25e783391a191f": "CI falló",
+  "ecdecaf6f707f2a5": "Ya no se informa de las comprobaciones",
+  "559d87eae9d4821f": "Estado de aprobación desconocido",
   "996080586fda2494": "Borrador de solicitud de cambios",
   "5fd976cf4c845daa": "Pendiente de fusión",
   "4882257026f24af1": "Turno completado",
@@ -8901,5 +8903,8 @@
   "31c607186d32634e": "Otros resultados",
   "e622ef8b278a3af0": "Buscar en todo el trabajo finalizado",
   "aa151eecad58577e": "Turno finalizado",
-  "1c57740a33049061": "Trabajo terminado e historial"
+  "1c57740a33049061": "Trabajo terminado e historial",
+  "6a39051696f42b38": "Dejar de compartir todas las ventanas",
+  "1314d970a09ef930": "Ventanas compartidas",
+  "005c7440a9cbd87e": "Ventanas"
 }

@@ -8374,6 +8374,8 @@
   "16168a57b56cd61b": "Conflitos de mesclagem",
   "d03f0261e0fef489": "Rebase necessário",
   "eb25e783391a191f": "Falha na CI",
+  "ecdecaf6f707f2a5": "As verificações não são mais informadas",
+  "559d87eae9d4821f": "Status de aprovação desconhecido",
   "996080586fda2494": "Rascunho de pull request",
   "5fd976cf4c845daa": "Aguardando mesclagem",
   "4882257026f24af1": "Turno concluído",
@@ -8869,5 +8871,8 @@
   "31c607186d32634e": "Outros resultados",
   "e622ef8b278a3af0": "Buscar em todo o trabalho concluído",
   "aa151eecad58577e": "Turno encerrado",
-  "1c57740a33049061": "Trabalho concluído e histórico"
+  "1c57740a33049061": "Trabalho concluído e histórico",
+  "6a39051696f42b38": "Parar de compartilhar todas as janelas",
+  "1314d970a09ef930": "Janelas compartilhadas",
+  "005c7440a9cbd87e": "Janelas"
 }

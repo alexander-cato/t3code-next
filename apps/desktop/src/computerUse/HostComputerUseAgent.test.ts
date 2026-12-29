@@ -1,18 +1,18 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Exercise the local socket protocol without launching Electron.
 import * as NodeHttp from "node:http";
 import { expect, it, vi } from "vite-plus/test";
-import { agentInstructions, openAgentSocket } from "./HostComputerUseAgent.ts";
+import { type AgentCaller, agentInstructions, openAgentSocket } from "./HostComputerUseAgent.ts";
 
 it("serves agent requests only with the approved bearer and closes on revocation", async () => {
   const lifetime = new AbortController();
   const act = vi.fn(async () => "in-front" as const);
-  const look = vi.fn(async () => 'abcde-1 button "Save"');
+  const look = vi.fn(async (_agent: AgentCaller) => 'abcde-1 button "Save"');
   const preview = vi.fn(async () => ({
     dataUrl: "data:image/jpeg;base64,AA==",
     width: 1,
     height: 1,
   }));
-  const revoke = vi.fn(async () => undefined);
+  const revoke = vi.fn(async (_windowId?: string) => undefined);
   let token: string;
   const socket = await openAgentSocket({
     signal: lifetime.signal,
@@ -37,6 +37,7 @@ it("serves agent requests only with the approved bearer and closes on revocation
     bearer: string,
     input?: string,
     method = input === undefined ? "GET" : "POST",
+    windowId?: string,
   ) =>
     new Promise<number | undefined>((resolve, reject) => {
       const req = NodeHttp.request(
@@ -44,7 +45,10 @@ it("serves agent requests only with the approved bearer and closes on revocation
           socketPath,
           path,
           method,
-          headers: { authorization: bearer },
+          headers: {
+            authorization: bearer,
+            ...(windowId === undefined ? {} : { "x-window-id": windowId }),
+          },
         },
         (response) => {
           response.resume();
@@ -87,7 +91,11 @@ it("serves agent requests only with the approved bearer and closes on revocation
     token = socket.issueToken();
     expect(await send("/preview", authorization!)).toBe(403);
     expect(await send("/share", "Bearer thread", undefined, "DELETE")).toBe(204);
-    expect(revoke).toHaveBeenCalledOnce();
+    expect(revoke).toHaveBeenLastCalledWith(undefined);
+    expect(await send("/share", "Bearer thread", undefined, "DELETE", "w-1")).toBe(204);
+    expect(revoke).toHaveBeenLastCalledWith("w-1");
+    expect(await send("/controls", "Bearer thread", undefined, "GET", "w-2")).toBe(200);
+    expect(look).toHaveBeenLastCalledWith(expect.objectContaining({ windowId: "w-2" }));
   } finally {
     lifetime.abort();
   }

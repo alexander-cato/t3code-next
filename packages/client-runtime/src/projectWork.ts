@@ -695,9 +695,13 @@ export function workView(
   };
 }
 
-/** Only the loaded page is counted, so more pages make it "40+" and later pages show no count. */
+/**
+ * Only the loaded page is counted, so more pages make it "40+". Later pages, and an empty page with
+ * more to load, show no count.
+ */
 export function workFinishedCount(view: WorkView, more: boolean, laterPage: boolean) {
-  return laterPage ? "" : `${view.done.length + view.otherOutcomes.length}${more ? "+" : ""}`;
+  const count = view.done.length + view.otherOutcomes.length;
+  return laterPage || (more && !count) ? "" : `${count}${more ? "+" : ""}`;
 }
 
 export type WorkView = ReturnType<typeof workView>;
@@ -880,6 +884,7 @@ export function workFact(node: WorkNode, context: WorkFactContext): WorkFact | n
       return { text: m(msg`Review on #${{ number }}`) };
     }
     case "merge":
+      if (row.cause === "approval-unknown") break;
       return {
         text:
           number === undefined ? m(msg("Awaiting merge")) : m(msg`Awaiting merge #${{ number }}`),

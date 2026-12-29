@@ -5318,7 +5318,8 @@ const layerWsRpc = (
             virtualMachines.screenshot(input.threadId, input.name),
           [WS_METHODS.subscribeVirtualMachines]: () =>
             VirtualMachineService.stateStream(virtualMachines),
-          [WS_METHODS.computerUseStopShare]: ({ threadId }) => computerUse.revoke(threadId),
+          [WS_METHODS.computerUseStopShare]: ({ threadId, windowId }) =>
+            computerUse.revoke(threadId, windowId),
           [WS_METHODS.subscribeComputerUseShare]: () => computerUse.shares,
           [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
             threadViewers.watchPreviewTheme(threadId, theme),

@@ -124,17 +124,24 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, { operation: "start", target }),
     act: (input) =>
       ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, { operation: "act", ...input }),
-    preview: (sessionId) =>
+    preview: (sessionId, windowId) =>
       ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, {
         operation: "preview",
         sessionId,
+        windowId,
+      }),
+    stopWindow: (input) =>
+      ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, {
+        operation: "stopWindow",
+        ...input,
       }),
     stop: () => ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, { operation: "stop" }),
     audit: () => ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, { operation: "audit" }),
-    agentInstructions: (sessionId) =>
+    agentInstructions: (sessionId, windowId) =>
       ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, {
         operation: "agentInstructions",
         sessionId,
+        windowId,
       }),
     shareWithThread: (input) =>
       ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, {

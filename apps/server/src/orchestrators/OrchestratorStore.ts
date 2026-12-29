@@ -813,7 +813,7 @@ export const make = Effect.fnUntraced(function* (
           FROM candidates WHERE (${term}='' OR instr(lower(title),lower(${term}))
             OR instr(lower(ownerTitle),lower(${term})) OR instr(lower(branch),lower(${term}))
             OR instr(lower(pullRequests),lower(${term}))
-            OR instr(lower(json_remove(task,'$.instructions','$.assignmentId')),lower(${term})))
+            OR instr(lower(json_remove(task,'$.instructions','$.assignmentId','$.recoveryChecks')),lower(${term})))
           ${below}
           ORDER BY updatedAt DESC,threadId LIMIT ${limit}
         )
@@ -866,7 +866,7 @@ export const make = Effect.fnUntraced(function* (
           AND json_extract(t.payload_json,'$.lineage.sideChat') IS NOT 1
           AND json_extract(t.payload_json,'$.lineage.workflowStep') IS NOT 1
           AND (${search}='' OR instr(lower(t.title),lower(${search})) OR instr(lower(p.title),lower(${search}))
-            OR instr(lower(json_remove(agent.task,'$.instructions','$.assignmentId')),lower(${search}))
+            OR instr(lower(json_remove(agent.task,'$.instructions','$.assignmentId','$.recoveryChecks')),lower(${search}))
             OR instr(lower(json_extract(t.payload_json,'$.branch')),lower(${search}))
             OR instr(lower(json_extract(t.payload_json,'$.pullRequests')),lower(${search})))
         ORDER BY updatedAt DESC, t.thread_id

@@ -8416,6 +8416,8 @@
   "16168a57b56cd61b": "Conflits de fusion",
   "d03f0261e0fef489": "Rebase requis",
   "eb25e783391a191f": "Échec de la CI",
+  "ecdecaf6f707f2a5": "Les checks ne sont plus signalés",
+  "559d87eae9d4821f": "État de l’approbation inconnu",
   "996080586fda2494": "Demande de fusion en brouillon",
   "5fd976cf4c845daa": "En attente de fusion",
   "4882257026f24af1": "Tour terminé",
@@ -8913,5 +8915,8 @@
   "31c607186d32634e": "Autres résultats",
   "e622ef8b278a3af0": "Rechercher dans tout le travail terminé",
   "aa151eecad58577e": "Tour terminé",
-  "1c57740a33049061": "Travail terminé et historique"
+  "1c57740a33049061": "Travail terminé et historique",
+  "6a39051696f42b38": "Arrêter le partage de toutes les fenêtres",
+  "1314d970a09ef930": "Fenêtres partagées",
+  "005c7440a9cbd87e": "Fenêtres"
 }

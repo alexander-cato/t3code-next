@@ -47,8 +47,11 @@ import {
   taskStagePosition,
 } from "@t3tools/shared/taskStages";
 import {
+  currentPullRequestChecksState,
   hasCurrentWorkflowApproval,
+  hasUnknownWorkflowApproval,
   hasUnresolvedPullRequestChecks,
+  pullRequestChecksUnreported,
   isActivePullRequestWatch,
   visibleThreadPullRequests,
 } from "@t3tools/shared/threadPullRequests";
@@ -217,7 +220,9 @@ export function orchestratorChatStatus(chat: EnvironmentThreadShell) {
   const links = ownThreadPullRequests(chat);
   const open = links.filter(
     (link) =>
-      (!link.watch?.readIssue || hasCurrentWorkflowApproval(link.watch)) &&
+      (!link.watch?.readIssue ||
+        hasCurrentWorkflowApproval(link.watch) ||
+        hasUnknownWorkflowApproval(link.watch)) &&
       (link.watch
         ? isActivePullRequestWatch(link)
         : link.snapshot?.state !== "merged" && link.snapshot?.state !== "closed"),
@@ -229,9 +234,14 @@ export function orchestratorChatStatus(chat: EnvironmentThreadShell) {
   const ci =
     open.find((link) => link.watch?.checksPending === true) ??
     open.find(
-      (link) => link.watch?.checksPending !== false && link.snapshot?.checksState === "pending",
+      (link) =>
+        link.watch?.checksPending !== false &&
+        link.snapshot?.checksState === "pending" &&
+        !pullRequestChecksUnreported(link),
     );
   const pr = resolveThreadCurrentPullRequestLink(open);
+  const unreported = open.find(pullRequestChecksUnreported);
+  const checksState = pr && currentPullRequestChecksState(pr);
   const task = chat.pendingBackgroundTasks.find((item) => item.needsUserAction === true);
 
   if (chat.settledOverride === "settled") return { phase: "settled" } as const;
@@ -272,17 +282,21 @@ export function orchestratorChatStatus(chat: EnvironmentThreadShell) {
   }
   if (
     pr &&
-    (pr.snapshot?.checksState === "failing" ||
-      (pr.snapshot?.checksState == null && (pr.watch?.failedChecks.length ?? 0) > 0))
+    !pullRequestChecksUnreported(pr) &&
+    (checksState === "failing" || (checksState == null && (pr.watch?.failedChecks.length ?? 0) > 0))
   ) {
     return { phase: "checks-failed", pr } as const;
   }
   if (pr?.snapshot?.reviewDecision === "changes-requested") {
     return { phase: "changes-requested", pr } as const;
   }
+  if (unreported) return { phase: "checks-unreported", pr: unreported } as const;
   if (pr?.snapshot?.isDraft === true) return { phase: "draft", pr } as const;
   if (pr?.snapshot?.reviewDecision === "review-required") {
     return { phase: "review", pr } as const;
+  }
+  if (pr && hasUnknownWorkflowApproval(pr.watch)) {
+    return { phase: "approval-unknown", pr } as const;
   }
   if (pr?.watch?.until === "merged") return { phase: "merge-wait", pr } as const;
   if (runtime === "waiting" || isThreadWorking(chat)) return { phase: "waiting" } as const;
@@ -322,6 +336,8 @@ const STATUS_COPY = {
   conflicts: msg("Merge conflicts"),
   rebase: msg("Rebase required"),
   "checks-failed": msg("CI failed"),
+  "checks-unreported": msg("Checks no longer reported"),
+  "approval-unknown": msg("Approval status unknown"),
   "changes-requested": msg("Changes requested"),
   draft: msg("Draft pull request"),
   review: msg("Awaiting review"),
@@ -363,6 +379,8 @@ const STATUS_TONE = {
   conflicts: "problem",
   rebase: "problem",
   "checks-failed": "problem",
+  "checks-unreported": "problem",
+  "approval-unknown": "waiting",
   "changes-requested": "problem",
   ci: "waiting",
   draft: "waiting",
@@ -423,6 +441,8 @@ const STATUS_COLOR = {
   conflicts: "conflicts",
   rebase: "conflicts",
   "checks-failed": "ci-failed",
+  "checks-unreported": "ci",
+  "approval-unknown": "ci",
   "changes-requested": "changes-requested",
   ci: "ci",
   draft: "draft",
@@ -600,6 +620,7 @@ export function orchestratorProjectActivityLabel(
       case "agent-wait":
       case "ci-approval":
       case "review":
+      case "approval-unknown":
       case "merge-wait":
       case "waiting":
         if (next === undefined || next.phase === "waiting") next = status;
@@ -848,6 +869,7 @@ function orchestratorHubBucket(
     case "agent-wait":
     case "ci":
     case "review":
+    case "approval-unknown":
     case "merge-wait":
     case "waiting":
       return "working";
@@ -1479,17 +1501,22 @@ const TASK_CAUSE_COPY = {
   closed: msg("Closed without merging"),
   cancelled: msg("Cancelled"),
   interrupted: msg("Interrupted"),
+  "approval-unknown": STATUS_COPY["approval-unknown"],
 } as const;
 
 /** What the task itself reports, or undefined when only its state is known. */
-export function projectTaskCauseLabel({ cause, reason }: ProjectTask, m: M) {
+export function projectTaskCauseLabel({ cause, reason, checksUnreported }: ProjectTask, m: M) {
   if (cause && Object.hasOwn(TASK_CAUSE_COPY, cause))
     return m(TASK_CAUSE_COPY[cause as keyof typeof TASK_CAUSE_COPY]);
-  return reason && projectTaskReasonLabel(reason, m);
+  return reason && projectTaskReasonLabel(reason, m, checksUnreported);
 }
 
-export function projectTaskReasonLabel(reason: NonNullable<ProjectTask["reason"]>, m: M) {
-  return m(TASK_REASON_COPY[reason]);
+export function projectTaskReasonLabel(
+  reason: NonNullable<ProjectTask["reason"]>,
+  m: M,
+  checksUnreported?: ProjectTask["checksUnreported"],
+) {
+  return m(checksUnreported ? STATUS_COPY["checks-unreported"] : TASK_REASON_COPY[reason]);
 }
 
 export function projectTaskDetails(item: ProjectTask, m: M): readonly string[] {
@@ -1623,8 +1650,10 @@ function workState(
   const links = ownThreadPullRequests(chat);
   const unresolved = links.find(needsPullRequestVerification);
   if (unresolved) return { section: "progress", state: unresolved.watch ? "waiting" : "blocked" };
+  if (status.phase === "checks-unreported") return { section: "progress", state: "blocked" };
   if (
     status.phase === "review" ||
+    status.phase === "approval-unknown" ||
     status.phase === "merge-wait" ||
     task?.waitFor === "review" ||
     task?.waitFor === "release" ||
@@ -1979,7 +2008,7 @@ export function projectWorkPage(
     if (!current && !childRequest && receipt && !newerRun) continue;
     if (current && !current.queuedLaunch) {
       if (childRequest && current.state !== "needs-you") {
-        const { reason: _reason, cause: _cause, ...rest } = current;
+        const { reason: _, cause: __, checksUnreported: ___, ...rest } = current;
         if (!included("needs-you")) rows.delete(threadId);
         else rows.set(threadId, { ...rest, state: "needs-you" });
       }
@@ -2161,6 +2190,7 @@ export function orchestratorWorkLabel(item: OrchestratorWorkItem, m: M): string 
     status.phase === "ci" ||
     status.phase === "agent-wait" ||
     status.phase === "review" ||
+    status.phase === "approval-unknown" ||
     status.phase === "merge-wait"
   )
     return orchestratorChatStatusLabel(status, m);

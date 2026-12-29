@@ -8580,6 +8580,8 @@
   "16168a57b56cd61b": "Merge-Konflikte",
   "d03f0261e0fef489": "Rebase erforderlich",
   "eb25e783391a191f": "CI fehlgeschlagen",
+  "ecdecaf6f707f2a5": "Checks werden nicht mehr gemeldet",
+  "559d87eae9d4821f": "Genehmigungsstatus unbekannt",
   "996080586fda2494": "Pull-Request-Entwurf",
   "5fd976cf4c845daa": "Wartet auf Merge",
   "4882257026f24af1": "Durchlauf abgeschlossen",
@@ -9075,5 +9077,8 @@
   "31c607186d32634e": "Andere Ergebnisse",
   "e622ef8b278a3af0": "Alle abgeschlossenen Arbeiten durchsuchen",
   "aa151eecad58577e": "Runde beendet",
-  "1c57740a33049061": "Abgeschlossene Arbeit und Verlauf"
+  "1c57740a33049061": "Abgeschlossene Arbeit und Verlauf",
+  "6a39051696f42b38": "Freigabe aller Fenster beenden",
+  "1314d970a09ef930": "Geteilte Fenster",
+  "005c7440a9cbd87e": "Fenster"
 }

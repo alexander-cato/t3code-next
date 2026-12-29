@@ -34,8 +34,12 @@ type Refusal =
 export interface WindowShareNotice {
   readonly prompt: string;
   readonly refusal: Refusal;
-  readonly app: string;
-  readonly contextId: string;
+  /** The windows the refusal is about, as the notice names them. */
+  readonly windows: ReadonlyArray<{ readonly contextId: string; readonly name: string }>;
+  /** Whether the message mentions other windows, which can be shared without these. */
+  readonly hasOthers: boolean;
+  /** Windows the user already chose to send without. */
+  readonly leftOut: ReadonlyArray<string>;
   readonly detail: string | null;
   readonly dispatchMode: ComposerDispatchMode;
   readonly submissionIntent: ComposerSubmissionIntent;
@@ -45,8 +49,11 @@ export const windowShareNoticesAtom = Atom.make<Readonly<Record<string, WindowSh
   {},
 ).pipe(Atom.keepAlive, Atom.withLabel("web-window-share-notices"));
 
-/** Prompts the user chose to send without sharing, each for one send. */
-const waivers = new Map<string, string>();
+/** Prompts the user chose to send without sharing some or all of their windows, each for one send. */
+const waivers = new Map<
+  string,
+  { readonly prompt: string; readonly without: ReadonlyArray<string> | "all" }
+>();
 
 export function dismissWindowShareNotice(target: ComposerThreadTarget): void {
   const key = composerTargetKey(target);
@@ -54,8 +61,12 @@ export function dismissWindowShareNotice(target: ComposerThreadTarget): void {
   if (dismissed) appAtomRegistry.set(windowShareNoticesAtom, rest);
 }
 
-export function sendNextWithoutSharing(target: ComposerThreadTarget, prompt: string): void {
-  waivers.set(composerTargetKey(target), prompt);
+export function sendNextWithoutSharing(
+  target: ComposerThreadTarget,
+  prompt: string,
+  without: ReadonlyArray<string> | "all" = "all",
+): void {
+  waivers.set(composerTargetKey(target), { prompt, without });
 }
 
 /** The picks behind one send. Settle it on every way out, so a share never outlives a failed send. */
@@ -94,9 +105,9 @@ export async function withWindowShare(
 }
 
 /**
- * Asks to share the window a message mentions, before the message goes. While "blocked", the draft
- * stays as it is, under a notice saying why. A client that cannot share this
- * Mac's windows sends the mention as text.
+ * Asks once to share every window a message mentions, before the message goes. They are shared
+ * together or not at all. While "blocked", the draft stays as it is, under a notice saying why. A
+ * client that cannot share this Mac's windows sends the mentions as text.
  */
 export async function shareMentionedWindows(input: {
   readonly share: SendWindowShare;
@@ -116,25 +127,41 @@ export async function shareMentionedWindows(input: {
 }): Promise<"ready" | "blocked" | "draft-changed"> {
   const { target, prompt, share } = input;
   const key = composerTargetKey(target);
-  const waived = waivers.get(key) === prompt;
+  const waiver = waivers.get(key);
+  const without = waiver?.prompt === prompt ? waiver.without : [];
   waivers.delete(key);
   dismissWindowShareNotice(target);
   const bridge = getHostComputerUseBridge();
   const mentioned = new Set(collectInlineContextIds(prompt));
-  const records = input.records.filter((record) => mentioned.has(record.contextId));
-  const [record] = records;
-  if (!bridge?.shareMentions || !record) return "ready";
-  share.hold(records.map(({ contextId }) => contextId));
-  if (waived) return "ready";
+  const held = input.records.filter((record) => mentioned.has(record.contextId));
+  if (!bridge?.shareMentions || held.length === 0) return "ready";
+  share.hold(held.map(({ contextId }) => contextId));
+  const records =
+    without === "all" ? [] : held.filter(({ contextId }) => !without.includes(contextId));
+  if (without === "all" || records.length === 0) return "ready";
 
-  const refuse = (refusal: Refusal, detail: string | null = null) => {
+  const refuse = (
+    refusal: Refusal,
+    {
+      failed = [],
+      detail = null,
+    }: { readonly failed?: ReadonlyArray<string>; readonly detail?: string | null } = {},
+  ) => {
+    const named = records.filter(({ contextId }) => failed.includes(contextId));
+    const about = named.length > 0 ? named : records;
     appAtomRegistry.set(windowShareNoticesAtom, {
       ...appAtomRegistry.get(windowShareNoticesAtom),
       [key]: {
         prompt,
         refusal,
-        app: record.app,
-        contextId: record.contextId,
+        windows: about.map((record) => ({
+          contextId: record.contextId,
+          name: records.some((other) => other !== record && other.app === record.app)
+            ? record.label
+            : record.app,
+        })),
+        hasOthers: about.length < records.length,
+        leftOut: without,
         detail,
         dispatchMode: input.dispatchMode,
         submissionIntent: input.submissionIntent,
@@ -149,33 +176,38 @@ export async function shareMentionedWindows(input: {
   const detail = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef));
   if (detail?.projection.thread.guestShare) return refuse("guest-link");
   if (shell?.linkOrigin && linkOriginIsFenced(shell.linkOrigin)) return refuse("limited-thread");
-  if (records.length > 1) return refuse("too-many");
 
   const readDraft = () => useComposerDraftStore.getState().getComposerDraft(target);
   const draftBefore = readDraft();
   try {
-    const { status } = await bridge.shareMentions({
-      mentionIds: [record.contextId],
+    const { status, failed } = await bridge.shareMentions({
+      mentionIds: records.map(({ contextId }) => contextId),
       threadId: input.threadId,
       threadTitle: input.threadTitle,
     });
-    if (status !== "shared" && status !== "already-shared") return refuse(status);
+    if (status !== "shared" && status !== "already-shared") {
+      return refuse(status, failed === undefined ? {} : { failed });
+    }
   } catch (error) {
-    return refuse("failed", thrownErrorMessage(error, input.m));
+    return refuse("failed", { detail: thrownErrorMessage(error, input.m) });
   }
   return composerDraftContentChanged(draftBefore, readDraft()) ? "draft-changed" : "ready";
 }
 
 /** What the notice says, and whether asking again could work without another pick. */
 export function windowShareNoticeCopy(
-  { refusal, app, detail }: Pick<WindowShareNotice, "refusal" | "app" | "detail">,
+  { refusal, windows, detail }: Pick<WindowShareNotice, "refusal" | "windows" | "detail">,
   resolve: MessageResolver = mSource,
 ): {
   readonly title: string;
   readonly description: string;
   readonly next: "ask-again" | "choose" | null;
 } {
-  const title = resolve(msg`${{ app }} wasn't shared, so your message wasn't sent.`);
+  const app = windows.map(({ name }) => name).join(", ");
+  const several = windows.length > 1;
+  const title = several
+    ? resolve(msg`${{ app }} weren't shared, so your message wasn't sent.`)
+    : resolve(msg`${{ app }} wasn't shared, so your message wasn't sent.`);
   switch (refusal) {
     case "declined":
       return { title, description: "", next: "ask-again" };
@@ -190,13 +222,17 @@ export function windowShareNoticeCopy(
     case "window-gone":
       return {
         title,
-        description: resolve(msg("The window is closed, minimized or on another Space.")),
+        description: several
+          ? resolve(msg("The windows are closed, minimized or on another Space."))
+          : resolve(msg("The window is closed, minimized or on another Space.")),
         next: "choose",
       };
     case "not-picked":
       return {
         title,
-        description: resolve(msg("This mention is from an earlier message or was pasted.")),
+        description: several
+          ? resolve(msg("These mentions are from an earlier message or were pasted."))
+          : resolve(msg("This mention is from an earlier message or was pasted.")),
         next: "choose",
       };
     case "off":
@@ -210,7 +246,9 @@ export function windowShareNoticeCopy(
     case "too-many":
       return {
         title: resolve(msg("Your message mentions more than one window, so it wasn't sent.")),
-        description: resolve(msg("One window can be shared at a time. Remove the others.")),
+        description: resolve(
+          msg("This desktop app shares one window at a time. Update CCode or remove the others."),
+        ),
         next: null,
       };
     case "guest-link":

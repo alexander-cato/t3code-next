@@ -9076,6 +9076,8 @@
   "16168a57b56cd61b": "Konflikty scalania",
   "d03f0261e0fef489": "Wymagany rebase",
   "eb25e783391a191f": "CI nie powiodło się",
+  "ecdecaf6f707f2a5": "Sprawdzenia nie są już zgłaszane",
+  "559d87eae9d4821f": "Stan zatwierdzenia nieznany",
   "996080586fda2494": "Szkic pull requesta",
   "5fd976cf4c845daa": "Oczekiwanie na scalenie",
   "4882257026f24af1": "Tura zakończona",
@@ -9574,5 +9576,8 @@
   "31c607186d32634e": "Inne wyniki",
   "e622ef8b278a3af0": "Przeszukaj całą zakończoną pracę",
   "aa151eecad58577e": "Tura zakończona",
-  "1c57740a33049061": "Zakończona praca i historia"
+  "1c57740a33049061": "Zakończona praca i historia",
+  "6a39051696f42b38": "Przestań udostępniać wszystkie okna",
+  "1314d970a09ef930": "Udostępnione okna",
+  "005c7440a9cbd87e": "Okna"
 }

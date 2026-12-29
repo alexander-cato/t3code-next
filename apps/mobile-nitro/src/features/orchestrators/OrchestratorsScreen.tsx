@@ -25,6 +25,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { sharedWindowApps } from "@t3tools/client-runtime/state/computer-use";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
@@ -170,7 +171,7 @@ function EnvironmentRows(props: {
   const share = useAtomValue(computerUseEnvironment.environmentShare(environmentId));
   const sharing = (threadId: ThreadId | undefined) =>
     share !== null && share.threadId === threadId
-      ? m(msg`Sharing ${{ app: share.windows[0].app }}`)
+      ? m(msg`Sharing ${{ app: sharedWindowApps(share.windows) }}`)
       : null;
   const leads = new Map(
     arrangement.orchestrators
