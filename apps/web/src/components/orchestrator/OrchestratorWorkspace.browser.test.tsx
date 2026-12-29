@@ -1485,6 +1485,7 @@ describe("OrchestratorWorkspace", () => {
     const cursor = { threadId: row.threadId, updatedAt };
     const projects = [{ projectId, shipped: 1 }];
     let failed = false;
+    let open = true;
     const overview = vi.fn<RpcAnswer<typeof WS_METHODS.orchestratorsWorkOverview>>((input) => {
       if (!failed) {
         failed = true;
@@ -1503,6 +1504,12 @@ describe("OrchestratorWorkspace", () => {
               finishedAt: input.shippedSince,
             },
           ],
+          nextCursor: null,
+        });
+      if (!open)
+        return Effect.succeed({
+          projects: [{ projectId, shipped: 0 }],
+          items: [],
           nextCursor: null,
         });
       return Effect.succeed(
@@ -1545,6 +1552,11 @@ describe("OrchestratorWorkspace", () => {
     await userEvent.click(screen.getByRole("button", { name: "Back to Work" }));
     await userEvent.click(screen.getByRole("button", { name: "Finished today" }));
     await vi.waitFor(() => expect(overview.mock.calls.at(-1)?.[0].finishedSince).toBeTruthy());
+    open = false;
+    await userEvent.click(screen.getByRole("button", { name: "Back to Work" }));
+    await expect.element(screen.getByText("No tasks yet")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Finished today" }));
+    await expect.element(screen.getByRole("article", { name: "Published docs" })).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Work options" }));
     await expect.element(page.getByRole("menuitem", { name: /Shared files/ })).toBeVisible();
     await expect

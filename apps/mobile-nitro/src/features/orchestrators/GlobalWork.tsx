@@ -194,15 +194,6 @@ export function GlobalWork({
       {quiet && !nothing ? (
         <Note key="quiet" text={m(msg`Nothing moving in ${{ projects: quiet }}`)} />
       ) : null}
-      {!filtered && data && !error && !nothing ? (
-        <GroupedRow
-          key="finished"
-          title={m(msg("Finished today"))}
-          icon="checkmark.circle"
-          chevron
-          onPress={() => show("finished-today")}
-        />
-      ) : null}
       {connected && supported && !data && !error && nothing ? (
         <Note key="loading" text={m(msg("Loading…"))} />
       ) : nothing && data && !error ? (
@@ -211,6 +202,15 @@ export function GlobalWork({
         ) : (
           <WorkEmpty key="empty" />
         )
+      ) : null}
+      {!filtered && data && !error ? (
+        <GroupedRow
+          key="finished"
+          title={m(msg("Finished today"))}
+          icon="checkmark.circle"
+          chevron
+          onPress={() => show("finished-today")}
+        />
       ) : null}
       {children}
     </ScrollPage>

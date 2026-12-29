@@ -1759,6 +1759,15 @@ it.effect(
         expect((yield* service.projectTasks({ ...input, state: "waiting" })).items).toMatchObject([
           { threadId: ann },
         ]);
+        const archived = { latestRunCompletedAt: at(0), archivedAt: at(3) };
+        put(ann, finished("run:next", { stage: "building", ...archived }));
+        put(ThreadId.make("thread:126"), finished("run:126", { stage: "done", ...archived }));
+        const finishedSince = DateTime.formatIso(at(2));
+        expect(
+          (yield* service.projectTasks({ ...input, group: "finished", finishedSince })).items,
+        ).toMatchObject([
+          { threadId: ann, state: "archived", finishedAt: DateTime.formatIso(at(3)) },
+        ]);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(layerPlatform)),
 );

@@ -238,17 +238,6 @@ function GlobalList({
               }}`}
             </p>
           ) : null}
-          {!filtered && data && !error && !nothing ? (
-            <button
-              type="button"
-              className="flex w-full cursor-pointer items-center gap-2 rounded-md border-border/60 border-t p-3 text-start text-muted-foreground text-sm hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-              onClick={() => reset("finished-today")}
-            >
-              <CheckCircle2Icon aria-hidden className="size-4 text-success-foreground" />
-              {gt`Finished today`}
-              <ChevronRightIcon aria-hidden className="ms-auto size-3.5 rtl:rotate-180" />
-            </button>
-          ) : null}
           {loading && nothing ? (
             <div className="grid justify-center p-4">
               <Spinner />
@@ -262,6 +251,17 @@ function GlobalList({
             ) : (
               <WorkEmpty />
             )
+          ) : null}
+          {!filtered && data && !error ? (
+            <button
+              type="button"
+              className="flex w-full cursor-pointer items-center gap-2 rounded-md border-border/60 border-t p-3 text-start text-muted-foreground text-sm hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              onClick={() => reset("finished-today")}
+            >
+              <CheckCircle2Icon aria-hidden className="size-4 text-success-foreground" />
+              {gt`Finished today`}
+              <ChevronRightIcon aria-hidden className="ms-auto size-3.5 rtl:rotate-180" />
+            </button>
           ) : null}
           {children ? <div className="mt-3 border-t border-border/60 pt-2">{children}</div> : null}
         </div>

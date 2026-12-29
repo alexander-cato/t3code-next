@@ -292,11 +292,14 @@ it("only folds a visible one-hop review with no independent action or dependent"
     reviewOf: author.threadId,
     agents: [codex],
   });
-  for (const reason of ["review", "checks"] as const) {
+  for (const reason of ["review", "checks", "merge", "draft"] as const) {
     const active = workView([{ ...author, reason }, reviewer], [], "", mSource);
     expect(active.waitingCount).toBe(0);
     expect(active.working[0]?.helpers).toEqual([reviewer]);
     expect(workNodeLabel(active.working[0]!, mSource)).toBe("Working");
+    expect(workFact(active.working[0]!, context)?.text).toBe(
+      reason === "checks" ? "Checks" : "Review by Codex",
+    );
   }
   const independent: ProjectWorkRow[][] = [
     [reviewer],

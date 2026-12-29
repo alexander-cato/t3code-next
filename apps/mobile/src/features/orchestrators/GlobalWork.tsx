@@ -208,15 +208,6 @@ export function GlobalWork({
             {gt`Nothing moving in ${{ projects: quiet }}`}
           </Text>
         ) : null}
-        {!filtered && data && !error && !nothing ? (
-          <ListSection>
-            <ListActionRow
-              icon="checkmark.circle"
-              label={gt`Finished today`}
-              onPress={() => reset("finished-today")}
-            />
-          </ListSection>
-        ) : null}
         {connected && supported && !data && !error && nothing ? (
           <AppActivityIndicator />
         ) : nothing && data && !error ? (
@@ -225,6 +216,15 @@ export function GlobalWork({
           ) : (
             <WorkEmpty />
           )
+        ) : null}
+        {!filtered && data && !error ? (
+          <ListSection>
+            <ListActionRow
+              icon="checkmark.circle"
+              label={gt`Finished today`}
+              onPress={() => reset("finished-today")}
+            />
+          </ListSection>
         ) : null}
         {children}
       </ScrollView>

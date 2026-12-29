@@ -546,7 +546,10 @@ export function workTree(
       !(
         target.state === "working" ||
         ((target.state === "waiting" || target.state === "ready") &&
-          (target.reason === "review" || target.reason === "checks"))
+          (target.reason === "review" ||
+            target.reason === "checks" ||
+            target.reason === "merge" ||
+            target.reason === "draft"))
       )
     )
       continue;
@@ -866,6 +869,8 @@ export function workFact(node: WorkNode, context: WorkFactContext): WorkFact | n
     default:
       break;
   }
+  const helper = helperLabel(node, context);
+  if (helper && row.reason !== "checks") return { text: helper };
   switch (row.reason) {
     case "checks":
       if (number === undefined) break;
@@ -877,12 +882,9 @@ export function workFact(node: WorkNode, context: WorkFactContext): WorkFact | n
                 msg`Checks on #${{ number }} · ${{ done: row.pullRequest.checksDone ?? 0 }} of ${{ total: row.pullRequest.checksTotal }}`,
               ),
       };
-    case "review": {
-      const helper = helperLabel(node, context);
-      if (helper) return { text: helper };
+    case "review":
       if (number === undefined) break;
       return { text: m(msg`Review on #${{ number }}`) };
-    }
     case "merge":
       if (row.cause === "approval-unknown") break;
       return {
