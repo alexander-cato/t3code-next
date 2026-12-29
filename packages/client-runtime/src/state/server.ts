@@ -1933,6 +1933,12 @@ export function createServerEnvironmentAtoms<R, E>(
         );
       }),
     }),
+    turnAccounting: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:turn-accounting",
+      tag: WS_METHODS.serverGetTurnAccounting,
+      staleTimeMs: 30_000,
+      refreshIntervalMs: 60_000,
+    }),
     /** A finished year, so a saved answer is never read again. */
     wrappedHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:wrapped-history",

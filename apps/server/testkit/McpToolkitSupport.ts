@@ -4,6 +4,7 @@ import { EnvironmentId, ProviderThreadId, ProviderTurnId } from "@t3tools/contra
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { CALM_HOST_PRESSURE } from "@t3tools/contracts/resourceTelemetry";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -77,6 +78,7 @@ import * as VcsDriverRegistry from "../src/vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../src/vcs/VcsProcess.ts";
 import * as VcsProjectConfig from "../src/vcs/VcsProjectConfig.ts";
 import * as VirtualMachineService from "../src/vm/VirtualMachineService.ts";
+import * as HostResources from "../src/resourceTelemetry/HostResources.ts";
 import * as LayoutCommandApprovals from "../src/workspace/LayoutCommandApprovals.ts";
 import * as TaskFolders from "../src/workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../src/workspace/TaskFolderStore.ts";
@@ -94,7 +96,24 @@ const layerTerminalManager = Layer.effect(
   ),
 );
 
+/** A machine with memory to spare, so tests never read the real one. */
+export const layerIdleHost = Layer.succeed(
+  HostResources.HostResources,
+  HostResources.HostResources.of({
+    read: Effect.succeed({
+      sampledAt: 0,
+      cpuUtilization: 0,
+      cpuCount: 8,
+      availableMemoryBytes: 48 * 2 ** 30,
+      totalMemoryBytes: 64 * 2 ** 30,
+    }),
+    pressure: Stream.empty,
+    readPressure: Effect.succeed(CALM_HOST_PRESSURE),
+  }),
+);
+
 const layerFoundation = Layer.mergeAll(
+  layerIdleHost,
   ManagedPolicy.layerTest(),
   FeatureFlags.layer,
   ProcessRunner.layer,

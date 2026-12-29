@@ -90,6 +90,7 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
+import { TurnUsage } from "./TurnUsage";
 import { UsageAccessQuestion } from "./UsageAccessDialog";
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
@@ -595,6 +596,17 @@ export function UsagePage() {
                 onSelectModel={selectUsageModel}
               />
             )}
+            {showingLimits || shown === null || accessPrompts.length > 0
+              ? null
+              : selectedEnvironments.map((environment) =>
+                  environment.isConnected ? (
+                    <TurnUsage
+                      key={environment.environmentId}
+                      environmentId={environment.environmentId}
+                      label={selectedEnvironments.length > 1 ? environment.label : null}
+                    />
+                  ) : null,
+                )}
           </WorkspacePageContainer>
         </ScrollArea>
       </div>
