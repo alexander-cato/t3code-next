@@ -236,6 +236,14 @@ function isRoutineBotUpdate(
   return failures === null || (reported?.remarkId === remark.id && reported.digest === failures);
 }
 
+/** The checks a read shows. Required checks count only once the host has reported any check. */
+function reportedChecks(
+  detail: Pick<PullRequestDetail, "checks">,
+): ReadonlyArray<PullRequestCheck> {
+  const checks = detail.checks.filter((check) => check.placeholder !== true);
+  return checks.every((check) => check.unreported === true) ? [] : checks;
+}
+
 /** The host has shown checks running, not just none yet. */
 export const pullRequestWatchChecksRunning = (watch: ThreadPullRequestWatch) =>
   watch.checksPending === true && watch.checksAwaitedSince == null;
@@ -280,7 +288,9 @@ export function evaluatePullRequestWatch(
   let checksPending = headMoved ? false : (watch.checksPending ?? watch.checksAwaitedSince != null);
   // An unavailable approval read cannot establish success or that no checks exist.
   const unread = detail.checks.some((check) => check.placeholder === true);
-  const checks = detail.checks.filter((check) => check.placeholder !== true);
+  const checks = reportedChecks(detail);
+  const onlyUnreported =
+    checks.length === 0 && detail.checks.some((check) => check.unreported === true);
   const pending = checks.filter((check) => check.status === "pending");
   const { failed, newlyFailed } = orderedFailures(checks, failedChecks, failedAttemptIds);
   const held = checks.filter((check) => check.status === "action-required");
@@ -453,7 +463,9 @@ export function evaluatePullRequestWatch(
     headMoved || watch.awaitingBaseline === "all"
       ? DateTime.formatIso(DateTime.makeUnsafe(now))
       : (watch.checksAwaitedSince ??
-        (watch.checksExpected || missingChecks
+        (watch.checksExpected ||
+        missingChecks ||
+        (onlyUnreported && watch.checksUnreported !== true)
           ? DateTime.formatIso(DateTime.makeUnsafe(now))
           : null));
   let checksAwaitedSince = checks.length > 0 ? null : awaitedBefore;
@@ -468,11 +480,12 @@ export function evaluatePullRequestWatch(
       waitingForMerge ||
       detail.capabilities.checksAlwaysReport === true ||
       checksExpected ||
-      missingChecks
+      missingChecks ||
+      onlyUnreported
     ) {
       changes.push({ kind: "no-checks", minutes: Math.round(awaitedMs / 60_000) });
     }
-    checksUnreported = missingChecks;
+    checksUnreported = missingChecks || onlyUnreported;
     // A hold is only remembered while a read may have missed it. Seen again, it is news.
     if (missingChecks) awaitingApproval = [];
     checksAwaitedSince = null;
@@ -639,7 +652,7 @@ export function withChecksObservation(
     ...(checksInvalidatedAt !== undefined && { checksInvalidatedAt }),
   };
   const sameHead = next.headSha === previous.headSha;
-  const checks = detail.checks.filter((check) => check.placeholder !== true);
+  const checks = reportedChecks(detail);
   const observedAt = DateTime.formatIso(DateTime.makeUnsafe(detail.observedAt ?? now));
   // Checks that vanish from an unchanged head are a gap in the read, not an answer. Giving up on
   // them ends the wait, so it dates the read but keeps the old result as history.

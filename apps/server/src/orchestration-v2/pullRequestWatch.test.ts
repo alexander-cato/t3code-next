@@ -1289,6 +1289,11 @@ The guide gains a section called Failed checks.
     assert.equal(pushed.next.wakes, 1);
   });
 
+  // The branch requires a check that the host has no report of.
+  const required = detail({
+    checks: [{ ...check("Check", "pending"), required: true, unreported: true as const }],
+  });
+
   const anHourLater = (
     first: ThreadPullRequestWatch,
     read: Detail,
@@ -1344,10 +1349,9 @@ The guide gains a section called Failed checks.
   });
 
   it("starts the no-checks clock while a fresh watch awaits its baseline", () => {
-    assert.deepEqual(
-      anHourLater(watch({ awaitingBaseline: "all" }), detail({ checks: [] })).flat(),
-      ["no-checks"],
-    );
+    for (const read of [detail({ checks: [] }), required]) {
+      assert.deepEqual(anHourLater(watch({ awaitingBaseline: "all" }), read).flat(), ["no-checks"]);
+    }
   });
 
   it("tells of a new head without checks on any host when checks ran on the previous one", () => {
@@ -1450,10 +1454,11 @@ The guide gains a section called Failed checks.
   const { lastCompleteChecksState: _unkept, ...legacy } = reopened;
 
   it.each([
-    ["with a kept result", reopened],
-    ["saved before results were kept", legacy],
-    ["with nothing reopened since the pass", observe(watch(), green, 0).next],
-  ] as const)("ends the wait for checks that never come back: %s", (_, first) => {
+    ["with a kept result", reopened, none],
+    ["saved before results were kept", legacy, none],
+    ["with nothing reopened since the pass", observe(watch(), green, 0).next, none],
+    ["on a branch that requires them", observe(watch(), green, 0).next, required],
+  ] as const)("ends the wait for checks that never come back: %s", (_, first, none) => {
     const missing = observe(first, none, 1);
     assert.deepEqual(missing.kinds, []);
     assert.isTrue(hasUnresolvedPullRequestChecks(linked({ watch: missing.next })));

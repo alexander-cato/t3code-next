@@ -124,6 +124,8 @@ export const PullRequestCheck = Schema.Struct({
    * approval when that read fails, so nothing waits on it or counts it as passing.
    */
   placeholder: Schema.optional(Schema.Boolean),
+  /** Required by the branch, but the host has no report of it yet. */
+  unreported: Schema.optional(Schema.Literal(true)),
   /** An unfinished workflow holding the watch until individual jobs appear. */
   workflowRunOnly: Schema.optional(Schema.Literal(true)),
 });
