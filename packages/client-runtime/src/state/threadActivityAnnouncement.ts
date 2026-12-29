@@ -7,13 +7,15 @@ import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { NEEDS_YOU_LABEL } from "../threadStateCopy.ts";
+
 export type ThreadActivityStatus = "working" | "approval" | "input" | "idle";
 
 /** Background threads say these too, so a status sounds the same wherever it's heard. */
 export const THREAD_STATUS_TEXT = {
   working: msg("Working"),
   approval: msg("Needs approval"),
-  input: msg("Needs your input"),
+  input: NEEDS_YOU_LABEL,
   done: msg("Done"),
   failed: msg("Failed"),
   stopped: msg("Stopped"),

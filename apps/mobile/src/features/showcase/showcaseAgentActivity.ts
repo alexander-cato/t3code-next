@@ -26,7 +26,7 @@ const STATUS_BY_PHASE: Record<AgentActivityPhase, string> = {
   starting: "Connecting",
   running: "Working",
   waiting_for_approval: "Approval",
-  waiting_for_input: "Input",
+  waiting_for_input: "Needs you",
   stale: "Waiting",
   completed: "Done",
   failed: "Failed",

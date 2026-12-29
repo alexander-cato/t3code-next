@@ -35,7 +35,7 @@ import {
   type ThreadHistoryMeta,
 } from "./threadHistoryMerge.ts";
 import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
-import { derivePendingThreadRequests } from "./threadRequests.ts";
+import { derivePendingThreadRequests, deriveTranscriptHolds } from "./threadRequests.ts";
 
 const NOW = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 
@@ -369,7 +369,7 @@ describe("threadHistoryMerge", () => {
 
   // regression: #25806 a pending question card retained outside the window shows when paged in
   it.each(["completed", "rolled_back"] as const)(
-    "keeps a pending question actionable when paging a %s run",
+    "keeps a pending question and secret card actionable when paging a %s run",
     (status) => {
       const recent = row(5);
       const runId = "question-run" as never;
@@ -390,6 +390,26 @@ describe("threadHistoryMerge", () => {
         requestId: "request-question" as never,
         responseMode: "message" as const,
         questions: [{ id: "scope", header: "Scope", question: "Which scope?", options: [] }],
+        startedAt: NOW,
+        completedAt: null,
+        updatedAt: NOW,
+      };
+      const secret = {
+        id: "item-secret" as never,
+        type: "secret_request" as const,
+        threadId: v2ThreadId,
+        runId,
+        nodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "waiting" as const,
+        title: null,
+        label: "Token",
+        reason: "Sign in",
+        secretStatus: "pending" as const,
         startedAt: NOW,
         completedAt: null,
         updatedAt: NOW,
@@ -428,29 +448,47 @@ describe("threadHistoryMerge", () => {
             resolvedAt: null,
           },
         ],
-        turnItems: [card, recent.item],
+        turnItems: [card, secret, recent.item],
         visibleTurnItems: [{ ...recent, position: 0 }],
       };
 
       // A row of the run that was never in the window, such as one paged in after a rollback.
       const ran = { ...row(1), item: { ...row(1).item, runId } };
-      const merged = mergeOlderHistoryIntoProjection(coldOpen, [
+      const page = [
         { ...row(0), position: 0 },
         ran,
-        {
-          position: 1,
-          visibility: "local",
+        ...[card, secret].map((item, index) => ({
+          position: index + 1,
+          visibility: "local" as const,
           sourceThreadId: v2ThreadId,
-          sourceItemId: card.id,
-          item: card,
-        },
-      ]);
+          sourceItemId: item.id,
+          item,
+        })),
+      ];
+      const merged = mergeOlderHistoryIntoProjection(
+        mergeOlderHistoryIntoProjection(coldOpen, page),
+        page,
+      );
 
       expect(merged.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual(
         status === "rolled_back"
           ? ["item-0", "item-5"]
-          : ["item-0", "item-1", "item-question", "item-5"],
+          : ["item-0", "item-1", "item-question", "item-secret", "item-5"],
       );
+      expect(deriveTranscriptHolds(merged).secretCards).toEqual([{ id: secret.id, runId }]);
+      const answered = applyOrchestrationV2ProjectionEvent(merged, {
+        id: "event-secret-answered" as never,
+        type: "turn-item.updated",
+        threadId: v2ThreadId,
+        occurredAt: NOW,
+        payload: { ...secret, status: "completed", secretStatus: "saved", completedAt: NOW },
+      } as never)!;
+      expect(deriveTranscriptHolds(answered).secretCards).toEqual([]);
+      expect(
+        answered.visibleTurnItems.flatMap(({ item }) =>
+          item.type === "secret_request" ? [item.secretStatus] : [],
+        ),
+      ).toEqual(status === "rolled_back" ? [] : ["saved"]);
       expect(merged.turnItems).toContain(card);
       const pending = derivePendingThreadRequests(merged).userInputs;
       expect(pending).toEqual(derivePendingThreadRequests(coldOpen).userInputs);

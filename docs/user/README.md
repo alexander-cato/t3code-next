@@ -50,7 +50,7 @@ CCode is an open-source control plane for coding agents. It gives the coding age
 
 ### Everyday workflow
 
-- [Working with threads](./thread-sidebar.md) — Starting threads, scratch threads, pinning, settling, snoozing, archiving, side chats, notes and links, the inbox, to-dos and the Kanban board, and export.
+- [Working with threads](./thread-sidebar.md) — Starting threads, scratch threads, pinning, finishing, snoozing, archiving, side chats, notes and links, the inbox, to-dos and the Kanban board, and export.
 - [Messages and context](./composer.md) — Composer formatting, attachments, queueing/steering, `@` threads/models, `#` PRs, `/goal`, stash, and rewind.
 - [Permission modes](./permission-modes.md) — Supervised, Auto-accept edits, Auto, Full access, push-hook prompts, and provider differences.
 - [Diffs and workspace files](./diffs.md) — Turn diffs, branch comparisons, commits view, file editor, and inline review comments.
@@ -79,7 +79,7 @@ CCode is an open-source control plane for coding agents. It gives the coding age
 ### Projects, automation & customization
 
 - [Settings and project overrides](./project-settings.md) — Scope inheritance, pinning/archiving projects, worktree cleanup, scheduled tasks, and webhooks.
-- [Project configuration (`t3.json`) and actions](./t3-json.md) — Checked-in repo config, setup/dev/settle scripts, and schema reference.
+- [Project configuration (`t3.json`) and actions](./t3-json.md) — Checked-in repo config, setup/dev/finish scripts, and schema reference.
 - [Projects with several repositories](./multi-repo-projects.md) — Multi-repo folders, external folders, submodules, and custom worktree layouts.
 - [Workflows](./workflows.md) — Durable multi-stage TypeScript workflows (Labs) with schedules, webhooks, and approvals.
 - [Text generation models](./text-generation.md) — Fast/cheap API models for titles, commits, PR descriptions, and voice cleanup.

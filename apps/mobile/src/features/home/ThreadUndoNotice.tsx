@@ -115,8 +115,8 @@ export function ThreadUndoNotice(props: {
           ? gt`${plural(
               { count: noticeCount },
               {
-                one: part`Settled ${{ count: noticeCount }} thread`,
-                other: part`Settled ${{ count: noticeCount }} threads`,
+                one: part`Finished ${{ count: noticeCount }} thread`,
+                other: part`Finished ${{ count: noticeCount }} threads`,
               },
             )}`
           : notice.action === "Snoozed"
@@ -135,7 +135,7 @@ export function ThreadUndoNotice(props: {
                 },
               )}`
         : notice.action === "Settled"
-          ? gt`Settled thread`
+          ? gt`Finished thread`
           : notice.action === "Snoozed"
             ? gt`Snoozed thread`
             : gt`Unpinned thread`;

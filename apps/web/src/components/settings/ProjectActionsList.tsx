@@ -46,7 +46,7 @@ export function ProjectActionsList({
             ) : null}
             {script.runOnSettle ? (
               <span className="shrink-0 rounded-sm border border-border/60 px-1.5 py-px text-2xs font-normal text-muted-foreground">
-                <T>on settle</T>
+                <T>on finish</T>
               </span>
             ) : null}
             {script.previewUrl ? (

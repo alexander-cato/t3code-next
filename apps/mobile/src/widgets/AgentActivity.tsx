@@ -387,7 +387,7 @@ function AgentActivity(
             ? // oxlint-disable-next-line t3code/no-untranslated-copy -- fallback for a Live Activity without translated text
               (text?.approval ?? "Approval")
             : // oxlint-disable-next-line t3code/no-untranslated-copy -- fallback for a Live Activity without translated text
-              (text?.input ?? "Input")
+              (text?.input ?? "Needs you")
           : failedRow
             ? // oxlint-disable-next-line t3code/no-untranslated-copy -- fallback for a Live Activity without translated text
               (text?.failed ?? "Failed")

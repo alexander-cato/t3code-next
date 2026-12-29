@@ -262,7 +262,7 @@ export function SettingsThreadRowsRouteScreen() {
 
   const swipes = (ready ? preferences.value.threadSwipes : undefined) ?? DEFAULT_THREAD_SWIPES;
   const swipeLabels = {
-    settle: gt({ context: "verb, thread action" })`Settle`,
+    settle: gt({ context: "verb, thread action" })`Finish`,
     pin: gt({ context: "verb, thread action" })`Pin`,
     "copy-thread": gt`Copy thread`,
     "mark-unread": gt`Mark unread`,

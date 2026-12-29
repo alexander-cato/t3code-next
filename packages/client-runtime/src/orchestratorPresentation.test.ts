@@ -436,6 +436,61 @@ it("keeps review and running CI out of the Hub's user attention list", () => {
       canWrite,
       "ready",
     );
+    const unreported = { ...watch, checksPending: false, checksUnreported: true } as const;
+    for (const evidence of [{ watch: unreported }, { endedWatch: unreported }]) {
+      const link = { ...passing, ...evidence };
+      verifyGate([link], canWrite, "blocked");
+      expect(
+        orchestratorChatStatusLabel(
+          orchestratorChatStatus(chat("gate", { pullRequests: [link] })),
+          mSource,
+        ),
+      ).toBe("Checks no longer reported");
+    }
+    const phaseOf = (link: ThreadPullRequestLink) =>
+      orchestratorChatStatus(chat("gate", { pullRequests: [link] })).phase;
+    // CI that reports again after Stop replaces the state, unless it only claims a pass.
+    const later = "2026-12-08T14:40:00.000Z";
+    const stopped = { ...unreported, checksUpdatedAt: at };
+    for (const [checksState, phase] of [
+      ["failing", "checks-failed"],
+      ["pending", "ci"],
+      ["passing", "checks-unreported"],
+    ] as const) {
+      expect(
+        phaseOf({
+          ...passing,
+          snapshot: { ...passing.snapshot!, checksState, syncedAt: later },
+          endedWatch: stopped,
+        }),
+      ).toBe(phase);
+    }
+    const unknownApproval = {
+      ...watch,
+      awaitingBaseline: "checks",
+      checksPending: false,
+      readIssue: "incomplete",
+      checksUpdatedAt: later,
+    } as const;
+    const passed = {
+      ...passing,
+      watch: { ...unknownApproval, lastCompleteChecksState: "passing" as const },
+    };
+    verifyGate([passed], canWrite, "ready");
+    expect(phaseOf(passed)).toBe("approval-unknown");
+    expect(
+      orchestratorProjectActivityLabel([chat("gate", { pullRequests: [passed] })], mSource),
+    ).toBe("Approval status unknown");
+    expect(
+      phaseOf({
+        ...passing,
+        watch: {
+          ...unknownApproval,
+          failedChecks: ["lint"],
+          lastCompleteChecksState: "failing",
+        },
+      }),
+    ).toBe("checks-failed");
     for (const [readIssue, approvalObserved, fresh] of [
       ["unavailable", true, false],
       ["rate-limited", true, false],
@@ -2559,6 +2614,12 @@ it("shows the actual task stage alongside delivery evidence and the outstanding 
     "Goal: Confirmed on Phone",
     "Awaiting installation",
   ]);
+  expect(
+    projectTaskDetails(
+      { ...item, state: "blocked", reason: "checks", checksUnreported: true },
+      mSource,
+    ),
+  ).toContain("Checks no longer reported");
   const plain = {
     threadId: item.threadId,
     ownerThreadId: item.ownerThreadId,

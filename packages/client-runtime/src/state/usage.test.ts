@@ -2,6 +2,8 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   UsageDay,
   USAGE_CONTRACT_VERSION,
+  type TurnAccountingBy,
+  type TurnAccounting,
   type UsageModelFilter,
   type UsageSummary,
   type UsageSummaryInput,
@@ -54,7 +56,16 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
         return scan.promise;
       }),
     );
-    return { environmentId, rates, scan, scanStarted, presentation, query };
+    const turnReads: TurnAccountingBy[] = [];
+    const turnQuery = Atom.family((by: TurnAccountingBy) =>
+      Atom.make(
+        Effect.sync((): TurnAccounting => {
+          turnReads.push(by);
+          return { groups: [], hasMore: false };
+        }),
+      ),
+    );
+    return { environmentId, rates, scan, scanStarted, presentation, query, turnReads, turnQuery };
   });
   function get(environmentId: EnvironmentId) {
     const environment = environments.find((entry) => entry.environmentId === environmentId);
@@ -74,6 +85,8 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
       holdUsageSummary: (_registry, _target, run) => run(() => {}),
       usageModelFilterAtom: (environmentId: EnvironmentId) =>
         Atom.make<UsageModelFilter | undefined>(modelFilters[environmentId]),
+      turnAccounting: (target: { environmentId: EnvironmentId; input: { by: TurnAccountingBy } }) =>
+        get(target.environmentId).turnQuery(target.input.by),
       refreshUsageRates: {
         label: "test:rates",
         requiredScopes: () => [],
@@ -120,6 +133,21 @@ describe("manual usage refresh", () => {
     entry.scan.resolve(summary);
     await refreshing;
     expect(finished).toBe(true);
+  });
+
+  it("reads the turn counts on screen again, and no other grouping or environment", async () => {
+    const { registry, environments, refresh } = harness(["shown", "hidden"]);
+    const [shown, hidden] = environments;
+    registry.mount(shown!.turnQuery("role"));
+    expect(shown!.turnReads).toEqual(["role"]);
+    const refreshing = refresh();
+    expect(shown!.turnReads).toEqual(["role", "role"]);
+    expect(hidden!.turnReads).toEqual([]);
+    for (const entry of environments) {
+      entry.rates.resolve(AsyncResult.success(pricing));
+      entry.scan.resolve(summary);
+    }
+    await refreshing;
   });
 
   it("rescans each environment with its own configured model filter", async () => {

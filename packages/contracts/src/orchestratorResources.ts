@@ -14,6 +14,8 @@ export const OrchestratorResourceInput = Schema.Struct({
   minFreeGiB: Schema.optional(Schema.Finite),
   stopFreeGiB: Schema.optional(Schema.Finite),
   keepOutput: Schema.optional(Schema.Boolean),
+  /** For builds. False when nothing native is compiled; absent counts as native. */
+  native: Schema.optional(Schema.Boolean),
   cleanup: Schema.optional(Schema.Boolean),
 });
 export type OrchestratorResourceInput = typeof OrchestratorResourceInput.Type;
@@ -50,6 +52,10 @@ export const OrchestratorResourceResult = Schema.Union([
     status: Schema.Literal("listed"),
     leases: Schema.Array(Lease),
     queue: Schema.optionalKey(Schema.Array(Waiting)),
+    /** Build output folders still on disk, and why. */
+    kept: Schema.optionalKey(
+      Schema.Array(Schema.Struct({ outputDir: Schema.String, reason: Schema.String })),
+    ),
   }),
   Schema.Struct({ status: Schema.Literal("queued"), ...Waiting.fields }),
   Schema.Struct({ status: Schema.Literal("reserved"), ...Lease.fields }),

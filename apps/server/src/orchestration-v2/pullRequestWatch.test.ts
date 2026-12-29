@@ -1,8 +1,18 @@
 import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type PullRequestCheck, PullRequestComment } from "@t3tools/contracts/pullRequest";
-import { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
+import {
+  type ThreadPullRequestLink,
+  ThreadPullRequestWatch,
+} from "@t3tools/contracts/threadPullRequest";
 import { assert, describe, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
+import {
+  currentPullRequestChecksState,
+  hasUnknownWorkflowApproval,
+  hasUnresolvedPullRequestChecks,
+  pullRequestChecksUnreported,
+} from "@t3tools/shared/threadPullRequests";
 
 import {
   PULL_REQUEST_ENDED_CLOSING,
@@ -11,6 +21,8 @@ import {
   pullRequestWatchEndMessage,
   evaluatePullRequestWatch as evaluate,
   pullRequestWatchMessage,
+  restoredChecks,
+  withChecksObservation,
 } from "./pullRequestWatch.ts";
 
 // These cases read the head once or at one moment, so the no-checks notice never comes due.
@@ -1286,6 +1298,216 @@ The guide gains a section called Failed checks.
     const withoutChecks = detail({ ...host, headSha: "bbbbbbbbbb", checks: [] });
     assert.deepEqual(anHourLater(running, withoutChecks).flat(), ["no-checks"]);
     assert.deepEqual(anHourLater(watch({ headSha: "aaaaaaaaaa" }), withoutChecks).flat(), []);
+  });
+
+  const PUSHED = Date.parse(STARTED) + 60 * 60_000;
+  const at = (minute: number) => DateTime.formatIso(DateTime.makeUnsafe(PUSHED + minute * 60_000));
+  const observe = (previous: ThreadPullRequestWatch, read: Detail, minute: number) => {
+    const now = PUSHED + minute * 60_000;
+    const { changes, next } = evaluate(previous, read, noRemarks, now);
+    return {
+      kinds: changes.map((change) => change.kind),
+      next: withChecksObservation(previous, next, { ...read, observedAt: now }, now),
+    };
+  };
+  const linked = (evidence: Partial<ThreadPullRequestLink>): ThreadPullRequestLink => ({
+    host: "github.com",
+    repository: "o/r",
+    number: 1,
+    url: "https://github.com/o/r/pull/1",
+    source: "created",
+    linkedAt: STARTED,
+    stack: null,
+    snapshot: {
+      state: "open",
+      title: "Watched",
+      headBranch: "feature",
+      baseBranch: "main",
+      isDraft: false,
+      updatedAt: null,
+      syncedAt: at(0),
+      checksState: "passing",
+    },
+    ...evidence,
+  });
+
+  it("blocks a stale pass when the first rewatch read is past the missing-checks deadline", () => {
+    const running = observe(watch(), detail({ checks: [check("lint", "pending")] }), 0).next;
+    const empty = detail({ checks: [] });
+    const waiting = observe(running, empty, 1).next;
+    const stopped = linked({ endedWatch: waiting });
+    const resumed = watch({
+      startedAt: at(17),
+      headSha: waiting.headSha,
+      checksAwaitedSince: waiting.checksAwaitedSince,
+      ...restoredChecks(stopped, false),
+    });
+    const expired = observe(resumed, empty, 18);
+    const link = linked({ watch: expired.next });
+    assert.deepEqual(expired.kinds, ["no-checks"]);
+    assert.isTrue(pullRequestChecksUnreported(link));
+    assert.isNull(currentPullRequestChecksState(link));
+    assert.isFalse(expired.next.checksPending);
+    assert.isNull(expired.next.checksAwaitedSince);
+    assert.deepEqual(observe(expired.next, empty, 19).kinds, []);
+  });
+
+  it("keeps the new-head no-checks notice through Stop and rewatch", () => {
+    const empty = detail({ capabilities: capabilities(false), headSha: "bbbbbbbbbb", checks: [] });
+    const running = observe(watch(), detail(), 0).next;
+    const waiting = observe(running, empty, 1).next;
+    const resumed = watch({
+      headSha: waiting.headSha,
+      checksAwaitedSince: waiting.checksAwaitedSince,
+      ...restoredChecks(linked({ endedWatch: waiting }), false),
+    });
+    const expired = observe(resumed, empty, 16);
+    assert.deepEqual(expired.kinds, ["no-checks"]);
+    assert.isUndefined(expired.next.checksUnreported);
+    assert.deepEqual(observe(expired.next, empty, 17).kinds, []);
+  });
+
+  const green = detail({ checks: [check("lint", "success")] });
+  const none = detail({ checks: [] });
+  // Green, then a push whose head the host has not shown yet.
+  const reopened = watch({
+    headSha: "aaaaaaaaaa",
+    passed: true,
+    passedChecks: ["lint"],
+    checksInvalidatedAt: at(0),
+    lastCompleteChecksState: "passing",
+  });
+
+  const { lastCompleteChecksState: _unkept, ...legacy } = reopened;
+
+  it.each([
+    ["with a kept result", reopened],
+    ["saved before results were kept", legacy],
+    ["with nothing reopened since the pass", observe(watch(), green, 0).next],
+  ] as const)("ends the wait for checks that never come back: %s", (_, first) => {
+    const missing = observe(first, none, 1);
+    assert.deepEqual(missing.kinds, []);
+    assert.isTrue(hasUnresolvedPullRequestChecks(linked({ watch: missing.next })));
+    const early = observe(missing.next, none, 15);
+    assert.deepEqual(early.kinds, []);
+
+    const gaveUp = observe(early.next, none, 16);
+    assert.deepEqual(gaveUp.kinds, ["no-checks"]);
+    const link = linked({ watch: gaveUp.next });
+    assert.isTrue(pullRequestChecksUnreported(link));
+    assert.isFalse(hasUnresolvedPullRequestChecks(link));
+    // The summary still says passing, and must not stand in for the missing checks.
+    assert.isNull(currentPullRequestChecksState(link));
+    // Any of these would have the reactor read the pull request again every sweep.
+    assert.isFalse(gaveUp.next.checksPending);
+    assert.isUndefined(gaveUp.next.readIssue);
+    assert.isNull(gaveUp.next.checksAwaitedSince);
+
+    const quiet = observe(gaveUp.next, none, 60);
+    assert.deepEqual(quiet.kinds, []);
+    assert.isTrue(quiet.next.checksUnreported);
+    assert.isFalse(quiet.next.checksPending);
+    const stopped = linked({ endedWatch: gaveUp.next });
+    assert.isTrue(pullRequestChecksUnreported(stopped));
+    for (const [checksState, minute, current] of [
+      ["failing", 20, "failing"],
+      ["pending", 20, "pending"],
+      ["passing", 20, null],
+      ["failing", 10, null],
+    ] as const) {
+      const summary = { ...stopped.snapshot!, checksState, syncedAt: at(minute) };
+      const later = { ...stopped, snapshot: summary };
+      assert.equal(currentPullRequestChecksState(later), current);
+      assert.equal(pullRequestChecksUnreported(later), current === null);
+    }
+    const rewatched = observe(watch({ ...first, ...restoredChecks(stopped, false) }), none, 61);
+    assert.deepEqual(rewatched.kinds, []);
+    assert.isTrue(rewatched.next.checksUnreported);
+
+    const returned = observe(gaveUp.next, green, 62);
+    assert.isUndefined(returned.next.checksUnreported);
+    assert.equal(currentPullRequestChecksState(linked({ watch: returned.next })), "passing");
+    const moved = observe(gaveUp.next, detail({ headSha: "bbbbbbbbbb", checks: [] }), 62);
+    assert.isUndefined(moved.next.checksUnreported);
+    assert.isTrue(moved.next.checksPending);
+  });
+
+  it("drops a workflow hold that vanished together with the checks", () => {
+    const deploy = check("deploy", "action-required");
+    const read = detail({ checks: [check("lint", "pending"), deploy] });
+    const missing = observe(observe(watch(), read, 0).next, none, 1);
+    assert.deepEqual(missing.next.awaitingApproval, ["deploy"]);
+    const gaveUp = observe(missing.next, none, 16);
+    assert.isTrue(gaveUp.next.checksUnreported);
+    assert.deepEqual(gaveUp.next.awaitingApproval, []);
+    assert.deepEqual(observe(gaveUp.next, none, 17).kinds, []);
+    assert.deepEqual(observe(gaveUp.next, read, 18).kinds, ["checks-awaiting-approval"]);
+  });
+
+  it("takes finished checks as the answer when only workflow approval cannot be read", () => {
+    const placeholder = { ...check("workflow approval", "pending"), placeholder: true };
+    const read = (status: PullRequestCheck["status"]) =>
+      detail({ checks: [check("lint", status), placeholder] });
+    const running = observe(reopened, read("pending"), 1);
+    assert.isTrue(hasUnresolvedPullRequestChecks(linked({ watch: running.next })));
+    const finished = observe(running.next, read("success"), 2);
+    const link = linked({ watch: finished.next });
+    assert.isFalse(hasUnresolvedPullRequestChecks(link));
+    assert.equal(currentPullRequestChecksState(link), "passing");
+    assert.equal(finished.next.checksUpdatedAt, at(2));
+    // Unknown, so neither approved nor announced as passed.
+    assert.isTrue(hasUnknownWorkflowApproval(finished.next));
+    assert.equal(finished.next.readIssue, "incomplete");
+    assert.deepEqual(finished.kinds, []);
+
+    // A first watch started while CI ran never finishes its baseline.
+    for (const [status, state, kinds] of [
+      ["success", "passing", []],
+      ["failure", "failing", ["checks-failed"]],
+    ] as const) {
+      const first = observe(
+        watch({ awaitingBaseline: "all", checksPending: true }),
+        read("pending"),
+        1,
+      );
+      assert.isTrue(first.next.checksPending);
+      const ended = observe(first.next, read(status), 2);
+      assert.isFalse(ended.next.checksPending);
+      assert.equal(ended.next.lastCompleteChecksState, state);
+      assert.isTrue(hasUnknownWorkflowApproval(ended.next));
+      assert.deepEqual(ended.kinds, [...kinds]);
+      assert.deepEqual(observe(ended.next, read(status), 4).kinds, []);
+      if (status === "success") {
+        // The pass is still owed once the approval can be read.
+        assert.deepEqual(observe(ended.next, green, 5).kinds, ["checks-passed"]);
+      }
+      // The checks then vanish too: giving up also ends the unfinished baseline.
+      const cleared = { ...ended.next, checksInvalidatedAt: at(3) };
+      const lost = observe(cleared, detail({ checks: [placeholder] }), 4);
+      const gaveUp = observe(lost.next, detail({ checks: [placeholder] }), 19);
+      assert.isTrue(gaveUp.next.checksUnreported);
+      assert.isUndefined(gaveUp.next.awaitingBaseline);
+      assert.isUndefined(gaveUp.next.readIssue);
+    }
+
+    // With no real check in the read there is nothing to accept.
+    const alone = observe(reopened, detail({ checks: [placeholder] }), 1);
+    assert.isTrue(hasUnresolvedPullRequestChecks(linked({ watch: alone.next })));
+    assert.isFalse(hasUnknownWorkflowApproval(alone.next));
+  });
+
+  it("settles a new head and a repository that never report checks", () => {
+    for (const [first, read] of [
+      [reopened, detail({ headSha: "bbbbbbbbbb", checks: [] })],
+      [watch({ headSha: "aaaaaaaaaa", checksInvalidatedAt: at(0) }), none],
+    ] as const) {
+      const seen = observe(first, read, 1);
+      const settled = observe(seen.next, read, 16);
+      assert.isFalse(settled.next.checksPending);
+      assert.isFalse(hasUnresolvedPullRequestChecks(linked({ watch: settled.next })));
+      assert.isUndefined(settled.next.checksUnreported);
+      assert.isUndefined(settled.next.lastCompleteChecksState);
+    }
   });
 });
 

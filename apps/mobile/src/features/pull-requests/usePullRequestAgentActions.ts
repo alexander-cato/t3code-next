@@ -45,7 +45,7 @@ export function usePullRequestAgentActions(
             (item) =>
               item.subactions?.map((child) => ({
                 ...child,
-                title: m(msg`Settled: ${{ title: child.title }}`),
+                title: m(msg`Finished: ${{ title: child.title }}`),
               })) ?? [item],
           )
         : items;
