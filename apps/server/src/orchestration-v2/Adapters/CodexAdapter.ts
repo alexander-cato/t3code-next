@@ -10700,21 +10700,33 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               );
               const turn = latest.data[0];
               if (!turn || (turnId !== undefined && turn.id !== turnId)) return "unknown" as const;
-              const finished = turn.status === "completed" || turn.status === "failed";
-              if (!finished && turn.status !== "interrupted") return "unknown" as const;
               const clientId = codexStartClientId(source.runAttemptId);
+              const replacementId =
+                !pendingAttempt && !source.restartPromptDigest
+                  ? source.replacementMessageId
+                  : undefined;
               const messages = turn.items.filter((item) => item.type === "userMessage");
               const opening = messages[0];
               if (
-                messages.filter((item) => item.clientId == null || item.clientId === clientId)
-                  .length !== 1 ||
+                messages.filter(
+                  (item) =>
+                    item.clientId == null ||
+                    item.clientId === clientId ||
+                    item.clientId === replacementId,
+                ).length !== 1 ||
                 opening?.type !== "userMessage" ||
                 (opening.clientId !== clientId &&
+                  (replacementId === undefined || opening.clientId !== replacementId) &&
                   (pendingAttempt !== undefined || opening.clientId != null)) ||
-                source.restartPromptDigest !== restartPromptDigest(opening.content)
+                (source.restartPromptDigest !== undefined &&
+                  source.restartPromptDigest !== restartPromptDigest(opening.content))
               )
                 return "unknown" as const;
-              return finished ? ("finished" as const) : ("confirmed" as const);
+              if (turn.status === "interrupted") return "confirmed" as const;
+              if (turn.status === "inProgress") return "running" as const;
+              if (turn.status === "completed" || turn.status === "failed")
+                return "finished" as const;
+              return "unknown" as const;
             },
             Effect.orElseSucceed(() => "unknown" as const),
           ),

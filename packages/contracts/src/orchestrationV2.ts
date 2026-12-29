@@ -1077,6 +1077,8 @@ export const OrchestrationV2Run = Schema.Struct({
   status: OrchestrationV2RunStatus,
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
+  /** Automatic waits may drain after recovery. A deliberate pause needs an explicit resume. */
+  queueHoldReason: Schema.optional(Schema.Literals(["restart", "manual"])),
   /** The start was durably cancelled but its attempt still needs settlement. */
   cancelledStartAttemptId: Schema.optional(RunAttemptId),
   /** Older snapshots paired this with a marker. Never treat that pair as durable. */
@@ -1097,6 +1099,21 @@ export const OrchestrationV2Run = Schema.Struct({
   checkpointId: Schema.NullOr(CheckpointId),
   contextHandoffId: Schema.NullOr(ContextHandoffId),
   restartContinuationOfRunId: Schema.optional(RunId),
+  /** A late provider result must not turn an interrupted prompt into a background-only notice. */
+  restartInterruptedAttemptId: Schema.optional(RunAttemptId),
+  /** Recovery may advance only the follow-ups owned by this attempt. */
+  restartQueue: Schema.optional(
+    Schema.Struct({
+      attemptId: RunAttemptId,
+      /** This follower arrived while the completed owner's checkpoint was still pending. */
+      afterCaptureAttemptId: Schema.optional(RunAttemptId),
+      /** A fresh promotion already selected its own provider thread before the worker started. */
+      freshAfterRunId: Schema.optional(RunId),
+      position: Schema.optional(PositiveInt),
+      queuedOrdinal: Schema.optional(PositiveInt),
+      throughOrdinal: Schema.optional(NonNegativeInt),
+    }),
+  ),
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
   delegatedTaskId: Schema.optional(NodeId),
@@ -1144,6 +1161,8 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
   promptDelivery: Schema.optional(
     Schema.Literals(["prepared", "sending", "refused", "unconfirmed", "confirmed"]),
   ),
+  /** A provider can publish a local turn before offering the opening prompt. */
+  localPromptTurnId: Schema.optional(ProviderTurnId),
   restartPromptDigest: Schema.optional(Schema.String),
   lostProviderSessionId: Schema.optional(ProviderSessionId),
   launchProviderSessionId: Schema.optional(ProviderSessionId),

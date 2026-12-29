@@ -1,6 +1,10 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { serverUpdateFailureText, splitMoreInfoLink } from "@t3tools/client-runtime/state/server";
+import {
+  serverUpdateFailureText,
+  splitMoreInfoLink,
+  UPDATE_RESTART_NOTICE,
+} from "@t3tools/client-runtime/state/server";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -50,7 +54,8 @@ export function OutdatedServerUpdateSection({
   function check() {
     if (busy) return;
     setCheckErrorDismissed(false);
-    startCheck(async () => {
+    // The setter runs a bare function as an updater, so return the reader from one.
+    startCheck(() => async () => {
       const description = await describe(environmentId);
       if (AsyncResult.isFailure(description)) throw squashAtomCommandFailure(description);
       return description.value.serverVersion;
@@ -62,7 +67,7 @@ export function OutdatedServerUpdateSection({
     if (busy || !release || !targetVersion) return;
     Dialog.alert(
       gt`Update ${{ environment: label }}?`,
-      gt`Install ${{ product: "CCode" }} ${{ version: targetVersion }}. ${{ product: "CCode" }} restarts on that machine and reconnects. Running threads may be interrupted.`,
+      `${gt`Install ${{ product: "CCode" }} ${{ version: targetVersion }}. ${{ product: "CCode" }} restarts on that machine and reconnects.`}\n\n${messages(UPDATE_RESTART_NOTICE)}`,
       [
         { text: gt`Cancel`, style: "cancel" },
         {
