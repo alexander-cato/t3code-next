@@ -185,6 +185,7 @@ const launcherSource = (
   entryPath: string,
   boundArgs: ReadonlyArray<string>,
   platform: NodeJS.Platform,
+  home: string,
   iosSimulator = false,
   simulator?: SimulatorBinding,
 ) =>
@@ -198,6 +199,7 @@ const launcherSource = (
       platform,
       iosSimulator,
       simulator: simulator ?? null,
+      crashReports: home ? `${home}/Library/Logs/DiagnosticReports` : null,
     }),
   );
 
@@ -213,6 +215,7 @@ const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (inpu
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
+  const environment = yield* HostProcess.Environment;
   const node = yield* resolveNodeExecutable("Device automation");
   yield* ensureDeviceDirectory(input.stateDir, input.dir);
   const launcherPath = path.join(input.dir, "agent-device-launcher.mjs");
@@ -223,6 +226,7 @@ const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (inpu
       input.entryPath,
       input.boundArgs,
       platform,
+      environment.HOME ?? "",
       input.iosSimulator,
       input.simulator,
     ),
