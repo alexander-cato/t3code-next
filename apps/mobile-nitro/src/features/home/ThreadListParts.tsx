@@ -40,7 +40,7 @@ import { chooseCustomSnooze } from "./threadListActions.ts";
 const SHELF_LABELS = {
   working: msg({ context: "thread list section" })`Working`,
   snoozed: msg({ context: "thread list section" })`Snoozed`,
-  settled: msg({ context: "thread list section" })`Settled`,
+  settled: msg({ context: "thread list section" })`Finished`,
 } as const;
 
 // apps/mobile's sidebar pane: an 8 pt list gutter plus 0.75 rem (10.5 pt) of row padding.
@@ -183,7 +183,7 @@ export function ThreadGroupHeader(props: {
       : []),
     {
       id: GROUP_MENU_ACTION_IDS.settle,
-      title: settled ? m(msg("Reopen group")) : m(msg("Settle group")),
+      title: settled ? m(msg("Reopen group")) : m(msg("Finish group")),
       systemImage: settled ? "arrow.uturn.backward" : "checkmark",
       disabled: !props.canSettle,
     },

@@ -49,6 +49,50 @@ describe("useActiveRowReveal", () => {
     await expect.element(target).toBeInViewport();
   });
 
+  it("stops a margin short of the edge, so the revealed row is not cut off there", async () => {
+    const reveal = newReveal();
+    const keys = rowKeys(50);
+    await using screen = await render(
+      <RevealList reveal={reveal} rowKeys={keys} activeKey="thread-0" />,
+      { router: false },
+    );
+    const list = screen.getByRole("list", { name: "Threads" }).element();
+
+    await screen.rerender(<RevealList reveal={reveal} rowKeys={keys} activeKey="thread-40" />);
+
+    // Four rows show. The margin is capped at half the room left, so the row sits mid-list.
+    await vi.waitFor(() => expect(list.scrollTop).toBe(ROW_HEIGHT_PX * 38.5));
+  });
+
+  it("leaves the list where it is for a row that already shows in part", async () => {
+    const reveal = newReveal();
+    const keys = rowKeys(50);
+    await using screen = await render(
+      <RevealList reveal={reveal} rowKeys={keys} activeKey="thread-0" />,
+      { router: false },
+    );
+    const list = screen.getByRole("list", { name: "Threads" }).element();
+    // The fifth row is half under the bottom edge.
+    list.scrollTop = ROW_HEIGHT_PX / 2;
+
+    await screen.rerender(<RevealList reveal={reveal} rowKeys={keys} activeKey="thread-4" />);
+
+    await vi.waitFor(() => expect(reveal.pendingKey).toBeNull());
+    expect(list.scrollTop).toBe(ROW_HEIGHT_PX / 2);
+  });
+
+  it("leaves the list at its top for the thread the app loads on", async () => {
+    const reveal = newReveal();
+    await using screen = await render(
+      <RevealList reveal={reveal} rowKeys={rowKeys(50)} activeKey="thread-40" />,
+      { router: false },
+    );
+    const list = screen.getByRole("list", { name: "Threads" }).element();
+
+    await vi.waitFor(() => expect(reveal.pendingKey).toBeNull());
+    expect(list.scrollTop).toBe(0);
+  });
+
   it("leaves the list where it is when the user clicked the row that opened the thread", async () => {
     const reveal = newReveal();
     const keys = rowKeys(50);
@@ -57,18 +101,20 @@ describe("useActiveRowReveal", () => {
       // No router: the route arrives as the activeKey prop.
       { router: false },
     );
-    await userEvent.hover(screen.getByText("thread-2", { exact: true }));
-    // Even a no-op scroll forces a layout of the thread being opened.
-    using scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
+    const row = screen.getByText("thread-2", { exact: true });
+    await userEvent.hover(row);
+    // Even a measure forces a layout of the thread being opened.
+    using measure = vi.spyOn(Element.prototype, "getBoundingClientRect");
 
     await screen.rerender(<RevealList reveal={reveal} rowKeys={keys} activeKey="thread-2" />);
 
     await vi.waitFor(() => expect(reveal.pendingKey).toBeNull());
-    expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(measure.mock.contexts).not.toContain(row.element());
   });
 
   it("reveals the active row when it mounts after the shells arrive", async () => {
-    const reveal = newReveal();
+    // The app has been on another thread, so this route is a move the user made.
+    const reveal: SidebarRouteReveal = { observedKey: "thread-0", pendingKey: null };
     // The route already names the thread, but its environment's shells have not
     // listed it yet.
     await using screen = await render(
@@ -146,7 +192,7 @@ describe("useActiveRowReveal", () => {
 
       // Mount a fresh list at scrollTop=0 so the distant row stays skipped by content-visibility:auto
       // when the kept-mounted narrow sheet opens without re-rendering rows.
-      const sheetReveal = newReveal();
+      const sheetReveal: SidebarRouteReveal = { observedKey: "thread-0", pendingKey: null };
       using getClientRects = vi.spyOn(Element.prototype, "getClientRects");
       await using sheetScreen = await render(
         <SkippedContentList

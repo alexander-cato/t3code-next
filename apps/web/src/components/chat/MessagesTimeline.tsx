@@ -15,6 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-visits";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
+import type { TranscriptWaitKind } from "@t3tools/client-runtime/state/thread-requests";
 import {
   historyGapSeamsByRow,
   INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
@@ -211,6 +212,7 @@ import {
 
 const NOOP_USE_ARTIFACT_TEMPLATE = () => {};
 const EMPTY_PENDING_APPROVALS: ReadonlyArray<PendingApproval> = [];
+const NO_HELD_COMMANDS: ReadonlyArray<string> = [];
 const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds"] = [];
 
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
@@ -338,9 +340,13 @@ interface MessagesTimelineProps {
   onOpenWorktreeSetupTerminal?: (terminalId: string) => void;
   isPreparingWorktree?: boolean;
   isCompacting?: boolean;
-  awaitingUser?: "approval" | "input" | null;
+  awaitingUser?: TranscriptWaitKind | null;
   /** Which request is waiting, so a second one of the same kind is announced too. */
   awaitingRequestId?: string | null;
+  /** Command items an approval holds. */
+  heldCommandIds?: ReadonlyArray<string>;
+  /** Whether any request is open, even one that does not stop the turn. */
+  requestOpen?: boolean;
   footer?: ReactNode;
   /** A transient line in the timeline's existing end padding. */
   footerStatus?: ReactNode;
@@ -498,6 +504,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   isCompacting = false,
   awaitingUser = null,
   awaitingRequestId = null,
+  heldCommandIds = NO_HELD_COMMANDS,
+  requestOpen = false,
   listRef,
   timelineEntries,
   readWindow,
@@ -1624,6 +1632,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     resolvedTheme,
     workspaceRoot,
     windowsHost,
+    heldCommandIds,
     windowsDrivePaths,
     skills,
     runs,
@@ -1676,7 +1685,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     isCompacting: compactionAwaitingRow,
     isRevertingCheckpoint,
     backgroundWorktreeSetup,
-    awaitingUser: awaitingUser !== null,
+    awaitingUser,
+    requestOpen,
     isPreparingWorktree,
     providerStartingLabel,
     providerStarting,
@@ -1689,7 +1699,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const activityAnnouncer = (
     <ThreadActivityAnnouncer
       threadKey={announceTurnStatus ? listIdentityKey : null}
-      status={awaitingUser ?? (isWorking ? "working" : "idle")}
+      status={
+        awaitingUser === null
+          ? isWorking
+            ? "working"
+            : "idle"
+          : awaitingUser === "input"
+            ? "input"
+            : "approval"
+      }
       requestId={awaitingRequestId}
       runId={announcedRun?.runId ?? null}
       runStatus={announcedRun?.status ?? null}

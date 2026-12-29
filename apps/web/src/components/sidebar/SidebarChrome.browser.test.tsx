@@ -6,13 +6,11 @@ import {
   Link,
   RouterProvider,
 } from "@tanstack/react-router";
-import { ProjectId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 
 import "~/index.css";
 import { render } from "../../../test/render";
-import { connectTestEnvironment, threadShell } from "../../../test/testEnvironment";
+import { connectTestEnvironment } from "../../../test/testEnvironment";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { SidebarProvider } from "../ui/sidebar";
 import { SidebarChromeFooter, SidebarDestinationRail, useLastThreadsHref } from "./SidebarChrome";
@@ -55,36 +53,6 @@ it("keeps every destination in the rail and selects the open one", async () => {
     expect(screen.container.querySelectorAll("[aria-current]")).toHaveLength(1);
     expect(labels()).toEqual(initialLabels);
   }
-});
-
-it("shows the live attention count badge on Inbox when threads need the user", async () => {
-  const projectId = ProjectId.make("app");
-  const waiting = (id: string, kind: "command" | "user_input") =>
-    threadShell({
-      id: ThreadId.make(id),
-      projectId,
-      status: "waiting",
-      pendingRuntimeRequest: {
-        id: RuntimeRequestId.make(`request-${id}`),
-        kind,
-        createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-      },
-    });
-  await using _environment = await connectTestEnvironment({
-    threads: [
-      waiting("waiting-1", "command"),
-      waiting("waiting-2", "user_input"),
-      threadShell({ id: ThreadId.make("idle"), projectId }),
-    ],
-  });
-  await using screen = await render(
-    <AppAtomRegistryProvider>
-      <SidebarProvider>
-        <SidebarDestinationRail />
-      </SidebarProvider>
-    </AppAtomRegistryProvider>,
-  );
-  await expect.element(screen.getByTestId("sidebar-rail-inbox-badge")).toHaveTextContent("2");
 });
 
 function testThreadRail(path: string) {

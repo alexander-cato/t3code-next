@@ -79,6 +79,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -113,6 +114,7 @@ import {
   UserFilledIcon,
 } from "../Icons";
 import {
+  hasSeenCompletion,
   hasUnseenCompletion,
   resolveThreadListRowStatus,
   shouldRecedeThreadListRow,
@@ -697,13 +699,13 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
   settle: (
     <>
       <CircleCheckIcon aria-hidden className="size-3" />
-      <T>Settle</T>
+      <T>Finish</T>
     </>
   ),
   unsettle: (
     <>
       <Undo2Icon aria-hidden className="size-3" />
-      <T>Un-settle</T>
+      <T>Reopen</T>
     </>
   ),
   wake: (
@@ -796,7 +798,7 @@ export function resolveThreadStatusPresentation(
           }
         : input.status === "input"
           ? {
-              label: gt({ context: "thread status: needs user input" })`Input`,
+              label: gt({ context: "thread status: needs user input" })`Needs you`,
               icon: "input" as const,
               className: "text-task-needs-input",
             }
@@ -875,7 +877,24 @@ export function resolveSidebarThreadStatus(
           woke: isWoke,
           unread: isUnread,
         });
-  return { status, topStatus, isWoke, isUnread };
+  const readDone =
+    topStatus === null && status === "ready" && hasSeenCompletion({ ...thread, lastVisitedAt });
+  return { status, topStatus, isWoke, isUnread, readDone };
+}
+
+/**
+ * The outcome of a finished thread the user has read. Unread, it is the filled, named Done badge;
+ * read, it steps back to this outline next to the time, so the two differ by more than color.
+ */
+function ReadDoneMark() {
+  const gt = useGT();
+  return (
+    <CircleCheckIcon
+      role="img"
+      aria-label={gt({ context: "thread status" })`Done`}
+      className="me-1 inline-block size-3 shrink-0 align-[-0.125em] text-muted-foreground"
+    />
+  );
 }
 
 export function ThreadTopStatusLabel({
@@ -1172,7 +1191,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
 
-  const { isUnread, status, isWoke, topStatus } = resolveSidebarThreadStatus(
+  const { isUnread, status, isWoke, topStatus, readDone } = resolveSidebarThreadStatus(
     thread,
     lastVisitedAt,
     props.wokeAt,
@@ -1443,7 +1462,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const sharedLabel = sharedApp === null ? null : gt`Sharing ${{ app: sharedApp }}`;
   const accessibility = resolveSidebarRowAccessibility({
     title: [thread.title, ownership?.label, sharedLabel].filter(Boolean).join(", "),
-    statusLabel: pendingSync ? gt`Pending` : (topStatus?.label ?? null),
+    statusLabel: pendingSync
+      ? gt`Pending`
+      : (topStatus?.label ?? (readDone ? gt({ context: "thread status" })`Done` : null)),
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -1706,7 +1727,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       providerEntryByInstanceId={props.providerEntryByInstanceId}
     />
   );
-  const activityTime = <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />;
+  const readDoneMark = readDone ? <ReadDoneMark /> : null;
+  const activityTime = (
+    <>
+      {readDoneMark}
+      <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
+    </>
+  );
   const runningSubagents = thread.runningSubagentCount ?? 0;
   const subagentsLabel = gt`${plural(
     { count: runningSubagents },
@@ -1746,12 +1773,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       onDoneMount={onDoneMount}
     />
   ) : null;
+  const unnamedScratch =
+    props.project != null && scratchProjectDefaultLabel(props.project, messages) !== null;
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {
       case "projectIcon":
         return projectFavicon;
       case "projectName":
-        return props.projectDisplayName ? (
+        // A chat has no project to name, and "No project" under every chat is only noise.
+        return props.projectDisplayName && !unnamedScratch ? (
           <span
             className={cn(
               "truncate font-normal text-secondary-label text-xs",
@@ -2161,6 +2191,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     </span>
                   ) : outline ? null : (
                     <span className="text-xs">
+                      {readDoneMark}
                       <RelativeTimeLabel
                         timestamp={
                           variantAction === "unsettle"
@@ -2190,7 +2221,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     render={
                       <button
                         type="button"
-                        aria-label={gt`Un-settle thread`}
+                        aria-label={gt`Reopen thread`}
                         onClick={handleUnsettleClick}
                         onPointerDown={handleActionPointerDown}
                         className={cn(
@@ -2201,7 +2232,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     }
                     label={
                       <>
-                        <T>Un-settle thread</T>
+                        <T>Reopen thread</T>
                       </>
                     }
                   >
@@ -2233,7 +2264,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         render={
                           <button
                             type="button"
-                            aria-label={gt`Settle thread`}
+                            aria-label={gt`Finish thread`}
                             onClick={handleSettleClick}
                             onPointerDown={handleActionPointerDown}
                             className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:text-foreground"
@@ -2241,7 +2272,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         }
                         label={
                           <>
-                            <T>Settle thread</T>
+                            <T>Finish thread</T>
                           </>
                         }
                       >
@@ -2358,11 +2389,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
                   )}
                 >
-                  {statusInSlot && statusNode !== null ? (
-                    statusNode
-                  ) : timeInStatusSlot ? (
-                    <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
-                  ) : null}
+                  {statusInSlot && statusNode !== null
+                    ? statusNode
+                    : timeInStatusSlot
+                      ? activityTime
+                      : null}
                 </span>
                 {hasStatusSlotControls ? (
                   <span
@@ -2408,7 +2439,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         render={
                           <button
                             type="button"
-                            aria-label={gt`Settle thread`}
+                            aria-label={gt`Finish thread`}
                             onClick={handleSettleClick}
                             onPointerDown={handleActionPointerDown}
                             className="-mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
@@ -2416,12 +2447,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         }
                         label={
                           <>
-                            <T>Settle thread</T>
+                            <T>Finish thread</T>
                           </>
                         }
                       >
                         <CheckIcon className="size-3.5" />
-                        <T>Settle</T>
+                        <T>Finish</T>
                       </SharedTooltipTrigger>
                     ) : null}
                   </span>
