@@ -1743,7 +1743,6 @@
   "09f80834666668e9": "Buscar actualizaciones de proveedores",
   "a3835242b9d3f31e": "Busca versiones más recientes de las CLI de proveedores instaladas y descarga las actualizaciones del catálogo de modelos. Si está desactivado, puede que no aparezcan modelos nuevos.",
   "c215cdcdd8d10f69": "Continuar tras reiniciar",
-  "cc219dda86f357ab": "Reanuda los hilos interrumpidos tras una actualización o un reinicio.",
   "ed2b58aa84b4ca1c": "Mantener activo mientras trabajan los agentes",
   "6422aaf10e826a7a": "Evita que el equipo entre en reposo mientras los agentes trabajan. Cerrar la tapa de un portátil lo pone en reposo igualmente.",
   "b35682794f0edef1": "Conexiones",
@@ -6138,8 +6137,6 @@
   "0f8f21eb6c71c604": "Borrar las cachés nunca quita las conexiones de entornos, las credenciales, los datos de la cuenta ni las preferencias de apariencia.",
   "66c6b478f21bc67a": "El almacenamiento del cliente no está disponible temporalmente. Inténtalo de nuevo tras reiniciar la app.",
   "0314914afc5abbdf": "Esta ruta ya no está guardada en este dispositivo.",
-  "c83f1bb3e7755ff6": ["Instala ", ["product"], " ", ["version"], ". La app de escritorio se cerrará y se volverá a abrir. Los hilos en ejecución pueden interrumpirse."],
-  "11f1a4ff0c4d7992": ["Instala ", ["product"], " ", ["version"], ". El servidor se reiniciará y se volverá a conectar. Los hilos en ejecución pueden interrumpirse."],
   "cc6d88f9820517a8": "Actualiza la app de escritorio en esta máquina.",
   "41b67c1c5549c994": ["Actualiza y reinicia ", ["product"], " en esta máquina."],
   "02e1dc929e434bfc": ["La versión ", ["version"], " está disponible"],
@@ -9054,5 +9051,10 @@
   "9931a806a8bbdd07": "Hilo resuelto",
   "6a39051696f42b38": "Dejar de compartir todas las ventanas",
   "1314d970a09ef930": "Ventanas compartidas",
-  "005c7440a9cbd87e": "Ventanas"
+  "005c7440a9cbd87e": "Ventanas",
+  "da85e9b17b8228b3": "Los hilos en ejecución pueden interrumpirse. Si la opción está activada, CCode intentará reanudar automáticamente los hilos que cumplan los requisitos. Revisa si hay solicitudes pendientes o acciones sin confirmar en los hilos en pausa.",
+  "fb7196c7b108dfff": "Reanudar automáticamente los hilos que cumplan los requisitos tras una actualización, un fallo o un reinicio. Los hilos que necesiten tu intervención o la confirmación del proveedor seguirán en pausa.",
+  "e65136ce506339f5": "Todos los entornos conectados seleccionados deben admitir la continuación tras reinicios.",
+  "f12e114c939893f7": ["Instala ", ["product"], " ", ["version"], ". La app de escritorio se cerrará y se volverá a abrir."],
+  "c45c809af895a600": ["Instala ", ["product"], " ", ["version"], ". El servidor se reiniciará y se volverá a conectar."]
 }

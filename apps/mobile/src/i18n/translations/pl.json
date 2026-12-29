@@ -1743,7 +1743,6 @@
   "09f80834666668e9": "Sprawdzaj aktualizacje dostawców",
   "a3835242b9d3f31e": "Sprawdzaj nowsze wersje zainstalowanych CLI dostawców i pobieraj aktualizacje katalogu modeli. Gdy wyłączone, nowe modele mogą się nie pojawiać.",
   "c215cdcdd8d10f69": "Kontynuuj po ponownym uruchomieniu",
-  "cc219dda86f357ab": "Wznawiaj przerwane wątki po aktualizacji lub ponownym uruchomieniu.",
   "ed2b58aa84b4ca1c": "Nie usypiaj, gdy pracują agenci",
   "6422aaf10e826a7a": "Powstrzymuj komputer przed usypianiem, gdy pracują agenci. Zamknięcie pokrywy laptopa nadal go usypia.",
   "b35682794f0edef1": "Połączenia",
@@ -6591,8 +6590,6 @@
   "0f8f21eb6c71c604": "Czyszczenie pamięci podręcznych nigdy nie usuwa połączeń środowisk, danych uwierzytelniających, danych konta ani preferencji wyglądu.",
   "66c6b478f21bc67a": "Pamięć klienta jest chwilowo niedostępna. Spróbuj ponownie po ponownym uruchomieniu aplikacji.",
   "0314914afc5abbdf": "Ta trasa nie jest już zapisana na tym urządzeniu.",
-  "c83f1bb3e7755ff6": ["Instaluje ", ["product"], " ", ["version"], ". Aplikacja desktopowa zostanie zamknięta i uruchomiona ponownie. Działające wątki mogą zostać przerwane."],
-  "11f1a4ff0c4d7992": ["Instaluje ", ["product"], " ", ["version"], ". Serwer uruchomi się ponownie i połączy ponownie. Działające wątki mogą zostać przerwane."],
   "cc6d88f9820517a8": "Zaktualizuj aplikację desktopową na tej maszynie.",
   "41b67c1c5549c994": ["Zaktualizuj i uruchom ponownie ", ["product"], " na tej maszynie."],
   "02e1dc929e434bfc": ["Dostępna jest wersja ", ["version"]],
@@ -9729,5 +9726,10 @@
   "9931a806a8bbdd07": "Wątek dokończony",
   "6a39051696f42b38": "Przestań udostępniać wszystkie okna",
   "1314d970a09ef930": "Udostępnione okna",
-  "005c7440a9cbd87e": "Okna"
+  "005c7440a9cbd87e": "Okna",
+  "da85e9b17b8228b3": "Działające wątki mogą zostać przerwane. Jeśli ta opcja jest włączona, CCode spróbuje automatycznie wznowić wątki spełniające warunki. Sprawdź, czy we wstrzymanych wątkach są oczekujące prośby lub niepotwierdzone działania.",
+  "fb7196c7b108dfff": "Automatycznie wznawiaj wątki spełniające warunki po aktualizacji, awarii lub ponownym uruchomieniu. Wątki wymagające Twojej odpowiedzi lub potwierdzenia dostawcy pozostaną wstrzymane.",
+  "e65136ce506339f5": "Wszystkie wybrane połączone środowiska muszą obsługiwać kontynuację po restarcie.",
+  "f12e114c939893f7": ["Instaluje ", ["product"], " ", ["version"], ". Aplikacja desktopowa zostanie zamknięta i uruchomiona ponownie."],
+  "c45c809af895a600": ["Instaluje ", ["product"], " ", ["version"], ". Serwer uruchomi się ponownie i połączy ponownie."]
 }

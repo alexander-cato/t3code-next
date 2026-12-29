@@ -1,4 +1,7 @@
-import { desktopTrackMismatchText } from "@t3tools/client-runtime/state/server";
+import {
+  desktopTrackMismatchText,
+  UPDATE_RESTART_NOTICE,
+} from "@t3tools/client-runtime/state/server";
 import type {
   DesktopBridge,
   DesktopUpdateActionResult,
@@ -219,17 +222,10 @@ export function getDesktopUpdateInstallConfirmationMessage(
   resolve: MessageResolver = mSource,
 ): string {
   const version = state.downloadedVersion ?? state.availableVersion;
-  return version
-    ? resolve(
-        msg`Install update ${{ version }} and restart CCode?
-
-Any running tasks will be interrupted. Make sure you're ready before continuing.`,
-      )
-    : resolve(
-        msg(
-          "Install update and restart CCode?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
-        ),
-      );
+  const question = version
+    ? resolve(msg`Install update ${{ version }} and restart CCode?`)
+    : resolve(msg("Install update and restart CCode?"));
+  return `${question}\n\n${resolve(UPDATE_RESTART_NOTICE)}`;
 }
 
 export function getDesktopUpdateActionError(

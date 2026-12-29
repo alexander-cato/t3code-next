@@ -28,6 +28,7 @@ import {
   EventId,
   ProjectId,
   ProviderSessionId,
+  MessageId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -569,6 +570,7 @@ const cleanupFixture = (
                       status: "failed",
                       activeAttemptId: null,
                       restartContinuationOfRunId: RunId.make("interrupted"),
+                      userMessageId: MessageId.make("message:restart-continuation:interrupted"),
                     },
                   ]
                 : [],

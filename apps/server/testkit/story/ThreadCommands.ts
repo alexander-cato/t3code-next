@@ -750,6 +750,8 @@ export const Thread = {
       readonly decision?: ProviderApprovalDecision;
       readonly answers?: ProviderUserInputAnswers;
       readonly feedback?: string;
+      readonly createdBy?: "user";
+      readonly creationSource?: "web";
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",

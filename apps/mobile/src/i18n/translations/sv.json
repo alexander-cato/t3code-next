@@ -1743,7 +1743,6 @@
   "09f80834666668e9": "Sök efter leverantörsuppdateringar",
   "a3835242b9d3f31e": "Sök efter nyare versioner av installerade leverantörs-CLI:er och hämta uppdateringar av modellkatalogen. När det är avstängt visas nya modeller kanske inte.",
   "c215cdcdd8d10f69": "Fortsätt efter omstart",
-  "cc219dda86f357ab": "Återuppta avbrutna trådar efter en uppdatering eller omstart.",
   "ed2b58aa84b4ca1c": "Håll vaken medan agenter arbetar",
   "6422aaf10e826a7a": "Hindra datorn från att gå i viloläge medan agenter arbetar. Att stänga locket på en bärbar dator försätter den ändå i viloläge.",
   "b35682794f0edef1": "Anslutningar",
@@ -5923,8 +5922,6 @@
   "0f8f21eb6c71c604": "Att rensa cacher tar aldrig bort miljöanslutningar, autentiseringsuppgifter, kontodata eller utseendeinställningar.",
   "66c6b478f21bc67a": "Klientlagringen är tillfälligt otillgänglig. Försök igen efter att ha startat om appen.",
   "0314914afc5abbdf": "Rutten är inte längre sparad på den här enheten.",
-  "c83f1bb3e7755ff6": ["Installera ", ["product"], " ", ["version"], ". Skrivbordsappen stängs och startas om. Pågående trådar kan avbrytas."],
-  "11f1a4ff0c4d7992": ["Installera ", ["product"], " ", ["version"], ". Servern startar om och återansluter. Pågående trådar kan avbrytas."],
   "cc6d88f9820517a8": "Uppdatera skrivbordsappen på den här datorn.",
   "41b67c1c5549c994": ["Uppdatera och starta om ", ["product"], " på den här datorn."],
   "02e1dc929e434bfc": ["Version ", ["version"], " är tillgänglig"],
@@ -8803,5 +8800,10 @@
   "9931a806a8bbdd07": "Tråden klar",
   "6a39051696f42b38": "Sluta dela alla fönster",
   "1314d970a09ef930": "Delade fönster",
-  "005c7440a9cbd87e": "Fönster"
+  "005c7440a9cbd87e": "Fönster",
+  "da85e9b17b8228b3": "Pågående trådar kan avbrytas. Om funktionen är aktiverad försöker CCode automatiskt återuppta trådar som uppfyller villkoren. Kontrollera om det finns väntande förfrågningar eller obekräftade åtgärder i pausade trådar.",
+  "fb7196c7b108dfff": "Återuppta automatiskt trådar som uppfyller villkoren efter en uppdatering, krasch eller omstart. Trådar som kräver svar från dig eller bekräftelse från leverantören förblir pausade.",
+  "e65136ce506339f5": "Alla valda anslutna miljöer måste stödja fortsättning efter omstart.",
+  "f12e114c939893f7": ["Installera ", ["product"], " ", ["version"], ". Skrivbordsappen stängs och startas om."],
+  "c45c809af895a600": ["Installera ", ["product"], " ", ["version"], ". Servern startar om och återansluter."]
 }

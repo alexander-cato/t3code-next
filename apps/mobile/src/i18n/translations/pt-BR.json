@@ -1743,7 +1743,6 @@
   "09f80834666668e9": "Verificar atualizações dos provedores",
   "a3835242b9d3f31e": "Verifica se há versões mais novas dos CLIs de provedores instalados e busca atualizações do catálogo de modelos. Quando desativado, novos modelos podem não aparecer.",
   "c215cdcdd8d10f69": "Continuar após reiniciar",
-  "cc219dda86f357ab": "Retoma as threads interrompidas após uma atualização ou reinicialização.",
   "ed2b58aa84b4ca1c": "Manter ativo enquanto os agentes trabalham",
   "6422aaf10e826a7a": "Impede que o computador entre em repouso enquanto os agentes trabalham. Fechar a tampa do notebook ainda o coloca em repouso.",
   "b35682794f0edef1": "Conexões",
@@ -6088,8 +6087,6 @@
   "0f8f21eb6c71c604": "Limpar os caches nunca remove conexões de ambientes, credenciais, dados da conta ou preferências de aparência.",
   "66c6b478f21bc67a": "O armazenamento do cliente está temporariamente indisponível. Tente novamente depois de reiniciar o app.",
   "0314914afc5abbdf": "Esta rota não está mais salva neste dispositivo.",
-  "c83f1bb3e7755ff6": ["Instalar ", ["product"], " ", ["version"], ". O app desktop vai fechar e abrir novamente. As threads em execução podem ser interrompidas."],
-  "11f1a4ff0c4d7992": ["Instalar ", ["product"], " ", ["version"], ". O servidor vai reiniciar e se reconectar. As threads em execução podem ser interrompidas."],
   "cc6d88f9820517a8": "Atualize o app desktop nesta máquina.",
   "41b67c1c5549c994": ["Atualize e reinicie o ", ["product"], " nesta máquina."],
   "02e1dc929e434bfc": ["A versão ", ["version"], " está disponível"],
@@ -9022,5 +9019,10 @@
   "9931a806a8bbdd07": "Thread concluída",
   "6a39051696f42b38": "Parar de compartilhar todas as janelas",
   "1314d970a09ef930": "Janelas compartilhadas",
-  "005c7440a9cbd87e": "Janelas"
+  "005c7440a9cbd87e": "Janelas",
+  "da85e9b17b8228b3": "Threads em execução podem ser interrompidas. Se a opção estiver ativada, o CCode tentará retomar automaticamente as threads elegíveis. Verifique se há solicitações pendentes ou ações não confirmadas nas threads pausadas.",
+  "fb7196c7b108dfff": "Retomar automaticamente as threads elegíveis após uma atualização, falha ou reinicialização. As threads que precisarem de uma resposta sua ou de confirmação do provedor continuarão pausadas.",
+  "e65136ce506339f5": "Todos os ambientes conectados selecionados precisam suportar a continuação após reinícios.",
+  "f12e114c939893f7": ["Instalar ", ["product"], " ", ["version"], ". O app desktop vai fechar e abrir novamente."],
+  "c45c809af895a600": ["Instalar ", ["product"], " ", ["version"], ". O servidor vai reiniciar e se reconectar."]
 }

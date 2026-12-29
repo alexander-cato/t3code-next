@@ -811,7 +811,7 @@ describe("UsageService", () => {
           compact: [1, 700, 1, null, 0, null, 0, 30, 1],
           "compact-unknown": [1, null, 0, null, 0, null, 0, null, 0],
           "claude-unknown": [1, 84, 0, 34, 0, 50, 0, 9, 0],
-          "no-cache-split": [1, 7, 0, 7, 0, null, 0, 9, 1],
+          "no-cache-split": [1, 7, 0, 7, 1, null, 0, 9, 1],
           "no-cache-writes": [1, 7, 0, 5, 0, 2, 1, 9, 1],
           "lost-earlier": [3, 252, 2, 102, 2, 150, 2, 27, 2],
           "saved-late": [2, 168, 1, 68, 1, 100, 1, 18, 1],
@@ -819,7 +819,7 @@ describe("UsageService", () => {
           silent: [1, 84, 0, 34, 0, 50, 0, 9, 0],
         });
         assert.deepStrictEqual(yield* read("model"), {
-          one: [18, 1_274, 10, 522, 10, 752, 11, 153, 12],
+          one: [18, 1_274, 10, 522, 11, 752, 11, 153, 12],
           null: [7, 2_078, 4, 68, 2, 100, 2, 55, 4],
         });
         assert.deepStrictEqual(

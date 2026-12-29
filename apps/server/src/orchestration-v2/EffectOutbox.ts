@@ -344,6 +344,18 @@ export const OrchestrationEffectStatusV2 = Schema.Literals([
 ]);
 export type OrchestrationEffectStatusV2 = typeof OrchestrationEffectStatusV2.Type;
 
+export function checkpointCaptureEffect(
+  run: Pick<OrchestrationV2Run, "id" | "threadId">,
+  scopeId: CheckpointScopeId,
+) {
+  return {
+    id: `effect:checkpoint.capture:${run.id}`,
+    commandId: CommandId.make(`command:effect:checkpoint.capture:${run.id}`),
+    threadId: run.threadId,
+    request: { type: "checkpoint.capture" as const, runId: run.id, scopeId },
+  } satisfies PendingOrchestrationEffectV2;
+}
+
 /** Receipts deduplicate retries, and restart re-enqueues need far less than a week. Retain failed rows to keep deleted-thread worktrees. */
 export const SETTLED_EFFECT_RETENTION = Duration.days(7);
 const PRUNE_BATCH_SIZE = 500;

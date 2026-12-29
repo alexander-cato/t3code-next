@@ -1744,7 +1744,6 @@
   "09f80834666668e9": "Check provider updates",
   "a3835242b9d3f31e": "Check installed provider CLIs for newer versions and fetch model catalog updates. When off, new models may not appear.",
   "c215cdcdd8d10f69": "Continue after restart",
-  "cc219dda86f357ab": "Resume interrupted threads after an update or restart.",
   "ed2b58aa84b4ca1c": "Keep awake while agents work",
   "6422aaf10e826a7a": "Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.",
   "b35682794f0edef1": "Connections",
@@ -5692,8 +5691,6 @@
   "0f8f21eb6c71c604": "Clearing caches never removes environment connections, credentials, account data, or appearance preferences.",
   "66c6b478f21bc67a": "Client storage is temporarily unavailable. Try again after restarting the app.",
   "0314914afc5abbdf": "This route is no longer saved on this device.",
-  "c83f1bb3e7755ff6": ["Install ", ["product"], " ", ["version"], ". The desktop app will close and relaunch. Running threads may be interrupted."],
-  "11f1a4ff0c4d7992": ["Install ", ["product"], " ", ["version"], ". The server will restart and reconnect. Running threads may be interrupted."],
   "cc6d88f9820517a8": "Update the desktop app on this machine.",
   "41b67c1c5549c994": ["Update and restart ", ["product"], " on this machine."],
   "02e1dc929e434bfc": ["Version ", ["version"], " is available"],
@@ -8555,5 +8552,10 @@
   "cafa73502ce09dbd": [["count", "plural", { "one": [["count"], " turn"], "other": [["count"], " turns"] }]],
   "6a39051696f42b38": "Stop sharing all windows",
   "1314d970a09ef930": "Shared windows",
-  "005c7440a9cbd87e": "Windows"
+  "005c7440a9cbd87e": "Windows",
+  "da85e9b17b8228b3": "Running threads may be interrupted. When enabled, CCode will try to resume eligible threads automatically. Check paused threads for pending requests or unconfirmed work.",
+  "fb7196c7b108dfff": "Automatically resume eligible threads after an update, crash, or restart. Threads that need your input or provider confirmation stay paused.",
+  "e65136ce506339f5": "All selected connected environments must support restart continuation.",
+  "f12e114c939893f7": ["Install ", ["product"], " ", ["version"], ". The desktop app will close and relaunch."],
+  "c45c809af895a600": ["Install ", ["product"], " ", ["version"], ". The server will restart and reconnect."]
 }

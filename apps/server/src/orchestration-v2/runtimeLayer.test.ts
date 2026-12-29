@@ -5250,7 +5250,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const claim = outbox.claimNext({ workerId: "restart-worker", lane: "turns" });
       for (let attempt = 0; attempt < 3; attempt++) {
         yield* restart;
-        assert.deepEqual(yield* thread.runFor("first"), first);
+        assert.deepEqual(yield* thread.runFor("first"), {
+          ...first,
+          restartQueue: { attemptId: first.activeAttemptId! },
+        });
         const start = Option.getOrThrow(yield* claim);
         assert.include(start.request, {
           type: "provider-turn.start",

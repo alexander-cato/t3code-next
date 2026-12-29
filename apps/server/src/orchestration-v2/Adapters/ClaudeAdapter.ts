@@ -6751,6 +6751,8 @@ interface ActiveClaudeTurnContext {
   readonly subagentsByTaskId: Map<string, ActiveClaudeSubagent>;
   readonly subagentsByToolUseId: Map<string, ActiveClaudeSubagent>;
   promptUuid: string | null;
+  // A retry changes promptUuid, and echo fallback can unblock rendering without a receipt.
+  pendingOpeningUuid: string | null;
   promptEcho: "pending" | "confirmed";
   // MCP app notes this turn's prompt carries, recorded as delivered only if the turn completes.
   appContextOffered?: ReadonlyMap<string, string> | undefined;
@@ -12882,7 +12884,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
         });
 
-        const markSteersAccepted = Effect.fnUntraced(function* (
+        const markPromptsAccepted = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
           message: SDKMessage,
         ) {
@@ -12896,6 +12898,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ? [lifecycle.uuid]
                 : [];
           for (const uuid of accepted) {
+            if (
+              uuid === context.pendingOpeningUuid &&
+              context.input.recordPromptDelivery &&
+              Reflect.get(message, "session_id") === context.nativeThreadId &&
+              Reflect.get(message, "parent_tool_use_id") == null &&
+              (lifecycle !== null ||
+                message.type === "assistant" ||
+                message.type === "stream_event" ||
+                message.type === "result") &&
+              (yield* context.input.recordPromptDelivery(context.providerTurnId, "confirmed"))
+            ) {
+              context.pendingOpeningUuid = null;
+            }
             const steer = context.pendingSteers.get(uuid);
             if (steer === undefined) continue;
             context.pendingSteers.delete(uuid);
@@ -16985,10 +17000,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           if (
             context !== null &&
-            context.pendingSteers.size > 0 &&
+            (context.pendingOpeningUuid !== null || context.pendingSteers.size > 0) &&
             liveQuery?.query === input.query
           ) {
-            yield* markSteersAccepted(context, message);
+            yield* markPromptsAccepted(context, message);
           }
           if (
             context?.promptUuid === null &&
@@ -19222,6 +19237,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               subagentsByTaskId: new Map(),
               subagentsByToolUseId: new Map(),
               promptUuid,
+              pendingOpeningUuid: turnInput.recordPromptDelivery ? promptUuid : null,
               promptEcho:
                 isClaudeProviderContinuationTurn(turnInput) || turnInput.resume
                   ? "confirmed"
@@ -19254,7 +19270,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             const attachTurn = Effect.gen(function* () {
               // A roster check or query setup can suspend after the service's last policy read.
-              if (turnInput.beforePrompt) yield* turnInput.beforePrompt();
+              if (turnInput.beforePrompt)
+                yield* turnInput.beforePrompt(querySession.nativeThreadId);
+              // Attaching publishes a running cursor before even the local queue receives the input.
+              if (
+                promptUuid !== null &&
+                turnInput.recordPromptDelivery &&
+                !(yield* turnInput.recordPromptDelivery(providerTurnId, "unconfirmed"))
+              ) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CLAUDE_PROVIDER,
+                  detail: "Could not record Claude prompt delivery before sending.",
+                });
+              }
               // Set before claiming: a query that exits after the claim finalizes this turn; one that exits before it fails the start.
               yield* Ref.set(activeTurn, context);
               const attached = yield* Ref.modify(queryContext, (current) => {
@@ -19292,6 +19320,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     ? {}
                     : { cause: querySession.exitCause }),
                 });
+              }
+              // A wake offers no prompt, so its attachment is the whole delivery. A later
+              // Stop or loss can refuse this receipt and still settles the attached turn.
+              if (promptUuid === null && turnInput.recordPromptDelivery) {
+                yield* turnInput.recordPromptDelivery(providerTurnId, "confirmed");
               }
               if (
                 !isClaudeProviderContinuationTurn(turnInput) &&

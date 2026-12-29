@@ -499,7 +499,11 @@ describe("AcpRegistryAdapter", () => {
       });
 
       const first = yield* reg.thread.startTurn("initial prompt");
-      yield* reg.awaitMarker("tools started");
+      // The turn starts before its prompt is sent, so wait for the last tool itself.
+      yield* reg.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.nativeItemRef?.nativeId?.endsWith("sched-3") === true,
+      );
       yield* first.interrupt();
       assert.equal((yield* first.awaitTerminal()).status, "interrupted");
 

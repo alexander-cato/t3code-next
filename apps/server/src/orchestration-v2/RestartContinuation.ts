@@ -41,7 +41,9 @@ import {
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
   continuationFailedBeforePrompt,
+  confirmedOpeningWithoutTurn,
   restartDeliveryAllowsWake,
+  unconfirmedOpeningPrompt,
   isAwaitedWork,
   isRestartContinuationSource,
   cancelledBeforeStart,
@@ -51,6 +53,7 @@ import {
   restartCancelledBackgroundWorkNote,
   restartContinuationBlocked,
   restartContinuationBlockReason,
+  matchesRestartPromptBinding,
   restartContinuationNote,
 } from "./RestartBackgroundNote.ts";
 
@@ -1052,6 +1055,18 @@ export function restartContinuationRun(
   // Reserving its successor would consume the key needed for a later real loss.
   const settled = run.status === "completed" || run.status === "waiting";
   if (run.status !== "running" && !settled) return;
+  const opening = projection.attempts?.find((row) => row.id === run.activeAttemptId);
+  if (
+    !settled &&
+    (unconfirmedOpeningPrompt(
+      opening,
+      projection.providerTurns,
+      projection.turnItems,
+      run.activeAttemptId,
+    ) ||
+      (opening?.localPromptTurnId !== undefined && opening.promptDelivery !== "confirmed"))
+  )
+    return;
   if (restartContinuationBlocked(projection, run, now, settled)) return;
   const liveTurnRequired = !settled;
   if (
@@ -1108,9 +1123,13 @@ export function restartContinuationRun(
   if (settled) return hasOpenAwaitedWork(projection, providerThread) ? run : undefined;
   if (
     liveTurnRequired &&
+    !confirmedOpeningWithoutTurn(run, attempt, providerThread, projection.providerTurns) &&
     !(
       attempt?.promptDelivery === "sending" &&
       attempt.restartPromptDigest &&
+      attempt.providerTurnId === null &&
+      attempt.rootNodeId === run.rootNodeId &&
+      matchesRestartPromptBinding(providerThread, attempt, run.threadId) &&
       !projection.providerTurns.some((turn) => turn.runAttemptId === attempt.id)
     ) &&
     !projection.providerTurns.some(
@@ -1153,7 +1172,11 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         "turnItems",
         "providerThreads",
       ],
-      { messageIds: [messageId], turnItemTypes: ["secret_request"] },
+      {
+        messageIds: [messageId],
+        turnItemRunId: input.sourceRunId,
+        turnItemTypes: ["secret_request", "user_message"],
+      },
     );
     if (
       !resolveProjectSettings(enabled, projection.thread.projectId).settings
@@ -1287,11 +1310,11 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
               summary:
                 input.cause === "provider_exit"
                   ? note.work.length === 0
-                    ? "The agent runtime exited and CCode resumed this turn"
+                    ? "CCode requested automatic resume after the agent runtime exited"
                     : "The agent runtime exited and stopped background work"
                   : note.settled
                     ? "CCode restarted and stopped background work"
-                    : "CCode restarted and resumed this turn",
+                    : "CCode requested automatic resume after restarting",
               detail: text,
             },
         attachments: [],

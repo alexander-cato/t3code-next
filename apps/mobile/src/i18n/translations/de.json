@@ -1771,7 +1771,6 @@
   "09f80834666668e9": "Anbieter-Updates prüfen",
   "a3835242b9d3f31e": "Installierte Anbieter-CLIs auf neuere Versionen prüfen und Aktualisierungen des Modellkatalogs abrufen. Wenn aus, erscheinen neue Modelle eventuell nicht.",
   "c215cdcdd8d10f69": "Nach Neustart fortsetzen",
-  "cc219dda86f357ab": "Unterbrochene Threads nach einem Update oder Neustart fortsetzen.",
   "ed2b58aa84b4ca1c": "Wach halten, während Agenten arbeiten",
   "6422aaf10e826a7a": "Verhindern, dass der Computer in den Ruhezustand wechselt, während Agenten arbeiten. Das Zuklappen eines Laptops versetzt ihn trotzdem in den Ruhezustand.",
   "b35682794f0edef1": "Verbindungen",
@@ -6274,8 +6273,6 @@
   "0f8f21eb6c71c604": "Das Leeren von Caches entfernt nie Umgebungsverbindungen, Anmeldedaten, Kontodaten oder Darstellungseinstellungen.",
   "66c6b478f21bc67a": "Der Client-Speicher ist vorübergehend nicht verfügbar. Versuch es nach einem Neustart der App erneut.",
   "0314914afc5abbdf": "Diese Route ist auf diesem Gerät nicht mehr gespeichert.",
-  "c83f1bb3e7755ff6": [["product"], " ", ["version"], " installieren. Die Desktop-App wird geschlossen und neu gestartet. Laufende Threads können unterbrochen werden."],
-  "11f1a4ff0c4d7992": [["product"], " ", ["version"], " installieren. Der Server startet neu und verbindet sich wieder. Laufende Threads können unterbrochen werden."],
   "cc6d88f9820517a8": "Aktualisiere die Desktop-App auf diesem Rechner.",
   "41b67c1c5549c994": [["product"], " auf diesem Rechner aktualisieren und neu starten."],
   "02e1dc929e434bfc": ["Version ", ["version"], " ist verfügbar"],
@@ -9228,5 +9225,10 @@
   "9931a806a8bbdd07": "Thread erledigt",
   "6a39051696f42b38": "Freigabe aller Fenster beenden",
   "1314d970a09ef930": "Geteilte Fenster",
-  "005c7440a9cbd87e": "Fenster"
+  "005c7440a9cbd87e": "Fenster",
+  "da85e9b17b8228b3": "Laufende Threads können unterbrochen werden. Wenn die Funktion aktiviert ist, versucht CCode, geeignete Threads automatisch fortzusetzen. Prüfe pausierte Threads auf offene Anfragen oder unbestätigte Aktionen.",
+  "fb7196c7b108dfff": "Geeignete Threads nach einem Update, Absturz oder Neustart automatisch fortsetzen. Threads, die deine Eingabe oder eine Bestätigung des Anbieters erfordern, bleiben pausiert.",
+  "e65136ce506339f5": "Alle ausgewählten verbundenen Umgebungen müssen das Fortsetzen nach Neustarts unterstützen.",
+  "f12e114c939893f7": [["product"], " ", ["version"], " installieren. Die Desktop-App wird geschlossen und neu gestartet."],
+  "c45c809af895a600": [["product"], " ", ["version"], " installieren. Der Server startet neu und verbindet sich wieder."]
 }

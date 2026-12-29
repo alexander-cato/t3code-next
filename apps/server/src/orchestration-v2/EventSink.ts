@@ -1563,6 +1563,29 @@ const layerBase: Layer.Layer<
                 keepStoredBackgroundTasks(event, input.loadedFromBackgroundTasks),
               );
             }
+            // Terminal time is observed before the write lock. A message can queue
+            // in between. Capture the actual queue boundary in the terminal commit.
+            for (const event of events) {
+              if (
+                event.type !== "run.updated" ||
+                event.payload.status !== "completed" ||
+                event.payload.id !== input.runId ||
+                event.payload.restartQueue?.attemptId !== input.activeAttemptId
+              )
+                continue;
+              const [last] = yield* sql<{ ordinal: number | null }>`
+                SELECT MAX(ordinal) AS ordinal FROM orchestration_v2_projection_runs
+                WHERE thread_id = ${input.threadId} AND status = 'queued'
+              `;
+              const restartQueue = {
+                attemptId: input.activeAttemptId,
+                throughOrdinal: last?.ordinal ?? 0,
+              };
+              events = events.map((item) =>
+                item === event ? { ...event, payload: { ...event.payload, restartQueue } } : item,
+              );
+              break;
+            }
             const normalized = yield* normalizeEvents(
               input.guardPendingRequestCancellations === true
                 ? yield* guardRequestCancellations(events)

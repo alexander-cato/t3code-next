@@ -1,8 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { countUpdateThreads, UPDATE_RESTART_NOTICE } from "@t3tools/client-runtime/state/server";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ChevronRightIcon, ScrollTextIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, Var } from "gt-react";
 import { Fragment, type ReactNode, type RefObject, useRef, useState } from "react";
+import { environmentAtomList, environmentIdsKey } from "~/state/environmentAtomList";
+import { serverEnvironment } from "~/state/server";
 import { environmentThreadShells } from "~/state/threads";
 import {
   AlertDialog,
@@ -19,30 +22,23 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ScrollArea } from "../ui/scroll-area";
 import { ProviderReleaseNotesDialog } from "../ProviderReleaseNotes";
-import type {
-  RestartingMachine,
-  UpdateEverythingProvider,
-  UpdateEverythingRow,
-} from "./updateEverything.logic";
+import type { UpdateEverythingProvider, UpdateEverythingRow } from "./updateEverything.logic";
 import * as Atom from "effect/reactivity/Atom";
 
-const isRunning = (status: string) =>
-  status === "preparing" || status === "starting" || status === "running";
-
-const runningThreadCountAtom = Atom.family((environmentIds: string) =>
-  Atom.make((get) =>
-    environmentIds
-      .split("\n")
-      .filter((id) => id !== "")
-      .reduce(
-        (count, id) =>
-          count +
-          get(environmentThreadShells.environmentThreadsAtom(EnvironmentId.make(id))).filter(
-            (thread) => isRunning(thread.status),
-          ).length,
-        0,
+const updateThreadCountsAtom = environmentAtomList(
+  "update-everything-running-threads",
+  Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      countUpdateThreads(
+        get(environmentThreadShells.environmentThreadsAtom(environmentId)),
+        get(serverEnvironment.configValueAtom(environmentId)),
       ),
-  ).pipe(Atom.withLabel(`update-everything-running-threads:${environmentIds}`)),
+    ).pipe(
+      Atom.withEquality<ReturnType<typeof countUpdateThreads>>(
+        (a, b) => a.running === b.running && a.automatic === b.automatic,
+      ),
+    ),
+  ),
 );
 
 interface UpdateEverythingDialogProps {
@@ -53,7 +49,7 @@ interface UpdateEverythingDialogProps {
   readonly serversOnly?: boolean;
   readonly providerCount: number;
   readonly rows: ReadonlyArray<UpdateEverythingRow>;
-  readonly restarts: ReadonlyArray<RestartingMachine>;
+  readonly restarts: ReadonlyArray<EnvironmentId>;
   readonly onConfirm: () => void;
   readonly onIdleInstall?: () => void;
   /** Overrides the "Update N machines?" title, for an update-track switch. */
@@ -121,25 +117,18 @@ function UpdateEverythingDialogContent({
 }: UpdateEverythingDialogContentProps) {
   const gt = useGT();
   const m = useMessages();
-  const stopped = useAtomValue(
-    runningThreadCountAtom(
-      restarts
-        .filter((machine) => !machine.continuesThreads)
-        .map((machine) => machine.environmentId)
-        .join("\n"),
-    ),
-  );
-  const continuing = useAtomValue(
-    runningThreadCountAtom(
-      restarts
-        .filter((machine) => machine.continuesThreads)
-        .map((machine) => machine.environmentId)
-        .join("\n"),
-    ),
-  );
-  const running = stopped + continuing;
-  const restarting = new Set(restarts.map((machine) => machine.environmentId));
+  const counts = useAtomValue(updateThreadCountsAtom(environmentIdsKey(restarts)));
+  const running = counts.reduce((sum, count) => sum + count.running, 0);
+  const automatic = counts.reduce((sum, count) => sum + count.automatic, 0);
+  const runningByMachine = new Map(restarts.map((id, index) => [id, counts[index]!.running]));
   const updating = rows.filter((row) => row.app !== null || row.providers.length > 0);
+  const incomplete = updating.some(
+    (row) =>
+      row.app !== null &&
+      (row.app === "desktop-app" ||
+        row.environmentId === null ||
+        !runningByMachine.has(row.environmentId)),
+  );
   const skipped = rows.filter((row) => row.skipped !== null);
   const hasNothingToUpdate = title === undefined && updating.length === 0;
   const hasBody =
@@ -261,8 +250,8 @@ function UpdateEverythingDialogContent({
                       ))}
                     </span>
                     <span role="cell" className="text-right">
-                      {row.environmentId !== null && restarting.has(row.environmentId) ? (
-                        <RunningThreads environmentId={row.environmentId} />
+                      {row.environmentId !== null ? (
+                        <RunningThreads count={runningByMachine.get(row.environmentId) ?? 0} />
                       ) : null}
                     </span>
                   </div>
@@ -311,36 +300,30 @@ function UpdateEverythingDialogContent({
             {disabledReason}
           </p>
         ) : running > 0 ? (
-          <p className="self-center text-muted-foreground text-sm max-sm:order-1 max-sm:text-center sm:flex-1">
-            {stopped === 0
-              ? gt`${plural(
-                  { count: running },
-                  {
-                    one: part`${{ count: running }} running thread will be interrupted and can resume after the restart.`,
-                    other: part`${{ count: running }} running threads will be interrupted and can resume after the restart.`,
-                  },
-                )}`
-              : continuing === 0
-                ? gt`${plural(
-                    { count: running },
-                    {
-                      one: part`${{ count: running }} running thread will be interrupted.`,
-                      other: part`${{ count: running }} running threads will be interrupted.`,
-                    },
-                  )}`
-                : `${gt`${plural(
-                    { count: running },
-                    {
-                      one: part`${{ count: running }} running thread will be interrupted.`,
-                      other: part`${{ count: running }} running threads will be interrupted.`,
-                    },
-                  )}`} ${gt`${plural(
-                    { count: continuing },
-                    {
-                      one: part`${{ count: continuing }} can resume after the restart.`,
-                      other: part`${{ count: continuing }} can resume after the restart.`,
-                    },
-                  )}`}`}
+          <div className="w-full space-y-1 text-sm max-sm:order-1">
+            <p className="font-medium">
+              {gt`${plural(
+                { count: running },
+                {
+                  one: part`${{ count: running }} running thread will be interrupted.`,
+                  other: part`${{ count: running }} running threads will be interrupted.`,
+                },
+              )}`}
+            </p>
+            <p className="text-muted-foreground">
+              {automatic === 0
+                ? gt`Auto-resume is off or unavailable. Check these threads after restart before continuing manually.`
+                : automatic === running
+                  ? gt`CCode will try to resume eligible threads automatically after restart. Threads that need your input or provider confirmation stay paused.`
+                  : gt`Auto-resume is enabled for ${{ automatic }} of ${{ running }} shown. After restart, check paused threads for pending requests or unconfirmed work.`}
+              {incomplete
+                ? ` ${gt`Other threads on these machines may also be interrupted.`}`
+                : null}
+            </p>
+          </div>
+        ) : updating.some((row) => row.app !== null) ? (
+          <p className="w-full text-sm text-muted-foreground max-sm:order-1">
+            {m(UPDATE_RESTART_NOTICE)}
           </p>
         ) : null}
         <AlertDialogClose ref={cancelRef} render={<Button variant="outline" disabled={busy} />}>
@@ -391,8 +374,7 @@ function ProviderReleaseNotesLink({
   );
 }
 
-function RunningThreads({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const count = useAtomValue(runningThreadCountAtom(environmentId));
+function RunningThreads({ count }: { readonly count: number }) {
   const gt = useGT();
   return count > 0 ? (
     <span className="whitespace-nowrap text-warning">

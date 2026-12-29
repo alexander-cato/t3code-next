@@ -2,7 +2,10 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
-import { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import {
+  type OrchestrationV2ThreadProjection,
+  RESTART_PROMPT_UNCONFIRMED,
+} from "@t3tools/contracts/orchestrationV2";
 
 describe("Spec: Server Restart Continuation & Recovery", () => {
   const autoContinueStory = Story.make({
@@ -14,6 +17,13 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     name: "restart-continuation-off",
     continueThreadsAfterServerUpdate: false,
   });
+  const followUps = ["sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
+  const agent = {
+    createdBy: "agent",
+    creationSource: "mcp",
+    senderThreadId: Thread.ref("coordinator"),
+    explicitQueue: true,
+  } as const;
 
   it.effect(
     "cancels an interrupted turn on startup and automatically continues it when enabled",
@@ -136,11 +146,14 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
   );
 
   it.effect.each([
-    { sentBy: "the user", options: {} },
-    { sentBy: "a client on return", options: { idleCompaction: "onReturn" as const } },
+    { sentBy: "the user", but: "", options: {} },
+    { sentBy: "a client on return", but: "", options: { idleCompaction: "onReturn" as const } },
+    { sentBy: "the user", but: ", with a question answered meanwhile", options: {} },
+    { sentBy: "the user", but: ", unless a restart cuts its first message", options: {} },
   ])(
-    "[#30206] finishes a restarted /compact from $sentBy before draining its queue in order",
-    ({ options }) => {
+    "[#30206] finishes a restarted /compact from $sentBy before draining its queue in order$but",
+    ({ options, but }) => {
+      const answered = but.includes("question");
       const thread = Thread.ref("restart-compact");
       const compaction = [
         Story.call(Provider.compactThread, { threadId: thread, text: "/compact" }),
@@ -149,6 +162,17 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
       ];
       return autoContinueStory(
         Story.runningTurn(thread, "hello"),
+        ...(answered
+          ? [
+              Story.emit(
+                Provider.userInputRequest(thread, {
+                  id: "ask",
+                  responseMode: "message",
+                  questions: [{ id: "q", header: "Q", question: "Continue?", options: [] }],
+                }),
+              ),
+            ]
+          : []),
         Story.emit(Provider.turnCompleted(thread)),
         Story.when(Thread.send(thread, "/compact", options)),
         compaction,
@@ -165,13 +189,266 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
             2,
           );
         }),
+        ...(answered
+          ? [
+              Story.when(
+                Thread.respond(thread, "ask", {
+                  answers: { q: "Yes" },
+                  createdBy: "user",
+                  creationSource: "web",
+                }),
+              ),
+            ]
+          : []),
         Story.emit(Provider.turnCompleted(thread)),
-        Story.turnStarts(thread, "first"),
-        Story.emit(Provider.turnCompleted(thread)),
-        Story.turnStarts(thread, "second"),
+        ...(but.includes("restart cuts")
+          ? [
+              Story.call(Provider.startTurn, { threadId: thread, text: "first" }),
+              Story.reconcile("restart", { abortInFlightCalls: true }),
+              Story.advance("30 minutes"),
+              Story.projection(thread, ({ runs, messages }) => {
+                const queued = runs.filter((run) => run.status === "queued");
+                assert.isTrue(queued.every((run) => run.queueHeld));
+                assert.sameMembers(
+                  queued.map(
+                    (run) => messages.find((message) => message.id === run.userMessageId)?.text,
+                  ),
+                  ["first", "second"],
+                );
+              }),
+            ]
+          : [
+              Story.turnStarts(thread, "first"),
+              Story.emit(Provider.turnCompleted(thread)),
+              Story.turnStarts(thread, "second"),
+            ]),
       );
     },
   );
+
+  it.effect("keeps agent follow-ups held through a planned restart when recovery is off", () => {
+    const thread = Thread.ref("restart-disabled-queue");
+    return noContinueStory(
+      Story.runningTurn(thread, "current task"),
+      Story.when(Thread.queue(thread, "follow-up", { createdBy: "agent", creationSource: "mcp" })),
+      Story.reconcile("restart"),
+      Story.advance("30 minutes"),
+      Story.resumeQueuedRuns(),
+      Story.runs(thread, ["cancelled", "queued:held"]),
+    );
+  });
+
+  it.effect.each([
+    { when: "before", cut: "none" },
+    { when: "after", cut: "none" },
+    { when: "after", cut: "release" },
+    { when: "after", cut: "promotion" },
+  ])("drains follow-ups sent $when restart once in order, cut before $cut", ({ when, cut }) => {
+    const thread = Thread.ref("restart-agent-queue");
+    const queue = followUps.map((text) => Story.when(Thread.queue(thread, text, agent)));
+    let atCompletion = false;
+    let queuedIds: Array<string> = [];
+    const story = Story.make({
+      name: "restart-agent-queue",
+      continueThreadsAfterServerUpdate: true,
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getHeldQueuedRuns: (id) =>
+          atCompletion && cut === "release" ? Effect.succeed([]) : store.getHeldQueuedRuns(id),
+        canStartQueuedRun: (id) =>
+          atCompletion && cut === "promotion" ? Effect.succeed(false) : store.canStartQueuedRun(id),
+      }),
+    });
+    return story(
+      Story.runningTurn(thread, "finish the current task"),
+      Story.when(Thread.queue(thread, "wait for my review")),
+      ...(when === "before" ? queue : []),
+      Story.reconcile("restart"),
+      Story.call(Provider.startTurn, { threadId: thread, text: /Continue where you left off/ }),
+      ...(when === "after" ? queue : []),
+      Story.projection(thread, (projection) => {
+        const queued = projection.runs.filter((run) => run.status === "queued");
+        assert.lengthOf(queued, 6);
+        assert.isTrue(queued.every((run) => run.queueHeld));
+        queuedIds = ["wait for my review", ...followUps].map((text) => {
+          const message = projection.messages.find((row) => row.text === text);
+          const run = queued.find((row) => row.userMessageId === message?.id);
+          assert.isDefined(run);
+          return run.id;
+        });
+        const continuation = projection.runs.find((run) => run.restartContinuationOfRunId);
+        assert.equal(continuation?.restartContinuationOfRunId, projection.runs[0]?.id);
+        const message = projection.messages.find((row) => row.id === continuation?.userMessageId);
+        assert.equal(
+          message?.notification?.summary,
+          "CCode requested automatic resume after restarting",
+        );
+      }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.projection(thread, () => {
+        atCompletion = true;
+      }),
+      Story.emit(Provider.turnCompleted(thread)),
+      ...(cut === "none"
+        ? []
+        : [
+            Story.projection(thread, ({ runs }) => {
+              atCompletion = false;
+              const queued = runs.filter((run) => run.status === "queued");
+              assert.lengthOf(queued, 6);
+              assert.sameMembers(
+                queued.map((run) => run.id),
+                queuedIds,
+              );
+              assert.sameMembers(
+                queued.filter((run) => run.queueHeld).map((run) => run.id),
+                cut === "release" ? queuedIds : queuedIds.filter((_, index) => index !== 1),
+              );
+              assert.isUndefined(queued.find((run) => !run.queueHeld)?.queueHoldReason);
+            }),
+            Story.reconcile("startup"),
+          ]),
+      ...followUps.flatMap((text) => [
+        ...Story.turnStarts(thread, new RegExp(text)),
+        Story.emit(Provider.turnCompleted(thread)),
+      ]),
+      Story.reconcile("startup"),
+      Story.resumeQueuedRuns(),
+      Story.projection(thread, ({ runs }) => {
+        assert.deepEqual(
+          runs.filter((run) => run.queueHeld).map((run) => run.id),
+          [queuedIds[0]],
+        );
+        assert.isTrue(runs.every((run) => run.queueHeld || run.queueHoldReason === undefined));
+      }),
+      Story.runs(thread, [
+        "cancelled",
+        "queued:held",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+      ]),
+    );
+  });
+
+  it.effect("verifies an acknowledged start cut before its first native event", () => {
+    const thread = Thread.ref("restart-accepted-no-event");
+    let reads = 0;
+    const story = Story.make({
+      name: "restart-accepted-no-event",
+      continueThreadsAfterServerUpdate: true,
+      providers: {
+        codex: {
+          verifyRestartPrompt: (binding, source, pending) =>
+            Effect.sync(() => {
+              reads++;
+              assert.equal(pending?.id, source.runAttemptId);
+              assert.equal(pending?.nativeThreadId, binding.nativeThreadRef?.nativeId);
+              assert.equal(source.restartPromptDigest, `digest:${pending?.id}`);
+              return "confirmed" as const;
+            }),
+        },
+      },
+    });
+    return story(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "apply once", { createdBy: "agent", creationSource: "mcp" })),
+      Story.call(Provider.startTurn, { threadId: thread, text: /apply once/ }),
+      Story.succeed(Provider.startTurn),
+      Story.reconcile("restart"),
+      Story.turnStarts(thread, /Continue where you left off/),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.reconcile("startup"),
+      Story.runs(thread, ["cancelled", "completed"]),
+      Story.projection(thread, ({ attempts }) => {
+        assert.equal(reads, 1);
+        assert.equal(attempts[0]?.promptDelivery, "confirmed");
+      }),
+    );
+  });
+
+  it.effect("holds new agent follow-ups when a continuation loses its start reply", () => {
+    const thread = Thread.ref("restart-lost-reply");
+    return autoContinueStory(
+      Story.runningTurn(thread, "current task"),
+      Story.reconcile("restart"),
+      Story.call(Provider.startTurn, { threadId: thread, text: /Continue where you left off/ }),
+      ...followUps.map((text) => Story.when(Thread.queue(thread, text, agent))),
+      Story.fail(Provider.startTurn, Provider.startError("connection closed before the reply")),
+      Story.advance("30 minutes"),
+      Story.runs(thread, ["cancelled", "failed", ...followUps.map(() => "queued:held" as const)]),
+      Story.when(Thread.queue(thread, "late follow-up", agent)),
+      Story.reconcile("startup"),
+      Story.runs(thread, [
+        "cancelled",
+        "failed",
+        ...followUps.map(() => "queued:held" as const),
+        "queued:held",
+      ]),
+    );
+  });
+
+  it.effect("never retries an unconfirmed replacement of a restart continuation", () => {
+    const thread = Thread.ref("replacement-lost-reply");
+    let reads = 0;
+    const story = Story.make({
+      continueThreadsAfterServerUpdate: true,
+      providers: {
+        codex: {
+          verifyRestartPrompt: () =>
+            Effect.sync(() => (++reads === 1 ? ("confirmed" as const) : ("finished" as const))),
+        },
+      },
+    });
+    return story(
+      Story.runningTurn(thread, "original"),
+      Story.reconcile("restart"),
+      Story.turnStarts(thread, /Continue where you left off/),
+      Story.when(Thread.restart(thread, "do this instead")),
+      Story.turnInterrupts(thread),
+      Story.call(Provider.startTurn, { threadId: thread, text: /do this instead/ }),
+      Story.fail(Provider.startTurn, Provider.startError("connection closed before the reply")),
+      Story.advance("61 seconds"),
+      Story.advance("181 seconds"),
+      Story.runs(thread, ["cancelled", "failed"]),
+      Story.projection(thread, ({ attempts }) => {
+        assert.equal(reads, 1);
+        assert.equal(attempts.at(-1)?.promptDelivery, "unconfirmed");
+      }),
+    );
+  });
+
+  it.effect("pauses before another offer when a restart cannot verify the previous prompt", () => {
+    const thread = Thread.ref("restart-unconfirmed");
+    return autoContinueStory(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "apply the change once")),
+      Story.call(Provider.startTurn, { threadId: thread }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(thread, undefined, "receipt-needing-provider-history")),
+      Story.when(Thread.queue(thread, "follow-up", { createdBy: "agent", creationSource: "mcp" })),
+      Story.reconcile("restart"),
+      Story.projection(thread, (projection) => {
+        const continuation = projection.runs.find((run) => run.restartContinuationOfRunId);
+        assert.equal(continuation?.status, "failed");
+        assert.isNull(continuation?.startedAt);
+        const failures = projection.turnItems.flatMap((item) =>
+          item.type === "error" && item.runId === continuation?.id ? [item.failure] : [],
+        );
+        assert.lengthOf(failures, 1);
+        assert.equal(failures[0]?.code, RESTART_PROMPT_UNCONFIRMED);
+        assert.match(failures[0]!.message, /could not verify the previous turn/);
+      }),
+      Story.advance("30 minutes"),
+      Story.reconcile("startup"),
+      Story.resumeQueuedRuns(),
+      Story.runs(thread, ["cancelled", "queued:held", "failed"]),
+    );
+  });
 
   it.effect("does not continue a run the user already asked to stop before the restart", () => {
     const t1 = Thread.ref("restart-after-stop");

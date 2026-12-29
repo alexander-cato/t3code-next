@@ -6,6 +6,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { UPDATE_RESTART_NOTICE } from "@t3tools/client-runtime/state/server";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -90,16 +91,18 @@ export function useEnvironmentUpdate(input: {
       );
     }
   };
-  const install = (targetVersion: string) =>
+  const install = (targetVersion: string) => {
+    const restart =
+      !outdated && config?.environment.capabilities.serverSelfUpdate === "desktop-managed"
+        ? gt`Install ${{ product: "CCode" }} ${{ version: targetVersion }}. The desktop app will close and relaunch.`
+        : gt`Install ${{ product: "CCode" }} ${{ version: targetVersion }}. The server will restart and reconnect.`;
     void Dialog.confirm({
       title: gt`Update ${{ environment: label }}?`,
-      message:
-        !outdated && config?.environment.capabilities.serverSelfUpdate === "desktop-managed"
-          ? gt`Install ${{ product: "CCode" }} ${{ version: targetVersion }}. The desktop app will close and relaunch. Running threads may be interrupted.`
-          : gt`Install ${{ product: "CCode" }} ${{ version: targetVersion }}. The server will restart and reconnect. Running threads may be interrupted.`,
+      message: `${restart}\n\n${m(UPDATE_RESTART_NOTICE)}`,
       confirmText: gt({ context: "verb, install an update" })`Update`,
       onConfirm: () => void run(targetVersion),
     });
+  };
 
   const accessNote =
     outdated || allowed || !connected

@@ -8,6 +8,7 @@ import {
 } from "../errors/translatable.ts";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   type ServerConfig,
@@ -311,6 +312,49 @@ export type ServerUpdateState =
 export interface ServerUpdateTarget {
   readonly environmentId: EnvironmentId;
   readonly input: EnvironmentRpcInput<typeof WS_METHODS.serverUpdateServer>;
+}
+
+export const UPDATE_RESTART_NOTICE = msg(
+  "Running threads may be interrupted. When enabled, CCode will try to resume eligible threads automatically. Check paused threads for pending requests or unconfirmed work.",
+);
+
+export const RESTART_CONTINUATION_DESCRIPTION = msg(
+  "Automatically resume eligible threads after an update, crash, or restart. Threads that need your input or provider confirmation stay paused.",
+);
+export const RESTART_CONTINUATION_UNAVAILABLE = msg(
+  "All selected connected environments must support restart continuation.",
+);
+
+export function supportsRestartContinuation(
+  config: Pick<ServerConfig, "environment"> | null | undefined,
+) {
+  return config?.environment.capabilities.threadRestartContinuation === true;
+}
+
+/** The shell tells us which settings apply. Only the restarting server can verify delivery. */
+export function countUpdateThreads(
+  threads: ReadonlyArray<
+    Pick<OrchestrationV2ThreadShell, "projectId" | "status" | "activityRunStatus">
+  >,
+  config: Pick<ServerConfig, "environment" | "settings"> | null,
+) {
+  let running = 0;
+  let automatic = 0;
+  for (const thread of threads) {
+    const status =
+      thread.activityRunStatus === undefined ? thread.status : thread.activityRunStatus;
+    if (status !== "preparing" && status !== "starting" && status !== "running") continue;
+    running++;
+    if (!config || !supportsRestartContinuation(config)) continue;
+    const settings = config.settings;
+    if (
+      settings.projectSettingsOverrides[thread.projectId]?.continueThreadsAfterServerUpdate ??
+      settings.continueThreadsAfterServerUpdate
+    ) {
+      automatic++;
+    }
+  }
+  return { running, automatic };
 }
 
 const IDLE_SERVER_UPDATE_STATE: ServerUpdateState = { status: "idle" };
