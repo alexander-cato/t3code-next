@@ -87,6 +87,16 @@ jobs:
             core.setOutput('previous_tag', plan.previousTag ?? '');
             if (plan.reason) core.info(plan.reason);
 
+  linux:
+    needs: resolve
+    if: needs.resolve.outputs.build == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/fork-linux-archive.yml
+    with:
+      version: ${{ needs.resolve.outputs.version }}
+      ref: ${{ needs.resolve.outputs.ref }}
+
   macos:
     needs: resolve
     if: needs.resolve.outputs.build == 'true'
@@ -95,9 +105,6 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
-      actions: read
-      id-token: write
-      attestations: write
     env:
       T3CODE_DESKTOP_FORK: "true"
       T3CODE_TELEMETRY_CHANNEL: dev
@@ -136,30 +143,10 @@ jobs:
         with:
           toolchain: stable
           targets: aarch64-apple-darwin
-      - name: Configure the fork build
-        env:
-          T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}
-          T3CODE_CLERK_JWT_TEMPLATE: ${{ vars.CLERK_JWT_TEMPLATE }}
-          T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ vars.CLERK_CLI_OAUTH_CLIENT_ID }}
-          T3CODE_OIDC_ISSUER: ${{ vars.OIDC_ISSUER }}
-          T3CODE_OIDC_WEB_CLIENT_ID: ${{ vars.OIDC_WEB_CLIENT_ID }}
-          T3CODE_OIDC_DESKTOP_CLIENT_ID: ${{ vars.OIDC_DESKTOP_CLIENT_ID }}
-          T3CODE_OIDC_CLI_CLIENT_ID: ${{ vars.OIDC_CLI_CLIENT_ID }}
-          T3CODE_RELAY_URL: ${{ vars.RELAY_URL }}
-          T3CODE_HOSTED_APP_URL: ${{ vars.HOSTED_APP_URL }}
-        run: |
-          set -euo pipefail
-          node scripts/update-release-package-versions.ts "$VERSION"
-          node --input-type=module <<'NODE'
-          import fs from 'node:fs';
-          import { parseEnv } from 'node:util';
-          import { resolveForkConnectBuildEnv } from './scripts/lib/public-config.ts';
-
-          const legacy = parseEnv(fs.readFileSync('.env.example', 'utf8'));
-          for (const [name, value] of Object.entries(resolveForkConnectBuildEnv(process.env, legacy))) {
-            fs.appendFileSync(process.env.GITHUB_ENV, `${name}=${value}\n`);
-          }
-          NODE
+      - uses: ./.github/actions/configure-fork-build
+        with:
+          version: ${{ env.VERSION }}
+          variables: ${{ toJSON(vars) }}
       - name: Curate the release highlights against the pinned sources
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
@@ -224,13 +211,65 @@ jobs:
           name: fork-launch-check-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fork-launch-check
           if-no-files-found: ignore
+      - name: Add the release highlights to the payload
+        run: cp "$RUNNER_TEMP/fork-release-notes.md" release/release-notes.md
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: fork-mac-arm64-payload
+          path: |
+            release/nightly-mac.yml
+            release/release-notes.md
+            release/T3-Code-Fork-${{ env.VERSION }}-arm64.*
+          if-no-files-found: error
+          # Re-running a failed candidate job reuses this under the same name.
+          overwrite: true
+          retention-days: 1
+          compression-level: 0
+
+  candidate:
+    needs: [resolve, linux, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.resolve.outputs.version }}
+      SOURCE_SHA: ${{ needs.resolve.outputs.ref }}
+      PREVIOUS_REF: ${{ needs.resolve.outputs.previous_ref }}
+      PREVIOUS_TAG: ${{ needs.resolve.outputs.previous_tag }}
+    steps:
+      - name: Check out pinned workflow scripts without credentials
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git -c credential.helper= clone --filter=blob:none --no-checkout --depth=1 https://github.com/alexander-cato/t3code-next.git .
+          git config --local credential.helper ""
+          git fetch --no-tags --filter=blob:none --depth=1 origin "$SOURCE_SHA"
+          git sparse-checkout set .github/scripts
+          git -c submodule.recurse=false checkout --detach "$SOURCE_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: fork-*-payload
+          merge-multiple: true
+          digest-mismatch: error
+          path: release
+      - name: Report a missing Linux archive
+        run: |
+          if [[ ! -f "release/t3-$VERSION-linux-x64.tar.gz" ]]; then
+            echo "::warning::The Linux build failed. $VERSION has no Linux archive and no SHA256SUMS."
+            echo "**No Linux archive:** the Linux build failed, so this candidate is Mac only." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Verify the updater hashes and record build provenance
         run: |
           set -euo pipefail
-          cp "$RUNNER_TEMP/fork-release-notes.md" release/release-notes.md
           node .github/scripts/verify-fork-artifacts.cjs release > "$RUNNER_TEMP/fork-assets.txt"
           mkdir release-publish
-          while IFS= read -r asset; do cp "release/$asset" release-publish/; done < "$RUNNER_TEMP/fork-assets.txt"
+          while IFS= read -r asset; do mv "release/$asset" release-publish/; done < "$RUNNER_TEMP/fork-assets.txt"
       - name: Require successful main push CI before exposing the candidate
         timeout-minutes: 12
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8

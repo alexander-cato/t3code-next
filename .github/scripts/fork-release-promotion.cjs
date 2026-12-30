@@ -15,7 +15,12 @@ const {
   publishedNightlies,
   matchesReleaseBaseline,
 } = require("./fork-release-plan.cjs");
-const { REPOSITORY, readManifest, checkCandidate } = require("./verify-fork-artifacts.cjs");
+const {
+  REPOSITORY,
+  linuxArchiveName,
+  readManifest,
+  checkCandidate,
+} = require("./verify-fork-artifacts.cjs");
 
 const FEED_RECORD =
   /\n\n<!-- fork-nightly-feed (pending|verified) ([a-f0-9]{40}) ([1-9]\d*) ([1-9]\d*) ([a-f0-9]{64}) -->\n$/;
@@ -427,7 +432,12 @@ async function readPublicAssets({ tag, assets, fetch }) {
   const digest = `sha256:${createHash("sha256").update(raw).digest("hex")}`;
   if (digest !== metadata?.digest) throw new Error(`Public manifest digest differs for ${tag}.`);
 
-  for (const { name, size } of readManifest(raw, tag.slice(1))) {
+  const version = tag.slice(1);
+  const linuxArchive = assets.find(({ name }) => name === linuxArchiveName(version));
+  for (const { name, size } of [
+    ...readManifest(raw, version),
+    ...(linuxArchive ? [linuxArchive] : []),
+  ]) {
     const asset = assets.find((asset) => asset.name === name);
     if (asset?.size !== size || !/^sha256:[a-f0-9]{64}$/.test(asset.digest)) {
       throw new Error(`Release metadata does not identify ${name}.`);
