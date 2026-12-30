@@ -32,7 +32,7 @@ const {
   unreadableDraft: { text: "Saved by another build", context: { version: 999 } },
   removeCacheFiles: vi.fn(async (_path: string) => {}),
   writeDocumentFile: vi.fn(async (_name: string, _contents: string) => {}),
-  writeUnreadableCopy: vi.fn(async (_contents: string) => {}),
+  writeUnreadableCopy: vi.fn(async (_name: string, _contents: string) => {}),
   environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
   savedEditInput: { current: undefined as unknown },
   setComposerModelSelection: vi.fn(),
@@ -73,8 +73,8 @@ vi.mock("../platform/native.ts", () => ({
       );
     },
     writeDocumentFile: (name: string, contents: string) =>
-      name === "composer-drafts.json.unreadable"
-        ? writeUnreadableCopy(contents)
+      name.endsWith(".unreadable")
+        ? writeUnreadableCopy(name, contents)
         : writeDocumentFile(name, contents),
     readCacheFile: async () => undefined,
     removeCacheFiles,
@@ -410,7 +410,7 @@ it("keeps a draft it cannot read beside the one typed since, until its environme
 
   for (const clear of environmentClears) await clear("unread");
   expect((await savedDocument()).unreadableDrafts).toBeUndefined();
-  expect(writeUnreadableCopy).toHaveBeenLastCalledWith("");
+  expect(writeUnreadableCopy).toHaveBeenCalledWith("composer-drafts.json.unreadable", "");
 });
 
 it("keeps sent messages in the file, ahead of the next text, until they have left", async () => {
@@ -620,13 +620,16 @@ function annotatedScreenshot() {
   return { shot, image, annotation, text };
 }
 
-it.each(["pending", "file-only", "failed"])(
+it.each(["pending", "file-only", "failed", "moved"])(
   "retains only durable host bindings across a %s send",
   async (cut) => {
     const { recoveredHostFile } = await import("./attachmentCache.ts");
     const { shot, image, annotation, text } = annotatedScreenshot();
     const key = "env:send-" + cut;
-    const host = recoveredHostFile(ref.environmentId, shot);
+    const host = recoveredHostFile(
+      cut === "moved" ? EnvironmentId.make("previous-host") : ref.environmentId,
+      shot,
+    );
     const sending = [{ ...host, path: "transient-path", thumbnailPath: "temporary-thumbnail" }];
     const prompt = cut === "file-only" ? "" : text;
     const records = cut === "file-only" ? [] : [image, annotation];

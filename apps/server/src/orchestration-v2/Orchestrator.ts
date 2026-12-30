@@ -17361,7 +17361,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (
-      !isHumanPrompt(queuedMessage) ||
+      (edit && !isHumanPrompt(queuedMessage)) ||
       (queuedMessage.correctionOf !== undefined &&
         command.expectedUpdatedAt === undefined &&
         command.expectedEditCommandId === undefined) ||

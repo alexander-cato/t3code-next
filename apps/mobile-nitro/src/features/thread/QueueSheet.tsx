@@ -24,7 +24,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   messageActivityLabel,
-  isEditableUserMessage,
+  isEditableQueuedMessage,
   resolveUserMessagePresentation,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
@@ -150,7 +150,7 @@ function openCurrentQueuedEdit(target: QueueTarget, runId: RunId) {
   const entry = appAtomRegistry
     .get(environmentThreadDetails.queueWorkflowAtom(target))
     ?.queuedRuns.find(({ run }) => run.id === runId);
-  if (!entry?.message || entry.context?.guest || !isEditableUserMessage(entry.message))
+  if (!entry?.message || entry.context?.guest || !isEditableQueuedMessage(entry.message))
     return false;
   const pending = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(target));
   if (
@@ -271,7 +271,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     !savingEdit &&
     entry.message !== undefined &&
     entry.context?.guest === undefined &&
-    isEditableUserMessage(entry.message) &&
+    isEditableQueuedMessage(entry.message) &&
     editing === null &&
     currentQueuedRunEdit(target) === null &&
     !isQueuedRunEditSaving(target);
@@ -596,7 +596,7 @@ function QueueEditButton({ target }: { readonly target: QueueTarget }) {
     voiceBlocked ||
     !entry?.message ||
     entry.context?.guest ||
-    !isEditableUserMessage(entry.message) ||
+    !isEditableQueuedMessage(entry.message) ||
     editing ||
     saving
   )

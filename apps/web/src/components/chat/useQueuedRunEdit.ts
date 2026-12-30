@@ -1,5 +1,5 @@
 import * as DateTime from "effect/DateTime";
-import { isEditableUserMessage } from "@t3tools/client-runtime/user-message";
+import { isEditableQueuedMessage } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { getMessages, useMessages, msg } from "gt-react";
 import { trimMessageText } from "@t3tools/shared/model";
@@ -372,7 +372,7 @@ export function useQueuedRunEdit(input: {
     )
       return;
     const message = serverProjection?.messages.find((entry) => entry.id === request.messageId);
-    if (!message || !isEditableUserMessage(message)) return;
+    if (!message || !isEditableQueuedMessage(message)) return;
     if (queuedRunEdits.get(editKey) !== null) return;
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
     const savedDraft = useComposerDraftStore.getState().getComposerDraft(target);

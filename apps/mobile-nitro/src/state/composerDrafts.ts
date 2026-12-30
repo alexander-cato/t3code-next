@@ -227,8 +227,9 @@ function cachedPick(path: string) {
 }
 
 // A host upload can still carry transient picker paths. Retain only its host
-// binding alongside any local picks already copied to the composer cache.
-function durableDraftFiles(key: string, attachments: ReadonlyArray<DraftAttachment>) {
+// binding alongside any local picks already copied to the composer cache. A thread
+// moved to another machine keeps the original binding, so its file stays visible.
+function durableDraftFiles(attachments: ReadonlyArray<DraftAttachment>) {
   return attachments.flatMap<DraftAttachment>((file) => {
     const { hostFile } = file;
     if (!hostFile) {
@@ -237,9 +238,7 @@ function durableDraftFiles(key: string, attachments: ReadonlyArray<DraftAttachme
         : [];
     }
     const { environmentId, attachment } = hostFile;
-    return file.id === attachment.id && key.startsWith(`${environmentId}:`)
-      ? [recoveredHostFile(environmentId, attachment)]
-      : [];
+    return file.id === attachment.id ? [recoveredHostFile(environmentId, attachment)] : [];
   });
 }
 
@@ -282,7 +281,7 @@ function load() {
           failed[key] = [
             ...queue.map(({ attachments, ...draft }) => ({
               ...draft,
-              attachments: durableDraftFiles(key, attachments ?? []),
+              attachments: durableDraftFiles(attachments ?? []),
             })),
             ...(pending[key] ?? []),
           ];
@@ -294,7 +293,7 @@ function load() {
             // A pending send is one message. Never join its file to typing that
             // arrived before the cache, even if the saved message was file-only.
             if (!key.includes(QUEUED_EDIT_MARKER) && (key in current || files[key])) {
-              const attachments = durableDraftFiles(key, edit.attachments);
+              const attachments = durableDraftFiles(edit.attachments);
               if (attachments.length || !isEmptyDraft({ text: draft.text, records })) {
                 failed[key] = [...(failed[key] ?? []), { text: draft.text, records, attachments }];
               }
@@ -394,21 +393,23 @@ function save() {
       // A pending host attachment belongs to its message. If another draft has
       // appeared, preserve the pending message separately through a cold start.
       for (const { key, text, records, attachments } of [...unsentMessages].reverse()) {
-        const durable = durableDraftFiles(key, attachments);
-        const host = durable.find((file) => file.hostFile)?.hostFile;
-        if (host) {
+        const durable = durableDraftFiles(attachments);
+        if (durable.some((file) => file.hostFile)) {
           if (!isEmptyDraft(withUnsent[key]) || files[key]) {
             failures[key] = [{ text, records, attachments }, ...(failures[key] ?? [])];
             continue;
           }
-          files[key] = { environmentId: host.environmentId, attachments: durable };
+          files[key] = {
+            environmentId: EnvironmentId.make(key.slice(0, key.indexOf(":"))),
+            attachments: durable,
+          };
         }
         withUnsent[key] = putAhead(withUnsent[key] ?? EMPTY_DRAFT, text, records);
       }
       const failed = Object.fromEntries(
         Object.entries(failures).flatMap(([key, queue]) => {
           const saved = queue.flatMap((draft) => {
-            const attachments = durableDraftFiles(key, draft.attachments);
+            const attachments = durableDraftFiles(draft.attachments);
             if (isEmptyDraft(draft) && !attachments.length) return [];
             return [
               {
@@ -429,7 +430,7 @@ function save() {
             live && (live.fromEdit || live.attachments.some((file) => file.hostFile))
               ? {
                   environmentId: live.environmentId,
-                  attachments: durableDraftFiles(key, live.attachments),
+                  attachments: durableDraftFiles(live.attachments),
                 }
               : undefined;
           const records = capped([...recordsForCache(draft), ...(snapshot?.records ?? [])]);

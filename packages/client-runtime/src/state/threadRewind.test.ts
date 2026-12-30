@@ -553,6 +553,12 @@ describe("editAndResendMessage", () => {
     expect(editable).toEqual({ 0: null });
     client.setStatus("queued");
     expect(client.open().action.kind).toBe("blocked");
+
+    // While it waits in the queue, a person can still revise what an agent sent.
+    client.update(({ messages }) => ({
+      messages: messages.map((message) => ({ ...message, createdBy: "agent" })),
+    }));
+    expect(client.open(RunId.make("run-2")).action).toMatchObject({ kind: "amend", queued: true });
   });
 
   it("recovers one complete scoped edit after a reload and drops it on a late receipt or environment removal", async () => {

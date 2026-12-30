@@ -45,6 +45,7 @@ import { msg } from "gt-i18n";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type { ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
 import { withoutRemovedScreenshots } from "../queuedRunEdit.ts";
+import { isEditableQueuedMessage } from "../userMessage.ts";
 import { sameData } from "./sameData.ts";
 import {
   editReceipt,
@@ -329,7 +330,7 @@ function sentMessageSource(projection: ThreadStructure, messageId: MessageId, qu
     )
       return undefined;
     return projection.messages.find(
-      (row) => row.id === messageId && row.runId === queuedRunId && isHumanPrompt(row),
+      (row) => row.id === messageId && row.runId === queuedRunId && isEditableQueuedMessage(row),
     );
   }
   const source = projection.visibleTurnItems.findLast(

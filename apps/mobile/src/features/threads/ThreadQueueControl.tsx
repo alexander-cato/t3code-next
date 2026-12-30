@@ -24,7 +24,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
-  isEditableUserMessage,
+  isEditableQueuedMessage,
   resolveUserMessagePresentation,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
@@ -216,7 +216,7 @@ function openCurrentQueuedEdit(
   if (
     !entry.message ||
     entry.context?.guest !== undefined ||
-    !isEditableUserMessage(entry.message) ||
+    !isEditableQueuedMessage(entry.message) ||
     getQueuedRunEdit(threadKey) !== null ||
     isQueuedRunEditSaving(threadKey)
   )
@@ -272,7 +272,8 @@ export function QueueEditButton({ target }: { readonly target: QueueTarget }) {
   const navigation = useNavigation();
   const runs = useThreadQueueWorkflow(target)?.queuedRuns;
   const entry = runs?.length === 1 ? runs[0] : undefined;
-  if (!entry?.message || entry.context?.guest || !isEditableUserMessage(entry.message)) return null;
+  if (!entry?.message || entry.context?.guest || !isEditableQueuedMessage(entry.message))
+    return null;
   return (
     <Pressable
       accessibilityRole="button"
@@ -472,7 +473,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
           canSendNow: !workspaceMissing && workflow?.canSendNow === true,
           attachmentCount: attachments.length,
-          editBlocked: !message || !isEditableUserMessage(message) || editing !== null,
+          editBlocked: !message || !isEditableQueuedMessage(message) || editing !== null,
           isEditing: editing?.runId === run.id,
           isSavingEdit,
           isGuestMessage: context?.guest !== undefined || message?.context?.guest !== undefined,

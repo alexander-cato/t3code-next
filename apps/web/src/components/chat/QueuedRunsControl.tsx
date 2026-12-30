@@ -25,7 +25,7 @@ import type { ChatAttachment as ContractChatAttachment } from "@t3tools/contract
 import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
 import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
 import {
-  isEditableUserMessage,
+  isEditableQueuedMessage,
   resolveUserMessagePresentation,
   messageActivityLabel,
 } from "@t3tools/client-runtime/user-message";
@@ -190,7 +190,7 @@ export function QueuedRunsControl({
       serverIndex,
       text,
       editable:
-        message !== undefined && context?.guest === undefined && isEditableUserMessage(message),
+        message !== undefined && context?.guest === undefined && isEditableQueuedMessage(message),
       hideBootstrap:
         context?.guest === undefined &&
         message?.context?.guest === undefined &&
@@ -284,7 +284,7 @@ export function QueuedRunsControl({
         !mayMutate() ||
         !latest?.message ||
         latest.context?.guest !== undefined ||
-        !isEditableUserMessage(latest.message) ||
+        !isEditableQueuedMessage(latest.message) ||
         props.editingRunId !== null ||
         props.isSavingEdit === true ||
         props.editBlockedReason !== null ||

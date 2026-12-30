@@ -924,7 +924,11 @@ const layerEnvironmentOwnedDataCleanup = Layer.succeed(
         clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId);
       }).pipe(
         Effect.andThen(
-          Effect.promise(() => sentEditRecovery.clearEnvironment(environmentId).catch(() => {})),
+          Effect.promise(() =>
+            sentEditRecovery.clearEnvironment(environmentId).catch((error: unknown) => {
+              console.warn("Could not erase the saved edits of a removed environment.", error);
+            }),
+          ),
         ),
         Effect.andThen(
           Effect.ignore(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),

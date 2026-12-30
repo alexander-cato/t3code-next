@@ -218,6 +218,22 @@ export function isEditableUserMessage(
   );
 }
 
+/** A person can also revise a waiting message from an agent or schedule, but not a guest's words. */
+export function isEditableQueuedMessage(message: {
+  readonly text: string;
+  readonly attachments?: ReadonlyArray<unknown> | undefined;
+  readonly notification?: unknown;
+  readonly delegatedCompletion?: unknown;
+  readonly context?: { readonly guest?: unknown } | undefined;
+}): boolean {
+  return (
+    message.notification === undefined &&
+    message.delegatedCompletion === undefined &&
+    message.context?.guest === undefined &&
+    (message.text.trim().length > 0 || Boolean(message.attachments?.length))
+  );
+}
+
 export function messageActivityLabel(
   attribution: ReturnType<typeof resolveUserMessagePresentation>["attribution"],
 ) {
