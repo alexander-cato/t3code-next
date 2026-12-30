@@ -9,10 +9,11 @@ import {
   type SandboxLogPage,
 } from "@t3tools/contracts/sandboxJobs";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as Stream from "effect/Stream";
-import { msg, type Msg } from "gt-i18n";
+import { type M, msg, type Msg, part, plural } from "gt-i18n";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
@@ -20,8 +21,10 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
 
-/** What a phone still scrolls smoothly; the whole log stays at CCloud. */
+/** What a dialog still scrolls smoothly; the whole log stays at CCloud. */
 const LOG_VIEW_MAX_CHARACTERS = 200_000;
+/** One endless line cannot fill a phone's memory with glyphs. */
+const LOG_TAIL_MAX_CHARACTERS = 20_000;
 
 export interface SandboxLogView {
   readonly text: string;
@@ -47,6 +50,19 @@ export function appendSandboxLog(
     cut: page.cut || start > 0 || (follows ? view.cut : page.offset > 0),
     ended: page.ended,
   };
+}
+
+/** The last `lines` lines, for a phone: it lays out the whole text again with every page. */
+export function sandboxLogTail(view: SandboxLogView, lines: number) {
+  let cut = view.text.endsWith("\n") ? view.text.length - 1 : view.text.length;
+  for (let line = 0; line < lines && cut >= 0; line += 1) {
+    cut = cut === 0 ? -1 : view.text.lastIndexOf("\n", cut - 1);
+  }
+  const text = view.text
+    .slice(cut + 1)
+    .trimEnd()
+    .replaceAll("\t", "    ");
+  return { text: text.slice(-LOG_TAIL_MAX_CHARACTERS), clipped: view.cut || cut >= 0 };
 }
 
 /** Jobs a chat runs in CCloud sandboxes. Agents start them; people watch, open and cancel them. */
@@ -161,3 +177,76 @@ export const canCancelSandboxJob = (job: SandboxJob) =>
 /** CCloud could not show that a finished job's container is gone. The result still stands. */
 export const sandboxCleanupUnconfirmed = (job: SandboxJob) =>
   isFinalSandboxState(job.state) && job.cleanup === "unconfirmed";
+
+export const isActiveSandboxJob = (job: SandboxJob) => !isFinalSandboxState(job.state);
+
+const PATHS_NAMED = 8;
+
+export interface SandboxJobFact {
+  readonly id: string;
+  readonly label: string;
+  readonly value: string;
+}
+
+/** What a job's details list under its state, in reading order. */
+export function sandboxJobFacts(job: SandboxJob, m: M): ReadonlyArray<SandboxJobFact> {
+  const facts: SandboxJobFact[] = [];
+  const add = (id: string, label: string, value: string) => facts.push({ id, label, value });
+  const paths = (all: ReadonlyArray<string>) => {
+    const names = all.slice(0, PATHS_NAMED).join(", ");
+    const count = all.length - PATHS_NAMED;
+    return count > 0 ? m(msg`${{ names }} and ${{ count }} more`) : names;
+  };
+
+  if (job.startedAt !== null && job.endedAt !== null) {
+    add(
+      "duration",
+      m(msg({ context: "how long a CCloud job took" })`Time`),
+      formatDuration(Date.parse(job.endedAt) - Date.parse(job.startedAt), m),
+    );
+  }
+  if (job.exitCode !== null) add("exit", m(msg("Exit code")), String(job.exitCode));
+  if (job.queuePosition !== null) {
+    add(
+      "queue",
+      m(msg({ context: "a CCloud job's place in line" })`Place in queue`),
+      String(job.queuePosition),
+    );
+  }
+  const commit = job.source.baseCommit.slice(0, 10);
+  add(
+    "source",
+    m(msg({ context: "the files a CCloud job ran on" })`Files`),
+    job.source.edited
+      ? m(
+          msg`${plural({ count: job.source.fileCount }, { one: part`${{ count: job.source.fileCount }} file`, other: part`${{ count: job.source.fileCount }} files` })} from commit ${{ commit }}, with your edits`,
+        )
+      : m(
+          msg`${plural({ count: job.source.fileCount }, { one: part`${{ count: job.source.fileCount }} file`, other: part`${{ count: job.source.fileCount }} files` })} from commit ${{ commit }}`,
+        ),
+  );
+  if (job.source.newFiles.length > 0) {
+    add("new-files", m(msg("New files sent")), paths(job.source.newFiles));
+  }
+  if (job.source.leftOut.length > 0) add("left-out", m(msg("Not sent")), paths(job.source.leftOut));
+  const { cpus, memoryMiB, diskMiB, runMinutes } = job.limits;
+  const gigabytes = (mebibytes: number) => Math.round((mebibytes / 1024) * 10) / 10;
+  add(
+    "limits",
+    m(msg({ context: "what a CCloud job may use" })`Limits`),
+    m(
+      msg`${{ cpus }} CPU, ${{ memory: gigabytes(memoryMiB) }} GB memory, ${{ disk: gigabytes(diskMiB) }} GB disk, ${{ minutes: runMinutes }} min`,
+    ),
+  );
+  add(
+    "network",
+    m(msg({ context: "what a CCloud job may reach" })`Network`),
+    job.network.length === 0
+      ? m(msg({ context: "a CCloud job has no network" })`Off`)
+      : job.network.join(", "),
+  );
+  if (job.missingFiles.length > 0) {
+    add("missing-files", m(msg("Files not returned")), paths(job.missingFiles));
+  }
+  return facts;
+}

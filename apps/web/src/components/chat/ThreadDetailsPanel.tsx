@@ -21,6 +21,7 @@ import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
+import { ThreadSandboxJobsPanel } from "./ThreadSandboxJobsPanel";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 import {
   ThreadDetailsContext,
@@ -336,6 +337,13 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           servers:
             density === "full" && !props.draftId && visible.servers ? (
               <ThreadServersPanel environmentId={props.environmentId} threadId={props.threadId} />
+            ) : null,
+          sandboxJobs:
+            density === "full" && !props.draftId && visible.sandboxJobs ? (
+              <ThreadSandboxJobsPanel
+                environmentId={props.environmentId}
+                threadId={props.threadId}
+              />
             ) : null,
           automations:
             density === "full" && !props.draftId && visible.automations ? (
