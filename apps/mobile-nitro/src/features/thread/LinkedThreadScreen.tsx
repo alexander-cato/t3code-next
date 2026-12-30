@@ -16,6 +16,7 @@ import {
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -60,7 +61,9 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
       </View>
     );
   }
-  if (entry.type === "sent-message") return <Markdown text={entry.text} />;
+  if (entry.type === "sent-message") {
+    return <Markdown text={markdownWithCodexArtifactTemplateNames(entry.text, m)} />;
+  }
   if (entry.type !== "message") return null;
   const presentation = resolveUserMessagePresentation(entry.message);
   const names = entry.message.attachments.map((attachment) => attachment.name).join("\n");
@@ -111,7 +114,7 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
       {names}
     </Text>
   ) : (
-    <Markdown text={presentation.text} />
+    <Markdown text={markdownWithCodexArtifactTemplateNames(presentation.text, m)} />
   );
 }
 

@@ -128,6 +128,19 @@ export class GitLabMergeRequestNotFoundError extends Schema.TaggedError<GitLabMe
   }
 }
 
+export class GitLabCliTimeoutError extends Schema.TaggedError<GitLabCliTimeoutError>()(
+  "GitLabCliTimeoutError",
+  { ...gitLabCliExecutionErrorContext, timeoutMs: Schema.Number },
+) {
+  get detail(): string {
+    return `GitLab CLI command timed out after ${this.timeoutMs}ms.`;
+  }
+
+  override get message(): string {
+    return `GitLab CLI failed in ${this.operation}: ${this.detail}`;
+  }
+}
+
 export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandError>()(
   "GitLabCliCommandError",
   { ...gitLabCliExecutionErrorContext, userFacingDetail: Schema.optional(Schema.String) },
@@ -165,13 +178,15 @@ export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandEr
             return new GitLabCliCommandError({ ...context, cause });
         }
       },
-      VcsProcessTimeoutError: (cause) => new GitLabCliCommandError({ ...context, cause }),
+      VcsProcessTimeoutError: (cause) =>
+        new GitLabCliTimeoutError({ ...context, timeoutMs: cause.timeoutMs, cause }),
       VcsProcessStdinWriteError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsProcessOutputReadError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsProcessOutputLimitError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsProcessMissingExitCodeError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsRepositoryDetectionError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsCheckpointSizeLimitError: (cause) => new GitLabCliCommandError({ ...context, cause }),
+      VcsCheckpointLinkRemovalError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsCheckpointStorageError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsUnsupportedOperationError: (cause) => new GitLabCliCommandError({ ...context, cause }),
     });
@@ -273,6 +288,7 @@ export const GitLabCliError = Schema.Union([
   GitLabCliAuthenticationError,
   GitLabCliRateLimitError,
   GitLabMergeRequestNotFoundError,
+  GitLabCliTimeoutError,
   GitLabCliCommandError,
   GitLabMergeRequestListDecodeError,
   GitLabMergeRequestDecodeError,
@@ -425,6 +441,11 @@ function normalizeRepositoryCloneUrls(
     url: raw.web_url,
     sshUrl: raw.ssh_url_to_repo,
   };
+}
+
+/** glab reads a number with Unicode padding as a branch name. */
+function mergeRequestArgument(reference: string): string {
+  return /^#?(\d+)$/.exec(reference.trim())?.[1] ?? reference;
 }
 
 function normalizeHeadSelector(headSelector: string): string {
@@ -744,7 +765,7 @@ export const make = Effect.gen(function* () {
           "json",
           ...repositoryArgs(input.repositoryUrl),
           "--",
-          input.reference,
+          mergeRequestArgument(input.reference),
         ],
       }).pipe(
         Effect.map((result) => result.stdout.trim()),
@@ -983,7 +1004,13 @@ export const make = Effect.gen(function* () {
         cwd: input.cwd,
         reference: input.reference,
         repositoryUrl: input.repositoryUrl,
-        args: ["mr", "checkout", ...repositoryArgs(input.repositoryUrl), "--", input.reference],
+        args: [
+          "mr",
+          "checkout",
+          ...repositoryArgs(input.repositoryUrl),
+          "--",
+          mergeRequestArgument(input.reference),
+        ],
       }).pipe(Effect.asVoid);
     }),
   });

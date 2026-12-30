@@ -260,7 +260,7 @@ describe("evaluatePullRequestWatch", () => {
     }
   });
 
-  it("reports initial merge blockers once while baselining pre-existing CI failures", () => {
+  it("baselines existing failures but reports an existing conflict and rebase once", () => {
     const broken = detail({
       checks: [check("lint", "failure"), check("test", "pending")],
       mergeability: "conflicting",
@@ -288,7 +288,7 @@ describe("evaluatePullRequestWatch", () => {
       {
         kind: "checks-finished",
         passed: 0,
-        failing: [check("lint", "failure"), check("test", "failure")],
+        failing: [check("test", "failure"), check("lint", "failure")],
       },
     ]);
     const clean = evaluatePullRequestWatch(
@@ -352,7 +352,7 @@ describe("evaluatePullRequestWatch", () => {
     );
   });
 
-  it("reports fresh remarks alongside an existing conflict", () => {
+  it("reports a conflict and new remarks on the first read while baselining checks", () => {
     const green = detail({
       checks: [check("test", "success")],
       mergeability: "conflicting",
@@ -372,26 +372,24 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(baseline.next, green, comments).changes, []);
   });
 
-  it.each(["success"] as const)(
-    "reports %s on checks that appear after a first read without any",
-    (status) => {
-      const empty = evaluatePullRequestWatch(
-        watch({ awaitingBaseline: "all" }),
-        detail({ checks: [] }),
+  it("reports success on checks that appear after a first read without any", () => {
+    const empty = evaluatePullRequestWatch(
+      watch({ awaitingBaseline: "all" }),
+      detail({ checks: [] }),
+      noRemarks,
+    );
+    assert.deepEqual(empty.changes, []);
+    assert.isUndefined(empty.next.awaitingBaseline);
+    assert.isTrue(empty.next.checksPending);
+    assert.deepEqual(
+      evaluatePullRequestWatch(
+        empty.next,
+        detail({ checks: [check("test", "success")] }),
         noRemarks,
-      );
-      assert.deepEqual(empty.changes, []);
-      assert.isUndefined(empty.next.awaitingBaseline);
-      assert.isTrue(empty.next.checksPending);
-      assert.deepEqual(
-        evaluatePullRequestWatch(empty.next, detail({ checks: [check("test", status)] }), noRemarks)
-          .changes,
-        status === "success"
-          ? [{ kind: "checks-passed", count: 1, required: false }]
-          : [{ kind: "checks-failed", failed: [check("test", "failure")] }],
-      );
-    },
-  );
+      ).changes,
+      [{ kind: "checks-passed", count: 1, required: false }],
+    );
+  });
 
   it("reports pending advisory checks finishing after a required-check baseline", () => {
     const initial = detail({
@@ -863,12 +861,23 @@ describe("evaluatePullRequestWatch", () => {
 
   it("wakes when a rerun finishes while another failure still blocks the checks", () => {
     const labels = check("labels", "failure");
-    const test = check("test", "failure");
+    const test = { ...check("test", "failure"), attemptId: "CR_7", url: `${run(1)}/job/7` };
     const both = detail({ checks: [labels, test] });
     // Nothing else ran when these failed, so their own wake is the last word.
     const failed = evaluatePullRequestWatch(watch(), both, noRemarks);
     assert.deepEqual(failed.changes, [{ kind: "checks-failed", failed: [labels, test] }]);
     assert.deepEqual(evaluatePullRequestWatch(failed.next, both, noRemarks).changes, []);
+
+    // A retry can fail on the same head before the next read ever sees it pending.
+    const legacy = watch({ headSha: failed.next.headSha, failedChecks: ["test", "test"] });
+    const status = { ...check("test", "failure"), url: `${run(2)}/job/9` };
+    const seeded = evaluatePullRequestWatch(legacy, detail({ checks: [status, test] }), noRemarks);
+    assert.deepEqual(seeded.changes, []);
+    const retry = { ...test, attemptId: "CR_8", url: `${run(1)}/job/8` };
+    const red = detail({ checks: [retry, { ...status, url: `${run(2)}/job/10` }] });
+    const retried = evaluatePullRequestWatch(seeded.next, red, noRemarks);
+    assert.deepEqual(retried.changes, [{ kind: "checks-failed", failed: [retry] }]);
+    assert.deepEqual(evaluatePullRequestWatch(retried.next, red, noRemarks).changes, []);
 
     const rerun = evaluatePullRequestWatch(
       failed.next,
@@ -968,6 +977,55 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [comments[1]!] }]);
     assert.equal(report.next.remarksThrough, "2026-10-02T12:06:00Z");
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
+  });
+
+  it("skips routine Vercel deployments but reports actionable edits to the same table", () => {
+    const updated =
+      '<relative-time datetime="2026-10-02T12:05:00.000Z">Oct 2, 2026 12:05pm UTC</relative-time>';
+    const deployment = (status: string, actions = "") =>
+      `| [app](https://vercel.com/app) | ![${status}](https://vercel.com/static/status/icon.svg) [${status}](https://vercel.com/app) | ${actions} | ${updated} |`;
+    const ready = deployment(
+      "Ready",
+      "[Preview](https://app.vercel.app), [v0](https://v0.app/app)",
+    );
+    const button =
+      '<a href="https://vercel.com/vercel-agent/request-review?owner=o&repo=r&pr=1" rel="noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://agents-vade-review.vercel.sh/request-review-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://agents-vade-review.vercel.sh/request-review-light.svg"><img src="https://agents-vade-review.vercel.sh/request-review-light.svg" alt="Request Review"></picture></a>';
+    const summary: PullRequestComment = {
+      ...remark(
+        "vercel",
+        "2026-10-02T12:05:00Z",
+        `[vc]: #metadata
+The latest updates on your projects. Learn more about [Vercel for GitHub](https://vercel.link/github-learn-more).
+
+| Project | Deployment | Actions | Updated |
+| :--- | :----- | :------ | :------ |
+${ready}
+${deployment("Skipped")}
+
+${button}`,
+      ),
+      kind: "issue-comment",
+      path: null,
+    };
+    const first = evaluatePullRequestWatch(watch(), detail(), [summary]);
+    assert.deepEqual(first.changes, []);
+    assert.equal(first.next.wakes, 0);
+    assert.equal(first.next.remarksThrough, summary.createdAt);
+
+    for (const [routine, actionable] of [
+      [ready, deployment("Error")],
+      [ready, deployment("Ready", "[v0](https://v0.app/app),[Inspect](https://vercel.com/error)")],
+      [ready, ready.replace(updated, "Action required")],
+      [button, `<a href="https://vercel.com/app">Action required</a> ${button}`],
+    ] as const) {
+      const edited = {
+        ...summary,
+        body: summary.body.replace(routine, actionable),
+        editedAt: "2026-10-02T12:06:00Z",
+      };
+      const report = evaluatePullRequestWatch(first.next, detail(), [edited]);
+      assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [edited] }]);
+    }
   });
 
   it("records Codex progress without waking the agent and reports findings and the edited result", () => {
@@ -1231,6 +1289,11 @@ The guide gains a section called Failed checks.
     assert.equal(pushed.next.wakes, 1);
   });
 
+  // The branch requires a check that the host has no report of.
+  const required = detail({
+    checks: [{ ...check("Check", "pending"), required: true, unreported: true as const }],
+  });
+
   const anHourLater = (
     first: ThreadPullRequestWatch,
     read: Detail,
@@ -1286,10 +1349,9 @@ The guide gains a section called Failed checks.
   });
 
   it("starts the no-checks clock while a fresh watch awaits its baseline", () => {
-    assert.deepEqual(
-      anHourLater(watch({ awaitingBaseline: "all" }), detail({ checks: [] })).flat(),
-      ["no-checks"],
-    );
+    for (const read of [detail({ checks: [] }), required]) {
+      assert.deepEqual(anHourLater(watch({ awaitingBaseline: "all" }), read).flat(), ["no-checks"]);
+    }
   });
 
   it("tells of a new head without checks on any host when checks ran on the previous one", () => {
@@ -1298,6 +1360,17 @@ The guide gains a section called Failed checks.
     const withoutChecks = detail({ ...host, headSha: "bbbbbbbbbb", checks: [] });
     assert.deepEqual(anHourLater(running, withoutChecks).flat(), ["no-checks"]);
     assert.deepEqual(anHourLater(watch({ headSha: "aaaaaaaaaa" }), withoutChecks).flat(), []);
+  });
+
+  it("tells an agent that holds its thread until merge that no checks reported on any host", () => {
+    const host = { capabilities: capabilities(false) };
+    assert.deepEqual(
+      anHourLater(
+        watch({ awaitingBaseline: "all", until: "merged" }),
+        detail({ ...host, checks: [] }),
+      ).flat(),
+      ["no-checks"],
+    );
   });
 
   const PUSHED = Date.parse(STARTED) + 60 * 60_000;
@@ -1381,10 +1454,11 @@ The guide gains a section called Failed checks.
   const { lastCompleteChecksState: _unkept, ...legacy } = reopened;
 
   it.each([
-    ["with a kept result", reopened],
-    ["saved before results were kept", legacy],
-    ["with nothing reopened since the pass", observe(watch(), green, 0).next],
-  ] as const)("ends the wait for checks that never come back: %s", (_, first) => {
+    ["with a kept result", reopened, none],
+    ["saved before results were kept", legacy, none],
+    ["with nothing reopened since the pass", observe(watch(), green, 0).next, none],
+    ["on a branch that requires them", observe(watch(), green, 0).next, required],
+  ] as const)("ends the wait for checks that never come back: %s", (_, first, none) => {
     const missing = observe(first, none, 1);
     assert.deepEqual(missing.kinds, []);
     assert.isTrue(hasUnresolvedPullRequestChecks(linked({ watch: missing.next })));
@@ -1538,6 +1612,7 @@ describe("pullRequestWatchMessage", () => {
       headSha: "0123456789abcdef",
       report: {
         changes: [{ kind: "checks-passed", count: 8, required: true }],
+        currentFailures: [],
         next: watch(),
         exhausted: false,
       },

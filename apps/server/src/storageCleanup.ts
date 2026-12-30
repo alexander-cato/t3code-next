@@ -3309,6 +3309,7 @@ const make = Effect.gen(function* () {
                 forget: deleted,
                 checkLayoutFiles: true,
                 unattended: trigger === "automatic",
+                resumeBranch: deleted ? undefined : thread.branch,
                 projectCommands: TaskFolders.projectCommandsForLink(thread.linkOrigin),
                 inspect: (checkout, phase) =>
                   worktreeAdminDir(checkout.worktreePath).pipe(
@@ -3800,7 +3801,7 @@ const make = Effect.gen(function* () {
             }).pipe(Effect.orElseSucceed(() => "checkout could not be verified"));
             progress.stage = "removal";
             let refused: string | null = null;
-            const removed = yield* removeLinkedWorktree({
+            const removal = removeLinkedWorktree({
               inspectedSince,
               beforeRemove: beforeRemove.pipe(
                 Effect.tap((reason) =>
@@ -3816,7 +3817,12 @@ const make = Effect.gen(function* () {
               force: submodules.force,
               execute: git.execute,
               run: cleanupGit,
-            }).pipe(
+            });
+            const removed = yield* (
+              deleted
+                ? removal
+                : git.removeKeepingHead({ path: worktreePath, branch: thread.branch }, removal)
+            ).pipe(
               Effect.as(true),
               Effect.catch((cause) => {
                 if (isGitCommandError(cause) && cause.detail.includes(WORKTREE_CHANGED))
@@ -3829,7 +3835,7 @@ const make = Effect.gen(function* () {
             if (!removed) return keep(refused ?? "worktree changed during inspection");
             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
             yield* gitManager.invalidateStatus(project.workspaceRoot);
-            // Preserve branch/path so ProviderTurnStartService can recreate the checkout on resume.
+            // The thread's branch and path, and the head kept above, let a resume recreate it.
             yield* Effect.logInfo("storage cleanup removed worktree", { threadId: thread.id });
           }),
         );
@@ -4012,10 +4018,17 @@ const make = Effect.gen(function* () {
           AND (CASE WHEN json_valid(payload_json)
             THEN json_extract(payload_json, '$.forkedFrom.type') END) = 'run'
         UNION
-        SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
+        SELECT CASE WHEN json_valid(t.payload_json)
+          THEN CASE WHEN json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
+            THEN json_extract(t.payload_json, '$.forkedFrom.threadId') END
+          -- A damaged fork row no longer names its source, but the transfer that made the fork does.
+          ELSE (
+            SELECT transfer.source_thread_id
+            FROM orchestration_v2_projection_context_transfers AS transfer
+            WHERE transfer.type = 'fork' AND transfer.target_thread_id = t.thread_id
+          ) END
         FROM orchestration_v2_projection_threads t
         JOIN retained_checkpoint_threads retained ON retained.thread_id = t.thread_id
-        WHERE json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
       )
       SELECT t.thread_id AS "threadId", t.deleted_at AS "deletedAt",
         json_extract(t.payload_json, '$.lineage.parentThreadId') AS "parentThreadId",
@@ -4025,8 +4038,11 @@ const make = Effect.gen(function* () {
         json_type(s.payload_json, '$.repositoryPath') = 'text' AS "repositoryScope"
       FROM orchestration_v2_projection_threads t
       LEFT JOIN projection_projects p ON p.project_id = t.project_id
-      LEFT JOIN orchestration_v2_projection_checkpoint_scopes s ON s.thread_id = t.thread_id
+      LEFT JOIN orchestration_v2_projection_checkpoint_scopes s
+        ON s.thread_id = t.thread_id AND json_valid(s.payload_json)
       WHERE t.deleted_at IS NOT NULL
+        -- One unreadable row must not fail the sweep for every other deleted thread.
+        AND json_valid(t.payload_json)
         AND t.thread_id NOT IN (
           SELECT thread_id FROM retained_checkpoint_threads WHERE thread_id IS NOT NULL
         )

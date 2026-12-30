@@ -145,6 +145,87 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     },
   );
 
+  it.effect.each([
+    { sentBy: "the user", but: "", options: {} },
+    { sentBy: "a client on return", but: "", options: { idleCompaction: "onReturn" as const } },
+    { sentBy: "the user", but: ", with a question answered meanwhile", options: {} },
+    { sentBy: "the user", but: ", unless a restart cuts its first message", options: {} },
+  ])(
+    "[#30206] finishes a restarted /compact from $sentBy before draining its queue in order$but",
+    ({ options, but }) => {
+      const answered = but.includes("question");
+      const thread = Thread.ref("restart-compact");
+      const compaction = [
+        Story.call(Provider.compactThread, { threadId: thread, text: "/compact" }),
+        Story.succeed(Provider.compactThread),
+        Story.emit(Provider.turnRunning(thread)),
+      ];
+      return autoContinueStory(
+        Story.runningTurn(thread, "hello"),
+        ...(answered
+          ? [
+              Story.emit(
+                Provider.userInputRequest(thread, {
+                  id: "ask",
+                  responseMode: "message",
+                  questions: [{ id: "q", header: "Q", question: "Continue?", options: [] }],
+                }),
+              ),
+            ]
+          : []),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "/compact", options)),
+        compaction,
+        Story.when(Thread.queue(thread, "first")),
+        Story.when(Thread.queue(thread, "second")),
+        Story.reconcile("startup"),
+        compaction,
+        Story.advance("1 second"),
+        Story.reconcile("startup"),
+        compaction,
+        Story.projection(thread, (p) => {
+          assert.lengthOf(
+            p.runs.filter((run) => run.status === "queued" && run.queueHeld),
+            2,
+          );
+        }),
+        ...(answered
+          ? [
+              Story.when(
+                Thread.respond(thread, "ask", {
+                  answers: { q: "Yes" },
+                  createdBy: "user",
+                  creationSource: "web",
+                }),
+              ),
+            ]
+          : []),
+        Story.emit(Provider.turnCompleted(thread)),
+        ...(but.includes("restart cuts")
+          ? [
+              Story.call(Provider.startTurn, { threadId: thread, text: "first" }),
+              Story.reconcile("restart", { abortInFlightCalls: true }),
+              Story.advance("30 minutes"),
+              Story.projection(thread, ({ runs, messages }) => {
+                const queued = runs.filter((run) => run.status === "queued");
+                assert.isTrue(queued.every((run) => run.queueHeld));
+                assert.sameMembers(
+                  queued.map(
+                    (run) => messages.find((message) => message.id === run.userMessageId)?.text,
+                  ),
+                  ["first", "second"],
+                );
+              }),
+            ]
+          : [
+              Story.turnStarts(thread, "first"),
+              Story.emit(Provider.turnCompleted(thread)),
+              Story.turnStarts(thread, "second"),
+            ]),
+      );
+    },
+  );
+
   it.effect("keeps agent follow-ups held through a planned restart when recovery is off", () => {
     const thread = Thread.ref("restart-disabled-queue");
     return noContinueStory(

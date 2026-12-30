@@ -21,6 +21,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2PromptSuggestion,
   type OrchestrationV2RestartCancelledBackgroundWork as Work,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
@@ -99,6 +100,8 @@ import {
   latestStartedRun,
   mergeRestartCancelledBackgroundWork,
   restartContinuationBlocked,
+  rosterTaskOfItem,
+  withRosterTask,
 } from "./RestartBackgroundNote.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -372,7 +375,7 @@ export interface ProviderSessionManagerV2Shape {
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
   /**
    * Holds the session busy for the run's turn while `effect` runs, so a start still waiting on
-   * its checkpoint baseline is not released as idle.
+   * its native fork or checkpoint baseline is not released as idle.
    */
   readonly holdForTurnStart: <A, E, R>(
     input: {
@@ -890,6 +893,21 @@ export const layerWithOptions = (
           if (ready === "update") update = undefined;
         } while ((yield* check) === "retry");
       });
+      const readDelegatedTaskWait = Effect.fn("ProviderSessionManager.readDelegatedTaskWait")(
+        function* (threadId: ThreadId) {
+          const { thread, subagents } = yield* projectionStore.getThreadRecords(
+            threadId,
+            ["subagents"],
+            { subagentStatuses: ACTIVE_SUBAGENT_STATUSES },
+          );
+          const runIds = subagents.flatMap((task) =>
+            task.origin === "app_owned" && task.runId !== null ? [task.runId] : [],
+          );
+          if (runIds.length === 0) return { thread, waiting: false };
+          const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], { runIds });
+          return { thread, waiting: delegatedTaskWillWake({ thread, runs, subagents }) };
+        },
+      );
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
@@ -1084,20 +1102,8 @@ export const layerWithOptions = (
                 const agentEnds = [
                   ...(agentPullRequestEnds.byThread.get(threadId)?.values() ?? []),
                 ];
-                const { thread, subagents } = yield* projectionStore.getThreadRecords(
-                  threadId,
-                  ["subagents"],
-                  { subagentStatuses: ACTIVE_SUBAGENT_STATUSES },
-                );
-                const runIds = subagents.flatMap((task) =>
-                  task.origin === "app_owned" && task.runId !== null ? [task.runId] : [],
-                );
-                if (runIds.length > 0) {
-                  const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
-                    runIds,
-                  });
-                  if (delegatedTaskWillWake({ thread, runs, subagents })) return true;
-                }
+                const { thread, waiting } = yield* readDelegatedTaskWait(threadId);
+                if (waiting) return true;
                 if (thread.archivedAt !== null || thread.deletedAt !== null) return false;
                 const watches = threadPullRequestsOf(thread).flatMap((link) =>
                   link.watch !== undefined &&
@@ -2148,41 +2154,67 @@ export const layerWithOptions = (
           )
             return yield* Effect.fail("Reserved work is still active after cleanup.");
           const aliases = released[0]?.remnants && parentShellAliases(released[0].remnants);
+          const lostTasks = released.flatMap((thread) =>
+            thread.lostTasks.map((task) => ({ task, providerThreadId: thread.providerThreadId })),
+          );
+          const coveredTasks = new Set<OrchestrationV2PendingBackgroundTask>();
+          const lostItemWork = turnItems.flatMap((item) => {
+            const physical = physicalByItem.get(item.id);
+            if (!physical || aliases?.launches.has(item.id)) return [];
+            const providerThreadId = awaitingProviderThreadId(item, runs);
+            const work = verifiedLossWork(
+              item,
+              nativeChildResumeId(item, physical, providerThreadId, released[0]?.sourceTasks),
+            );
+            if (work === undefined || providerThreadId == null) return [];
+            const task = rosterTaskOfItem(
+              item,
+              lostTasks.flatMap((lost) =>
+                lost.providerThreadId === providerThreadId ? [lost.task] : [],
+              ),
+            );
+            let awaitedKeys = isAwaitedWork(work) ? 1 : 0;
+            // A subagent's shell also stands for the subagent that waits on it.
+            if (
+              task !== undefined &&
+              task.parentTaskId === undefined &&
+              !aliases?.tasks.has(task) &&
+              !coveredTasks.has(task)
+            ) {
+              coveredTasks.add(task);
+              if (isAwaitedWork(cancelledRosterTaskWork(task))) awaitedKeys += 1;
+            }
+            return [{ providerThreadId, work: withRosterTask(work, task), awaitedKeys }];
+          });
           const lost = [
-            ...released.flatMap(({ providerThreadId, lostTasks }) =>
-              lostTasks
-                .filter((task) => !aliases?.tasks.has(task))
-                .map((task) => ({ providerThreadId, work: cancelledRosterTaskWork(task) })),
-            ),
-            ...turnItems.flatMap((item) => {
-              const physical = physicalByItem.get(item.id);
-              if (!physical || aliases?.launches.has(item.id)) return [];
-              const providerThreadId = awaitingProviderThreadId(item, runs);
-              const work = verifiedLossWork(
-                item,
-                nativeChildResumeId(item, physical, providerThreadId, released[0]?.sourceTasks),
-              );
-              return work === undefined || providerThreadId == null
-                ? []
-                : [{ providerThreadId, work }];
-            }),
+            ...lostTasks
+              .filter(({ task }) => !aliases?.tasks.has(task) && !coveredTasks.has(task))
+              .map(({ task, providerThreadId }) => {
+                const work = cancelledRosterTaskWork(task);
+                return { providerThreadId, work, awaitedKeys: isAwaitedWork(work) ? 1 : 0 };
+              }),
+            ...lostItemWork,
           ];
-          const workByRun = new Map<RunId, { run: OrchestrationV2Run; work: Array<Work> }>();
-          for (const { providerThreadId, work } of lost) {
+          // The reservation keys a roster task and its turn item apart, while the note lists them once.
+          const workByRun = new Map<
+            RunId,
+            { run: OrchestrationV2Run; work: Array<Work>; awaitedKeys: number }
+          >();
+          for (const { providerThreadId, work, awaitedKeys } of lost) {
             // Release retries may run after another turn started on the same native thread.
             const source = latestStartedRun(released[0]?.sourceRuns ?? runs, providerThreadId);
             const run = runs.find((candidate) => candidate.id === source?.id);
             if (run === undefined) continue;
-            const entry = workByRun.get(run.id) ?? { run, work: [] };
+            const entry = workByRun.get(run.id) ?? { run, work: [], awaitedKeys: 0 };
             entry.work.push(work);
+            entry.awaitedKeys += awaitedKeys;
             workByRun.set(run.id, entry);
           }
           // Native children have their own provider threads but wake the waiting parent.
           // Never clear a reserved roster unless the same transaction can promote its run.
           if (
             monitor &&
-            workByRun.get(monitor.run.id)?.work.filter(isAwaitedWork).length !==
-              monitor.cleanup.workKeys.length
+            workByRun.get(monitor.run.id)?.awaitedKeys !== monitor.cleanup.workKeys.length
           )
             return yield* Effect.fail("The reserved run has incomplete provider loss records.");
           if (workByRun.size === 0) return;
@@ -3066,6 +3098,8 @@ export const layerWithOptions = (
               }),
             ),
           ),
+          // The session has left the live map, so nothing else would finish an interrupted release.
+          Effect.uninterruptible,
         );
 
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
@@ -3114,7 +3148,18 @@ export const layerWithOptions = (
                   Effect.map((child) => child === "awaiting_delivery"),
                 ),
               ),
-            );
+            ) ||
+            // agy resumed in a new process tells the agent that a restart stopped its subagents.
+            // Runtimes without their own idle time still close, so waiting parents free memory.
+            (probedRuntime.idleTimeoutMs !== undefined &&
+              Option.isSome(
+                yield* Effect.findFirst(entry.attachedThreadIds, (threadId) =>
+                  readDelegatedTaskWait(threadId).pipe(
+                    Effect.map(({ waiting }) => waiting),
+                    Effect.orElseSucceed(() => false),
+                  ),
+                ),
+              ));
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
@@ -3177,8 +3222,6 @@ export const layerWithOptions = (
                 cause,
               }),
             ),
-            // The session has left the live map, so a Stop here would leave its process running.
-            Effect.uninterruptible,
           );
         },
       );
@@ -3663,6 +3706,15 @@ export const layerWithOptions = (
             runStatuses: [],
             includeLatestRun: true,
           });
+          // The task record of a child from a linked environment is there, and its result is read
+          // from the projection here, so only its own work decides.
+          if (thread.delegatedFrom != null) {
+            const status = runs.at(-1)?.status;
+            return status === undefined ||
+              (status !== "queued" && !WORKING_RUN_STATUSES.includes(status))
+              ? "ready"
+              : undefined;
+          }
           // Follow-up tasks name their run; the initial task is the node the child forked from.
           const taskId =
             runs.at(-1)?.delegatedTaskId ??

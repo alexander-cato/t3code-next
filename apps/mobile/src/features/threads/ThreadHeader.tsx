@@ -116,6 +116,7 @@ export function ThreadHeader(props: {
       });
     }
     const id = menu.primary;
+    const finish = { title: gt({ context: "verb, thread action" })`Finish`, icon: "checkmark" };
     const action =
       id === "unsnoozeThread"
         ? { title: gt`Wake thread`, icon: "clock" }
@@ -124,8 +125,15 @@ export function ThreadHeader(props: {
               title: gt({ context: "verb, thread action" })`Reopen`,
               icon: "arrow.uturn.backward",
             }
-          : { title: gt({ context: "verb, thread action" })`Finish`, icon: "checkmark" };
+          : finish;
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
+    if (menu.settleSnoozed) {
+      titleMenu.push({
+        id: "settleThread",
+        ...finish,
+        onPress: () => void triage.settleThread(thread),
+      });
+    }
   }
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
