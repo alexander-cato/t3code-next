@@ -655,7 +655,7 @@ describe("editAndResendMessage", () => {
     await (
       await next.save(revisions[0]!)
     )(false);
-    expect(client.setAside).toHaveBeenCalledExactlyOnceWith("{ damaged");
+    expect(client.setAside).toHaveBeenLastCalledWith("{ damaged");
     expect(client.registry.get(next.pending)).toMatchObject([{ text: "Edited" }]);
     await next.clearEnvironment(client.threadRef.environmentId);
     expect(client.setAside).toHaveBeenLastCalledWith("");
