@@ -48,6 +48,7 @@ import {
   ThreadAgentsScreen,
 } from "../features/orchestrators/OrchestratorsScreen.tsx";
 import { ProjectTasksScreen } from "../features/orchestrators/ProjectWork.tsx";
+import { SharedFilesScreen } from "../features/orchestrators/SharedFiles.tsx";
 import { AccessRequestScreen } from "../features/thread/AccessRequestCard.tsx";
 import { LinkedThreadScreen } from "../features/thread/LinkedThreadScreen.tsx";
 import { McpAppScreen } from "../features/thread/McpApp.tsx";
@@ -120,6 +121,13 @@ export function detailScreens(m: MessageResolver) {
         name="ProjectTasks"
         component={ProjectTasksScreen}
         options={{ title: m(msg("Work")) }}
+      />
+      <DetailStack.Screen
+        name="SharedFiles"
+        component={SharedFilesScreen}
+        options={{
+          title: m(msg({ context: "files an orchestrator shares with its agents" })`Shared files`),
+        }}
       />
       <DetailStack.Screen
         name="Thread"

@@ -156,7 +156,7 @@ function LiveMetaElapsed(props: {
   );
 }
 
-function normalizeServerProviders(config: ServerConfig | null | undefined) {
+export function normalizeServerProviders(config: ServerConfig | null | undefined) {
   return (config?.providers ?? []).map((candidate) => {
     const rawConfig = config?.settings.providerInstances[candidate.instanceId]?.config;
     const instanceConfig =

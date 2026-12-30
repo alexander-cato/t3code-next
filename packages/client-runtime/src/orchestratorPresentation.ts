@@ -1428,7 +1428,7 @@ export const ORCHESTRATOR_WORK_LABELS = {
   history: msg("History"),
 };
 
-export const ORCHESTRATOR_PROGRESS_LABELS = {
+const ORCHESTRATOR_PROGRESS_LABELS = {
   queued: STATUS_COPY.queued,
   blocked: msg("Blocked"),
   working: STATUS_COPY.working,
@@ -1453,8 +1453,6 @@ const DELIVERY_LABELS = {
   installed: msg("Installed"),
   confirmed: msg("Confirmed"),
 };
-
-export const PROJECT_TASK_STATES = ProjectTaskState.literals;
 
 const TASK_STATE_COPY = {
   queued: STATUS_COPY.queued,
@@ -1489,7 +1487,7 @@ const TASK_REASON_COPY = {
   agents: STATUS_COPY["agent-wait"],
   merge: STATUS_COPY["merge-wait"],
   workflow: STATUS_COPY["ci-approval"],
-  "turn-ended": STATUS_COPY.complete,
+  "turn-ended": msg("Turn ended"),
   held: msg("Queue paused"),
   "changes-requested": STATUS_COPY["changes-requested"],
   conflicts: STATUS_COPY.conflicts,
@@ -1500,6 +1498,21 @@ const TASK_REASON_COPY = {
   plan: STATUS_COPY.plan,
   draft: STATUS_COPY.draft,
 } as const satisfies Record<NonNullable<ProjectTask["reason"]>, unknown>;
+
+const TASK_CAUSE_COPY = {
+  restart: msg("Restart needs confirmation"),
+  closed: msg("Closed without merging"),
+  cancelled: msg("Cancelled"),
+  interrupted: msg("Interrupted"),
+  "approval-unknown": STATUS_COPY["approval-unknown"],
+} as const;
+
+/** What the task itself reports, or undefined when only its state is known. */
+export function projectTaskCauseLabel({ cause, reason, checksUnreported }: ProjectTask, m: M) {
+  if (cause && Object.hasOwn(TASK_CAUSE_COPY, cause))
+    return m(TASK_CAUSE_COPY[cause as keyof typeof TASK_CAUSE_COPY]);
+  return reason && projectTaskReasonLabel(reason, m, checksUnreported);
+}
 
 export function projectTaskReasonLabel(
   reason: NonNullable<ProjectTask["reason"]>,
@@ -1535,8 +1548,9 @@ export function projectTaskDetails(item: ProjectTask, m: M): readonly string[] {
   ) {
     const wait = item.task.waitFor;
     if (wait === "external" || wait === "approval") parts.push(m(TASK_REASON_COPY[wait]));
-  } else if (item.reason && !(item.reason === "turn-ended" && item.state === "complete")) {
-    parts.push(projectTaskReasonLabel(item.reason, m, item.checksUnreported));
+  } else if (!(item.reason === "turn-ended" && item.state === "complete")) {
+    const cause = projectTaskCauseLabel(item, m);
+    if (cause) parts.push(cause);
   }
   if (item.snoozedUntil && item.state === "snoozed") {
     const at = DateTime.toDate(DateTime.makeUnsafe(item.snoozedUntil));
@@ -1547,19 +1561,6 @@ export function projectTaskDetails(item: ProjectTask, m: M): readonly string[] {
 
 export function orchestratorEvidenceLabel(stage: DeliveryStage, m: M): string {
   return m(DELIVERY_LABELS[stage]);
-}
-
-/** The outcome the user asked for, and how far it has got; `reached` is null once it is met. */
-export function orchestratorDelivery(task: OrchestratorTask, chat: EnvironmentThreadShell, m: M) {
-  const facts = deliveryFacts(task, chat);
-  const outcome = orchestratorEvidenceLabel(task.outcome, m);
-  return {
-    goal: task.target ? m(msg`${{ outcome }} on ${{ target: task.target }}`) : outcome,
-    reached:
-      facts.complete || facts.stage === undefined
-        ? null
-        : orchestratorEvidenceLabel(facts.stage, m),
-  };
 }
 
 export function orchestratorDeliveryLabel(
@@ -1888,6 +1889,7 @@ export function projectWorkPage(
   creations: readonly ProjectWorkCreation[] = [],
   previous?: ProjectWorkReceipts,
   receivedAt?: number,
+  overviewLeads?: readonly EnvironmentOrchestrator[],
 ) {
   const { projectId, state: filter, group, cursor } = input;
   const included = (state: ProjectTaskState) =>
@@ -1905,7 +1907,7 @@ export function projectWorkPage(
     (!page?.nextCursor || !later(key, page.nextCursor)) &&
     (!term || terms.some((value) => value?.toLowerCase().includes(term)));
   const assignments = new Map<ThreadId, OrchestratorTask>();
-  for (const lead of arrangement.orchestrators) {
+  for (const lead of overviewLeads ?? arrangement.orchestrators) {
     if (lead.environmentId !== environmentId || lead.projectId !== projectId) continue;
     for (const agent of lead.agents) if (agent.task) assignments.set(agent.threadId, agent.task);
     if (!page) {
@@ -1917,9 +1919,17 @@ export function projectWorkPage(
         const key = { updatedAt, threadId: entry.threadId };
         const state = launchState(entry);
         if (included(state) && accepts(key, entry.title, lead.title)) {
+          const reason = entry.task?.missingDependency
+            ? "dependency-missing"
+            : entry.task?.waitFor === "approval" || entry.task?.waitFor === "external"
+              ? entry.task.waitFor
+              : entry.task?.dependsOn?.length
+                ? "dependencies"
+                : entry.task?.waitFor;
           rows.set(entry.threadId, {
             ...key,
             state,
+            ...(reason ? { reason } : {}),
             projectId,
             title: entry.title,
             ownerThreadId: lead.threadId,
@@ -2001,7 +2011,7 @@ export function projectWorkPage(
     if (!current && !childRequest && receipt && !newerRun) continue;
     if (current && !current.queuedLaunch) {
       if (childRequest && current.state !== "needs-you") {
-        const { reason: _reason, ...rest } = current;
+        const { reason: _, cause: __, checksUnreported: ___, ...rest } = current;
         if (!included("needs-you")) rows.delete(threadId);
         else rows.set(threadId, { ...rest, state: "needs-you" });
       }
@@ -2103,22 +2113,36 @@ export function projectWorkPage(
       creation: phase,
     });
   }
-  const all = [...rows.values()]
-    .filter((row) => included(row.state))
-    .sort((a, b) => (later(a, b) ? 1 : later(b, a) ? -1 : 0));
-  const items = all.slice(0, 40);
-  const tail = items.at(-1);
-  const nextCursor =
-    tail && all.length > items.length
-      ? { updatedAt: tail.updatedAt, threadId: tail.threadId }
-      : (page?.nextCursor ?? null);
+  const all = [...rows.values()].filter(
+    (row) =>
+      included(row.state) &&
+      (!input.finishedSince || (row.finishedAt && row.finishedAt >= input.finishedSince)) &&
+      (!input.deliveredSince || (row.deliveredAt && row.deliveredAt >= input.deliveredSince)),
+  );
   const acknowledged =
     previous &&
     previous.size === receipts.size &&
     [...receipts].every(([key, receipt]) => previous.get(key) === receipt)
       ? previous
       : receipts;
-  return { items, nextCursor, acknowledged };
+  const result = overviewLeads
+    ? { items: all, nextCursor: page?.nextCursor ?? null }
+    : sliceWorkPage(all, page?.nextCursor ?? null);
+  return { ...result, acknowledged };
+}
+
+/** A live row can move the last server row to the next page. Both clients and the server seek by the same tuple. */
+export function sliceWorkPage(rows: ProjectWorkRow[], cursor: ProjectTaskPage["nextCursor"]) {
+  const all = rows.sort((a, b) => (later(a, b) ? 1 : later(b, a) ? -1 : 0));
+  const items = all.slice(0, 40);
+  const tail = items.at(-1);
+  return {
+    items,
+    nextCursor:
+      tail && all.length > items.length
+        ? { updatedAt: tail.updatedAt, threadId: tail.threadId }
+        : cursor,
+  };
 }
 
 export function matchesOrchestratorWork(
@@ -2198,6 +2222,7 @@ export function orchestratorWorkLabel(item: OrchestratorWorkItem, m: M): string 
 
 export interface WorkWait {
   readonly environmentId: EnvironmentId;
+  readonly waitsOn?: ProjectTask["waitsOn"];
   readonly threadId: ThreadId;
   readonly task: OrchestratorTask | undefined;
 }
@@ -2264,7 +2289,8 @@ export function workDependencyIndex(
       });
     }
   }
-  return { environmentId, nodes, assignments };
+  const unavailable = new Set([...present].filter((id) => !visible.has(id)));
+  return { environmentId, nodes, assignments, unavailable };
 }
 
 type WorkDependencyIndex = ReturnType<typeof workDependencyIndex>;
@@ -2279,6 +2305,8 @@ export function createWorkDependenciesAtom(
   ).pipe(
     Atom.withEquality<WorkDependencyIndex>((before, after) => {
       if (
+        before.unavailable.size !== after.unavailable.size ||
+        [...before.unavailable].some((id) => !after.unavailable.has(id)) ||
         before.assignments.size !== after.assignments.size ||
         before.nodes.size !== after.nodes.size
       )
@@ -2351,8 +2379,32 @@ export function workBranches(
     path: readonly ThreadId[],
   ): WorkBranch[] {
     return ids.map((id): WorkBranch => {
-      const node = nodes.get(id);
       const cycle = id === root.threadId || path.includes(id);
+      const direct =
+        !path.length && root.task?.updatedAt === parent.updatedAt ? root.waitsOn : undefined;
+      const reference = direct?.find((entry) => entry.threadId === id);
+      const node = direct && !reference ? undefined : nodes.get(id);
+      if (
+        !node &&
+        reference &&
+        !cycle &&
+        index.assignments.get(id) !== null &&
+        !index.unavailable.has(id) &&
+        (!reference.ownerThreadId || !index.unavailable.has(reference.ownerThreadId))
+      ) {
+        return {
+          id,
+          title: reference.projectTitle
+            ? `${reference.projectTitle} · ${reference.title}`
+            : reference.title,
+          target: { environmentId: root.environmentId, threadId: reference.ownerThreadId ?? id },
+          state: reference.state,
+          status: projectTaskStateLabel(reference.state, m),
+          launched: !reference.ownerThreadId && parent.launchedDependencies?.includes(id) === true,
+          toggle: null,
+          children: [],
+        };
+      }
       if (!node || cycle) {
         return {
           id,
@@ -2369,13 +2421,14 @@ export function workBranches(
       const chat = node.chat && assignmentChat(node.chat, task);
       const classification = chat && workState(chat, task, true, canWrite);
       const state =
-        classification?.section === "history"
+        reference?.state ??
+        (classification?.section === "history"
           ? "stopped"
           : classification?.section === "ready"
             ? "ready"
-            : (classification?.state ?? (task.missingDependency ? "blocked" : "queued"));
+            : (classification?.state ?? (task.missingDependency ? "blocked" : "queued")));
       const status =
-        chat && classification
+        !reference && chat && classification
           ? orchestratorWorkLabel(
               {
                 ...classification,
@@ -2393,7 +2446,7 @@ export function workBranches(
       const more = [...path, id];
       return {
         id,
-        title,
+        title: reference?.projectTitle ? `${reference.projectTitle} · ${title}` : title,
         target,
         state,
         status,
@@ -2426,7 +2479,7 @@ export function uniqueOrchestratorHistory(
 }
 
 /** Why blocked work stopped, or null when the chat only says that it did. */
-export function orchestratorBlockedReason(item: OrchestratorWorkItem, m: M): string | null {
+function orchestratorBlockedReason(item: OrchestratorWorkItem, m: M): string | null {
   const { chat, task } = item;
   if (task?.missingDependency) {
     // A blocked but readable prerequisite is also marked missing by the server.

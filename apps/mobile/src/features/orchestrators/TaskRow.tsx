@@ -19,6 +19,8 @@ import {
 } from "../../state/orchestrators";
 import { canBeAgent, useSetOrchestratorAgent } from "./useOrchestratorActions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import type { workTaskAction } from "@t3tools/client-runtime/project-work";
+import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import {
   selectWorkDependencies,
   workBranches,
@@ -47,7 +49,7 @@ import {
   type ProjectTask,
   type ProjectTaskState,
 } from "@t3tools/contracts/orchestrators";
-import { useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -55,6 +57,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -136,6 +139,38 @@ export function useUnarchiveTask(environmentId: EnvironmentId, connected: boolea
       confirmText: gt({ context: "verb, swipe action" })`Unarchive`,
       onConfirm: () => void restore(threadId, onRestored),
     });
+}
+
+/** Finishes, reopens or wakes a task's chat. Undefined where this connection can't. */
+export function useSettleTask(environmentId: EnvironmentId, connected: boolean) {
+  const gt = useGT();
+  const m = useMessages();
+  const allowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && connected;
+  const settle = useAtomCommand(threadEnvironment.settle, { reportFailure: false });
+  const unsettle = useAtomCommand(threadEnvironment.unsettle, { reportFailure: false });
+  const unsnooze = useAtomCommand(threadEnvironment.unsnooze, { reportFailure: false });
+  if (!allowed) return undefined;
+  return async (threadId: ThreadId, action: NonNullable<ReturnType<typeof workTaskAction>>) => {
+    void Haptics.selectionAsync();
+    const key = scopedThreadKey(environmentId, threadId);
+    if (action === "reopen") ThreadUndo.invalidate("settle", key);
+    if (action === "wake") ThreadUndo.invalidate("snooze", key);
+    const result =
+      action === "finish"
+        ? await settle({ environmentId, input: { threadId } })
+        : action === "reopen"
+          ? await unsettle({ environmentId, input: { threadId, reason: "user" } })
+          : await unsnooze({ environmentId, input: { threadId, reason: "user" } });
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    Dialog.alert(
+      action === "finish"
+        ? gt`Could not finish thread`
+        : action === "reopen"
+          ? gt`Could not reopen thread`
+          : gt`Could not wake thread`,
+      errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
+    );
+  };
 }
 
 /** Opens what a request needs: its place in the chat, or the pull request whose checks wait. */
@@ -227,7 +262,10 @@ export function WorkDependencies({
                 className="min-h-11 min-w-0 flex-1 flex-row items-start gap-2 py-2 active:opacity-60"
                 disabled={!target}
                 accessibilityRole={target ? "link" : "text"}
-                accessibilityLabel={chatDescription(title, status)}
+                accessibilityLabel={chatDescription(
+                  target ? m(msg`Open prerequisite ${{ title }}`) : title,
+                  status,
+                )}
                 onPress={() => {
                   if (target) (onOpen ?? push)(target);
                 }}

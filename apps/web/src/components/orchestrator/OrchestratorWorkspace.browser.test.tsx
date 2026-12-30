@@ -177,6 +177,7 @@ interface WorkspaceOptions {
   readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
   readonly list?: OrchestratorList;
   readonly taskPage?: RpcAnswer<typeof WS_METHODS.orchestratorsProjectTasks>;
+  readonly overview?: RpcAnswer<typeof WS_METHODS.orchestratorsWorkOverview>;
   readonly threads?: ReadonlyArray<OrchestrationV2ThreadShell>;
   /** The threads whose detail the server has, such as open questions and plans. */
   readonly details?: ReadonlyArray<OrchestrationV2ThreadProjection>;
@@ -191,6 +192,7 @@ async function connectWorkspace({
   projects = [],
   previewOpen,
   taskPage,
+  overview,
   details = [],
   history: historyItems = [],
   scopes,
@@ -236,6 +238,7 @@ async function connectWorkspace({
       [WS_METHODS.orchestratorsSubscribe]: () => list.changes,
       [WS_METHODS.orchestratorsHistory]: history,
       ...(taskPage ? { [WS_METHODS.orchestratorsProjectTasks]: taskPage } : {}),
+      ...(overview ? { [WS_METHODS.orchestratorsWorkOverview]: overview } : {}),
       [WS_METHODS.orchestratorsContext]: context,
       [WS_METHODS.orchestratorsReadFile]: readFile,
       [WS_METHODS.orchestratorsWriteFile]: writeFile,
@@ -452,8 +455,8 @@ describe("OrchestratorWorkspace", () => {
       ),
     );
     const heading = screen.getByRole("list", { name: "Waiting on" });
-    const first = heading.getByRole("link", { name: idleAgent.title });
-    const second = heading.getByRole("link", { name: waitingAgent.title });
+    const first = heading.getByRole("link", { name: `Open prerequisite ${idleAgent.title}` });
+    const second = heading.getByRole("link", { name: `Open prerequisite ${waitingAgent.title}` });
     await userEvent.click(screen.getByRole("button", { name: /^Waiting 2/ }));
     await userEvent.click(screen.getByRole("button", { name: /Delayed/ }));
     await expect.element(heading).not.toBeInTheDocument();
@@ -587,7 +590,7 @@ describe("OrchestratorWorkspace", () => {
   );
 
   it("answers a decision once beside the task it names, with a separate approval in project Work", async () => {
-    await page.viewport(1280, 1200);
+    await page.viewport(700, 1200);
     const owner = makeOwner();
     const question = hostAsking(1);
     const taskPage = Effect.succeed({
@@ -621,7 +624,7 @@ describe("OrchestratorWorkspace", () => {
     );
     const questionHeading = screen.getByRole("heading", { name: "Release now?" });
     await expect.element(questionHeading).toBeVisible();
-    const needs = screen.getByRole("region", { name: "Needs your answer" });
+    const needs = screen.getByRole("region", { name: "Needs you" });
     await expect
       .element(needs.getByRole("button", { name: new RegExp(idleAgent.title) }))
       .toBeVisible();
@@ -655,6 +658,19 @@ describe("OrchestratorWorkspace", () => {
     await expect.element(needs.getByRole("alert")).toBeVisible();
     await userEvent.click(needs.getByRole("button", { name: "Write a reply" }));
     await userEvent.fill(needs.getByRole("textbox", { name: "Your reply" }), "After review");
+    await page.viewport(1024, 1200);
+    await userEvent.click(needs.getByRole("button", { name: new RegExp(idleAgent.title) }));
+    const pane = screen.getByRole("article", { name: idleAgent.title });
+    await expect
+      .element(pane.getByRole("textbox", { name: "Your reply" }))
+      .toHaveValue("After review");
+    await expect
+      .element(pane.getByRole("button", { name: `Finish ${idleAgent.title}` }))
+      .not.toBeInTheDocument();
+    await page.viewport(340, 1200);
+    await expect
+      .element(needs.getByRole("textbox", { name: "Your reply" }))
+      .toHaveValue("After review");
     await userEvent.click(needs.getByRole("button", { name: "Send", exact: true }));
     await userEvent.click(approve);
     await expect.element(approve).toBeDisabled();
@@ -1511,6 +1527,122 @@ describe("OrchestratorWorkspace", () => {
     );
   });
 
+  it("pages and searches Global Work, retries errors and opens the selected worker and PR directly", async () => {
+    await page.viewport(1024, 800);
+    const owner = makeOwner("orchestrator");
+    const global = {
+      ...owner,
+      threadId: globalThreadId,
+      agents: [],
+      agentLimit: 6,
+      workOverview: true as const,
+    };
+    const updatedAt = owner.createdAt;
+    const pullRequest = {
+      host: "example.com",
+      repository: "acme/docs",
+      number: 411,
+      url: "https://example.com/acme/docs/pull/411",
+    };
+    const row = {
+      threadId: idleAgent.id,
+      projectId,
+      ownerThreadId: owner.threadId,
+      title: idleAgent.title,
+      updatedAt,
+      state: "working" as const,
+      stage: "testing",
+      pullRequest,
+    };
+    const later = {
+      ...row,
+      title: "Fix a failed check",
+      threadId: ThreadId.make("later"),
+      state: "blocked" as const,
+      reason: "checks-failed" as const,
+    };
+    const cursor = { threadId: row.threadId, updatedAt };
+    const projects = [{ projectId, shipped: 1 }];
+    let failed = false;
+    let open = true;
+    const overview = vi.fn<RpcAnswer<typeof WS_METHODS.orchestratorsWorkOverview>>((input) => {
+      if (!failed) {
+        failed = true;
+        return Effect.fail(new OrchestratorError({ message: "Work load failed" }));
+      }
+      if (input.deliveredSince || input.finishedSince)
+        return Effect.succeed({
+          projects,
+          items: [
+            {
+              ...row,
+              title: "Published docs",
+              delivery: "merged",
+              state: "complete",
+              deliveredAt: input.shippedSince,
+              finishedAt: input.shippedSince,
+            },
+          ],
+          nextCursor: null,
+        });
+      if (!open)
+        return Effect.succeed({
+          projects: [{ projectId, shipped: 0 }],
+          items: [],
+          nextCursor: null,
+        });
+      return Effect.succeed(
+        input.query || input.cursor
+          ? { projects, items: [later], nextCursor: null }
+          : { projects, items: [row], nextCursor: cursor },
+      );
+    });
+    await using workspace = await connectWorkspace({
+      list: { global, orchestrators: [owner] },
+      threads: [host, threadShell({ id: globalThreadId, projectId }), idleAgent],
+      overview,
+    });
+    const ref = scopeThreadRef(workspace.environmentId, globalThreadId);
+    await using screen = await render(inApp(<OrchestratorPanel threadRef={ref} />));
+    await expect.element(screen.getByRole("alert").getByText("Work load failed")).toBeVisible();
+    await expect.element(screen.getByText("Nothing needs you")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await expect.element(screen.getByRole("button", { name: "Next page" })).toBeEnabled();
+    const worker = screen.getByRole("button", { name: `Open chat for ${idleAgent.title}` });
+    await expect.element(worker).toBeVisible();
+    useRightPanelStore.getState().open(ref, "hub");
+    await userEvent.click(worker);
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, ref),
+    ).toMatchObject({ kind: "thread", threadId: idleAgent.id });
+    await userEvent.click(screen.getByRole("button", { name: "Open pull request #411" }));
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, ref),
+    ).toMatchObject({ number: 411, repository: "acme/docs" });
+    await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await expect.element(screen.getByRole("button", { name: /Fix a failed check/ })).toBeVisible();
+    expect(overview.mock.calls.at(-1)?.[0].cursor).toEqual(cursor);
+    await userEvent.click(screen.getByRole("button", { name: "Search tasks" }));
+    await userEvent.fill(screen.getByRole("searchbox", { name: "Search tasks" }), "failed");
+    await vi.waitFor(() => expect(overview.mock.calls.at(-1)?.[0].query).toBe("failed"));
+    expect(overview.mock.calls.at(-1)?.[0].cursor).toBeUndefined();
+    await userEvent.click(screen.getByRole("button", { name: "1 shipped today" }));
+    await expect.element(screen.getByRole("article", { name: "Published docs" })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Back to Work" }));
+    await userEvent.click(screen.getByRole("button", { name: "Finished today" }));
+    await vi.waitFor(() => expect(overview.mock.calls.at(-1)?.[0].finishedSince).toBeTruthy());
+    open = false;
+    await userEvent.click(screen.getByRole("button", { name: "Back to Work" }));
+    await expect.element(screen.getByText("No tasks yet")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Finished today" }));
+    await expect.element(screen.getByRole("article", { name: "Published docs" })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Work options" }));
+    await expect.element(page.getByRole("menuitem", { name: /Shared files/ })).toBeVisible();
+    await expect
+      .element(page.getByRole("group", { name: "Agents at once" }))
+      .not.toBeInTheDocument();
+  });
+
   it("keeps global work in one environment and gives live chats precedence over archived history", async () => {
     await page.viewport(1280, 800);
     const owner = makeOwner();
@@ -1620,9 +1752,10 @@ describe("OrchestratorWorkspace", () => {
     const globalRef = scopeThreadRef(environmentId, globalThreadId);
     await using screen = await render(inApp(<OrchestratorPanel threadRef={globalRef} />));
     await expect
-      .element(screen.getByRole("region", { name: "Inbox" }).getByText(waitingAgent.title))
+      .element(screen.getByRole("region", { name: "Needs you" }).getByText(waitingAgent.title))
       .toBeVisible();
     await expect.element(screen.getByText("Remote approval")).not.toBeInTheDocument();
+    await expect.element(screen.getByText(/Update the server to see all work/)).toBeVisible();
     expect(workspace.history).not.toHaveBeenCalled();
     const openWorker = async () => {
       useRightPanelStore.getState().open(globalRef, "hub");
@@ -1632,9 +1765,8 @@ describe("OrchestratorWorkspace", () => {
       ).toMatchObject({ kind: "thread", threadId: shipped.id });
       expect(screen.router?.state.location.pathname).toBe("/");
     };
-    await expect.element(screen.getByText("Waiting on", { exact: true })).toBeVisible();
-    await openWorker();
-    await userEvent.click(screen.getByText("History", { exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Work options" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Finished work and history" }));
     await expect.element(screen.getByText("Install build")).toBeVisible();
     await openWorker();
     await expect.element(screen.getByText("Old title")).not.toBeInTheDocument();
@@ -1775,7 +1907,8 @@ describe("OrchestratorWorkspace", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Open Work" }));
     await expect.element(screen.getByText(otherProjectChat.title)).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Context" }));
+    await userEvent.click(screen.getByRole("button", { name: "Work options" }));
+    await userEvent.click(page.getByRole("menuitem", { name: /Shared files/ }));
     await userEvent.click(screen.getByRole("button", { name: /notes\.md/i }));
     await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     const editor = screen.getByRole("textbox", { name: "notes.md" });
@@ -1790,16 +1923,18 @@ describe("OrchestratorWorkspace", () => {
     await userEvent.click(page.getByRole("button", { name: "All chats" }));
     await expect.element(screen.getByText(otherProjectChat.title)).toBeVisible();
 
-    await userEvent.click(screen.getByRole("button", { name: "Context" }));
+    await userEvent.click(screen.getByRole("button", { name: "Work options" }));
+    await userEvent.click(page.getByRole("menuitem", { name: /Shared files/ }));
     await expect.element(editor).toHaveValue("Keep this draft");
 
     const save = pendingAnswer<{ readonly version: string }, OrchestratorError>();
     workspace.writeFile.mockReturnValueOnce(save.answer);
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    await userEvent.click(screen.getByRole("button", { name: "Work", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Back to Work" }));
     await expect.element(editor).not.toBeInTheDocument();
     save.settle(Effect.fail(new OrchestratorError({ message: "Write failed" })));
-    await userEvent.click(screen.getByRole("button", { name: "Context" }));
+    await userEvent.click(screen.getByRole("button", { name: "Work options" }));
+    await userEvent.click(page.getByRole("menuitem", { name: /Shared files/ }));
     await expect
       .element(screen.getByRole("alert").getByText("Write failed", { exact: true }))
       .toBeVisible();

@@ -55,10 +55,16 @@ export const orchestratorEnvironment = createOrchestratorEnvironmentAtoms(connec
 
 /** Every open request in a project, with the tasks each is about. */
 export const projectPromptsAtom = createProjectPromptsAtom({
+  arrangementAtom: orchestratorEnvironment.arrangementAtom,
+  workAtom: orchestratorEnvironment.workAtom,
   projectStandingsAtom: orchestratorEnvironment.projectStandingsAtom,
   quietThreadShellAtom: environmentThreadShells.quietThreadShellAtom,
   requestRowsAtom: orchestratorRequestRowsAtom,
 });
+
+export function useEnvironmentPrompts(environmentId: EnvironmentId, canWrite: boolean) {
+  return useAtomValue(projectPromptsAtom({ environmentId }, canWrite));
+}
 
 /** By `projectStandingKey`. */
 export function useProjectStandings(): ReadonlyMap<string, ProjectStanding> {

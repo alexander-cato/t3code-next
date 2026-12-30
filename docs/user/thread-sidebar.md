@@ -186,7 +186,7 @@ Each thread has a note and a list of pinned messages, kept on the machine that r
 
 ## Inbox and daily recaps
 
-**Inbox** in the sidebar or command palette lists requests that need your input across connected machines. Open **Global orchestrator** for one environment’s work in progress, ready items and history. Choose **Project tasks** from a project’s menu to search its current, snoozed and past work together.
+**Inbox** in the sidebar or command palette lists requests that need your input across connected machines. Open **Global orchestrator** for one environment’s work in every project and its history. Choose **Project tasks** from a project’s menu to search its current, snoozed and past work together.
 
 Open **Recaps** and click **Save today's recap** to keep a summary of the day's threads on each machine. Saving again the same day updates that day's recap.
 
