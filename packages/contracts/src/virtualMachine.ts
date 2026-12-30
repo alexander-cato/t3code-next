@@ -19,6 +19,8 @@ export type VirtualMachineInventoryTarget = typeof VirtualMachineInventoryTarget
 export const VirtualMachinePolicyInput = Schema.Struct({
   ...VirtualMachineInventoryTarget.fields,
   policy: Schema.Literals(["keep", "template", "temporary"]),
+  // With "keep": clear the leftover record only if the server confirms that the files are missing.
+  filesMissing: Schema.optionalKey(Schema.Boolean),
 });
 export type VirtualMachinePolicyInput = typeof VirtualMachinePolicyInput.Type;
 
@@ -31,9 +33,10 @@ export type VirtualMachineSavedPolicy = typeof VirtualMachineSavedPolicy.Type;
 
 const VirtualMachinePolicyState = Schema.Struct({
   ...VirtualMachineSavedPolicy.fields,
-  // Set only when no VM with this name is left in Lume. "not-found" means it was renamed, or a
-  // rename could not be ruled out. An absent value says nothing about the files.
-  files: Schema.optionalKey(Schema.Literals(["gone", "not-found"])),
+  // Set only when a complete listing proved it. "gone" and "not-found" mean that no VM with this
+  // name is left in Lume; with "not-found" it was renamed, or a rename could not be ruled out.
+  // "unverified" means that the VM has another disk than the saved one. Absent means no known issue.
+  issue: Schema.optionalKey(Schema.Literals(["gone", "not-found", "unverified"])),
 });
 
 export const VIRTUAL_MACHINE_RETENTION_DAYS = 7;
@@ -142,16 +145,11 @@ export const VirtualMachineState = Schema.Struct({
 });
 export type VirtualMachineState = typeof VirtualMachineState.Type;
 
-/** Saved records that match no VM the server could verify, including any whose files are gone. */
-export const unverifiedVirtualMachinePolicies = (state: VirtualMachineState) =>
-  (state.policies ?? []).filter(
-    (policy) =>
-      !state.enabled ||
-      !state.available ||
-      !state.inventory?.some(
-        (entry) => entry.name === policy.name && entry.identity === policy.identity,
-      ),
-  );
+export type VirtualMachinePolicyState = typeof VirtualMachinePolicyState.Type;
+
+/** Whether Lume has no VM left for this record. */
+export const isVirtualMachineRecordLeftover = ({ issue }: VirtualMachinePolicyState) =>
+  issue === "gone" || issue === "not-found";
 
 /** Cua keeps listing a VM after Lume deletes it, so a listed VM can have nothing to open. */
 export const isVirtualMachineMissing = (
@@ -159,7 +157,8 @@ export const isVirtualMachineMissing = (
   name: string,
 ) =>
   state.policies?.some(
-    (policy) => policy.files !== undefined && policy.name.toLowerCase() === name.toLowerCase(),
+    (policy) =>
+      isVirtualMachineRecordLeftover(policy) && policy.name.toLowerCase() === name.toLowerCase(),
   ) === true;
 
 export const VirtualMachineViewer = Schema.Struct({
@@ -357,6 +356,8 @@ export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>
   override get message(): string {
     switch (this.reason) {
       case "disabled":
+        if (this.operation === "remove-record")
+          return "Nothing was removed. CCode can't check whether this VM's files are gone while virtual machines are off. Turn them on and try again.";
         return "Enable virtual machines in the Virtual machine panel first.";
       case "unavailable":
         return "Virtual machines require an Apple silicon Mac with Lume and Cua installed.";
@@ -397,6 +398,8 @@ export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>
           return "Shut this VM down in Lume first. CCode gives the guest its access token when it starts the VM.";
         return "Suspend the source VM before cloning it. A clone copies the source's disk, which must not change during the copy.";
       case "inventory-changed":
+        if (this.operation === "remove-record")
+          return "Nothing was removed. CCode couldn't confirm that this VM's files are gone. Refresh the VM list and try again.";
         return "Lume could not verify the same unique VM. Refresh the VM list and select it again.";
       case "protected":
         if (this.operation === "release-unverified")

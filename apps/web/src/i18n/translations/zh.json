@@ -13010,6 +13010,7 @@
   "248899142b12d3ba": "Lume 中已没有此名称的虚拟机。它已被删除或重命名。",
   "5bc1daf92fa8ff4d": "CCode 无法确认这是同一台虚拟机，因此不会自动删除它。",
   "e374b6fdb1a03a06": "CCode 无法确认这是您标记为模板的虚拟机。",
+  "b38e11e2a65b2132": "CCode 目前无法检查此虚拟机。",
   "799b89acfdbe7ed3": "Clone a virtual machine",
   "c25ffb1bfcdc3a1b": "Template",
   "c88488818c0f58c1": "Source VM",

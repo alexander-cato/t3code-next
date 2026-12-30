@@ -14050,6 +14050,7 @@
   "248899142b12d3ba": "この名前の VM は Lume にありません。削除されたか、名前が変更されました。",
   "5bc1daf92fa8ff4d": "同じ VM であることを CCode が確認できないため、自動では削除しません。",
   "e374b6fdb1a03a06": "テンプレートに指定した VM であることを CCode が確認できません。",
+  "b38e11e2a65b2132": "CCode は現在この VM を確認できません。",
   "799b89acfdbe7ed3": "Clone a virtual machine",
   "c25ffb1bfcdc3a1b": "Template",
   "c88488818c0f58c1": "Source VM",

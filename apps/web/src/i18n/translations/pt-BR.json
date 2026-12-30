@@ -13942,6 +13942,7 @@
   "248899142b12d3ba": "Não há mais uma VM com este nome no Lume. Ela foi excluída ou renomeada.",
   "5bc1daf92fa8ff4d": "O CCode não consegue confirmar que esta é a mesma VM, então não a excluirá automaticamente.",
   "e374b6fdb1a03a06": "O CCode não consegue confirmar que esta é a VM que você marcou como modelo.",
+  "b38e11e2a65b2132": "O CCode não consegue verificar esta VM no momento.",
   "799b89acfdbe7ed3": "Clone a virtual machine",
   "c25ffb1bfcdc3a1b": "Template",
   "c88488818c0f58c1": "Source VM",

@@ -508,7 +508,7 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
               name: "deleted-copy",
               identity: "c".repeat(64),
               policy: "temporary",
-              files: "gone",
+              issue: "gone",
             },
           ],
         }),

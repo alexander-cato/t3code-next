@@ -54,8 +54,10 @@ volume on restart, which would make every saved record unverifiable. APFS does
 not reuse inode numbers, so a VM deleted and recreated under the same name gets a
 new identity. Clones inherit their source's creation time, so it cannot tell
 them apart on its own. Records saved with a device number are rewritten while
-that number still matches, without their release state. One that no longer
-matches stays unverified until the user resolves it. CCode offers
+that number still matches. A copy loses its release state and a discovered VM
+loses its cleanup schedule, because Devices may have promised to keep a VM whose
+number did not match until then. One that no longer matches stays unverified until
+the user resolves it. CCode offers
 template, clone and cleanup actions when it can verify the disk in the standard
 `~/.lume` directory. Lume prints its storage paths without escaping, so CCode
 requires the standard home to be the only configured store. It uses Lume's
@@ -83,7 +85,11 @@ and no remaining disk has the saved identity, which would mean a rename. Any
 error means unknown and keeps the record. Cua's list is no evidence either way,
 since it repeats registrations. Only the user can clear the record of a renamed
 VM, or one saved with an outdated device number, which cannot rule out a rename.
-Agents can see these records and cannot clear them.
+Agents can see these records and cannot clear them. The user's removal repeats the
+check and changes nothing when the answer is unknown. Clients must show only the
+problems the server publishes, never infer one from a missing inventory entry,
+because a failed listing leaves the inventory empty. A `~/.lume` whose volume is
+not mounted looks like an empty store. That can clear records, never a VM.
 
 Lume has no atomic compare-and-delete operation or
 outside workflow ownership, so keep a copy before using it outside CCode.

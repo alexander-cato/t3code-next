@@ -13459,6 +13459,7 @@
   "248899142b12d3ba": "No VM with this name is left in Lume. It was deleted or renamed.",
   "5bc1daf92fa8ff4d": "CCode can't confirm this is the same VM, so it won't delete it automatically.",
   "e374b6fdb1a03a06": "CCode can't confirm this is the VM you marked as a template.",
+  "b38e11e2a65b2132": "CCode can't check this VM right now.",
   "799b89acfdbe7ed3": "Clone a virtual machine",
   "c25ffb1bfcdc3a1b": "Template",
   "c88488818c0f58c1": "Source VM",

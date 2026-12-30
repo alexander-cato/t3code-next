@@ -31,7 +31,7 @@ import {
   ResourceToolkit,
 } from "./tools.ts";
 import {
-  unverifiedVirtualMachinePolicies,
+  isVirtualMachineRecordLeftover,
   VirtualMachineError,
   type VirtualMachineGuest,
 } from "@t3tools/contracts/virtualMachine";
@@ -388,12 +388,18 @@ const listVirtualMachines = Effect.fn("handlers.listVirtualMachines")(function* 
     ? yield* vms.hostInventory.pipe(Effect.orElseSucceed(() => undefined))
     : undefined;
   const needsAttention = state.enabled
-    ? unverifiedVirtualMachinePolicies(state).map(({ name, files }) => ({
-        name,
-        reason: files
-          ? "No VM with this name is left in Lume, so it cannot be opened or reused. Only the user can clear its record, with Remove record in Devices."
-          : "CCode cannot confirm this is the VM it saved, so it may refuse to open, reuse or delete it. Only the user can resolve this, with Keep VM or Remove template designation in Devices.",
-      }))
+    ? (state.policies ?? []).flatMap((policy) =>
+        policy.issue
+          ? [
+              {
+                name: policy.name,
+                reason: isVirtualMachineRecordLeftover(policy)
+                  ? "No VM with this name is left in Lume, so it cannot be opened or reused. Only the user can clear its record, with Remove record in Devices."
+                  : "CCode cannot confirm this is the VM it saved, so it may refuse to open, reuse or delete it. Only the user can resolve this, with Keep VM or Remove template designation in Devices.",
+              },
+            ]
+          : [],
+      )
     : [];
   return {
     enabled: state.enabled,

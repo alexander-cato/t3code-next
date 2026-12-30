@@ -59,6 +59,7 @@ import {
   type VirtualMachineJobResult,
   type VirtualMachineOpenInput,
   type VirtualMachineOpenRequest,
+  type VirtualMachinePolicyState,
   type VirtualMachineScreenshot,
   type VirtualMachineState,
   type VirtualMachineViewer,
@@ -128,17 +129,17 @@ type SavedPolicy = typeof SavedPolicy.Type;
 type Provisioned = NonNullable<SavedPolicy["provisioned"]>;
 const cleanupDeadline = (policy?: SavedPolicy) =>
   policy?.provisioned?.cleanupAfter ?? policy?.cleanupAfter;
-type MissingFiles = NonNullable<NonNullable<VirtualMachineState["policies"]>[number]["files"]>;
+type PolicyIssue = NonNullable<VirtualMachinePolicyState["issue"]>;
 const publicPolicies = (
   entries: ReadonlyArray<SavedPolicy>,
-  missing: ReadonlyMap<string, MissingFiles>,
+  issues: ReadonlyMap<string, PolicyIssue>,
 ) =>
   entries.map(({ provisioned, stableIdentity: _stable, ...entry }) => {
-    const files = missing.get(entry.identity);
+    const issue = issues.get(entry.identity);
     return {
       ...entry,
       ...(provisioned ? { cleanupAfter: provisioned.cleanupAfter } : {}),
-      ...(files ? { files } : {}),
+      ...(issue ? { issue } : {}),
     };
   });
 const PolicyRegistry = Schema.fromJsonString(Schema.Array(SavedPolicy));
@@ -517,7 +518,7 @@ const make = Effect.gen(function* () {
   );
   let policies = Option.getOrElse(savedPolicies, (): ReadonlyArray<SavedPolicy> => []);
   // Display only. Anything that acts on missing files checks again under the configuration lock.
-  let missingFiles: ReadonlyMap<string, MissingFiles> = new Map();
+  let policyIssues: ReadonlyMap<string, PolicyIssue> = new Map();
   const requirePolicyRegistry = Option.isSome(savedPolicies)
     ? Effect.void
     : Effect.fail(new VirtualMachineError({ operation: "inventory-policy", reason: "storage" }));
@@ -543,7 +544,7 @@ const make = Effect.gen(function* () {
     inventoryRevision++;
     yield* publish((value) => ({
       ...value,
-      policies: publicPolicies(policies, missingFiles),
+      policies: publicPolicies(policies, policyIssues),
       ...(value.inventory
         ? {
             inventory: value.inventory.map(({ cleanupAfter: _previous, ...entry }) => {
@@ -611,7 +612,7 @@ const make = Effect.gen(function* () {
     available: false,
     unavailableReason: null,
     hostName,
-    policies: publicPolicies(policies, missingFiles),
+    policies: publicPolicies(policies, policyIssues),
     machines: [],
     sessions: [],
     closedSessions: [],
@@ -998,11 +999,17 @@ const make = Effect.gen(function* () {
       described = yield* describeInventory(snapshot.value, machines);
     }
     const details = described?.entries ?? [];
-    const missing = new Map<string, MissingFiles>();
-    if (Option.isSome(snapshot))
+    // Without a complete listing nothing is known, so no record is reported as a problem.
+    const issues = new Map<string, PolicyIssue>();
+    if (Option.isSome(snapshot) && described)
       for (const policy of policies) {
-        const files = yield* findMissingFiles(policy, snapshot.value.hosts, described?.storage);
-        if (files) missing.set(policy.identity, files);
+        const disk = described.disks.find((entry) => entry.name === policy.name);
+        const issue = disk
+          ? [disk.identity, disk.legacyIdentity].includes(policy.identity)
+            ? undefined
+            : "unverified"
+          : yield* findMissingFiles(policy, snapshot.value.hosts, described.storage);
+        if (issue) issues.set(policy.identity, issue);
       }
     return yield* publish((value) => {
       if (revision !== inventoryRevision) return value;
@@ -1038,8 +1045,8 @@ const make = Effect.gen(function* () {
               .toSorted((a, b) => a.name.localeCompare(b.name));
           },
         });
-        missingFiles = missing;
-        const saved = publicPolicies(policies, missing);
+        policyIssues = issues;
+        const saved = publicPolicies(policies, issues);
         if (
           !sameEntries(value.external ?? [], external) ||
           !NodeUtil.isDeepStrictEqual(value.inventory ?? [], details) ||
@@ -1330,7 +1337,11 @@ const make = Effect.gen(function* () {
     },
     Effect.orElseSucceed(() => undefined),
   );
-  /** Rewrites records saved with a device number while that number still matches their disk. */
+  /**
+   * Rewrites records saved with a device number while that number still matches their disk. A record
+   * that authorized a deletion loses that: it may have been shown as unverified until now, with a
+   * promise that CCode won't delete the VM.
+   */
   const updateIdentities = Effect.fn("VirtualMachineService.updateIdentities")(function* (
     disks: ReadonlyArray<{
       readonly name: string;
@@ -1338,7 +1349,7 @@ const make = Effect.gen(function* () {
       readonly legacyIdentity: string;
     }>,
   ) {
-    const update = (entry: SavedPolicy): SavedPolicy => {
+    const update = (entry: SavedPolicy): SavedPolicy | undefined => {
       const { provisioned } = entry;
       const base = disks.find((disk) => provisioned?.source.startsWith(`${disk.legacyIdentity}:`));
       const next =
@@ -1367,8 +1378,11 @@ const make = Effect.gen(function* () {
         )
       )
         return next;
-      if (disk.identity === entry.identity || !next.provisioned)
-        return { ...next, identity: disk.identity, stableIdentity: true };
+      if (disk.identity === entry.identity) return { ...next, stableIdentity: true };
+      if (!next.provisioned)
+        return entry.policy === "temporary"
+          ? undefined
+          : { ...next, identity: disk.identity, stableIdentity: true };
       // The saved release was hashed with the old identity. Without it this VM is only ever kept.
       const { releasedState: _released, ...lease } = next.provisioned;
       return { ...next, identity: disk.identity, stableIdentity: true, provisioned: lease };
@@ -1386,7 +1400,9 @@ const make = Effect.gen(function* () {
             const lease = next[index]?.provisioned;
             if (reserved !== undefined && lease) reservedUntil.set(lease, reserved);
           }
-          return Effect.uninterruptible(writePolicies(next)).pipe(Effect.as(true));
+          return Effect.uninterruptible(
+            writePolicies(next.filter((entry) => entry !== undefined)),
+          ).pipe(Effect.as(true));
         }),
       ),
     ).pipe(
@@ -1867,6 +1883,13 @@ const make = Effect.gen(function* () {
       if (!kept) return;
       const managed = temporaryPolicy(input.name);
       const missing = yield* verifyMissingFiles(kept);
+      if (input.filesMissing && !missing) {
+        yield* list(true).pipe(Effect.ignore);
+        return yield* new VirtualMachineError({
+          operation: "remove-record",
+          reason: (yield* Ref.get(state)).enabled ? "inventory-changed" : "disabled",
+        });
+      }
       yield* clearRecord(kept, missing !== undefined);
       if (managed || missing) yield* list(true).pipe(Effect.ignore);
       return;
@@ -1882,8 +1905,12 @@ const make = Effect.gen(function* () {
           hasOutdatedTemplate(input.name)))
     )
       return yield* new VirtualMachineError({ operation: "set-policy", reason: "protected" });
+    // This also replaces a schedule saved for an earlier disk with this name.
     const next = policies.filter(
-      (entry) => entry.name !== input.name || entry.identity !== input.identity,
+      (entry) =>
+        entry.name !== input.name ||
+        (entry.identity !== input.identity &&
+          (entry.policy === "template" || entry.provisioned !== undefined)),
     );
     if (input.policy === "template") {
       next.push({

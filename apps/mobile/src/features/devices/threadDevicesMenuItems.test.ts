@@ -16,7 +16,7 @@ const virtualMachines: VirtualMachineState = {
     { name: "new-mac", status: "running" },
     { name: "deleted-mac", status: "stopped" },
   ],
-  policies: [{ name: "deleted-mac", identity: "a".repeat(64), policy: "temporary", files: "gone" }],
+  policies: [{ name: "deleted-mac", identity: "a".repeat(64), policy: "temporary", issue: "gone" }],
   sessions: [{ name: "open-mac", threadId }],
   operations: [{ name: "new-mac", status: "creating", error: null }],
 };

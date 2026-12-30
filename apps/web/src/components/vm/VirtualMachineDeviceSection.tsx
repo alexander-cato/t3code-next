@@ -5,11 +5,12 @@ import {
   TEMPORARY_VM_HOURS,
   VirtualMachineError,
   VirtualMachineName,
-  unverifiedVirtualMachinePolicies,
+  isVirtualMachineRecordLeftover,
   type VirtualMachineProvisionInput,
   type VirtualMachineInventoryEntry,
   type VirtualMachineInventoryTarget,
   type VirtualMachinePolicyInput,
+  type VirtualMachinePolicyState,
 } from "@t3tools/contracts/virtualMachine";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -419,17 +420,26 @@ export function VirtualMachineDeviceSection(props: {
   };
   const external = state.external ?? [];
   const inventory = new Map((state.inventory ?? []).map((entry) => [entry.name, entry]));
-  const unverified = unverifiedVirtualMachinePolicies(state);
+  const policies = state.policies ?? [];
+  const isVerified = (policy: VirtualMachinePolicyState) =>
+    inventory.get(policy.name)?.identity === policy.identity;
   const runningNames = new Set(
     state.machines.filter(isRunningVirtualMachine).map((machine) => machine.name),
   );
   // A running VM stays in its usual row, where it can be opened and suspended.
-  const attention = unverified.filter((policy) => policy.files || !runningNames.has(policy.name));
+  const attention = policies.filter(
+    (policy) =>
+      isVirtualMachineRecordLeftover(policy) ||
+      (policy.issue === "unverified" && !runningNames.has(policy.name)),
+  );
   // These can't be opened until their record is resolved. Unverified templates and discovered VMs
   // can, so they keep their usual row too.
   const blockedNames = new Set(
     attention
-      .filter((policy) => policy.files || (canSetPolicy && policy.policy === "temporary"))
+      .filter(
+        (policy) =>
+          isVirtualMachineRecordLeftover(policy) || (canSetPolicy && policy.policy === "temporary"),
+      )
       .map((policy) => policy.name.toLowerCase()),
   );
   const templateNames = new Set(
@@ -503,14 +513,17 @@ export function VirtualMachineDeviceSection(props: {
       });
   };
   const applyInventoryAction = async (selected: InventoryAction) => {
-    const { action, name, identity } = selected;
+    const { action, name, identity, filesMissing } = selected;
     if (busy !== null || (action === "delete" ? !canRemoveExternal : !canSetPolicy)) return;
     setInventoryAction(null);
     if (action === "delete") {
       await run(name, () => removeExternal({ environmentId, input: { name, identity } }));
     } else {
       await run(name, () =>
-        setPolicy({ environmentId, input: { name, identity, policy: action } }),
+        setPolicy({
+          environmentId,
+          input: { name, identity, policy: action, ...(filesMissing ? { filesMissing } : {}) },
+        }),
       );
     }
   };
@@ -534,6 +547,56 @@ export function VirtualMachineDeviceSection(props: {
         Number(isRunningVirtualMachine(b)) - Number(isRunningVirtualMachine(a)) ||
         a.name.localeCompare(b.name),
     );
+  const shownNames = new Set(machines.map((machine) => machine.name));
+  // Without a verified match or a usual row, this is the only place to cancel a saved record.
+  const unknown = policies.filter(
+    (policy) =>
+      !policy.issue &&
+      (!state.enabled ||
+        !state.available ||
+        (!isVerified(policy) &&
+          !shownNames.has(policy.name) &&
+          !state.operations.some(
+            (operation) => operation.name === policy.name && operation.status === "creating",
+          ))),
+  );
+  const renderRecord = (policy: VirtualMachinePolicyState) => (
+    <div key={policy.identity} className="flex items-center gap-3 px-3 py-3">
+      <span className="grid size-8 shrink-0 place-items-center rounded-md border border-border/60">
+        <CircleAlert className="size-4" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="break-words text-sm font-medium text-foreground">{policy.name}</p>
+        <p className="text-xs text-muted-foreground">
+          {policy.issue === "gone"
+            ? gt`Files are gone. This is a leftover record.`
+            : policy.issue === "not-found"
+              ? gt`No VM with this name is left in Lume. It was deleted or renamed.`
+              : policy.issue === undefined
+                ? gt`CCode can't check this VM right now.`
+                : policy.policy === "temporary"
+                  ? gt`CCode can't confirm this is the same VM, so it won't delete it automatically.`
+                  : gt`CCode can't confirm this is the VM you marked as a template.`}
+        </p>
+      </div>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={!inventoryActions.canMaintain}
+        onClick={() =>
+          selectAction(policy, "keep", undefined, isVirtualMachineRecordLeftover(policy))
+        }
+      >
+        {isVirtualMachineRecordLeftover(policy) ? (
+          <T>Remove record</T>
+        ) : policy.policy === "temporary" ? (
+          <T>Keep VM</T>
+        ) : (
+          <T>Remove template designation</T>
+        )}
+      </Button>
+    </div>
+  );
 
   return (
     <section className="w-full space-y-3 text-left">
@@ -581,43 +644,7 @@ export function VirtualMachineDeviceSection(props: {
               <T>Needs attention</T>
             </p>
           )}
-          <DiscoveryList>
-            {attention.map((policy) => (
-              <div key={policy.identity} className="flex items-center gap-3 px-3 py-3">
-                <span className="grid size-8 shrink-0 place-items-center rounded-md border border-border/60">
-                  <CircleAlert className="size-4" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="break-words text-sm font-medium text-foreground">{policy.name}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {policy.files === "gone"
-                      ? gt`Files are gone. This is a leftover record.`
-                      : policy.files === "not-found"
-                        ? gt`No VM with this name is left in Lume. It was deleted or renamed.`
-                        : policy.policy === "temporary"
-                          ? gt`CCode can't confirm this is the same VM, so it won't delete it automatically.`
-                          : gt`CCode can't confirm this is the VM you marked as a template.`}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={!inventoryActions.canMaintain}
-                  onClick={() =>
-                    selectAction(policy, "keep", undefined, policy.files !== undefined)
-                  }
-                >
-                  {policy.files ? (
-                    <T>Remove record</T>
-                  ) : policy.policy === "temporary" ? (
-                    <T>Keep VM</T>
-                  ) : (
-                    <T>Remove template designation</T>
-                  )}
-                </Button>
-              </div>
-            ))}
-          </DiscoveryList>
+          <DiscoveryList>{attention.map(renderRecord)}</DiscoveryList>
         </div>
       )}
       {!state.enabled ? (
@@ -655,7 +682,7 @@ export function VirtualMachineDeviceSection(props: {
         state.unavailableReason && <LumeSetupGuide reason={state.unavailableReason} />
       ) : machines.length === 0 && state.operations.length === 0 ? (
         external.length === 0 &&
-        attention.length === 0 && (
+        policies.length === 0 && (
           <p className="text-xs text-muted-foreground">
             <T>No macOS virtual machines yet.</T>
           </p>
@@ -767,8 +794,9 @@ export function VirtualMachineDeviceSection(props: {
           {machines.map((machine) => {
             const running = isRunningVirtualMachine(machine);
             const details = inventory.get(machine.name);
-            const unverifiedPolicy = unverified.find(
-              (policy) => policy.name === machine.name && !attention.includes(policy),
+            const unverifiedPolicy = policies.find(
+              (policy) =>
+                policy.name === machine.name && !isVerified(policy) && !attention.includes(policy),
             );
             const releaseIdentity =
               running &&
@@ -992,6 +1020,7 @@ export function VirtualMachineDeviceSection(props: {
           </DiscoveryList>
         </div>
       )}
+      {unknown.length > 0 && <DiscoveryList>{unknown.map(renderRecord)}</DiscoveryList>}
       <AlertDialog
         open={adoptName !== null}
         onOpenChange={(value) => {

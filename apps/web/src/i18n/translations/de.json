@@ -14247,6 +14247,7 @@
   "248899142b12d3ba": "In Lume gibt es keine VM mit diesem Namen mehr. Sie wurde gelöscht oder umbenannt.",
   "5bc1daf92fa8ff4d": "CCode kann nicht bestätigen, dass dies dieselbe VM ist, und löscht sie deshalb nicht automatisch.",
   "e374b6fdb1a03a06": "CCode kann nicht bestätigen, dass dies die VM ist, die du als Vorlage markiert hast.",
+  "b38e11e2a65b2132": "CCode kann diese VM gerade nicht prüfen.",
   "799b89acfdbe7ed3": "Clone a virtual machine",
   "c25ffb1bfcdc3a1b": "Template",
   "c88488818c0f58c1": "Source VM",

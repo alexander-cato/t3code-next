@@ -415,14 +415,19 @@ it("offers what resolves a leftover or unverified VM, and Start only where it wo
   const gone = { name: "deleted-mac", identity: "c".repeat(64) };
   const unverified = { name: "moved-mac", identity: "d".repeat(64) };
   const template = { name: "base-mac", identity: "e".repeat(64) };
+  const unchecked = { name: "unchecked-mac", identity: "f".repeat(64) };
   await using vm = await setup({
     hostName: "fixture-mac",
-    machines: [gone, unverified, template].map(({ name }) => ({ name, status: "stopped" })),
+    machines: [gone, unverified, template, unchecked].map(({ name }) => ({
+      name,
+      status: "stopped",
+    })),
     inventory: [{ ...ordinary, name: unverified.name }],
     policies: [
-      { ...gone, policy: "temporary", cleanupAfter: 1, files: "gone" },
-      { ...unverified, policy: "temporary", cleanupAfter: 1 },
-      { ...template, policy: "template" },
+      { ...gone, policy: "temporary", cleanupAfter: 1, issue: "gone" },
+      { ...unverified, policy: "temporary", cleanupAfter: 1, issue: "unverified" },
+      { ...template, policy: "template", issue: "unverified" },
+      { ...unchecked, policy: "temporary", cleanupAfter: 1 },
     ],
   });
   await using screen = await render(vm.section);
@@ -430,9 +435,8 @@ it("offers what resolves a leftover or unverified VM, and Start only where it wo
   await expect
     .element(screen.getByRole("button", { name: "Remove template designation" }))
     .toBeEnabled();
-  await expect
-    .element(screen.getByRole("button", { name: `Start ${template.name}` }))
-    .toBeEnabled();
+  for (const { name } of [template, unchecked])
+    await expect.element(screen.getByRole("button", { name: `Start ${name}` })).toBeEnabled();
   await expect.element(screen.getByRole("button", { name: "Keep VM" })).toBeEnabled();
   for (const { name } of [gone, unverified]) {
     await expect.element(screen.getByText(name, { exact: true })).toBeVisible();
@@ -445,5 +449,7 @@ it("offers what resolves a leftover or unverified VM, and Start only where it wo
   await expect.element(confirmation).toBeVisible();
   expect(confirmation.element().textContent).toContain("This deletes no files.");
   await confirmation.getByRole("button", { name: "Remove record" }).click();
-  await vi.waitFor(() => expect(vm.setPolicy).toHaveBeenCalledWith({ ...gone, policy: "keep" }));
+  await vi.waitFor(() =>
+    expect(vm.setPolicy).toHaveBeenCalledWith({ ...gone, policy: "keep", filesMissing: true }),
+  );
 });

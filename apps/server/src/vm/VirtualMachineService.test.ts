@@ -7,6 +7,7 @@ import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Scope from "effect/Scope";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as Context from "effect/Context";
@@ -85,6 +86,8 @@ const fixture = Effect.fn("vm.fixture")(function* (options?: {
   readonly lumeStorage?: () => string;
   /** The device number the service sees for every file, which macOS can change on restart. */
   readonly device?: () => bigint;
+  /** The creation time the service sees for every file. APFS clones share their source's. */
+  readonly birthtime?: () => Date | undefined;
   readonly homeDirectory?: (root: string) => string;
   readonly foundationHome?: (root: string) => string;
   readonly lume?:
@@ -284,16 +287,19 @@ const fixture = Effect.fn("vm.fixture")(function* (options?: {
       }
     }),
   });
+  const stat: FileSystem.FileSystem["stat"] = (file) =>
+    fs.stat(file).pipe(
+      Effect.map((info) => ({
+        ...info,
+        dev: options?.device?.() ?? info.dev,
+        birthtime: Option.orElse(
+          Option.fromUndefinedOr(options?.birthtime?.()),
+          () => info.birthtime,
+        ),
+      })),
+    );
   const layer = VirtualMachineService.layer.pipe(
-    Layer.provide(
-      Layer.succeed(FileSystem.FileSystem, {
-        ...fs,
-        stat: (file) =>
-          fs
-            .stat(file)
-            .pipe(Effect.map((info) => ({ ...info, dev: options?.device?.() ?? info.dev }))),
-      }),
-    ),
+    Layer.provide(Layer.succeed(FileSystem.FileSystem, { ...fs, stat })),
     Layer.provide(ServerConfig.layerTest(root, root)),
     Layer.provide(Layer.succeed(FetchHttpClient.Fetch, guestFetch)),
     Layer.provide(Layer.succeed(ProcessRunner.ProcessRunner, runner)),
@@ -321,6 +327,7 @@ const fixture = Effect.fn("vm.fixture")(function* (options?: {
     calls,
     root,
     fs,
+    stat,
     path,
     requests,
     gateway,
@@ -2560,6 +2567,27 @@ const writeFixtureDisk = Effect.fn("writeFixtureDisk")(function* (
   return disk;
 });
 
+/** The identity that older versions saved for a disk while it had this device number. */
+const olderIdentity = Effect.fn("olderIdentity")(function* (
+  { fs, path, root, stat }: Effect.Success<ReturnType<typeof fixture>>,
+  name: string,
+  device: string,
+) {
+  const digest = yield* Digest.Digest;
+  const disk = path.join(yield* fs.realPath(path.join(root, ".lume")), name, "disk.img");
+  const info = yield* stat(disk);
+  const parts = [
+    disk,
+    device,
+    String(Option.getOrThrow(info.ino)),
+    String(+Option.getOrThrow(info.birthtime)),
+  ];
+  return yield* digest.digestHex(
+    Digest.sha256,
+    new TextEncoder().encode(parts.map((part) => `${part.length}:${part}`).join("")),
+  );
+});
+
 it.effect(
   "copies a designated template or regular VM without changing its source, and protects templates from deletion",
   () =>
@@ -2789,11 +2817,12 @@ it.effect(
       Effect.gen(function* () {
         // Fixture filesystem timestamps come from the host, while retention uses the test clock.
         yield* TestClock.setTime(Date.UTC(2100, 0, 1));
-        let hosts = ["temporary", "rescued", "in-use", "active-ci", "ordinary"].map((name) =>
-          inventoryHost(name),
+        let hosts = ["temporary", "rescued", "in-use", "active-ci", "ordinary", "older"].map(
+          (name) => inventoryHost(name),
         );
         let registered = false;
         const host = yield* fixture({
+          device: () => 1n,
           list: () =>
             output(
               json(
@@ -2810,7 +2839,7 @@ it.effect(
         });
         for (const entry of hosts) yield* writeFixtureDisk(host, entry.name);
         const { inventory } = yield* host.vms.list;
-        for (const name of ["temporary", "rescued", "in-use", "active-ci"]) {
+        for (const name of ["temporary", "rescued", "in-use", "active-ci", "older"]) {
           yield* host.vms.setPolicy({
             name,
             identity: inventory!.find((entry) => entry.name === name)!.identity!,
@@ -2831,6 +2860,22 @@ it.effect(
         );
         registered = true;
         yield* host.close;
+        // An older version's schedule may have been shown as unverified, with a promise to keep it.
+        const registry = host.path.join(
+          host.root,
+          "userdata",
+          "virtual-machines",
+          "inventory-policy.json",
+        );
+        const identity = yield* olderIdentity(host, "older", "1");
+        yield* host.fs.writeFileString(
+          registry,
+          json(
+            decodeLegacyPolicies(yield* host.fs.readFileString(registry)).map((entry) =>
+              entry.name === "older" ? { ...entry, identity } : entry,
+            ),
+          ),
+        );
         yield* TestClock.setTime(scheduled.cleanupAfter!);
         const { vms } = yield* host.restart;
         yield* vms.open({ name: "in-use", threadId });
@@ -2853,22 +2898,28 @@ it.effect(
           "in-use",
           "active-ci",
           "ordinary",
+          "older",
         ]);
+        expect((yield* vms.state).policies!.some((entry) => entry.name === "older")).toBe(false);
       }),
     ),
 );
 
+const clonedAt = DateTime.toDateUtc(DateTime.makeUnsafe(0));
 const temporaryHost = Effect.fn("vm.temporaryHost")(function* (
   view?: NonNullable<Parameters<typeof fixture>[0]>["view"],
 ) {
   yield* TestClock.setTime(Date.UTC(2100, 0, 1));
   const machines = new Map([["base", "stopped"]]);
   const job = { result: "T3JOB exited 0" };
-  const lume: { listing?: ProcessRunner.ProcessRunOutput; device: bigint } = { device: 1n };
+  const lume: { listing?: ProcessRunner.ProcessRunOutput; device: bigint; birthtime?: Date } = {
+    device: 1n,
+  };
   let createDisk: (name: string) => Effect.Effect<void> = () => Effect.void;
   const host = yield* fixture({
     ...(view ? { view } : {}),
     device: () => lume.device,
+    birthtime: () => lume.birthtime,
     fork: (name) => createDisk(name),
     exec: (script) =>
       output(
@@ -3209,6 +3260,8 @@ it.effect(
           ),
         );
         const { provision, fs, path, root, machines } = host;
+        // The replacement disk then differs from the saved one only in its inode.
+        host.lume.birthtime = clonedAt;
         for (const name of ["disk", "record", "ambiguous", "opening"])
           yield* provision(name, threadId, true);
         yield* host.close;
@@ -3235,6 +3288,7 @@ it.effect(
         yield* vms.sweepExpired;
         expect(host.removals()).toEqual([]);
         const stale = (yield* vms.list).policies!.find((entry) => entry.name === "disk")!;
+        expect(stale.issue).toBe("unverified");
         expect((yield* vms.state).inventory?.find((entry) => entry.name === "disk")?.canCopy).toBe(
           false,
         );
@@ -3279,6 +3333,7 @@ it.effect(
         // Refused, truncated and incomplete listings prove nothing.
         for (const listing of [output("", 1), output('[{"name":'), output(json([{}]))]) {
           host.lume.listing = listing;
+          expect((yield* vms.list).policies!.some((entry) => entry.issue)).toBe(false);
           yield* vms.sweepExpired;
           yield* TestClock.adjust("5 minutes");
           yield* vms.sweepExpired;
@@ -3286,7 +3341,7 @@ it.effect(
         }
         delete host.lume.listing;
 
-        expect((yield* vms.list).policies!.map((entry) => entry.files)).toEqual([
+        expect((yield* vms.list).policies!.map((entry) => entry.issue)).toEqual([
           "gone",
           "not-found",
           undefined,
@@ -3316,7 +3371,6 @@ it.effect("recognizes a copy after its device number changes and never deletes o
     Effect.gen(function* () {
       const host = yield* temporaryHost();
       const { fs, path, root } = host;
-      const digest = yield* Digest.Digest;
       const copy = yield* host.provision("copy");
       yield* host.close;
       host.lume.device = 2n;
@@ -3329,16 +3383,9 @@ it.effect("recognizes a copy after its device number changes and never deletes o
       const registry = path.join(root, "userdata", "virtual-machines", "inventory-policy.json");
       const contents = yield* fs.readFileString(registry);
       const disk = path.join(yield* fs.realPath(path.join(root, ".lume")), "copy", "disk.img");
-      const info = yield* fs.stat(disk);
-      const inode = String(Option.getOrThrow(info.ino));
-      const created = String(+Option.getOrThrow(info.birthtime));
       /** Restarts from the record an older version saved while the disk had this device number. */
       const restartFrom = Effect.fn("restartFrom")(function* (device: string) {
-        const parts = [disk, device, inode, created].map((part) => `${part.length}:${part}`);
-        const identity = yield* digest.digestHex(
-          Digest.sha256,
-          new TextEncoder().encode(parts.join("")),
-        );
+        const identity = yield* olderIdentity(host, "copy", device);
         yield* fs.writeFileString(
           registry,
           contents.replaceAll(copy.identity, identity).replace(/"stableIdentity":true,?/, ""),
@@ -3360,15 +3407,28 @@ it.effect("recognizes a copy after its device number changes and never deletes o
 
       const outdated = yield* restartFrom("1");
       const { vms, identity } = outdated;
-      expect((yield* vms.list).policies).toMatchObject([{ name: "copy", identity }]);
+      expect((yield* vms.list).policies).toMatchObject([
+        { name: "copy", identity, issue: "unverified" },
+      ]);
       yield* fs.remove(path.dirname(disk), { recursive: true });
       host.machines.delete("copy");
-      expect((yield* vms.list).policies).toMatchObject([{ identity, files: "not-found" }]);
+      expect((yield* vms.list).policies).toMatchObject([{ identity, issue: "not-found" }]);
       yield* vms.sweepExpired;
       yield* TestClock.adjust("5 minutes");
       yield* vms.sweepExpired;
       expect((yield* vms.state).policies).toHaveLength(1);
-      yield* vms.setPolicy({ name: "copy", identity, policy: "keep" });
+      const removal = { name: "copy", identity, policy: "keep", filesMissing: true } as const;
+      host.lume.listing = output("", 1);
+      expect(yield* vms.setPolicy(removal).pipe(Effect.flip)).toMatchObject({
+        reason: "inventory-changed",
+      });
+      delete host.lume.listing;
+      yield* vms.configure(false);
+      expect(yield* vms.setPolicy(removal).pipe(Effect.flip)).toMatchObject({ reason: "disabled" });
+      expect((yield* vms.state).policies).toHaveLength(1);
+      expect(yield* fs.exists(host.registration("copy"))).toBe(true);
+      yield* vms.configure(true);
+      yield* vms.setPolicy(removal);
       expect((yield* vms.state).policies).toEqual([]);
       expect(yield* fs.exists(host.registration("copy"))).toBe(false);
       expect(host.removals()).toEqual([]);

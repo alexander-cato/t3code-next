@@ -14875,6 +14875,7 @@
   "248899142b12d3ba": "W Lume nie ma już maszyny o tej nazwie. Została usunięta lub zmieniono jej nazwę.",
   "5bc1daf92fa8ff4d": "CCode nie może potwierdzić, że to ta sama maszyna, więc nie usunie jej automatycznie.",
   "e374b6fdb1a03a06": "CCode nie może potwierdzić, że to maszyna oznaczona przez Ciebie jako szablon.",
+  "b38e11e2a65b2132": "CCode nie może teraz sprawdzić tej maszyny.",
   "799b89acfdbe7ed3": "Clone a virtual machine",
   "c25ffb1bfcdc3a1b": "Template",
   "c88488818c0f58c1": "Source VM",

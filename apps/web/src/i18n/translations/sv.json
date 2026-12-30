@@ -13581,6 +13581,7 @@
   "248899142b12d3ba": "Det finns ingen VM med det här namnet i Lume längre. Den har tagits bort eller bytt namn.",
   "5bc1daf92fa8ff4d": "CCode kan inte bekräfta att det här är samma VM och tar därför inte bort den automatiskt.",
   "e374b6fdb1a03a06": "CCode kan inte bekräfta att det här är den VM du markerade som mall.",
+  "b38e11e2a65b2132": "CCode kan inte kontrollera den här VM:en just nu.",
   "799b89acfdbe7ed3": "Clone a virtual machine",
   "c25ffb1bfcdc3a1b": "Template",
   "c88488818c0f58c1": "Source VM",

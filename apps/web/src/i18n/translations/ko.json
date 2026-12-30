@@ -13221,6 +13221,7 @@
   "248899142b12d3ba": "Lume에 이 이름의 VM이 없습니다. 삭제되었거나 이름이 변경되었습니다.",
   "5bc1daf92fa8ff4d": "CCode가 같은 VM인지 확인할 수 없어 자동으로 삭제하지 않습니다.",
   "e374b6fdb1a03a06": "CCode가 템플릿으로 지정한 VM인지 확인할 수 없습니다.",
+  "b38e11e2a65b2132": "지금은 CCode가 이 VM을 확인할 수 없습니다.",
   "799b89acfdbe7ed3": "Clone a virtual machine",
   "c25ffb1bfcdc3a1b": "Template",
   "c88488818c0f58c1": "Source VM",
