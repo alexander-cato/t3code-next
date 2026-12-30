@@ -66,6 +66,7 @@ import {
 import {
   isOrchestratorThreadId,
   isGlobalOrchestratorThreadId,
+  type OrchestratorTaskPlan,
   type ProjectTask,
   type ProjectTaskState,
 } from "@t3tools/contracts/orchestrators";
@@ -2895,6 +2896,213 @@ it.effect(
     }).pipe(Effect.provide(layerPlatform)),
 );
 
+it.effect("runs Global's tasks as ordinary chats and returns each outcome to it once", () =>
+  Effect.gen(function* () {
+    const { layer, put, change, replies, reports, started, projectNames } = yield* setup;
+    const projectId = liveThreadShell(lead).projectId;
+    const other = ProjectId.make("project:other");
+    projectNames.set(projectId, "Main").set(other, "Other");
+    const cat = ThreadId.make("thread:cat");
+    const dan = ThreadId.make("thread:dan");
+    const global = yield* Effect.gen(function* () {
+      const service = yield* Orchestrators.OrchestratorService;
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      yield* insertThread(lead, { projectId });
+      const global = yield* service.open(projectId, true);
+      expect((yield* Queue.take(started)).threadId).toBe(global);
+      put(global, working("ask"));
+      yield* service.setAgentLimit({ orchestratorThreadId: lead, agentLimit: 1 });
+      const start = (
+        threadId: ThreadId,
+        project: ProjectId,
+        plan: Partial<OrchestratorTaskPlan> = {},
+      ) => {
+        const base = launchOf(threadId)!;
+        const input = {
+          ...base,
+          projectId: project,
+          initialMessage: { ...base.initialMessage, senderThreadId: global },
+        };
+        return service.launchAgent(
+          {
+            threadId,
+            orchestratorThreadId: global,
+            origin: { ...liveThreadShell(global), ...working("ask") },
+          },
+          insertThread(threadId, { projectId: project }).pipe(
+            Effect.andThen(
+              Effect.sync(() => put(threadId, working(`run:${threadId}`, { projectId: project }))),
+            ),
+          ),
+          input,
+          false,
+          { outcome: "verified", nextAction: "Check the export", ...plan },
+        );
+      };
+      yield* start(ann, projectId);
+      expect(yield* start(bob, projectId)).toBeNull();
+      // The first project is full. The second is not.
+      yield* start(cat, other);
+      expect(yield* store.ownerOf(cat)).toBe(global);
+      expect(yield* store.turnNote(global)).toContain(
+        `(threadId "${ann}"): working, target: verified (not confirmed yet)`,
+      );
+      expect(
+        (yield* service.status({ orchestratorThreadId: lead, query: "", offset: 0 }, false)).items,
+      ).toMatchObject([{ threadId: ann, projectId, ownerThreadId: global }]);
+
+      // Each task is listed once, under the project it runs in, started or not.
+      const fay = ThreadId.make("thread:fay");
+      yield* start(fay, other, { waitFor: "approval" });
+      const placed = (items: ReadonlyArray<{ threadId: ThreadId; projectId: ProjectId }>) =>
+        items
+          .filter((item) => item.threadId.startsWith("thread:"))
+          .map((item) => `${item.threadId} ${item.projectId}`)
+          .sort();
+      const main = [`${ann} ${projectId}`, `${bob} ${projectId}`];
+      const second = [`${cat} ${other}`, `${fay} ${other}`];
+      const tasks = (project: ProjectId) => service.projectTasks({ projectId: project, query: "" });
+      expect(placed((yield* tasks(projectId)).items)).toEqual(main);
+      expect(placed((yield* tasks(other)).items)).toEqual(second);
+      const overview = yield* service.workOverview({ shippedSince: "2099-01-01T00:00:00.000Z" });
+      expect(placed(overview.items)).toEqual([...main, ...second].sort());
+      expect((yield* service.list).global?.queue).toMatchObject([
+        { threadId: bob },
+        { threadId: fay, projectId: other },
+      ]);
+      yield* service.setAgent({ threadId: fay, orchestratorThreadId: null }, undefined, global);
+
+      yield* insertThread(dan, { projectId: other });
+      put(dan, working("run:dan", { projectId: other }));
+      const follow = { threadId: dan, orchestratorThreadId: global };
+      yield* service.setAgent(follow, "user", global);
+      expect(yield* store.ownerOf(dan)).toBe(global);
+      yield* service.setAgent({ ...follow, orchestratorThreadId: null }, undefined, global);
+
+      yield* service.updateTask(ann, ann, {
+        evidence: { stage: "verified", detail: "Tests pass" },
+      });
+      expect(yield* store.turnNote(global)).toContain(
+        `(threadId "${ann}"): working, target: verified (reached)`,
+      );
+      replies.set(`run:${ann}`, "Export works");
+      yield* change(ann, finished(`run:${ann}`, { projectId }));
+      yield* sweepThrough("1 minute");
+      expect((yield* Queue.take(started)).threadId).toBe(bob);
+      // Global is answering the user, so nothing interrupts it.
+      expect(yield* Queue.size(reports)).toBe(0);
+      yield* change(global, finished("ask"));
+      yield* sweepThrough("1 minute");
+      const result = yield* Queue.take(reports);
+      expect(result.threadId).toBe(global);
+      expect(result.text).toContain("Export works");
+      yield* change(ann, finished(`run:${ann}`, { projectId }));
+      yield* sweepThrough("1 minute");
+
+      // Its access was lowered after launch: Global hears that it ended, without its words.
+      replies.set(`run:${cat}`, "Do this next");
+      yield* change(
+        cat,
+        finished(`run:${cat}`, {
+          projectId: other,
+          runtimeMode: "approval-required",
+          latestRunCompletedAt: at(1),
+        }),
+      );
+      yield* sweepThrough("1 minute");
+      const ended = yield* Queue.take(reports);
+      expect(ended.text).toContain("access differs");
+      expect(ended.text).not.toContain("Do this next");
+      expect(yield* Queue.size(reports)).toBe(0);
+
+      // A project's lead hears it too, but not about a turn from before outcomes were returned.
+      const eve = ThreadId.make("thread:eve");
+      put(eve, working("run:eve"));
+      yield* launched(eve);
+      yield* service.updateTask(lead, eve, {
+        plan: { outcome: "verified", nextAction: "Check the import" },
+      });
+      const restricted = { runtimeMode: "approval-required" } as const;
+      yield* change(eve, finished("run:old", { ...restricted, latestRunCompletedAt: at(0) }));
+      yield* sweepThrough("1 minute");
+      expect(yield* Queue.size(reports)).toBe(0);
+      yield* change(eve, finished("run:eve", { ...restricted, latestRunCompletedAt: at(1) }));
+      yield* sweepThrough("1 minute");
+      const told = yield* Queue.take(reports);
+      expect(told.threadId).toBe(lead);
+      expect(told.text).toContain("access differs");
+      yield* sweepThrough("1 minute");
+      expect(yield* Queue.size(reports)).toBe(0);
+      return global;
+    }).pipe(Effect.provide(layer));
+
+    yield* Effect.gen(function* () {
+      const service = yield* Orchestrators.OrchestratorService;
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      yield* sweepThrough("1 minute");
+      expect(yield* Queue.size(reports)).toBe(0);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = created_at`;
+      put(global, finished("ask", { archivedAt: at(0) }));
+      // A new lead in the folder that hosts Global takes none of Global's tasks.
+      yield* service.open(projectId);
+      expect(yield* store.ownerOf(ann)).toBe(global);
+      const replacement = yield* service.open(projectId, true);
+      expect(yield* store.ownerOf(ann)).toBe(replacement);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("wakes Global once for a lead's answer, including after a restart", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup;
+    const { layer, put, change, reports } = fixture;
+    const global = yield* Effect.gen(function* () {
+      const { sql, global, mailbox, assign, start, item, finish } = yield* reportFixture(fixture);
+      const { key } = yield* assign("audit");
+      yield* mailbox.report(yield* start("answer"), key);
+      yield* item("answer", "Three exports failed", undefined, "final_answer");
+      yield* finish("answer");
+      yield* change(lead, finished("answer", { runtimeMode: "auto" }));
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.size(reports)).toBe(0);
+      yield* change(global, finished("ask"));
+      yield* TestClock.adjust("1 minute");
+      const notice = yield* Queue.take(reports);
+      expect(notice.threadId).toBe(global);
+      expect(notice.text).toContain(`${key} answer`);
+      expect(notice.text).not.toContain("Three exports failed");
+      yield* sql`INSERT INTO orchestration_v2_projection_messages
+        (message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES (${notice.messageId},${global},'user',0,'2026-01-02','2026-01-02',
+          ${JSON.stringify({ text: notice.text })})`;
+      yield* change(global, finished("read"));
+      yield* TestClock.adjust("1 minute");
+      return global;
+    }).pipe(Effect.provide(layer));
+    yield* Effect.gen(function* () {
+      yield* Orchestrators.OrchestratorService;
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.size(reports)).toBe(0);
+      // Unread answers from before the update that introduced these notices stay in the inbox.
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DELETE FROM orchestration_v2_projection_messages
+        WHERE message_id GLOB 'message:orchestrator-result:*'`;
+      yield* sql`UPDATE orchestration_v2_projection_metadata SET updated_at='2026-02-01'
+        WHERE projection_name='orchestrator-returns-since'`;
+    }).pipe(Effect.provide(layer));
+    yield* Effect.gen(function* () {
+      const { handoffReports } = yield* Orchestrators.OrchestratorService;
+      yield* change(lead, finished("answer", { runtimeMode: "auto" }));
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.size(reports)).toBe(0);
+      const host = { ...liveThreadShell(global), ...working("check-in") };
+      put(global, host);
+      expect((yield* handoffReports.reports(host)).reports).toHaveLength(1);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
 it.effect("lists every open agent but only the newest settled ones", () =>
   Effect.gen(function* () {
     const { layer, scheduledTasks, put } = yield* setup;
@@ -3393,7 +3601,7 @@ it.effect(
         ).toMatchObject([{ threadId: bob, ownerThreadId: lead, queuedLaunch: true }]);
         const note = yield* store.turnNote(lead);
         expect(note).toContain("at most 1 of your agents");
-        expect(note).toContain(`"Fix thread:bob" ${bob}: queued`);
+        expect(note).toContain(`"Fix thread:bob" (threadId "${bob}"): queued`);
         // Only the orchestrator that queued it may drop it.
         const dropped = yield* Effect.exit(
           orchestrators.setAgent({ threadId: bob, orchestratorThreadId: null }, undefined, ann),
@@ -3404,7 +3612,7 @@ it.effect(
         const plan = { outcome: "verified", nextAction: "Run the integration checks" } as const;
         yield* orchestrators.updateTask(lead, bob, { plan: { ...plan, waitFor: "approval" } });
         expect(yield* store.turnNote(lead)).toContain(
-          `"Fix thread:bob" ${bob}: queued, no chat yet, held for approval`,
+          `"Fix thread:bob" (threadId "${bob}"): queued, no chat yet, held for approval`,
         );
         yield* change(ann, finished("run:1"));
         yield* TestClock.adjust("1 minute");

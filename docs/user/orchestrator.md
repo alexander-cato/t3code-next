@@ -1,6 +1,6 @@
 # Orchestrator
 
-Use **Global orchestrator** to catch up across projects on one environment. Ask what shipped, what needs your input or which changes still need verification. Each environment has its own conversation. Open a project’s orchestrator to direct the agents responsible for that project.
+Use **Global orchestrator** to catch up across projects on one environment. Ask what shipped, what needs your input or which changes still need verification. Each environment has its own conversation. You can also ask it for work in any project. Open a project’s orchestrator to direct the agents responsible for that project.
 
 ## Find a project’s tasks
 
@@ -36,7 +36,9 @@ On web and desktop, open **+ → Work** beside the orchestrator. Work brings pro
 
 ## Direct the work
 
-Tell the global orchestrator which projects need to work together. It hands each part to that project’s lead. For a change spanning an API and a client, for example, the client work can wait for the verified API change. Ask for a combined check before delivery.
+Ask the global orchestrator a question and it answers in the conversation. Ask for a change in one project and it starts a task there. The task is an ordinary chat in that project, which you can open and steer. When it finishes or needs a decision, the global orchestrator tells you in the same conversation. Follow up there at any time, even after you’ve moved on to something else. A task uses the project’s default model unless you name another, so you can choose a less expensive model for the global orchestrator without changing the one that does the work.
+
+For larger work, or work a project’s lead already owns, it hands the request to that lead and tells you when the result is back. For a change spanning an API and a client, for example, the client work can wait for the verified API change. Ask for a combined check before delivery.
 
 You can keep writing while work runs. The lead handles quick answers and delegates longer investigations, reviews, builds and verification. In a Git project, agents normally get their own worktrees from the default branch.
 

@@ -456,13 +456,13 @@ function WorkRows({
       {section === "progress" && !global ? <Queue orchestrator={orchestrator} /> : null}
       {section === "progress" && global && queue.length ? (
         <ListSection>
-          {queue.map(({ entry, owner }) => (
+          {queue.map(({ entry, owner, projectId }) => (
             <View key={entry.threadId}>
               <ListRow
                 label={entry.title}
                 description={chatDescription(
                   projectTaskStateLabel(launchState(entry), m),
-                  titles.get(owner.projectId),
+                  titles.get(projectId),
                   owner.title,
                   formatCompactRelativeTime(entry.queuedAt, m),
                 )}

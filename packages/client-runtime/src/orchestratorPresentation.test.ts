@@ -1744,6 +1744,69 @@ it("follows a chain across local projects and clears resolved edges and stale pa
   expect(branches(task(), task())).toEqual([]);
 });
 
+it("lists Global's own tasks under the project they run in, beside that project's lead", () => {
+  const { chat, lead, owner, node, root, task } = waitFixture();
+  const other = ProjectId.make("another");
+  const host = chat("orchestrator:global:host");
+  const queued = ThreadId.make("queued");
+  const direct = { ...chat("direct"), projectId: other };
+  const cached = orchestratorsFromThreads([host, lead], environmentId);
+  const arrangement = arrangeOrchestrators([
+    [
+      environmentId,
+      {
+        orchestrators: [owner],
+        global: {
+          ...cached.global!,
+          agents: [{ ...node("direct", task()), projectId: other }],
+          queue: [
+            {
+              threadId: queued,
+              title: "Queued work",
+              queuedAt: lead.updatedAt,
+              projectId: other,
+              task: task(),
+            },
+          ],
+        },
+      },
+    ],
+  ]);
+  const global = arrangement.globalByEnvironmentId.get(environmentId)!;
+  const chats = [host, lead, direct];
+  const work = orchestratorWork(global, chats, arrangement, false);
+  expect(work.find((row) => row.chat.id === direct.id)).toMatchObject({
+    projectId: other,
+    ownerThreadId: host.id,
+    task: { nextAction: "Merge" },
+  });
+  expect(orchestratorWork(owner, chats, arrangement, false)).toEqual([]);
+  expect(orchestratorQueue(global, arrangement, work)).toMatchObject([{ projectId: other }]);
+  expect(orchestratorQueue(owner, arrangement, [])).toEqual([]);
+
+  const standing = projectStandings(chats, arrangement.ownerByThreadKey);
+  const offline = (project: ProjectId) =>
+    projectWorkPage(
+      environmentId,
+      { projectId: project, query: "" },
+      null,
+      standing,
+      arrangement,
+      false,
+    )
+      .items.map((row) => row.threadId)
+      .sort();
+  expect(offline(other)).toEqual([direct.id, queued]);
+  expect(offline(projectId)).not.toContain(direct.id);
+  expect(offline(projectId)).not.toContain(queued);
+
+  const index = workDependencyIndex(environmentId, chats, arrangement);
+  expect(workBranches(index, root("root", direct.id, queued), [], false, mSource)).toMatchObject([
+    { target: { environmentId, threadId: direct.id } },
+    { target: { environmentId, threadId: host.id }, state: "queued" },
+  ]);
+});
+
 it("does not reveal a hidden or foreign prerequisite and routes an unstarted launch to its lead", () => {
   const { chat, lead, owner, node, root, task } = waitFixture();
   const other = EnvironmentId.make("remote");

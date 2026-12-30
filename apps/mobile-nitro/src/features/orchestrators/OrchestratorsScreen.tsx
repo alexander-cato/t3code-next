@@ -539,13 +539,13 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
           {section === "progress" && <ThreadAgentFamily inspector={thread} embedded />}
           {!connected ? <Note text={m(msg("Environment offline"))} /> : null}
           {section === "progress"
-            ? queue.map(({ entry, owner }) => (
+            ? queue.map(({ entry, owner, projectId }) => (
                 <GroupedSection key={entry.threadId}>
                   <GroupedRow
                     title={entry.title}
                     subtitle={description(
                       projectTaskStateLabel(launchState(entry), m),
-                      titles.get(owner.projectId),
+                      titles.get(projectId),
                     )}
                     {...(global
                       ? {
@@ -555,7 +555,7 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
                               environmentId,
                               threadId: owner.threadId,
                               title: owner.title,
-                              subtitle: titles.get(owner.projectId) ?? "",
+                              subtitle: titles.get(projectId) ?? "",
                             }),
                         }
                       : {})}

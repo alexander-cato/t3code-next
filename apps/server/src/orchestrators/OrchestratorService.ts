@@ -504,10 +504,21 @@ export const make = Effect.fnUntraced(function* ({
             : {
                 agentLimit: limits.get(orchestrator.projectId) ?? ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
               }),
-          queue: queue.flatMap(({ orchestratorThreadId, threadId, title, queuedAt, task }) =>
-            orchestratorThreadId === orchestrator.threadId
-              ? [{ threadId, title, queuedAt, ...(task ? { task: publicTask(task) } : {}) }]
-              : [],
+          queue: queue.flatMap(
+            ({ orchestratorThreadId, threadId, title, queuedAt, task, launch }) =>
+              orchestratorThreadId === orchestrator.threadId
+                ? [
+                    {
+                      threadId,
+                      title,
+                      queuedAt,
+                      ...(task ? { task: publicTask(task) } : {}),
+                      ...(launch.projectId === orchestrator.projectId
+                        ? {}
+                        : { projectId: launch.projectId }),
+                    },
+                  ]
+                : [],
           ),
           agents: [
             ...own.filter((agent) => !agent.settled),
@@ -550,6 +561,8 @@ export const make = Effect.fnUntraced(function* ({
   const watched = new Set<ThreadId>();
   const waitingForVisit = new Set<ThreadId>();
   const changedLeads = new Set<ThreadId>();
+  /** Answers from project leads to look for on the next sweep. True at the start, as after a crash. */
+  let returnsDue = true;
   let queueWakeAt = Infinity;
   const notice = (id: ThreadId) =>
     Effect.sync(() => watched.add(id)).pipe(Effect.andThen(Queue.offer(wake, undefined)));
@@ -722,6 +735,22 @@ export const make = Effect.fnUntraced(function* ({
           status: shell.status,
         });
 
+  const hasPendingInput = Effect.fnUntraced(function* (id: ThreadId) {
+    const pending = yield* threads.getThreadRecords(id, ["runs", "turnItems"], {
+      runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+      turnItemTypes: ["user_message"],
+      turnItemStatuses: ["pending"],
+    });
+    return (
+      pending.runs.length > 0 ||
+      pending.turnItems.some(
+        (item) =>
+          item.type === "user_message" &&
+          (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
+      )
+    );
+  });
+
   const tell = Effect.fn("OrchestratorService.tell")(function* (
     orchestrator: OrchestrationV2ThreadShell,
     reports: ReadonlyArray<{
@@ -785,21 +814,7 @@ export const make = Effect.fnUntraced(function* ({
     ) {
       return;
     }
-    const pending = yield* threads.getThreadRecords(lead.id, ["runs", "turnItems"], {
-      runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
-      turnItemTypes: ["user_message"],
-      turnItemStatuses: ["pending"],
-    });
-    if (
-      pending.runs.length ||
-      pending.turnItems.some(
-        (item) =>
-          item.type === "user_message" &&
-          (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
-      )
-    ) {
-      return;
-    }
+    if (yield* hasPendingInput(lead.id)) return;
     const sources = new Map<ThreadId, number>();
     const restartSources = new Map<ThreadId, RunId>();
     const assignments = new Map<ThreadId, string | null>();
@@ -1005,6 +1020,7 @@ export const make = Effect.fnUntraced(function* ({
     // Report holds can wait on the recipient's snooze as well as this orchestrator's. Both end
     // on their own, so a timed wake must re-check the hold exactly then, not a sweep late.
     const recipientRow = yield* store.global;
+    if (isGlobalOrchestratorThreadId(id) && recipientRow?.threadId !== id) return;
     const recipientShell = recipientRow === null ? null : yield* liveShell(recipientRow.threadId);
     const holdWakeAt = Math.min(
       ...[orchestrator, recipientShell].flatMap((shell) => {
@@ -1119,16 +1135,31 @@ export const make = Effect.fnUntraced(function* ({
         if (status.state !== "needs-you") waitingForVisit.delete(shell.id);
         const key = progressKey(shell, task, row.assignmentId, !!status.recover);
         const event = news?.key ?? `idle:${shell.id}`;
+        const differentAccess =
+          exceededDispatchModeLimit(orchestrator, shell) !== undefined ||
+          exceededDispatchModeLimit(shell, orchestrator) !== undefined;
         if (
           shell.settledOverride === "settled" ||
           status.state === "stopped" ||
           status.state === "needs-you" ||
-          exceededDispatchModeLimit(orchestrator, shell) ||
-          exceededDispatchModeLimit(shell, orchestrator)
+          (differentAccess &&
+            !(
+              shell.latestRunCompletedAt &&
+              DateTime.toEpochMillis(shell.latestRunCompletedAt) > store.handoffReports.returnsSince
+            ))
         ) {
           continue;
         }
-        if (status.recover) {
+        if (differentAccess) {
+          // The person who asked still hears it ended. Its words stay in its own chat.
+          if (news?.text) {
+            const { resultRunId: _, ...ended } = news;
+            news = {
+              ...ended,
+              text: `${news.outcome === "failed" ? "stopped before it finished." : "finished its turn."} Its access differs from this chat's, so link to it instead of acting on its result.`,
+            };
+          }
+        } else if (status.recover) {
           news = {
             ...news,
             key: `recover:${key}:${recoveryActionKey(shell, task)}${event}`,
@@ -1248,9 +1279,92 @@ export const make = Effect.fnUntraced(function* ({
     }
   });
 
+  /** Wakes Global once for each batch of answers its project leads returned. */
+  const announceReturns = Effect.fn("OrchestratorService.announceReturns")(function* () {
+    const recipient = yield* store.global;
+    const host = recipient && (yield* liveShell(recipient.threadId));
+    if (!host) return;
+    const returned = yield* store.handoffReports.unannounced();
+    const [first] = returned;
+    if (!first) return;
+    const now = yield* Clock.currentTimeMillis;
+    const retry = (when: number) => {
+      returnsDue = true;
+      queueWakeAt = Math.min(queueWakeAt, when);
+    };
+    if (host.snoozedUntil && isSnoozed(host, now))
+      return retry(DateTime.toEpochMillis(host.snoozedUntil));
+    const refused = refusals.get(host.id);
+    if (refused && now < refused.retryAt) return retry(refused.retryAt);
+    const sequence = yield* threads.getThreadEventSequence(host.id);
+    const current = yield* liveShell(host.id);
+    // Its next event checks again.
+    if (!current || !canReceiveReports(current, now) || (yield* hasPendingInput(host.id))) return;
+    if ((yield* resuming(current)) || !(yield* providerReady(current)))
+      return retry(now + RETRY_AFTER);
+    const lines = returned.map(({ key, runId }) => `${key} ${runId}`).toSorted();
+    const id = `orchestrator-result:${OrchestratorContext.digest(
+      `${host.id} ${lines.join(" ")}${refused ? ` ${refused.count}` : ""}`,
+    )}`;
+    yield* threads
+      .dispatch(
+        {
+          type: "message.dispatch",
+          commandId: CommandId.make(id),
+          threadId: host.id,
+          messageId: MessageId.make(`message:${id}`),
+          text: `Project leads returned results for these handoffs. For each key, use read_report, then ack_report.\n${lines.join("\n")}`,
+          notification: {
+            source: {
+              kind: "subagent",
+              ...(returned.length === 1 ? { childThreadId: first.threadId } : {}),
+            },
+            outcome: "completed",
+            summary:
+              returned.length === 1
+                ? "A project returned a result"
+                : `${returned.length} project results are ready`,
+          },
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        },
+        sequence,
+        {
+          sources: new Map(),
+          validate: store.handoffReports.unannounced().pipe(
+            Effect.map((latest) => {
+              const open = new Set(latest.map(({ key, runId }) => `${key} ${runId}`));
+              return lines.every((line) => open.has(line));
+            }),
+            Effect.orElseSucceed(() => false),
+          ),
+          record: Effect.void,
+        },
+      )
+      .pipe(
+        Effect.andThen(Effect.sync(() => refusals.delete(host.id))),
+        Effect.catch((cause) =>
+          Effect.gen(function* () {
+            retry(now + RETRY_AFTER);
+            // A person wrote first. Their turn's end brings this back.
+            if ((yield* threads.getThreadEventSequence(host.id)) !== sequence) return;
+            refusals.set(host.id, {
+              count: (refused?.count ?? 0) + 1,
+              retryAt: now + RETRY_AFTER,
+            });
+            yield* Effect.logWarning("Could not return project results to Global", { cause });
+          }),
+        ),
+      );
+  });
+
   const sweep = Effect.gen(function* () {
     queueWakeAt = Infinity;
-    if (!watched.size && !changedLeads.size) return;
+    if (!watched.size && !changedLeads.size && !returnsDue) return;
+    const checkReturns = returnsDue || changedLeads.size > 0;
+    returnsDue = false;
     const byOrchestrator = new Map<ThreadId, AgentRow[]>();
     const rows = yield* store.agents;
     // Recovery can create its outbox after startup. Rebuild from committed notices when the
@@ -1287,6 +1401,16 @@ export const make = Effect.fnUntraced(function* ({
         }),
       );
     }
+    if (checkReturns)
+      yield* announceReturns().pipe(
+        Effect.catchCause((cause) =>
+          Effect.gen(function* () {
+            returnsDue = true;
+            queueWakeAt = Math.min(queueWakeAt, (yield* Clock.currentTimeMillis) + RETRY_AFTER);
+            yield* Effect.logWarning("Could not check project results", { cause });
+          }),
+        ),
+      );
   }).pipe(lock.withPermits(1));
 
   yield* forkParked(
@@ -1474,7 +1598,7 @@ export const make = Effect.fnUntraced(function* ({
         createdBy: caller ? "agent" : automatic ? "system" : "user",
         creationSource: "server",
       });
-      if (!global) yield* store.adopt(threadId, projectId);
+      yield* store.adopt(threadId, projectId);
       yield* keepUnsettled(threadId);
       yield* publish;
       return threadId;
@@ -1499,14 +1623,6 @@ export const make = Effect.fnUntraced(function* ({
       caller?: ThreadId,
     ) {
       const { threadId, orchestratorThreadId } = input;
-      if (
-        (orchestratorThreadId && isGlobalOrchestratorThreadId(orchestratorThreadId)) ||
-        (caller && isGlobalOrchestratorThreadId(caller))
-      ) {
-        return yield* new OrchestratorError({
-          message: "Only project orchestrators own agents. Hand the work to the project.",
-        });
-      }
       const queued =
         orchestratorThreadId === null
           ? (yield* store.queue).find((row) => row.threadId === threadId)
@@ -1531,6 +1647,11 @@ export const make = Effect.fnUntraced(function* ({
             "Only the project orchestrator may add its agents. Hand the work to that project.",
         });
       if (owner === orchestratorThreadId) return;
+      const direct = orchestratorThreadId && isGlobalOrchestratorThreadId(orchestratorThreadId);
+      if (owner && direct)
+        return yield* new OrchestratorError({
+          message: "A project orchestrator owns this chat. Hand the work to that project.",
+        });
       if (caller && owner && caller !== owner) {
         return yield* new OrchestratorError({
           message:
@@ -1543,7 +1664,7 @@ export const make = Effect.fnUntraced(function* ({
       } else {
         const lead = yield* requireOrchestrator(orchestratorThreadId);
         const shell = yield* liveShell(threadId);
-        if (caller && shell && shell.projectId !== lead.projectId)
+        if (caller && shell && !direct && shell.projectId !== lead.projectId)
           return yield* new OrchestratorError({
             message: "Hand work in another project to its project orchestrator.",
           });
@@ -1606,6 +1727,7 @@ export const make = Effect.fnUntraced(function* ({
     ThreadId,
     {
       readonly owner: ThreadId;
+      readonly projectId: ProjectId;
       readonly newMembership: boolean;
       readonly reviewOf?: string;
       /** Still in the queue, while its files are copied. */
@@ -1615,20 +1737,13 @@ export const make = Effect.fnUntraced(function* ({
   >();
 
   /** The agents it launched that are working now. Chats the user added don't count. */
-  const workingAgents = Effect.fnUntraced(function* (
-    orchestratorThreadId: ThreadId,
-    besides?: ThreadId,
-  ) {
+  const workingAgents = Effect.fnUntraced(function* (projectId: ProjectId, besides?: ThreadId) {
     const active = new Set<ThreadId>();
     for (const [threadId, reservation] of starting) {
-      if (reservation.owner === orchestratorThreadId) active.add(threadId);
+      if (reservation.projectId === projectId) active.add(threadId);
     }
     for (const agent of yield* store.listedAgents) {
-      if (
-        agent.orchestratorThreadId !== orchestratorThreadId ||
-        agent.addedBy !== "orchestrator" ||
-        agent.settled
-      ) {
+      if (agent.projectId !== projectId || agent.addedBy !== "orchestrator" || agent.settled) {
         continue;
       }
       const shell = yield* liveShell(agent.threadId);
@@ -1667,6 +1782,7 @@ export const make = Effect.fnUntraced(function* ({
     owner: OrchestrationV2ThreadShell,
     reviewer: ThreadId,
     review: NonNullable<QueuedLaunch["reviewPullRequest"]>,
+    projectId: ProjectId,
   ) {
     const candidate = (yield* store.reviewCandidates([
       { owner: owner.id, reviewer, target: review },
@@ -1675,7 +1791,7 @@ export const make = Effect.fnUntraced(function* ({
     const target = yield* liveShell(candidate.threadId).pipe(Effect.orDie);
     if (
       !target ||
-      target.projectId !== owner.projectId ||
+      target.projectId !== projectId ||
       isFenced(target) ||
       target.settledOverride === "settled" ||
       exceededDispatchModeLimit(owner, target)
@@ -1706,14 +1822,12 @@ export const make = Effect.fnUntraced(function* ({
       assigned?.waitFor === "external";
     const admitted = Effect.acquireUseRelease(
       Effect.gen(function* () {
-        const orchestrator = yield* liveShell(agent.orchestratorThreadId).pipe(Effect.orDie);
-        if (
-          !orchestrator ||
-          isFenced(orchestrator) ||
-          !isOrchestratorThreadId(agent.orchestratorThreadId) ||
-          isGlobalOrchestratorThreadId(agent.orchestratorThreadId) ||
-          (queued && queued.projectId !== orchestrator.projectId)
-        )
+        const orchestrator = yield* requireOrchestrator(agent.orchestratorThreadId).pipe(
+          publicError("Could not check this orchestrator."),
+        );
+        const direct = isGlobalOrchestratorThreadId(orchestrator.id);
+        const projectId = queued?.projectId ?? orchestrator.projectId;
+        if (!direct && projectId !== orchestrator.projectId)
           return yield* new OrchestratorError({
             message: "This project orchestrator cannot start an agent here now.",
           });
@@ -1729,7 +1843,11 @@ export const make = Effect.fnUntraced(function* ({
         // The drain may have started this thread since the caller checked for a retry.
         const existing = yield* threads.getThreadShell(agent.threadId).pipe(Effect.orDie);
         if (existing !== null && existing.deletedAt === null) {
-          if (existing.projectId !== orchestrator.projectId)
+          if (
+            direct
+              ? (yield* store.ownerOf(agent.threadId)) !== orchestrator.id
+              : existing.projectId !== orchestrator.projectId
+          )
             return yield* new OrchestratorError({
               message: "Hand work in another project to its project orchestrator.",
             });
@@ -1738,6 +1856,18 @@ export const make = Effect.fnUntraced(function* ({
         const queue = yield* store.queuedThreadIds(agent.orchestratorThreadId);
         // A retry of a queued launch stays queued once.
         if (queue.includes(agent.threadId)) return "queued" as const;
+        if (
+          direct &&
+          (!assigned ||
+            !queued ||
+            agent.origin?.id !== orchestrator.id ||
+            queued.initialMessage.senderThreadId !== orchestrator.id ||
+            exceededDispatchModeLimit(orchestrator, queued))
+        ) {
+          return yield* new OrchestratorError({
+            message: "A direct task needs a tracked launch from the current Global chat.",
+          });
+        }
         if (orchestrator.latestRunStopRequested || orchestrator.settledOverride === "settled")
           return yield* new OrchestratorError({
             message: "Wait for the user to restart this orchestrator.",
@@ -1749,11 +1879,16 @@ export const make = Effect.fnUntraced(function* ({
             message:
               "This launch has to wait, and only a launch with a message can wait in the queue.",
           });
-        if (agent.origin?.id === orchestrator.id && agent.origin.activeRunId)
+        if (!direct && agent.origin?.id === orchestrator.id && agent.origin.activeRunId)
           yield* store.handoffReports.linkLaunch(agent.origin, agent.threadId);
         if (queued === undefined) return "direct" as const;
         const reviewOf = queued.reviewPullRequest
-          ? yield* reviewAssignment(orchestrator, agent.threadId, queued.reviewPullRequest)
+          ? yield* reviewAssignment(
+              orchestrator,
+              agent.threadId,
+              queued.reviewPullRequest,
+              projectId,
+            )
           : undefined;
         // Behind what already waits, so the queue keeps its order. A reservation left here belongs
         // to a removed launch of this thread that is still copying.
@@ -1762,9 +1897,15 @@ export const make = Effect.fnUntraced(function* ({
           held ||
           snoozed ||
           (!bypassLimit &&
-            (queue.length > 0 ||
-              (yield* workingAgents(agent.orchestratorThreadId).pipe(Effect.orDie)) >=
-                (yield* store.agentLimit(orchestrator.projectId))))
+            ((direct
+              ? (yield* store.queue).some(
+                  (row) =>
+                    row.orchestratorThreadId === orchestrator.id &&
+                    row.launch.projectId === projectId,
+                )
+              : queue.length > 0) ||
+              (yield* workingAgents(projectId).pipe(Effect.orDie)) >=
+                (yield* store.agentLimit(projectId))))
         ) {
           yield* store.enqueue(agent.orchestratorThreadId, queued, assigned ?? undefined, reviewOf);
           yield* Queue.offer(wake, undefined);
@@ -1772,6 +1913,7 @@ export const make = Effect.fnUntraced(function* ({
         }
         starting.set(agent.threadId, {
           owner: agent.orchestratorThreadId,
+          projectId,
           newMembership: (yield* store.ownerOf(agent.threadId)) === null,
           ...(reviewOf ? { reviewOf } : {}),
           attempts: 1,
@@ -1874,6 +2016,7 @@ export const make = Effect.fnUntraced(function* ({
     const orchestrator = yield* liveShell(id);
     if (
       orchestrator === null ||
+      (isGlobalOrchestratorThreadId(id) && (yield* store.global)?.threadId !== id) ||
       orchestrator.latestRunStopRequested ||
       orchestrator.settledOverride === "settled" ||
       isFenced(orchestrator)
@@ -1885,7 +2028,8 @@ export const make = Effect.fnUntraced(function* ({
       return "blocked" as const;
     }
     if (
-      (yield* workingAgents(id, row.threadId)) >= (yield* store.agentLimit(orchestrator.projectId))
+      (yield* workingAgents(row.launch.projectId, row.threadId)) >=
+      (yield* store.agentLimit(row.launch.projectId))
     )
       return "blocked" as const;
     if (exceededDispatchModeLimit(orchestrator, row.launch)) return "blocked" as const;
@@ -2002,6 +2146,7 @@ export const make = Effect.fnUntraced(function* ({
       if (accepted.value === undefined) {
         starting.set(row.threadId, {
           owner: row.orchestratorThreadId,
+          projectId: row.launch.projectId,
           newMembership: false,
           queued: true,
           attempts: 1,
@@ -2037,11 +2182,11 @@ export const make = Effect.fnUntraced(function* ({
   }, lock.withPermits(1));
 
   const drain = Effect.gen(function* () {
-    const blocked = new Set<ThreadId>();
+    // Global queues for many projects. One that is full must not hold back the others.
+    const blocked = new Set<string>();
     for (const row of yield* store.queue) {
-      if (!blocked.has(row.orchestratorThreadId) && !(yield* drainRow(row))) {
-        blocked.add(row.orchestratorThreadId);
-      }
+      const line = `${row.orchestratorThreadId} ${row.launch.projectId}`;
+      if (!blocked.has(line) && !(yield* drainRow(row))) blocked.add(line);
     }
   });
 
@@ -2203,7 +2348,7 @@ export const make = Effect.fnUntraced(function* ({
         target.projectId === row.projectId &&
         shell.projectId === row.projectId &&
         author.projectId === row.projectId &&
-        owner.projectId === row.projectId &&
+        (isGlobalOrchestratorThreadId(owner.id) || owner.projectId === row.projectId) &&
         !owner.deletedAt &&
         !owner.archivedAt &&
         !isFenced(owner) &&
@@ -2512,7 +2657,6 @@ export const make = Effect.fnUntraced(function* ({
       if (
         !modes ||
         (shell && isFenced(shell)) ||
-        isGlobalOrchestratorThreadId(owner) ||
         exceededDispatchModeLimit(lead, modes) ||
         (caller === threadId && exceededDispatchModeLimit(modes, lead))
       ) {

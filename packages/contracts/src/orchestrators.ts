@@ -133,6 +133,8 @@ export const OrchestratorQueuedAgent = Schema.Struct({
   title: Schema.String,
   queuedAt: IsoDateTime,
   task: Schema.optionalKey(OrchestratorTask),
+  /** Where it will run, when that differs from its orchestrator's project, as for the global one. */
+  projectId: Schema.optionalKey(ProjectId),
 });
 export type OrchestratorQueuedAgent = typeof OrchestratorQueuedAgent.Type;
 

@@ -121,6 +121,20 @@ export const make = Effect.fnUntraced(function* (
 ) {
   const sql = yield* SqlClient.SqlClient;
   const startedAt = yield* Clock.currentTimeMillis;
+  // Recorded once, by the first server that returns outcomes unasked. Older unread ones wait for a
+  // check-in, so an update reopens no old conversation. Later restarts still owe what came after.
+  const returnsSince = "orchestrator-returns-since";
+  yield* sql`
+    INSERT INTO orchestration_v2_projection_metadata
+      (projection_name, schema_version, last_sequence, updated_at)
+    VALUES (${returnsSince}, 1, 0, ${DateTime.formatIso(DateTime.makeUnsafe(startedAt))})
+    ON CONFLICT (projection_name) DO NOTHING
+  `.pipe(Effect.orDie);
+  const [recorded] = yield* sql<{ at: string }>`
+    SELECT updated_at AS at FROM orchestration_v2_projection_metadata
+    WHERE projection_name=${returnsSince}
+  `.pipe(Effect.orDie);
+  const since = recorded!.at;
   const liveProject = (project: ProjectId) =>
     sql`SELECT 1 FROM projection_projects WHERE project_id=${project} AND archived_at IS NULL AND deleted_at IS NULL`.pipe(
       Effect.map((rows) => rows.length === 1),
@@ -274,6 +288,7 @@ export const make = Effect.fnUntraced(function* (
       inbox?: boolean;
       starter?: RunId;
       outstanding?: boolean;
+      unannounced?: boolean;
       projectId?: ProjectId | undefined;
     },
   ) => sql<Row>`
@@ -312,6 +327,14 @@ export const make = Effect.fnUntraced(function* (
       ${input.outstanding ? sql`AND coalesce(receipt.read_complete,0)=0` : sql``}
       ${input.starter ? sql`AND m.run_id=${input.starter} AND receipt.handoff_id IS NULL` : sql``}
       ${input.inbox ? sql`AND receipt.read_complete<>1 AND result.status='completed'` : sql``}
+      ${
+        input.unannounced
+          ? sql`AND receipt.read_complete=0 AND result.completed_at > ${since}
+              AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_messages told
+              WHERE told.thread_id=${host} AND told.message_id GLOB 'message:orchestrator-result:*'
+              AND instr(told.payload_json, m.message_id || ' ' || receipt.run_id))`
+          : sql``
+      }
       ${input.cursor ? sql`AND cursor < ${input.cursor}` : sql``}
     ORDER BY cursor DESC LIMIT 41
   `;
@@ -844,6 +867,31 @@ export const make = Effect.fnUntraced(function* (
     publicError,
   );
 
+  /** Accepted answers Global has neither read nor been told about. Its own notices are the record. */
+  const unannounced = Effect.fn("OrchestratorReports.unannounced")(
+    function* () {
+      const recipient = yield* global;
+      const host = recipient && (yield* projections.getThreadShell(recipient.threadId));
+      if (!host) return [];
+      const now = yield* Clock.currentTimeMillis;
+      const leads = yield* orchestrators;
+      const found: Array<{ key: string; runId: RunId; threadId: ThreadId }> = [];
+      for (const row of yield* rows(host.id, undefined, { inbox: true, unannounced: true })) {
+        if (found.length === 10) break;
+        const result: Report | undefined = yield* describe(
+          { host, self: host, runId: row.requestRunId, leads, now },
+          row,
+        );
+        if (result?.status === "accepted" && !result.read && result.runId)
+          found.push({ key: row.key, runId: result.runId, threadId: row.threadId });
+      }
+      return found;
+    },
+    sql.withTransaction,
+    NodeSqliteClient.readOnly,
+    publicError,
+  );
+
   type Context = Effect.Success<ReturnType<typeof parties>>;
   const lookup = Effect.fnUntraced(function* (
     context: Context,
@@ -1144,8 +1192,10 @@ export const make = Effect.fnUntraced(function* (
   );
 
   return {
+    returnsSince: Date.parse(since),
     duringLaunch,
     owed,
+    unannounced,
     reports,
     report,
     readTarget,

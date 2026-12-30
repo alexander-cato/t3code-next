@@ -3,6 +3,7 @@ import {
   isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { deliveryFacts } from "@t3tools/shared/taskStages";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -567,18 +568,27 @@ export const make = Effect.fnUntraced(function* (
       Effect.map((limits) => limits.get(projectId) ?? ORCHESTRATOR_DEFAULT_AGENT_LIMIT),
     );
 
+  // Labeled and quoted, so an id such as `thread:abc` is not read as a `thread` label.
+  const threadRef = (id: ThreadId) => `threadId ${encodeText(id)}`;
+
   const describeQueued = ({ title, threadId, task }: QueueRow) => {
     const holds = [
-      ...(task?.dependsOn?.length ? [`after ${task.dependsOn.join(", ")}`] : []),
+      ...(task?.dependsOn?.length ? [`after ${task.dependsOn.map(threadRef).join(", ")}`] : []),
       ...(task?.waitFor === "approval" || task?.waitFor === "external"
         ? [`held for ${task.waitFor}`]
         : []),
     ];
-    return `- ${JSON.stringify(title)} ${threadId}: queued, no chat yet${holds.length ? `, ${holds.join(", ")}` : ""}`;
+    return `- ${JSON.stringify(title)} (${threadRef(threadId)}): queued, no chat yet${holds.length ? `, ${holds.join(", ")}` : ""}`;
   };
 
   const describeChat = (shell: OrchestrationV2ThreadShell) =>
-    `- ${JSON.stringify(shell.title)} ${shell.id}: ${chatState(shell)}`;
+    `- ${JSON.stringify(shell.title)} (${threadRef(shell.id)}): ${chatState(shell)}`;
+
+  const describeTarget = (task: OrchestratorTask, shell: OrchestrationV2ThreadShell) => {
+    const { dependsOn: _, ...own } = task;
+    const reached = deliveryFacts(own, shell).complete;
+    return `target: ${task.outcome} (${reached ? "reached" : "not confirmed yet"})`;
+  };
 
   const roster = Effect.fnUntraced(function* (id: ThreadId) {
     const candidates = (yield* listedAgents).filter(
@@ -600,7 +610,7 @@ export const make = Effect.fnUntraced(function* (
       const next =
         row.task === undefined
           ? ""
-          : `, goal ${row.task.outcome}, next ${encodeText(row.task.nextAction)}`;
+          : `, ${describeTarget(row.task, shell)}, next ${encodeText(row.task.nextAction)}`;
       lines.push(
         `${describeChat(shell)}${row.addedBy === "user" ? ", added by the user" : ""}${next}`,
       );
@@ -652,6 +662,9 @@ export const make = Effect.fnUntraced(function* (
     ),
   );
 
+  // Global works in every project, so its tasks count for the project they run in, not its host's.
+  const taskProject = sql`CASE WHEN owner.thread_id GLOB 'orchestrator:global:*' THEN t.project_id ELSE COALESCE(owner.project_id,t.project_id) END`;
+  const queuedProject = sql`CASE WHEN owner.thread_id GLOB 'orchestrator:global:*' THEN json_extract(q.launch,'$.projectId') ELSE owner.project_id END`;
   const deliveryCandidates = (since: string) => sql`(
     EXISTS (SELECT 1 FROM json_each(agent.task,'$.evidence') e
       WHERE json_extract(e.value,'$.stage') IN ('released','installed','confirmed')
@@ -710,13 +723,13 @@ export const make = Effect.fnUntraced(function* (
         branch: string | null;
         links: string | null;
       }>`
-        SELECT COALESCE(owner.project_id,t.project_id) AS projectId, agent.task,
+        SELECT ${taskProject} AS projectId, agent.task,
           json_extract(t.payload_json,'$.branch') AS branch,
           json_extract(t.payload_json,'$.pullRequests') AS links
         FROM orchestration_v2_projection_threads t
         LEFT JOIN orchestrator_agents agent ON agent.thread_id=t.thread_id
         LEFT JOIN orchestration_v2_projection_threads owner ON owner.thread_id=agent.orchestrator_thread_id AND owner.deleted_at IS NULL
-        WHERE COALESCE(owner.project_id,t.project_id) IN ${sql.in(ids)}
+        WHERE ${taskProject} IN ${sql.in(ids)}
           AND (${includeGlobal ? 1 : 0} OR t.thread_id NOT GLOB 'orchestrator:global:*')
           AND ${listed} AND ${deliveryCandidates(since)}
       `.pipe(NodeSqliteClient.readOnly, Effect.orDie);
@@ -752,11 +765,11 @@ export const make = Effect.fnUntraced(function* (
       const scope =
         "threadIds" in input
           ? sql`t.thread_id IN ${sql.in(input.threadIds)}`
-          : sql`COALESCE(owner.project_id,t.project_id) IN ${sql.in(input.projectIds)}`;
+          : sql`${taskProject} IN ${sql.in(input.projectIds)}`;
       const queuedScope =
         "threadIds" in input
           ? sql`q.thread_id IN ${sql.in(input.threadIds)}`
-          : sql`owner.project_id IN ${sql.in(input.projectIds)}`;
+          : sql`${queuedProject} IN ${sql.in(input.projectIds)}`;
       const includeGlobal = "includeGlobal" in input && input.includeGlobal === true;
       const location =
         state === undefined
@@ -781,7 +794,7 @@ export const make = Effect.fnUntraced(function* (
       >`
         WITH candidates AS (
           SELECT t.thread_id AS threadId,t.title,agent.task,
-            COALESCE(owner.project_id,t.project_id) AS projectId,
+            ${taskProject} AS projectId,
             json_extract(t.payload_json,'$.stageStartedAt') AS stageStartedAt,
             json_extract(agent.task,'$.assignmentId') AS assignmentId, agent.review_of AS reviewOf,
             max(t.updated_at,coalesce(json_extract(agent.task,'$.updatedAt'),'')) AS updatedAt,
@@ -797,7 +810,7 @@ export const make = Effect.fnUntraced(function* (
             ${location}
             ${unfinished}
           UNION ALL
-          SELECT q.thread_id,q.title,q.task,owner.project_id,NULL,NULL,NULL,max(q.queued_at,coalesce(json_extract(q.task,'$.updatedAt'),'')),
+          SELECT q.thread_id,q.title,q.task,${queuedProject},NULL,NULL,NULL,max(q.queued_at,coalesce(json_extract(q.task,'$.updatedAt'),'')),
             owner.thread_id,owner.title,1,NULL,NULL
           FROM orchestrator_queue q
           JOIN orchestration_v2_projection_threads owner ON owner.thread_id=q.orchestrator_thread_id
@@ -851,16 +864,16 @@ export const make = Effect.fnUntraced(function* (
           ownerThreadId: ThreadId | null;
         }
       >`
-        SELECT t.thread_id AS threadId, COALESCE(owner.project_id,t.project_id) AS projectId, t.title,
+        SELECT t.thread_id AS threadId, ${taskProject} AS projectId, t.title,
           t.archived_at IS NOT NULL AS archived, agent.task, agent.added_by AS addedBy,
           owner.thread_id AS ownerThreadId,
           max(t.updated_at,coalesce(json_extract(agent.task,'$.updatedAt'),'')) AS updatedAt
         FROM orchestration_v2_projection_threads t
         LEFT JOIN orchestrator_agents agent ON agent.thread_id=t.thread_id
         LEFT JOIN orchestration_v2_projection_threads owner ON owner.thread_id=agent.orchestrator_thread_id
-        LEFT JOIN projection_projects p ON p.project_id=COALESCE(owner.project_id,t.project_id)
+        LEFT JOIN projection_projects p ON p.project_id=${taskProject}
         WHERE t.deleted_at IS NULL AND t.thread_id NOT GLOB 'orchestrator:global:*'
-          AND (${projectId} IS NULL OR COALESCE(owner.project_id,t.project_id)=${projectId})
+          AND (${projectId} IS NULL OR ${taskProject}=${projectId})
           AND (t.archived_at IS NOT NULL OR json_extract(t.payload_json,'$.settledOverride') IS 'settled') = ${history ? 1 : 0}
           AND json_extract(t.payload_json,'$.lineage.relationshipToParent') IS NOT 'subagent'
           AND json_extract(t.payload_json,'$.lineage.sideChat') IS NOT 1
@@ -912,20 +925,22 @@ export const make = Effect.fnUntraced(function* (
     ),
     ownerOf,
     adopt: Effect.fnUntraced(function* (id, projectId) {
+      // Global sits in some project's folder, but its tasks never pass to that project's lead.
+      const replaced = isGlobalOrchestratorThreadId(id)
+        ? sql`thread_id GLOB 'orchestrator:global:*'`
+        : sql`project_id = ${projectId} AND thread_id GLOB 'orchestrator:*' AND thread_id NOT GLOB 'orchestrator:global:*'`;
       yield* sql`
         UPDATE orchestrator_agents SET orchestrator_thread_id = ${id}, reported = ${BASELINE}, review_of = NULL
         WHERE orchestrator_thread_id IN (
           SELECT thread_id FROM orchestration_v2_projection_threads
-          WHERE project_id = ${projectId} AND thread_id LIKE 'orchestrator:%'
-            AND (archived_at IS NOT NULL OR deleted_at IS NOT NULL)
+          WHERE ${replaced} AND (archived_at IS NOT NULL OR deleted_at IS NOT NULL)
         )
       `;
       yield* sql`
         UPDATE orchestrator_queue SET orchestrator_thread_id = ${id}, review_of = NULL
         WHERE orchestrator_thread_id IN (
           SELECT thread_id FROM orchestration_v2_projection_threads
-          WHERE project_id = ${projectId} AND thread_id LIKE 'orchestrator:%'
-            AND (archived_at IS NOT NULL OR deleted_at IS NOT NULL)
+          WHERE ${replaced} AND (archived_at IS NOT NULL OR deleted_at IS NOT NULL)
         )
       `;
     }, Effect.orDie),
@@ -1012,13 +1027,11 @@ export const make = Effect.fnUntraced(function* (
       function* (threadId) {
         const orchestrator = yield* liveOrchestrator(threadId);
         if (orchestrator === null) return [];
-        if (orchestrator.id !== threadId) {
-          const agent = yield* shellOf(threadId);
-          if (agent === null || !sameModes(agent, orchestrator)) return [];
-        }
+        const agent = orchestrator.id === threadId ? orchestrator : yield* shellOf(threadId);
+        if (agent === null || !sameModes(agent, orchestrator)) return [];
         const root = isGlobalOrchestratorThreadId(threadId)
           ? globalDirectory
-          : directory(orchestrator.projectId);
+          : directory(agent.projectId);
         yield* fs.makeDirectory(root, { recursive: true });
         // Provider sandboxes compare real paths, and the state directory may sit behind a link.
         return [...new Set([root, yield* fs.realPath(root)])];
@@ -1035,14 +1048,14 @@ export const make = Effect.fnUntraced(function* (
         if (orchestrator === null) return undefined;
         if (isGlobalOrchestratorThreadId(threadId))
           return [
-            globalOrchestratorNote(globalDirectory),
+            globalOrchestratorNote(globalDirectory, yield* roster(threadId)),
             yield* preferenceNote("Environment", globalDirectory),
           ]
             .filter(Boolean)
             .join("\n");
-        const context = directory(orchestrator.projectId);
         const self = orchestrator.id === threadId;
         const agent = self ? orchestrator : yield* shellOf(threadId);
+        const context = directory(agent?.projectId ?? orchestrator.projectId);
         const mayRead =
           agent !== null && exceededDispatchModeLimit(orchestrator, agent) === undefined;
         const note = self

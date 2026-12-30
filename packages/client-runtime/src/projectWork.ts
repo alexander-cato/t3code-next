@@ -1171,6 +1171,8 @@ export function globalWork(
   if (!data) {
     for (const lead of arrangement.orchestrators)
       if (lead.environmentId === environmentId) ids.add(lead.projectId);
+    for (const entry of arrangement.globalByEnvironmentId.get(environmentId)?.queue ?? [])
+      if (entry.projectId) ids.add(entry.projectId);
   }
   const rows = new Map<ThreadId, ProjectWorkRow>();
   const query = input.query ?? "";
