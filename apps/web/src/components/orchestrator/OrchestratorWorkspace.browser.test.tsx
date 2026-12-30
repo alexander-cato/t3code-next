@@ -589,7 +589,7 @@ describe("OrchestratorWorkspace", () => {
     },
   );
 
-  it("answers a decision once beside the task it names, with a separate approval in project Work", async () => {
+  it("answers a decision once beside the task it names, with separate and one-time approvals in project Work", async () => {
     await page.viewport(700, 1200);
     const owner = makeOwner();
     const question = hostAsking(1);
@@ -682,6 +682,59 @@ describe("OrchestratorWorkspace", () => {
     workspace.publishDetail(askingDecisions([]));
     workspace.publishThreads([host, idleAgent]);
     await expect.element(needs.getByText("Release now?")).not.toBeInTheDocument();
+
+    const requestId = RuntimeRequestId.make("handoff");
+    const message = "Check the printable map.\n".repeat(80) + "Leave the draft unpublished.";
+    const oneTime = askingDecisions([], true);
+    workspace.publishDetail({
+      ...oneTime,
+      runtimeRequests: oneTime.runtimeRequests.map((request) => ({
+        ...request,
+        id: requestId,
+        kind: "mcp-elicitation" as const,
+      })),
+      turnItems: [
+        {
+          ...turnItemBase("handoff", host.id, 0),
+          type: "approval_request",
+          requestKind: "mcp-elicitation",
+          requestId,
+          accessRequest: {
+            action: "thread-send",
+            scopes: [],
+            values: [
+              { field: "thread", name: "Trail guide", value: "demo:chat:trail" },
+              { field: "runtimeMode", value: "full-access" },
+              { field: "message", value: message },
+            ],
+          },
+        },
+      ],
+    });
+    workspace.publishThreads([
+      {
+        ...host,
+        pendingRuntimeRequest: { id: requestId, kind: "mcp-elicitation", createdAt: ASKED_AT },
+      },
+      idleAgent,
+    ]);
+    const review = approval.getByRole("button", { name: "Review full message" });
+    await expect.element(review).toBeVisible();
+    await expect
+      .element(approval.getByRole("button", { name: "Allow once" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(review);
+    const reader = page.getByRole("dialog", { name: "Send a message?" });
+    const allow = reader.getByRole("button", { name: "Allow once" });
+    await expect.element(allow).toBeEnabled();
+    expect(reader.element().textContent).toContain(message);
+    expect(dispatched("runtime-request.respond")).toHaveLength(3);
+    await userEvent.click(allow);
+    await vi.waitFor(() =>
+      expect(dispatched("runtime-request.respond").slice(3)).toMatchObject([
+        { requestId, decision: "accept", threadId: host.id },
+      ]),
+    );
   });
 
   it("opens a one-time message in full and keeps a restricted inbox session decline-only across navigation", async () => {

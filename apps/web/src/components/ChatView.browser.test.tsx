@@ -1275,7 +1275,7 @@ it.each(["available", "absent", "rejected", "closed", "missing event data"])(
     });
     await act(() => review.click());
     const dialog = await vi.waitFor(() => {
-      const node = popout.querySelector('[role="dialog"]');
+      const node = popout.querySelector('[data-slot="dialog-popup"]');
       expect(node?.querySelector('button[aria-label="Copy Message from the agent"]')).toBeTruthy();
       return node!;
     });
