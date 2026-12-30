@@ -13,7 +13,6 @@ describe("resolveHostedBrowserWebviewWrapperStyle", () => {
       hiddenSize,
     });
     expect(style).toMatchObject({ left: 0, top: 0, zIndex: -1, visibility: "visible" });
-    expect(style.opacity).toBeGreaterThan(0);
-    expect(style.opacity).toBeLessThan(0.05);
+    expect(style.opacity).toBe(0.001);
   });
 });
