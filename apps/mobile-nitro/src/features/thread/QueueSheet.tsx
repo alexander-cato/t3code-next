@@ -1,9 +1,21 @@
+import { openHydratedQueueEdit } from "@t3tools/client-runtime/queued-run-edit";
+import {
+  composerDraftsReadyAtom,
+  waitForComposerDraftsLoaded,
+} from "../../state/composerDrafts.ts";
+import { showAlert } from "../../ui/uikit.ts";
+import { isHeldCorrection } from "@t3tools/shared/sentMessageEdit";
+import * as DateTime from "effect/DateTime";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   collectComposerModelMentions,
   composerModelMentionsToPlainText,
 } from "@t3tools/client-runtime/composer-model-mentions";
-import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
+import {
+  invalidateQueueEditTap,
+  openEditSentMessageSheet,
+  pendingQueueEditor,
+} from "./EditSentMessageSheet.tsx";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import {
   queuedRunMoves,
@@ -12,6 +24,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   messageActivityLabel,
+  isEditableUserMessage,
   resolveUserMessagePresentation,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
@@ -49,6 +62,7 @@ import {
 } from "../../state/server.ts";
 import {
   beginQueuedRunEdit,
+  hasSavedQueueEdit,
   currentQueuedRunEdit,
   isQueuedRunEditSaving,
   removeQueuedRun,
@@ -100,19 +114,59 @@ function QueuedAutomationSender(props: {
   );
 }
 
-function openQueuedEdit(target: QueueTarget, runId: RunId) {
+function openQueuedEdit(
+  target: QueueTarget,
+  runId: RunId,
+  visible: () => boolean,
+  onOpen?: (separate: boolean) => void,
+) {
+  const active = pendingQueueEditor();
+  return openHydratedQueueEdit({
+    read: () =>
+      appAtomRegistry
+        .get(environmentThreadDetails.queueWorkflowAtom(target))
+        ?.queuedRuns.find(({ run }) => run.id === runId),
+    load: waitForComposerDraftsLoaded,
+    ready: () => appAtomRegistry.get(composerDraftsReadyAtom),
+    isCurrent: () => active() && visible(),
+    open: () => {
+      const result = openCurrentQueuedEdit(target, runId);
+      if (result && visible()) onOpen?.(result === "separate");
+      return result;
+    },
+    report: (reason) => {
+      void showAlert(mNow(msg("Edit pending message")), mNow(reason));
+    },
+  });
+}
+
+function openCurrentQueuedEdit(target: QueueTarget, runId: RunId) {
   if (
     !readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope) ||
     currentQueuedRunEdit(target) ||
     isQueuedRunEditSaving(target)
   )
     return false;
-  if (appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(target))?.userInputs.length)
-    return false;
   const entry = appAtomRegistry
     .get(environmentThreadDetails.queueWorkflowAtom(target))
     ?.queuedRuns.find(({ run }) => run.id === runId);
-  if (!entry?.message || entry.context?.guest || entry.message.context?.guest) return false;
+  if (!entry?.message || entry.context?.guest || !isEditableUserMessage(entry.message))
+    return false;
+  const pending = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(target));
+  if (
+    isHeldCorrection(entry.run, entry.message) ||
+    hasSavedQueueEdit(target, runId) ||
+    pending?.userInputs.length ||
+    pending?.approvals.length
+  ) {
+    openEditSentMessageSheet({
+      threadRef: target,
+      messageId: entry.messageId,
+      text: entry.text,
+      queuedRunId: runId,
+    });
+    return "separate";
+  }
   const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
   const followsThreadSelection = entry.message?.followsThreadSelection === true;
   const originalText = restoreTrailingTokenSpace(
@@ -131,6 +185,7 @@ function openQueuedEdit(target: QueueTarget, runId: RunId) {
   beginQueuedRunEdit(target, {
     runId,
     messageId: entry.messageId,
+    expectedUpdatedAt: DateTime.formatIso(entry.message.updatedAt),
     originalText,
     existingAttachments: entry.attachments,
     context: entry.context,
@@ -178,7 +233,6 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const m = useMessages();
   const { target } = props;
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(target));
-  const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(target));
   const workspaceMissing = useMissingWorkspace(shell) !== null;
   const editing = useQueuedRunEdit(target);
@@ -195,18 +249,20 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   );
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
-  const editBlockedReason = queuedRunEditBlockedReason(
-    { openQuestionCount: pendingRequests?.userInputs.length ?? 0 },
-    m,
-  );
   const offersSend = workflow?.canPromoteToSteer === true || workflow?.canSendNow === true;
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
+  const openedEditor = useRef(false);
   // Closes the native sheet once the server-side queue empties after it had runs.
   useEffect(() => {
     if (queuedRuns.length > 0) hadQueuedRuns.current = true;
-    else if (hadQueuedRuns.current) uikit().dismissSheet();
-  }, [queuedRuns.length]);
+    else if (
+      hadQueuedRuns.current &&
+      !openedEditor.current &&
+      appAtomRegistry.get(targetAtom) === target
+    )
+      uikit().dismissSheet();
+  }, [queuedRuns.length, target]);
 
   const operating = useRef(false);
   const canEditEntry = (entry: (typeof queuedRuns)[number]) =>
@@ -215,11 +271,10 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     !savingEdit &&
     entry.message !== undefined &&
     entry.context?.guest === undefined &&
-    entry.message.context?.guest === undefined &&
+    isEditableUserMessage(entry.message) &&
     editing === null &&
     currentQueuedRunEdit(target) === null &&
-    !isQueuedRunEditSaving(target) &&
-    editBlockedReason === null;
+    !isQueuedRunEditSaving(target);
 
   const act = async (runId: RunId, action: QueueAction) => {
     if (operating.current || resuming || busyRunId !== null) return;
@@ -230,7 +285,15 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     if (entry === undefined) return;
     if (action === "edit") {
       if (!canEditEntry(entry)) return;
-      if (openQueuedEdit(target, runId)) uikit().dismissSheet();
+      await openQueuedEdit(
+        target,
+        runId,
+        () => appAtomRegistry.get(targetAtom) === target,
+        (separate) => {
+          if (separate) openedEditor.current = true;
+          else uikit().dismissSheet();
+        },
+      );
       return;
     }
     const beforeRunId = (canOperate ? queuedRunMoves(currentRuns, index, m) : []).find(
@@ -239,6 +302,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
     if (action === "steer" && (workspaceMissing || !canSendEntry(current, entry, editing?.runId)))
       return;
+    invalidateQueueEditTap();
     operating.current = true;
     setBusyRunId(runId);
     setFailure(null);
@@ -264,15 +328,20 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           layout={{ gap: 8, paddingTop: 12, paddingBottom: 12 }}
         >
           <Text fontSize={14} color={theme.muted}>
-            {workflow.queueRetry
-              ? m(msg("Retrying sends queued messages without restarting the cancelled turn."))
-              : m(msg("Queue paused"))}
+            {workflow.correctionReview
+              ? m(workflow.correctionReview)
+              : workflow.queueRetry
+                ? m(msg("Retrying sends queued messages without restarting the cancelled turn."))
+                : m(msg("Queue paused"))}
           </Text>
           <Button
             label={workflow.queueRetry ? m(msg("Retry queue")) : m(msg("Resume queue"))}
-            disabled={workspaceMissing || resuming || busyRunId !== null}
+            disabled={
+              !!workflow.correctionReview || workspaceMissing || resuming || busyRunId !== null
+            }
             onPress={() => {
               if (operating.current || workspaceMissing) return;
+              invalidateQueueEditTap();
               operating.current = true;
               setResuming(true);
               void resumeQueue(target, workflow.queueRetry).then((result) => {
@@ -294,16 +363,6 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
             : m(msg`Could not send queued message. ${{ reason: failure.reason }}`)}
         </Text>
       )}
-      {editBlockedReason !== null && queuedRuns.length > 0 ? (
-        <Text
-          key="blocked"
-          fontSize={14}
-          color={theme.muted}
-          layout={{ paddingTop: 12, paddingBottom: 12 }}
-        >
-          {editBlockedReason}
-        </Text>
-      ) : null}
       {queuedRuns.length === 0 ? (
         <Text
           key="empty"
@@ -489,7 +548,9 @@ let sheet: ViewController | undefined;
 
 /** Opens the native "Queued" sheet for a thread. Its React root is created once and reused. */
 export function openQueueSheet(target: QueueTarget): void {
-  appAtomRegistry.set(targetAtom, target);
+  invalidateQueueEditTap();
+  const presentation = { ...target };
+  appAtomRegistry.set(targetAtom, presentation);
   if (sheet === undefined) {
     sheet = new ViewController();
     renderRoot(
@@ -505,34 +566,57 @@ export function openQueueSheet(target: QueueTarget): void {
     "",
     true,
     () => {},
-    () => appAtomRegistry.set(targetAtom, null),
+    () => {
+      if (appAtomRegistry.get(targetAtom) === presentation) appAtomRegistry.set(targetAtom, null);
+    },
   );
 }
 
 /** apps/mobile's queue pill above the composer: "N queued", opening the queue sheet. */
 function QueueEditButton({ target }: { readonly target: QueueTarget }) {
+  const lifetime = useRef<{ readonly owner: string; taps: number } | null>(null);
   const theme = useTheme();
   const m = useMessages();
   const runs = useAtomValue(environmentThreadDetails.queueWorkflowAtom(target))?.queuedRuns;
   const entry = runs?.length === 1 ? runs[0] : undefined;
-  const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
   const editing = useQueuedRunEdit(target);
   const voiceBlocked = useVoiceBlocksQueuedEdit(target);
   const saving = useQueuedRunEditSaving(target);
+  // A delayed cache read belongs to this exact visible button.
+  const owner = `${target.environmentId}:${target.threadId}:${entry?.run.id}`;
+  useEffect(() => {
+    lifetime.current = { owner, taps: 0 };
+    return () => {
+      lifetime.current = null;
+    };
+  }, [owner]);
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   if (
     !canOperate ||
     voiceBlocked ||
     !entry?.message ||
     entry.context?.guest ||
-    entry.message.context?.guest ||
+    !isEditableUserMessage(entry.message) ||
     editing ||
-    pending?.userInputs.length ||
     saving
   )
     return null;
   return (
-    <Pressable onPress={() => openQueuedEdit(target, entry.run.id)}>
+    <Pressable
+      onPress={() => {
+        const shown = lifetime.current;
+        if (!shown) return;
+        const tap = ++shown.taps;
+        void openQueuedEdit(
+          target,
+          entry.run.id,
+          () =>
+            lifetime.current === shown &&
+            shown.taps === tap &&
+            appAtomRegistry.get(targetAtom) === null,
+        );
+      }}
+    >
       <GlassSurface
         cornerRadius={22}
         interactive

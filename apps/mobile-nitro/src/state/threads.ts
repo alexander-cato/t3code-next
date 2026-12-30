@@ -1,3 +1,5 @@
+import { sentEditRecovery } from "./sentEditRecovery.ts";
+import { createSentMessageEditor } from "@t3tools/client-runtime/state/sent-message-edit";
 import {
   type ActiveTurnComposerAction,
   resolveComposerDispatchMode,
@@ -49,7 +51,7 @@ import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { serverEnvironment } from "./server.ts";
+import { environmentSession, serverEnvironment } from "./server.ts";
 
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const olderSettledThreads = createOlderSettledThreadAtoms(
@@ -105,6 +107,14 @@ export const threadStateAtom = (environmentId: EnvironmentId, threadId: ThreadId
   deliveredThreadStateAtom(scopedThreadKey({ environmentId, threadId }));
 
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(threadStateAtom);
+export const sentMessageEditor = createSentMessageEditor({
+  recovery: sentEditRecovery,
+  registry: appAtomRegistry,
+  details: environmentThreadDetails,
+  sessionStateAtom: environmentSession.sessionStateAtom,
+  configValueAtom: serverEnvironment.configValueAtom,
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+});
 
 export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,

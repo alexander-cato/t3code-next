@@ -6,7 +6,8 @@ import {
 import { deriveRevertTurnCountByUserMessageId } from "../session-logic";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
-import { rewindToMessage } from "./chat/chatViewSend";
+import { sentEditRecovery } from "../state/sentEditRecovery";
+import { rewindToMessage, sendTimelineEdit } from "./chat/chatViewSend";
 import * as session from "../state/session";
 import {
   attachmentContextRecord,
@@ -60,12 +61,14 @@ import {
   ensureInlineContextReferences,
   formatInlineContextReference,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { mSource } from "gt-react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { environmentThreadDetails } from "../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../state/threads";
 
 import type { Thread } from "../types";
 import { useComposerDraftStore } from "../composerDraftStore";
@@ -410,14 +413,14 @@ describe("waitForRevertedMessage", () => {
     const providerThreadId = ProviderThreadId.make("provider-thread");
     const projection = {
       ...base,
-      thread: { ...base.thread, activeProviderThreadId: providerThreadId },
+      thread: { ...base.thread, activeProviderThreadId: providerThreadId, id: threadRef.threadId },
       providerThreads: [
         {
           id: providerThreadId,
           driver: "codex",
           providerInstanceId: base.thread.providerInstanceId,
           providerSessionId: ProviderSessionId.make("provider-session"),
-          appThreadId: base.thread.id,
+          appThreadId: threadRef.threadId,
           ownerNodeId: null,
           nativeThreadRef: null,
           nativeConversationHeadRef: null,
@@ -432,7 +435,7 @@ describe("waitForRevertedMessage", () => {
       ],
       runs: [1, 2, 3, 4].map((ordinal) => ({
         id: RunId.make(`run-${ordinal}`),
-        threadId: base.thread.id,
+        threadId: threadRef.threadId,
         ordinal,
         providerInstanceId: base.thread.providerInstanceId,
         modelSelection: base.thread.modelSelection,
@@ -450,7 +453,7 @@ describe("waitForRevertedMessage", () => {
       messages: [
         {
           id: messageId,
-          threadId: base.thread.id,
+          threadId: threadRef.threadId,
           runId: RunId.make("run-2"),
           nodeId: null,
           role: "user",
@@ -484,47 +487,119 @@ describe("waitForRevertedMessage", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  it("resends only the revised prompt after rollback and leaves a separate draft untouched", async () => {
-    const { projection, revertThreadCheckpoint } = projectionAtom();
-    vi.spyOn(session, "readPreparedConnection").mockReturnValue({
-      httpBaseUrl: "http://localhost",
-    } as never);
-    useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
-    useComposerDraftStore.getState().setPrompt(threadRef, "Private draft");
-    const rollback = vi.fn(revertThreadCheckpoint);
-    const resend = vi.fn(async (_text: string) => {});
-    const result = await rewindToMessage({
-      message: {
-        id: messageId,
-        role: "user",
-        runId: projection.messages[0]!.runId,
-        streaming: false,
-        createdAt: "2026-03-29T00:00:10.000Z",
-        updatedAt: "2026-03-29T00:00:10.000Z",
-        text: "Edited prompt",
-      },
-      environmentId: threadRef.environmentId,
-      routeThreadRef: threadRef,
-      threadId: threadRef.threadId,
-      turnCount: 1,
-      lastFinishedRunId: projection.runs[3]!.id,
-      restoreFiles: false,
-      checkpoint: undefined,
-      draftTarget: threadRef,
-      composerHasPendingAttachments: true,
-      createAssetUrl: async () => {
-        throw new Error("No attachment expected");
-      },
-      revertThreadCheckpoint: rollback,
-      resend,
-    });
-    expect(result).toEqual({ error: null, prompt: null });
-    expect(rollback).toHaveBeenCalledBefore(resend);
-    expect(resend).toHaveBeenCalledExactlyOnceWith("Edited prompt");
-    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
-      "Private draft",
-    );
-  });
+  it.each(["starting", "completed"] as const)(
+    "sends the revised prompt from a %s turn without touching a separate draft",
+    async (status) => {
+      const { state, projection, revertThreadCheckpoint } = projectionAtom();
+      const runId = RunId.make("run-2");
+      const starting = status === "starting";
+      const item = {
+        type: "user_message",
+        messageId,
+        runId,
+        text: "second",
+        updatedAt: projection.updatedAt,
+        attachments: [],
+      };
+      const thread = { ...projection.thread, id: threadRef.threadId };
+      appAtomRegistry.set(state, {
+        data: Option.some({
+          ...projection,
+          thread,
+          runs: starting
+            ? projection.runs
+                .slice(0, 2)
+                .map((run) => (run.id === runId ? { ...run, status } : run))
+            : projection.runs,
+          visibleTurnItems: [{ visibility: "local", item }],
+        } as unknown as typeof projection),
+      });
+      useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
+      useComposerDraftStore.getState().setPrompt(threadRef, "Private draft");
+      const saved = vi.spyOn(sentEditRecovery, "save").mockResolvedValue(async () => {});
+      const rollback = vi.spyOn(threadEnvironment.revertCheckpoint, "run").mockImplementation(
+        (_registry, command) =>
+          Effect.promise(async () => {
+            await revertThreadCheckpoint();
+            const rewound = Option.getOrThrow(appAtomRegistry.get(state).data);
+            appAtomRegistry.set(state, {
+              data: Option.some({
+                ...rewound,
+                thread: { ...rewound.thread, rollbackRequestId: command.input.commandId },
+              }),
+            });
+          }) as never,
+      );
+      const resend = vi
+        .spyOn(threadEnvironment.startTurn, "run")
+        .mockReturnValue(Effect.void as never);
+      const amend = vi
+        .spyOn(threadEnvironment.editQueuedRun, "run")
+        .mockReturnValue(Effect.void as never);
+      const view = {
+        active: starting
+          ? { id: runId, activeAttemptId: null, rootNodeId: null, userMessageId: messageId }
+          : null,
+        sourceMessageId: messageId,
+        sourceRunId: runId,
+        sourceUpdatedAt: DateTime.formatIso(item.updatedAt),
+        lastFinishedRunId: projection.runs[starting ? 0 : 3]!.id,
+        queuedRunIds: [],
+        requestIds: [],
+        modelSelection: thread.modelSelection,
+        runtimeMode: thread.runtimeMode,
+        interactionMode: thread.interactionMode,
+      };
+      const action = starting
+        ? ({ kind: "amend", runId, view } as const)
+        : ({ kind: "replace", turnCount: 1, view } as const);
+      await sendTimelineEdit(
+        {
+          edit: {
+            threadRef,
+            messageId,
+            originalText: "second",
+            turnCount: starting ? null : 1,
+            lastFinishedRunId: view.lastFinishedRunId,
+            active: view.active,
+            sourceUpdatedAt: view.sourceUpdatedAt,
+            attachmentNames: [],
+          },
+          action,
+          actionAtom: Atom.make(action),
+          text: "Edited prompt",
+        },
+        mSource,
+      );
+      if (starting) {
+        expect(rollback).not.toHaveBeenCalled();
+        expect(resend).not.toHaveBeenCalled();
+        expect(amend).toHaveBeenCalledExactlyOnceWith(appAtomRegistry, {
+          environmentId: threadRef.environmentId,
+          input: expect.objectContaining({
+            threadId: threadRef.threadId,
+            runId,
+            text: "Edited prompt",
+            edit: { messageId, attachments: [] },
+          }),
+        });
+      } else {
+        expect(saved).toHaveBeenCalledBefore(rollback);
+        expect(rollback).toHaveBeenCalledBefore(resend);
+        expect(resend).toHaveBeenCalledExactlyOnceWith(appAtomRegistry, {
+          environmentId: threadRef.environmentId,
+          input: expect.objectContaining({
+            threadId: threadRef.threadId,
+            message: expect.objectContaining({ text: "Edited prompt", attachments: [] }),
+            dispatchMode: "queue",
+          }),
+        });
+      }
+      expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
+        "Private draft",
+      );
+    },
+  );
 
   it("restores the rewound message's mentions, terminal excerpts and review comments beside the existing draft", async () => {
     const { projection, revertThreadCheckpoint } = projectionAtom();

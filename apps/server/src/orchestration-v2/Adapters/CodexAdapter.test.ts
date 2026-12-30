@@ -1845,6 +1845,72 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([false, true])(
+    "a guarded steer releases the turn when the reply is lost (recorded first: %s)",
+    (recorded) =>
+      Effect.gen(function* () {
+        const offered = yield* Deferred.make<void>();
+        const reply = yield* Deferred.make<void>();
+        const id = MessageId.make("guarded-correction");
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `guarded-reply-${recorded}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Deferred.await(offered).pipe(
+                Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
+              ),
+            onRequest: (method, params, ctrl, fallback) => {
+              if (method !== "turn/steer") return fallback();
+              return Effect.gen(function* () {
+                const { threadId, expectedTurnId, clientUserMessageId } = params as {
+                  readonly threadId: string;
+                  readonly expectedTurnId: string;
+                  readonly clientUserMessageId: string;
+                };
+                assert.equal(clientUserMessageId, id);
+                if (recorded) {
+                  const item = {
+                    type: "userMessage",
+                    id: "recorded-edit",
+                    clientId: id,
+                    content: [{ type: "text", text: "Use the red file.", text_elements: [] }],
+                  };
+                  for (const phase of ["started", "completed"] as const) {
+                    yield* ctrl.emitItem({ phase, threadId, turnId: expectedTurnId, item });
+                  }
+                }
+                yield* Deferred.succeed(offered, undefined);
+                yield* Deferred.await(reply);
+                return yield* fallback();
+              });
+            },
+          },
+        });
+        const turn = yield* thread.startTurn("Review the files.");
+        yield* turn.awaitStarted();
+        const steering = yield* turn
+          .steer("Use the red file.", {
+            messageId: id,
+            exactProviderTurn: true,
+          })
+          .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        yield* TestClock.adjust("10 seconds");
+        assert.isTrue(Exit.isFailure(yield* Fiber.join(steering)));
+        yield* Deferred.succeed(reply, undefined);
+        const next = yield* thread.startTurn("Run the next check.");
+        assert.equal((yield* next.awaitTerminal()).status, "completed");
+        assert.lengthOf(
+          controller.requests().filter((request) => request.method === "turn/steer"),
+          1,
+        );
+        assert.deepEqual(
+          harness.eventsOf("steer.updated").map((event) => event.status),
+          recorded ? ["pending", "completed"] : ["pending"],
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { codex: "records it", recorded: true, rejected: false, end: "completed" as const },
     { codex: "drops it on Stop", recorded: false, rejected: false, end: "interrupted" as const },
@@ -4773,13 +4839,24 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         "turn_item.updated",
         (event) => event.turnItem.type === "error" && event.turnItem.status === "running",
       );
+      const correction = yield* Effect.flip(
+        turn.steer("Only for the original turn.", {
+          providerTurnId: retryEvent.turnItem.providerTurnId!,
+          exactProviderTurn: true,
+        }),
+      );
+      assert.equal(correction._tag, "ProviderAdapterSteerDeclinedError");
+      assert.isFalse(controller.requests().some((r) => r.method === "turn/steer"));
       const steerFiber = yield* turn
         .steer("Use the smaller change.", { providerTurnId: retryEvent.turnItem.providerTurnId! })
         .pipe(Effect.forkScoped);
       yield* TestClock.adjust("2 seconds");
       yield* Fiber.join(steerFiber);
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
-      assert.isTrue(controller.requests().some((r) => r.method === "turn/steer"));
+      assert.lengthOf(
+        controller.requests().filter((r) => r.method === "turn/steer"),
+        1,
+      );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

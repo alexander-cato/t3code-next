@@ -3,6 +3,7 @@ import {
   ComposerContextId,
   type ReviewCommentContextRecord,
 } from "@t3tools/contracts/composerContext";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -14,6 +15,7 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import {
   composerTargetKey,
   DraftId,
+  queuedRunEditDraftId,
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -32,6 +34,7 @@ import {
   hydrateQueuedEditContext,
   prepareQueuedEditAttachments,
   recoverQueuedMessageEdit,
+  restoreQueuedEditDraft,
 } from "./queuedMessageEdit";
 
 const environmentId = EnvironmentId.make("remote-environment");
@@ -105,6 +108,7 @@ const comment = (id: string): ReviewCommentContextRecord => ({
 
 describe("queued message file edits", () => {
   beforeEach(() => {
+    useComposerDraftStore.persist.clearStorage();
     useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
     cancelPreparingComposerImages(composerTargetKey(editTarget));
     cancelPreparingComposerImages(composerTargetKey(threadTarget));
@@ -127,6 +131,45 @@ describe("queued message file edits", () => {
           type: "image",
           dataUrl: "data:image/png;base64,aW1hZ2U=",
         });
+    },
+  );
+
+  it.each([false, true])(
+    "keeps a disappeared file-only edit unless that revision started (started = %s)",
+    (originalStarted) => {
+      const store = useComposerDraftStore.getState();
+      const saved = queuedRunEditDraftId(threadTarget, "host-file");
+      const attachment = {
+        type: "file" as const,
+        id: ChatAttachmentId.make("on-host"),
+        mimeType: "text/plain",
+        name: "test.txt",
+        sizeBytes: 6,
+      };
+      const originals = [{ attachment, contextIds: [] }];
+      store.setQueuedEditSource(saved, {
+        openedAt: "2026-01-01T00:00:00.000Z",
+        removedAttachmentIds: [],
+        originals,
+      });
+      store.setPrompt(threadTarget, "Unrelated draft");
+      expect(
+        recoverQueuedMessageEdit({
+          ...originalMessage,
+          editTarget: saved,
+          originalText: "",
+          originalStarted,
+        }),
+      ).toBe(originalStarted ? "clean" : "saved");
+      if (originalStarted) expect(store.getComposerDraft(saved)).toBeNull();
+      else {
+        expect(store.getComposerDraft(saved)?.queuedEditSource).toMatchObject({
+          detached: true,
+          originals,
+        });
+        expect(restoreQueuedEditDraft(saved, threadTarget)).toBe(false);
+      }
+      expect(store.getComposerDraft(threadTarget)?.prompt).toBe("Unrelated draft");
     },
   );
 
@@ -265,10 +308,15 @@ describe("queued message file edits", () => {
         [file.id]: { status: "ready", environmentId, attachmentId: uploadedFile.id },
       },
     });
-    expect(recoverQueuedMessageEdit({ ...originalMessage, originalText: "" })).toBe("discarded");
+    expect(recoverQueuedMessageEdit({ ...originalMessage, originalText: "" })).toBe("saved");
+    restoreQueuedEditDraft(editTarget, threadTarget);
     expect(store.getComposerDraft(threadTarget)?.prompt).toBe("Separate draft");
+    expect(store.getComposerDraft(editTarget)?.files).toEqual([file]);
+    expect(readAttachmentUpload(file.id)).toMatchObject({ attachmentId: uploadedFile.id });
+    store.clearComposerContent(threadTarget);
+    restoreQueuedEditDraft(editTarget, threadTarget);
+    expect(store.getComposerDraft(threadTarget)?.files).toEqual([file]);
     expect(store.getComposerDraft(editTarget)).toBeNull();
-    expect(readAttachmentUpload(file.id)).toBeUndefined();
   });
 
   it.each([
@@ -291,7 +339,7 @@ describe("queued message file edits", () => {
     store.setPrompt(editTarget, "Edited message");
     const preparing = { id: "image:thread", name: "shot.png", file: image.file, hidden: false };
     addPreparingComposerImages(composerTargetKey(threadTarget), [preparing]);
-    expect(recoverQueuedMessageEdit(originalMessage)).toBe("discarded");
+    expect(recoverQueuedMessageEdit(originalMessage)).toBe("saved");
     expect(store.getComposerDraft(threadTarget)).toBeNull();
     expect(getPreparingComposerImages(composerTargetKey(threadTarget))).toEqual([preparing]);
   });

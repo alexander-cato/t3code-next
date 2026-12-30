@@ -416,6 +416,8 @@ export const OrchestrationV2TurnCapabilities = Schema.Struct({
   // Continues an interrupted turn without a new message; absent on sessions recorded before it existed.
   supportsNativeResume: Schema.optional(Schema.Boolean),
   supportsActiveSteering: Schema.Boolean,
+  // A late correction must be rejected, never accepted by a subsequent turn.
+  supportsTargetedSteering: Schema.optional(Schema.Boolean),
   // Some native steering mechanisms cancel pending tools before consuming the message.
   activeSteeringInterruptsTools: Schema.optional(Schema.Boolean),
   // Some take text only, so a steer with attachments restarts the turn instead.
@@ -875,6 +877,7 @@ const LEADING_COMMAND = /^\s*(?:\/|\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z])/u;
  */
 export function withMessageSenderNote(
   message: {
+    readonly correctionOf?: MessageId | undefined;
     readonly createdBy: OrchestrationV2Actor;
     readonly creationSource: OrchestrationV2CreationSource;
     readonly scheduledTaskId?: ScheduledTaskId | undefined;
@@ -883,6 +886,8 @@ export function withMessageSenderNote(
   },
   text: string,
 ): string {
+  if (message.correctionOf !== undefined && message.createdBy === "user")
+    return `[Correction to my earlier message ${JSON.stringify(message.correctionOf)}. Use this revision in its place.]\n\n${text}`;
   const agent = message.createdBy === "agent";
   const note =
     agent && message.linkedSender !== undefined
@@ -1090,6 +1095,18 @@ export const OrchestrationV2Run = Schema.Struct({
   queueHeld: Schema.optional(Schema.Boolean),
   /** Automatic waits may drain after recovery. A deliberate pause needs an explicit resume. */
   queueHoldReason: Schema.optional(Schema.Literals(["restart", "manual"])),
+  /** Send now is waiting on a turn-end capture. Only these already free revisions may follow. */
+  queueStartAfter: Schema.optional(
+    Schema.Struct({
+      commandId: CommandId,
+      runId: RunId,
+      attemptId: RunAttemptId,
+      scopeId: CheckpointScopeId,
+      messages: Schema.Array(Schema.Struct({ id: MessageId, updatedAt: IsoDateTime })),
+    }),
+  ),
+  /** Starting the selected row consumes its list. A later edit of a follower still needs review. */
+  queueStartFollower: Schema.optional(Schema.Literal(true)),
   /** The start was durably cancelled but its attempt still needs settlement. */
   cancelledStartAttemptId: Schema.optional(RunAttemptId),
   /** Older snapshots paired this with a marker. Never treat that pair as durable. */
@@ -1168,6 +1185,8 @@ export function orchestrationV2RunWorkStartedAt(
 
 export const OrchestrationV2RunAttempt = Schema.Struct({
   id: RunAttemptId,
+  /** The provider start has taken its immutable copy of the opening prompt. */
+  promptLocked: Schema.optional(Schema.Literal(true)),
   /** A lost reply must not turn an uncertain or confirmed prompt into missed history. */
   promptDelivery: Schema.optional(
     Schema.Literals(["prepared", "sending", "refused", "unconfirmed", "confirmed"]),
@@ -2041,7 +2060,43 @@ export type OrchestrationV2IdleCompaction = typeof OrchestrationV2IdleCompaction
 export const OrchestrationV2MessageMediaSizes = Schema.Record(Schema.String, AssetImageDimensions);
 export type OrchestrationV2MessageMediaSizes = typeof OrchestrationV2MessageMediaSizes.Type;
 
+/** A correction must still mean what the person confirmed when it reaches the host. */
+export const SentMessageEditGuard = Schema.Struct({
+  sourceMessageId: MessageId,
+  sourceRunId: Schema.NullOr(RunId),
+  sourceUpdatedAt: IsoDateTime,
+  active: Schema.NullOr(
+    Schema.Struct({
+      id: RunId,
+      userMessageId: MessageId,
+      activeAttemptId: Schema.NullOr(RunAttemptId),
+      rootNodeId: Schema.NullOr(NodeId),
+    }),
+  ),
+  lastFinishedRunId: Schema.NullOr(RunId),
+  queuedRunIds: Schema.Array(RunId),
+  requestIds: Schema.Array(RuntimeRequestId),
+  modelSelection: ModelSelection,
+  runtimeMode: RuntimeMode,
+  interactionMode: ProviderInteractionMode,
+  delivery: Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("amend") }),
+    Schema.Struct({ kind: Schema.Literal("steer"), providerTurnId: ProviderTurnId }),
+    Schema.Struct({ kind: Schema.Literal("queue") }),
+    Schema.Struct({ kind: Schema.Literal("followUp") }),
+    Schema.Struct({
+      kind: Schema.Literal("replace"),
+      rollbackRequestId: CommandId,
+      turnCount: NonNegativeInt,
+    }),
+  ]),
+});
+export type SentMessageEditGuard = typeof SentMessageEditGuard.Type;
+
 export const OrchestrationV2ConversationMessage = Schema.Struct({
+  lastEditCommandId: Schema.optional(CommandId),
+  correctionOf: Schema.optional(MessageId),
+  sentMessageEdit: Schema.optional(SentMessageEditGuard),
   notification: Schema.optional(OrchestrationV2Notification),
   ...OrchestrationV2CreationFields,
   scheduledTaskId: Schema.optional(ScheduledTaskId),
@@ -2614,6 +2669,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...OrchestrationV2CreationFields,
       type: Schema.Literal("user_message"),
       messageId: MessageId,
+      correctionOf: OrchestrationV2ConversationMessage.fields.correctionOf,
+      correctionFailure: Schema.optional(Schema.Literals(["declined", "unconfirmed"])),
       scheduledTaskId: Schema.optional(ScheduledTaskId),
       senderThreadId: Schema.optional(ThreadId),
       linkedSender: Schema.optional(OrchestrationV2LinkedSender),
@@ -4468,6 +4525,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("message.dispatch"),
+    sentMessageEdit: Schema.optional(SentMessageEditGuard),
     notification: Schema.optional(OrchestrationV2Notification),
     /** Sends this pending guest message; the server uses the guest's text, not `text`. */
     guestMessageId: Schema.optional(GuestMessageId),
@@ -4606,6 +4664,10 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.edit"),
+    reviewAsFollowUp: Schema.optional(Schema.Literal(true)),
+    sentMessageEdit: Schema.optional(SentMessageEditGuard),
+    expectedUpdatedAt: Schema.optional(IsoDateTime),
+    expectedEditCommandId: Schema.optional(CommandId),
     modelSelection: Schema.optional(ModelSelection),
     context: Schema.optional(OrchestrationMessageContext),
     commandId: CommandId,
@@ -4639,6 +4701,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("checkpoint.rollback"),
+    sentMessageEdit: Schema.optional(SentMessageEditGuard),
     restoreFiles: Schema.optional(Schema.Boolean),
     /** The newest finished run the sender saw. The rewind is refused once the thread moved past it. */
     lastFinishedRunId: Schema.optional(RunId),

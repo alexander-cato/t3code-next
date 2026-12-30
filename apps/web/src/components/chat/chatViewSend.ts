@@ -23,11 +23,16 @@ import {
   refreshExpiredAttachmentUploads,
 } from "../../lib/attachmentUploadQueue";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
+import {
+  editAndResendMessage,
+  type ReviewedMessageEdit,
+} from "@t3tools/client-runtime/state/sent-message-edit";
 import { rewindThread } from "@t3tools/client-runtime/state/thread-rewind";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { environmentThreadDetails } from "../../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { sentEditRecovery } from "../../state/sentEditRecovery";
 import type { ChatMessage } from "../../types";
-import { randomUUID, newThreadId } from "~/lib/utils";
+import { randomUUID, newMessageId, newThreadId } from "~/lib/utils";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   type ComposerFileAttachment,
@@ -182,12 +187,27 @@ export async function startFanoutThread(input: {
   }
 }
 
-/**
- * Rewinds before restoring the prompt into the draft or sending a confirmed text edit.
- * A successful resend leaves the draft alone and returns no prompt.
- */
+export async function sendTimelineEdit(request: ReviewedMessageEdit, m: M) {
+  const { resendError } = await editAndResendMessage({
+    ...request,
+    save: sentEditRecovery.save,
+    registry: appAtomRegistry,
+    commands: threadEnvironment,
+    details: environmentThreadDetails,
+    newCommandId: CommandId.make(randomUUID()),
+    newMessageId: newMessageId(),
+    creationSource: "web",
+  });
+  if (resendError === undefined) return;
+  toastManager.add({
+    type: "error",
+    title: thrownErrorMessage(resendError, m) ?? m(msg("An error occurred.")),
+    description: m(msg("Check the saved edit in this thread before sending another.")),
+  });
+}
+
+/** Rewinds before restoring the original prompt into the draft. */
 export async function rewindToMessage(input: {
-  readonly resend?: (text: string) => Promise<void>;
   readonly message: ChatMessage;
   readonly environmentId: EnvironmentId;
   readonly routeThreadRef: ScopedThreadRef;
@@ -209,7 +229,7 @@ export async function rewindToMessage(input: {
   const m = await getMessages();
   const { message, environmentId, draftTarget } = input;
   try {
-    if (!input.resend && input.composerHasPendingAttachments) {
+    if (input.composerHasPendingAttachments) {
       throw new Error(m(msg("Wait for attachments to finish preparing before rewinding.")));
     }
     const connection = readPreparedConnection(environmentId);
@@ -230,8 +250,7 @@ export async function rewindToMessage(input: {
         m(msg("Make room for this message's attachments in the composer before rewinding.")),
       );
     }
-    const { resend } = input;
-    const { unrestored, resendError } = await rewindThread({
+    const { unrestored } = await rewindThread({
       registry: appAtomRegistry,
       threadAtom: environmentThreadDetails.stateAtom(input.routeThreadRef),
       threadRef: { environmentId, threadId: input.threadId },
@@ -241,17 +260,7 @@ export async function rewindToMessage(input: {
       restoreFiles: input.restoreFiles,
       checkpoint: input.checkpoint,
       revert: input.revertThreadCheckpoint,
-      resend: resend && (() => resend(message.text)),
     });
-    if (resend) {
-      if (resendError === undefined) return { error: null, prompt: null };
-      // The original row is gone, so the edit is recovered in the draft below.
-      toastManager.add({
-        type: "error",
-        title: thrownErrorMessage(resendError, m) ?? m(msg("An error occurred.")),
-        description: m(msg("Your unsaved edit was kept in the composer.")),
-      });
-    }
     if (unrestored.length > 0) {
       toastManager.add({
         type: "warning",

@@ -24,6 +24,9 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
+import { EDIT_CHANGED_MESSAGE } from "@t3tools/shared/sentMessageEdit";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import { correctionNotice, makeEditCheck } from "./sentMessageEdit.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
@@ -74,6 +77,7 @@ export interface ProviderTurnControlServiceV2Shape {
     ProviderTurnControlError
   >;
   readonly steer: (input: {
+    readonly correctionAttempt?: number;
     readonly threadId: ThreadId;
     readonly providerSessionId: ProviderSessionId;
     readonly providerThreadId: ProviderThreadId;
@@ -122,6 +126,7 @@ export const layer: Layer.Layer<
   ProviderTurnControlServiceV2,
   never,
   | EventSink.EventSinkV2
+  | ThreadCommandExecutor.ThreadCommandExecutor
   | McpAppModelContext.McpAppModelContext
   | ProjectionStore.ProjectionStoreV2
   | ProviderSessionManager.ProviderSessionManagerV2
@@ -130,6 +135,8 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const checkEdit = yield* makeEditCheck;
+    const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
 
@@ -484,104 +491,197 @@ export const layer: Layer.Layer<
       ),
       steer: Effect.fn("ProviderTurnControlService.steer")(
         function* (input) {
-          const context = yield* projections.getProviderControlContext(input.threadId, input);
-          const ownership = context.message?.delegatedCompletion;
-          if (ownership !== undefined) {
-            const projection = yield* projections.getThreadRecords(input.threadId, ["runs"], {
-              runIds: [ownership.parentRunId],
-            });
-            const cohort = projection.runs.find(
-              (run) => run.id === ownership.parentRunId,
-            )?.delegatedCompletion;
+          let offered = false;
+          let expectsReceipt = false;
+          const offer = Effect.gen(function* () {
+            const context = yield* projections.getProviderControlContext(input.threadId, input);
+            const ownership = context.message?.delegatedCompletion;
+            if (ownership !== undefined) {
+              const projection = yield* projections.getThreadRecords(input.threadId, ["runs"], {
+                runIds: [ownership.parentRunId],
+              });
+              const cohort = projection.runs.find(
+                (run) => run.id === ownership.parentRunId,
+              )?.delegatedCompletion;
+              if (
+                cohort?.disposition !== "open" ||
+                cohort.delivery?.messageId !== input.messageId ||
+                cohort.delivery.generation !== ownership.generation ||
+                cohort.delivery.taskIds.length === 0
+              )
+                return;
+            }
+            const loaded = yield* load({ ...input, operation: "steer" });
+            if (Option.isNone(loaded.session)) return;
+            const { message: storedMessage, run } = loaded.context;
+            if (storedMessage === undefined || run === undefined) {
+              return yield* new ProviderTurnControlError({
+                threadId: input.threadId,
+                operation: "steer",
+                providerTurnId: input.providerTurnId,
+                cause: "The persisted steering message or target run is missing.",
+              });
+            }
+            const message = withMessageReferences(storedMessage, loaded.session.value, false);
+            const appContext = yield* McpAppModelContext.forProvider(
+              mcpAppModelContext,
+              input.threadId,
+            );
+            const edit = storedMessage.sentMessageEdit;
             if (
-              cohort?.disposition !== "open" ||
-              cohort.delivery?.messageId !== input.messageId ||
-              cohort.delivery.generation !== ownership.generation ||
-              cohort.delivery.taskIds.length === 0
-            )
-              return;
-          }
-          const loaded = yield* load({ ...input, operation: "steer" });
-          if (Option.isNone(loaded.session)) return;
-          const { message: storedMessage, run } = loaded.context;
-          if (storedMessage === undefined || run === undefined) {
-            return yield* new ProviderTurnControlError({
-              threadId: input.threadId,
-              operation: "steer",
-              providerTurnId: input.providerTurnId,
-              cause: "The persisted steering message or target run is missing.",
-            });
-          }
-          const message = withMessageReferences(storedMessage, loaded.session.value, false);
-          const appContext = yield* McpAppModelContext.forProvider(
-            mcpAppModelContext,
-            input.threadId,
-          );
-          yield* loaded.session.value
-            .steerTurn({
-              threadId: input.threadId,
-              runId: run.id,
-              providerThread: loaded.providerThread,
-              providerTurnId: loaded.providerTurn.id,
-              ...(input.modelSelection === undefined
-                ? {}
-                : { modelSelection: input.modelSelection }),
-              ...(appContext.length === 0 ? {} : { appContext }),
-              ...(isLaunchCompletion(storedMessage) ? { requeuedIfUnread: true } : {}),
-              message: {
-                messageId: message.id,
-                text: withMessageSenderNote(
-                  message,
-                  projectComposerContextForProvider({
-                    text: message.text,
-                    records: message.context?.records ?? [],
-                  }),
-                ),
-                attachments: message.attachments,
-                createdBy: message.createdBy,
-                creationSource: message.creationSource,
-                ...(message.delegatedCompletion === undefined
+              (input.correctionAttempt !== undefined) !== (edit !== undefined) ||
+              (edit &&
+                (!loaded.session.value.providerSession.capabilities.turns
+                  .supportsTargetedSteering ||
+                  edit.delivery.kind !== "steer" ||
+                  edit.delivery.providerTurnId !== input.providerTurnId ||
+                  !(yield* threadCommands.withLock(
+                    input.threadId,
+                    checkEdit(input.threadId, edit, { kind: "steer" }),
+                  ))))
+            ) {
+              return yield* new ProviderTurnControlError({
+                threadId: input.threadId,
+                operation: "steer",
+                providerTurnId: input.providerTurnId,
+                cause: EDIT_CHANGED_MESSAGE,
+              });
+            }
+            expectsReceipt = loaded.session.value.reportsSteerAcceptance === true;
+            offered = true;
+            yield* loaded.session.value
+              .steerTurn({
+                ...(edit ? { exactProviderTurn: true as const } : {}),
+                threadId: input.threadId,
+                runId: run.id,
+                providerThread: loaded.providerThread,
+                providerTurnId: loaded.providerTurn.id,
+                ...(input.modelSelection === undefined
                   ? {}
-                  : { delegatedCompletion: message.delegatedCompletion }),
-                ...(message.scheduledTaskId === undefined
-                  ? {}
-                  : { scheduledTaskId: message.scheduledTaskId }),
-                ...(message.senderThreadId === undefined
-                  ? {}
-                  : { senderThreadId: message.senderThreadId }),
-              },
-            })
-            .pipe(
-              Effect.catchTags({
-                ProviderAdapterSteerDeclinedError: (cause) =>
-                  Effect.fail(
-                    new ProviderTurnControlError({
+                  : { modelSelection: input.modelSelection }),
+                ...(appContext.length === 0 ? {} : { appContext }),
+                ...(isLaunchCompletion(storedMessage) ? { requeuedIfUnread: true } : {}),
+                message: {
+                  messageId: message.id,
+                  text: withMessageSenderNote(
+                    message,
+                    projectComposerContextForProvider({
+                      text: message.text,
+                      records: message.context?.records ?? [],
+                    }),
+                  ),
+                  attachments: message.attachments,
+                  createdBy: message.createdBy,
+                  creationSource: message.creationSource,
+                  ...(message.delegatedCompletion === undefined
+                    ? {}
+                    : { delegatedCompletion: message.delegatedCompletion }),
+                  ...(message.scheduledTaskId === undefined
+                    ? {}
+                    : { scheduledTaskId: message.scheduledTaskId }),
+                  ...(message.senderThreadId === undefined
+                    ? {}
+                    : { senderThreadId: message.senderThreadId }),
+                },
+              })
+              .pipe(
+                Effect.catchTags({
+                  ProviderAdapterSteerDeclinedError: (cause) =>
+                    Effect.fail(
+                      new ProviderTurnControlError({
+                        threadId: input.threadId,
+                        operation: "steer",
+                        providerTurnId: input.providerTurnId,
+                        steerDeclined: true,
+                        cause,
+                      }),
+                    ),
+                }),
+                Effect.catch((cause) =>
+                  Effect.gen(function* () {
+                    if (isProviderTurnControlError(cause)) return yield* cause;
+                    const current = yield* projections.getProviderControlContext(
+                      input.threadId,
+                      input,
+                    );
+                    const status = current.providerTurn?.status;
+                    return yield* new ProviderTurnControlError({
                       threadId: input.threadId,
                       operation: "steer",
                       providerTurnId: input.providerTurnId,
-                      steerDeclined: true,
+                      turnCompleted: status === "completed",
                       cause,
-                    }),
-                  ),
-              }),
-              Effect.catch((cause) =>
-                Effect.gen(function* () {
-                  if (isProviderTurnControlError(cause)) return yield* cause;
-                  const current = yield* projections.getProviderControlContext(
-                    input.threadId,
-                    input,
-                  );
-                  const status = current.providerTurn?.status;
-                  return yield* new ProviderTurnControlError({
-                    threadId: input.threadId,
-                    operation: "steer",
-                    providerTurnId: input.providerTurnId,
-                    turnCompleted: status === "completed",
-                    cause,
-                  });
-                }),
-              ),
-            );
+                    });
+                  }),
+                ),
+              );
+          });
+          if (input.correctionAttempt === undefined) return yield* offer;
+          // The outbox increments attemptCount durably before execution. After a crash or
+          // a failed receipt write we may only reconcile, never make a second native offer.
+          const result = input.correctionAttempt === 1 ? yield* Effect.result(offer) : undefined;
+          if (result?._tag === "Success" && expectsReceipt) return;
+          const failure =
+            result === undefined
+              ? ("unconfirmed" as const)
+              : !offered
+                ? ("declined" as const)
+                : result._tag === "Success"
+                  ? undefined
+                  : isProviderTurnControlError(result.failure) && result.failure.steerDeclined
+                    ? ("declined" as const)
+                    : ("unconfirmed" as const);
+          yield* threadCommands.withLock(
+            input.threadId,
+            Effect.gen(function* () {
+              const { turnItems } = yield* projections.getThreadRecords(
+                input.threadId,
+                ["turnItems"],
+                {
+                  firstUserMessageItemForMessageId: input.messageId,
+                },
+              );
+              const item = turnItems[0];
+              if (item?.type !== "user_message" || !item.correctionOf || item.status !== "pending")
+                return;
+              const now = yield* DateTime.now;
+              const base = {
+                type: "turn-item.updated" as const,
+                threadId: input.threadId,
+                occurredAt: now,
+                ...(item.runId === null ? {} : { runId: item.runId }),
+                ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+              };
+              yield* eventSink.write({
+                onlyIf: projections.getTurnItem({ threadId: input.threadId, itemId: item.id }).pipe(
+                  Effect.map((current) => current?.status === "pending"),
+                  Effect.orDie,
+                ),
+                events: [
+                  {
+                    ...base,
+                    id: EventId.make(`correction:${item.messageId}:receipt`),
+                    payload: {
+                      ...item,
+                      completedAt: now,
+                      updatedAt: now,
+                      status: failure ? "cancelled" : "completed",
+                      ...(failure ? { correctionFailure: failure } : {}),
+                    },
+                  },
+                  ...(failure
+                    ? [
+                        {
+                          ...base,
+                          id: EventId.make(`correction:${item.messageId}:notice`),
+                          payload: correctionNotice(item, failure, now),
+                        },
+                      ]
+                    : []),
+                ],
+              });
+            }),
+          );
         },
         (effect, input) =>
           effect.pipe(

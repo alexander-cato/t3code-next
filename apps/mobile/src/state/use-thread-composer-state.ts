@@ -1,3 +1,4 @@
+import { queuedEditVersion } from "@t3tools/client-runtime/queued-run-edit";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
@@ -687,11 +688,14 @@ export function useThreadComposerState(input: {
       draftAttachments: draft.attachments,
       uploaded: prepared.value.attachments,
     });
+    const commandId = CommandId.make(uuidv4());
     const result = await editQueuedRun({
       environmentId: thread.environmentId,
       input: {
         threadId: thread.id,
         runId: edit.runId,
+        commandId,
+        ...queuedEditVersion(edit),
         text: restoreAttachmentOnlyBootstrapPrompt(text, payload.attachments.length > 0),
         ...(!edit.followsThreadSelection || draft.modelSelection
           ? { modelSelection: draft.modelSelection ?? thread.modelSelection }
@@ -716,7 +720,7 @@ export function useThreadComposerState(input: {
     }
     // False when the edit was cancelled or begun again meanwhile; its draft is the newer edit's.
     if (!draftIsCurrent()) {
-      finishSave(false);
+      finishSave(false, commandId);
       return;
     }
     if (finishSave(true)) {

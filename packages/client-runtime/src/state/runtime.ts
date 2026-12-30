@@ -424,7 +424,10 @@ export function isAtomCommandOutcomeUnknown(result: AtomCommandResult<unknown, u
   if (result._tag !== "Failure") return false;
   if (isLostTransportCause(result.cause) || Cause.hasDies(result.cause)) return true;
   const error = Cause.squash(result.cause);
-  if (isDispatchError(error) && error.commandType === "message.dispatch") {
+  if (
+    isDispatchError(error) &&
+    (error.commandType === "message.dispatch" || error.commandType === "queued-run.edit")
+  ) {
     // The RPC carries the server's cause as a defect. Its name survives the wire, its tag does not.
     return !(error.cause instanceof Error) || error.cause.name === "OrchestratorDispatchError";
   }

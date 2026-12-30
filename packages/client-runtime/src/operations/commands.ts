@@ -28,6 +28,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2CheckpointUnavailableError,
   type OrchestrationV2Command,
+  type SentMessageEditGuard,
   type OrchestrationV2CreationSource,
   type OrchestrationV2GetThreadProjectionInput,
   type ThreadGroup,
@@ -235,6 +236,7 @@ interface StartThreadBootstrap {
 }
 
 export interface StartThreadTurnInput extends ThreadCommandInput {
+  readonly sentMessageEdit?: SentMessageEditGuard;
   readonly manualContinuationOfRunId?: RunId;
   readonly message: {
     readonly messageId: MessageId;
@@ -250,7 +252,14 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly interactionMode: ProviderInteractionMode;
   readonly bootstrap?: StartThreadBootstrap;
   readonly sourceProposedPlan?: { readonly threadId: ThreadId; readonly planId: PlanId };
-  readonly dispatchMode?: "auto" | "queue" | "steer" | "restart" | "start";
+  readonly dispatchMode?:
+    | "auto"
+    | "queue"
+    | "steer"
+    | "restart"
+    | "start"
+    /** A correction belongs to the turn the person edited, even if another one has started. */
+    | { readonly type: "steer_active"; readonly targetRunId: RunId };
   readonly restartRunId?: RunId;
   /** Start a new provider session; needs the server's `freshContext` capability. */
   readonly freshContext?: boolean;
@@ -289,6 +298,7 @@ export interface DismissThreadUserInputInput extends ThreadCommandInput {
 }
 
 export interface RevertThreadCheckpointInput extends ThreadCommandInput {
+  readonly sentMessageEdit?: SentMessageEditGuard;
   readonly restoreFiles?: boolean;
   readonly checkpointId?: string;
   readonly scopeId?: string;
@@ -346,6 +356,10 @@ export interface RetryWorkspacePreparationInput extends ThreadCommandInput {
 }
 
 export interface EditQueuedRunInput extends ThreadCommandInput {
+  readonly reviewAsFollowUp?: true;
+  readonly sentMessageEdit?: SentMessageEditGuard;
+  readonly expectedUpdatedAt?: string;
+  readonly expectedEditCommandId?: CommandId;
   readonly modelSelection?: ModelSelection;
   readonly runId: RunId;
   readonly text: string;
@@ -1109,15 +1123,17 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
   }
 
   const dispatchMode =
-    requestedMode === "restart" && input.restartRunId !== undefined
-      ? ({
-          type: "restart_active",
-          targetRunId: input.restartRunId,
-          onStale: "set_model_selection",
-        } as const)
-      : requestedMode === "queue"
-        ? ({ type: "queue_after_active" } as const)
-        : ({ type: "start_immediately" } as const);
+    typeof requestedMode === "object"
+      ? requestedMode
+      : requestedMode === "restart" && input.restartRunId !== undefined
+        ? ({
+            type: "restart_active",
+            targetRunId: input.restartRunId,
+            onStale: "set_model_selection",
+          } as const)
+        : requestedMode === "queue"
+          ? ({ type: "queue_after_active" } as const)
+          : ({ type: "start_immediately" } as const);
   return yield* dispatchMessage(
     {
       type: "message.dispatch",
@@ -1138,7 +1154,10 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         ? {}
         : { sourcePlanRef: input.sourceProposedPlan }),
       ...(input.freshContext ? { freshContext: true } : {}),
-      ...(requestedMode !== "queue" && dispatchMode.type !== "restart_active"
+      ...(input.sentMessageEdit ? { sentMessageEdit: input.sentMessageEdit } : {}),
+      ...(typeof requestedMode === "string" &&
+      requestedMode !== "queue" &&
+      dispatchMode.type !== "restart_active"
         ? { deliveryIntent: requestedMode }
         : {}),
       dispatchMode,
@@ -1292,6 +1311,7 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
     if (input.checkpointId !== undefined && input.scopeId !== undefined) {
       return yield* dispatch({
         type: "checkpoint.rollback",
+        ...(input.sentMessageEdit ? { sentMessageEdit: input.sentMessageEdit } : {}),
         ...(input.restoreFiles === undefined ? {} : { restoreFiles: input.restoreFiles }),
         ...(input.lastFinishedRunId === undefined
           ? {}
@@ -1325,6 +1345,7 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
     }
     return yield* dispatch({
       type: "checkpoint.rollback",
+      ...(input.sentMessageEdit ? { sentMessageEdit: input.sentMessageEdit } : {}),
       ...(input.restoreFiles === undefined ? {} : { restoreFiles: input.restoreFiles }),
       ...(input.lastFinishedRunId === undefined
         ? {}
@@ -1515,6 +1536,13 @@ export const editQueuedRun = Effect.fn("EnvironmentCommands.editQueuedRun")(func
       : yield* persistAttachments(input.threadId, input.edit.messageId, input.edit.attachments);
   return yield* dispatch({
     type: "queued-run.edit",
+    ...(input.reviewAsFollowUp ? { reviewAsFollowUp: true as const } : {}),
+    ...(input.sentMessageEdit ? { sentMessageEdit: input.sentMessageEdit } : {}),
+    ...(input.expectedEditCommandId
+      ? { expectedEditCommandId: input.expectedEditCommandId }
+      : input.expectedUpdatedAt
+        ? { expectedUpdatedAt: input.expectedUpdatedAt }
+        : {}),
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     runId: input.runId,

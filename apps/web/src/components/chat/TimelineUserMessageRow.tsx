@@ -11,13 +11,13 @@ import {
   type MessageId,
   type ScheduledTaskId,
   ThreadId,
-  type RunId,
 } from "@t3tools/contracts/baseSchemas";
-import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import type { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
 import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
 import {
+  isEditableUserMessage,
   messageActivityLabel,
   resolveUserMessageDelivery,
   resolveUserMessagePresentation,
@@ -36,7 +36,7 @@ import {
   formatComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
-import { memo, use, useState, type ReactNode } from "react";
+import { memo, use, useRef, useState, type ReactNode } from "react";
 import {
   createMessageAttachmentPreviewProjector,
   selectMessageImageResources,
@@ -58,6 +58,7 @@ import {
   MessagesSquareIcon,
   MonitorUpIcon,
   Redo2Icon,
+  Undo2Icon,
   PencilIcon,
   LinkIcon,
 } from "lucide-react";
@@ -72,13 +73,19 @@ import {
 } from "../ui/alert-dialog";
 import { Textarea } from "../ui/textarea";
 import { Button, InlineButton } from "../ui/button";
+import { useAtomValue } from "@effect/atom-react";
+import * as Atom from "effect/reactivity/Atom";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { editedMessageError } from "@t3tools/client-runtime/state/thread-rewind";
 import {
-  editedMessageError,
-  isEditableUserMessage,
-  readLastFinishedRunId,
-} from "@t3tools/client-runtime/state/thread-rewind";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { environmentThreadDetails } from "../../state/threads";
+  editActionDescription,
+  editActionLabel,
+  sentMessageDraft,
+  type ReviewedMessageEdit,
+  type SentMessageAction,
+  type SentMessageEdit,
+} from "@t3tools/client-runtime/state/sent-message-edit";
+import { sentMessageEditor } from "../../state/threads";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
@@ -829,16 +836,24 @@ function UserTimelineRow({
     (row.message.inputIntent === "steer" ||
       row.message.inputIntent === "promoted_queued_to_steer") &&
     row.projectedItem?.item.status === "pending";
-  const [editing, setEditing] = useState<"correction" | "resend" | null>(null);
+  const [editing, setEditing] = useState<"correction" | SentMessageEdit | null>(null);
+  const ownMessage =
+    ctx.canOperateThread &&
+    (row.projectedItem === undefined || row.projectedItem.visibility === "local") &&
+    (row.projectedItem?.item.type !== "user_message" ||
+      row.projectedItem.item.workflowScript !== true) &&
+    isEditableUserMessage(row.message);
   const canCorrect =
     pendingSteer &&
-    userMessage.attribution === null &&
+    ownMessage &&
     ctx.onDraftCorrection !== undefined &&
     plainText.trim().length > 0;
-  const canResend =
-    revertTurnCount !== undefined &&
-    ctx.onEditAndResend !== undefined &&
-    isEditableUserMessage(row.message);
+  const canResend = ownMessage && ctx.onEditAndResend !== undefined && ctx.threadRef !== null;
+  const startEditing = () => {
+    if (canResend && ctx.threadRef !== null)
+      setEditing(sentMessageEditor.open(ctx.threadRef, row.message.id, row.message.text));
+    else if (canCorrect) setEditing("correction");
+  };
   const promptLink = promptLinkFor(plainText);
   const foldSummary = folded
     ? composerFileLinksToPlainText(
@@ -1133,11 +1148,12 @@ function UserTimelineRow({
       </SharedTooltipTrigger>
       <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
         {canResend && !editing ? (
-          <Button size="xs" variant="ghost" onClick={() => setEditing("resend")}>
-            {gt`Edit and resend`}
+          <Button size="xs" variant="ghost" aria-label={gt`Edit message`} onClick={startEditing}>
+            <PencilIcon className="size-3" />
+            <T>Edit</T>
           </Button>
         ) : null}
-        {typeof revertTurnCount === "number" && (
+        {canResend && !editing && typeof revertTurnCount === "number" && (
           <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
         {copyText && (
@@ -1242,8 +1258,8 @@ function UserTimelineRow({
           BUBBLE_CHIP_CLASS_NAME,
           userMessage.attribution === "guest"
             ? guestBubbleClassName(false)
-            : !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
-          !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "px-3.5 py-2.5",
+            : !folded && (editing || (!mediaOnly && !fileCardsOnly && !audioOnly)) && "bg-message",
+          !folded && (editing || (!mediaOnly && !fileCardsOnly && !audioOnly)) && "px-3.5 py-2.5",
         )}
         data-user-message-bubble={folded ? undefined : ""}
       >
@@ -1423,25 +1439,10 @@ function UserTimelineRow({
               {editing ? (
                 <InlineMessageEditor
                   key={row.message.id}
-                  threadRef={ctx.threadRef}
-                  text={
-                    editing === "resend"
-                      ? row.message.text
-                      : composerFileLinksToPlainText(plainText)
-                  }
-                  mode={editing}
+                  edit={editing === "correction" ? null : editing}
+                  text={composerFileLinksToPlainText(plainText)}
                   onDraft={ctx.onDraftCorrection}
-                  onResend={
-                    canResend && revertTurnCount !== undefined
-                      ? (text, lastFinishedRunId) =>
-                          ctx.onEditAndResend!(
-                            revertTurnCount,
-                            row.message.id,
-                            text,
-                            lastFinishedRunId,
-                          )
-                      : undefined
-                  }
+                  onResend={canResend ? ctx.onEditAndResend : undefined}
                   onClose={() => setEditing(null)}
                 />
               ) : fileCardsOnly || audioOnly ? null : (
@@ -1458,7 +1459,7 @@ function UserTimelineRow({
                             )
                           )
                             return;
-                          setEditing(canCorrect ? "correction" : "resend");
+                          startEditing();
                         }
                       : undefined
                   }
@@ -1505,46 +1506,60 @@ function focusInlineEditor(editor: HTMLTextAreaElement | null) {
   editor.setSelectionRange(editor.value.length, editor.value.length);
 }
 
-function InlineMessageEditor({
-  threadRef,
-  mode,
+const noEditAction = Atom.make<SentMessageAction | null>(null);
+
+export function InlineMessageEditor({
+  edit,
   onResend,
   text,
   onDraft,
   onClose,
 }: {
-  threadRef: ScopedThreadRef | null;
+  edit: SentMessageEdit | null;
   text: string;
-  mode: "resend" | "correction";
-  onResend: ((text: string, lastFinishedRunId: RunId | null) => Promise<void>) | undefined;
+  onResend: ((request: ReviewedMessageEdit) => Promise<void>) | undefined;
   onDraft: ((text: string) => boolean) | undefined;
   onClose: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
+  const [actionAtom] = useState(() => edit && sentMessageEditor.actionAtom(edit));
+  const action = useAtomValue(actionAtom ?? noEditAction);
+  const [source] = useState(() => edit && sentMessageDraft(edit.originalText, edit.recoveredText));
   const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState(text);
-  const [confirm, setConfirm] = useState(false);
+  const [draft, setDraft] = useState(source?.text ?? text);
+  const [confirm, setConfirm] = useState<ReviewedMessageEdit | null>(null);
   const [sending, setSending] = useState(false);
-  // What the thread held when this opened; turns that arrive later must not be rewound unseen.
-  const [lastFinishedRunId] = useState(() =>
-    threadRef === null
-      ? null
-      : readLastFinishedRunId(appAtomRegistry, environmentThreadDetails.stateAtom(threadRef)),
-  );
-  const resend = mode === "resend";
-  const prompt = draft.trim();
-  const disabled = sending || !prompt || (resend ? !onResend : !onDraft);
+  const busy = useRef(false);
+  if (confirm && confirm.action !== action) setConfirm(null);
+  const disabled =
+    sending || !draft.trim() || (edit ? !onResend || action?.kind === "blocked" : !onDraft);
   const apply = () => {
-    if (disabled) return;
-    if (resend) {
+    if (disabled || busy.current) return;
+    if (edit && action && actionAtom && source) {
+      const prompt = source.restore(draft);
       const validationError = editedMessageError(prompt, m);
       if (validationError) {
         setError(validationError);
         return;
       }
-      setConfirm(true);
+      setConfirm({ edit, action, actionAtom, text: prompt });
     } else if (onDraft?.(draft)) onClose();
+  };
+  const submit = async () => {
+    if (!onResend || !confirm || disabled || busy.current) return;
+    busy.current = true;
+    setConfirm(null);
+    setSending(true);
+    setError(null);
+    const failure = await onResend(confirm).then(
+      () => null,
+      (reason: unknown) => errorDisplayMessage(reason, m) ?? gt`An error occurred.`,
+    );
+    busy.current = false;
+    setSending(false);
+    if (failure !== null) setError(failure);
+    else onClose();
   };
   return (
     <div className="flex flex-col gap-1">
@@ -1553,7 +1568,7 @@ function InlineMessageEditor({
         ref={focusInlineEditor}
         rows={2}
         readOnly={sending}
-        aria-label={resend ? gt`Edit and resend` : gt`Edit in the composer`}
+        aria-label={edit ? gt`Edit message` : gt`Edit in the composer`}
         value={draft}
         aria-invalid={error !== null}
         onChange={(event) => {
@@ -1572,13 +1587,23 @@ function InlineMessageEditor({
           }
         }}
       />
+      {edit?.attachmentNames.length ? (
+        <p className="break-words text-xs text-muted-foreground">
+          {edit.attachmentNames.join(" · ")}
+        </p>
+      ) : null}
+      {action ? (
+        <p className="text-xs text-muted-foreground" aria-live="polite">
+          {m(editActionDescription(action))}
+        </p>
+      ) : null}
       {error ? (
         <p role="alert" className="text-xs text-destructive">
           {error}
         </p>
       ) : null}
       <div className="flex flex-wrap items-center justify-end gap-1">
-        {!resend ? (
+        {!edit ? (
           <span className="me-auto text-xs text-muted-foreground">
             <T>Draft correction</T>
           </span>
@@ -1587,36 +1612,30 @@ function InlineMessageEditor({
           <T>Cancel</T>
         </Button>
         <Button size="xs" disabled={disabled} onClick={apply}>
-          {resend ? gt`Edit and resend` : <T>Add to chat</T>}
+          {action ? m(editActionLabel(action)) : <T>Add to chat</T>}
         </Button>
       </div>
       {confirm ? (
-        <AlertDialog open onOpenChange={setConfirm}>
+        <AlertDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setConfirm(null);
+          }}
+        >
           <AlertDialogPopup>
             <AlertDialogHeader>
-              <AlertDialogTitle>
-                <T>Edit from here?</T>
-              </AlertDialogTitle>
+              <AlertDialogTitle>{m(editActionLabel(confirm.action))}</AlertDialogTitle>
               <AlertDialogDescription>
-                <T>
-                  This replaces the message and removes later messages from the conversation. Your
-                  files stay unchanged.
-                </T>
+                {m(editActionDescription(confirm.action))}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogClose render={<Button variant="outline" />}>
                 <T>Cancel</T>
               </AlertDialogClose>
-              <Button
-                disabled={disabled}
-                onClick={async () => {
-                  if (!onResend || disabled) return;
-                  setConfirm(false);
-                  setSending(true);
-                  await onResend(prompt, lastFinishedRunId).finally(() => setSending(false));
-                }}
-              >{gt`Edit and resend`}</Button>
+              <Button disabled={disabled} onClick={() => void submit()}>
+                {m(editActionLabel(confirm.action))}
+              </Button>
             </AlertDialogFooter>
           </AlertDialogPopup>
         </AlertDialog>
@@ -1737,7 +1756,7 @@ function RevertUserMessageButton({
         </>
       }
     >
-      <PencilIcon className="size-3" />
+      <Undo2Icon className="size-3" />
     </SharedTooltipTrigger>
   );
 }

@@ -549,7 +549,7 @@ export const CopyButton = memo(function CopyButton(props: {
   );
 });
 
-/** Copy, plus a pencil and a long-press menu while the message can be replaced. */
+/** Retain the pencil when a media-only message has no text to copy. */
 function UserMessageActions(props: {
   readonly messageId: MessageId;
   readonly text: string;
@@ -562,7 +562,8 @@ function UserMessageActions(props: {
     environmentThreadDetails.editableMessagesAtom(threadRef),
     (turnCounts) => canEditMessages && turnCounts[props.messageId] !== undefined,
   );
-  if (!editable) return <CopyButton text={props.copied} />;
+  const canCopy = props.copied.trim().length > 0;
+  if (!editable) return canCopy ? <CopyButton text={props.copied} /> : null;
   const label = m(msg("Edit message"));
   const edit = () =>
     openEditSentMessageSheet({ threadRef, messageId: props.messageId, text: props.text });
@@ -572,13 +573,15 @@ function UserMessageActions(props: {
         <Icon name="pencil" size={13} color={theme.iconSubtle} />
         <MenuOverlay items={[]} onSelect={edit} onPress={edit} accessibilityTitle={label} />
       </View>
-      <CopyButton
-        text={props.copied}
-        menu={{
-          items: [{ id: "edit", title: label, group: "edit", on: false, systemImage: "pencil" }],
-          onSelect: edit,
-        }}
-      />
+      {canCopy ? (
+        <CopyButton
+          text={props.copied}
+          menu={{
+            items: [{ id: "edit", title: label, group: "edit", on: false, systemImage: "pencil" }],
+            onSelect: edit,
+          }}
+        />
+      ) : null}
     </>
   );
 }
@@ -1121,9 +1124,7 @@ const UserMessage = memo(function UserMessage(props: {
             <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
               {formatMessageTime(message.createdAt)}
             </Text>
-            {copied.trim().length > 0 ? (
-              <UserMessageActions messageId={message.id} text={message.text} copied={copied} />
-            ) : null}
+            <UserMessageActions messageId={message.id} text={message.text} copied={copied} />
           </View>
         ) : null}
       </View>

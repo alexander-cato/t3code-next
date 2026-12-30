@@ -519,6 +519,7 @@ export const layerExecutor: Layer.Layer<
           case "provider-turn.steer":
             return providerTurnControl
               .steer({
+                ...(effect.request.correction ? { correctionAttempt: effect.attemptCount } : {}),
                 threadId: effect.threadId,
                 providerSessionId: effect.request.providerSessionId,
                 providerThreadId: effect.request.providerThreadId,
@@ -531,7 +532,8 @@ export const layerExecutor: Layer.Layer<
               .pipe(
                 Effect.tap(() =>
                   Effect.gen(function* () {
-                    if (effect.request.type !== "provider-turn.steer") return;
+                    if (effect.request.type !== "provider-turn.steer" || effect.request.correction)
+                      return;
                     const messageId = effect.request.messageId;
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
@@ -553,7 +555,8 @@ export const layerExecutor: Layer.Layer<
                     if (
                       !isProviderTurnControlError(error) ||
                       (!error.turnCompleted && !error.steerDeclined) ||
-                      effect.request.type !== "provider-turn.steer"
+                      effect.request.type !== "provider-turn.steer" ||
+                      effect.request.correction
                     ) {
                       return yield* error;
                     }
@@ -576,7 +579,8 @@ export const layerExecutor: Layer.Layer<
                     const messageId = effect.request.messageId;
                     const message = projection.messages.find((item) => item.id === messageId);
                     const run = projection.runs.find((item) => item.id === message?.runId);
-                    if (message === undefined || run === undefined) return yield* error;
+                    if (message === undefined || run === undefined || message.sentMessageEdit)
+                      return yield* error;
                     // The end of the turn already requeued this steer as its own run.
                     if (run.userMessageId === message.id) return;
                     // A turn can complete while Stop is in flight. Keep the source run so the

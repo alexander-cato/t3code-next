@@ -5656,6 +5656,41 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("never turns a correction into an ACP prompt at the end of a live turn", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+      const prompts: Array<string> = [];
+      const acp = yield* openAcpHarness({
+        flavor: { steersWithPrompt: () => true, steerPromptMeta: { fx: { steer: true } } },
+        runtime: {
+          onPrompt: Effect.fn("steerCorrection.onPrompt")(function* (payload) {
+            prompts.push(promptText(payload));
+            if (payload._meta) {
+              return yield* acpRequestError({
+                code: -32600,
+                method: "session/prompt",
+                message: "No active turn to steer",
+              });
+            }
+            yield* Deferred.succeed(started, undefined);
+            return yield* Deferred.await(finish);
+          }),
+        },
+      });
+      const turn = yield* acp.thread.startTurn("Start");
+      yield* Deferred.await(started);
+      const correct = turn.steer("Correction", { exactProviderTurn: true });
+      assert.equal((yield* Effect.flip(correct))._tag, "ProviderAdapterSteerDeclinedError");
+      yield* Deferred.succeed(finish, END_TURN);
+      assert.equal((yield* Effect.flip(correct))._tag, "ProviderAdapterSteerDeclinedError");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.lengthOf(prompts, 1);
+      assert.include(prompts[0]!, "Start");
+      assert.notInclude(prompts[0]!, "Correction");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["refused", "stopped", "superseded"] as const)(
     "marks a prompt steer with the flavor's _meta and handles %s outcome",
     (outcome) =>

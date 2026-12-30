@@ -1,3 +1,5 @@
+import * as DateTime from "effect/DateTime";
+import { isEditableUserMessage } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { getMessages, useMessages, msg } from "gt-react";
 import { trimMessageText } from "@t3tools/shared/model";
@@ -5,13 +7,22 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunsAtom,
+  queuedEditStarted,
+  queuedEditVersion,
   queuedRunEditBlockedReason,
   withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
-import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { randomUUID } from "~/lib/utils";
+import {
+  CommandId,
+  type EnvironmentId,
+  type MessageId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ChatAttachment,
@@ -35,6 +46,7 @@ import { useEffect, type RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";
 import {
   composerDraftHasUserContent,
+  DraftId,
   queuedRunEditDraftId,
   useComposerDraftStore,
   type ComposerFileAttachment,
@@ -77,13 +89,16 @@ import {
 import { composerDraftContentChanged } from "./composerSend.logic";
 import {
   attachmentContextIdsForRecord,
+  queuedAttachmentSource,
   backfillResumedQueuedEditDraft,
   discardQueuedEditDraft,
   draftContextRecords,
   hydrateQueuedEditContext,
+  applyQueuedEditContext,
   isQueuedFileAttachment,
   prepareQueuedEditAttachments,
   recoverQueuedMessageEdit,
+  retainedQueuedOriginals,
 } from "./queuedMessageEdit";
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
 import type { QueuedMessageStashMove } from "./useComposerStash";
@@ -126,6 +141,7 @@ const isOwnedByEditDraft = (
 };
 
 async function submitQueuedRunEdit(input: {
+  readonly commandId: CommandId;
   readonly environmentId: EnvironmentId;
   readonly draftTarget: ComposerThreadTarget;
   readonly editing: EditingQueuedRun;
@@ -212,6 +228,8 @@ async function submitQueuedRunEdit(input: {
       input: {
         threadId: editing.threadId,
         runId: editing.runId,
+        commandId: input.commandId,
+        ...queuedEditVersion(editing),
         text: restoreAttachmentOnlyBootstrapPrompt(editText, uploads.length > 0),
         ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
         edit: {
@@ -354,12 +372,33 @@ export function useQueuedRunEdit(input: {
     )
       return;
     const message = serverProjection?.messages.find((entry) => entry.id === request.messageId);
-    if (!message || message.context?.guest !== undefined) return;
+    if (!message || !isEditableUserMessage(message)) return;
     if (queuedRunEdits.get(editKey) !== null) return;
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
     const savedDraft = useComposerDraftStore.getState().getComposerDraft(target);
     // Another mount of the thread, or a StrictMode replay, may have reopened or settled it already.
-    if (resume && !composerDraftHasUserContent(savedDraft)) return;
+    const source = savedDraft?.queuedEditSource;
+    if (
+      resume &&
+      ((!composerDraftHasUserContent(savedDraft) && !retainedQueuedOriginals(savedDraft).length) ||
+        source?.detached)
+    )
+      return;
+    const openedAt = DateTime.formatIso(message.updatedAt);
+    if (
+      resume &&
+      (!source ||
+        (source.lastSave
+          ? message.lastEditCommandId !== source.lastSave
+          : openedAt !== source.openedAt))
+    ) {
+      // Never hydrate a saved edit with another client's text, references or files.
+      useComposerDraftStore.getState().setQueuedEditSource(target, {
+        ...(source ?? { openedAt: "", removedAttachmentIds: [] }),
+        detached: true,
+      });
+      return;
+    }
     const sentText = request.attachments.length
       ? stripAttachmentOnlyBootstrapPrompt(request.text)
       : request.text;
@@ -374,7 +413,12 @@ export function useQueuedRunEdit(input: {
     if (!resume) {
       const store = useComposerDraftStore.getState();
       const previous = store.getComposerDraft(target);
-      if (previous?.prompt || composerDraftHasUserContent(previous)) return;
+      if (
+        previous?.prompt ||
+        composerDraftHasUserContent(previous) ||
+        retainedQueuedOriginals(previous).length
+      )
+        return;
       store.clearComposerContent(target);
       store.clearDraftThread(target);
       store.setPrompt(target, hydrated.text);
@@ -383,13 +427,19 @@ export function useQueuedRunEdit(input: {
           explicit: true,
           replaceOptions: true,
         });
-      store.setThreadContexts(target, hydrated.threadContexts);
-      store.setEnvironmentContexts(target, hydrated.environmentContexts);
-      store.setWindowContexts(target, hydrated.windowContexts);
-      store.setTerminalContexts(target, hydrated.terminalContexts);
-      store.setReviewComments(target, hydrated.reviewComments);
-      store.setPreviewAnnotations(target, hydrated.previewAnnotations);
-      if (hydrated.reply) store.setReplyTo(target, hydrated.reply);
+      applyQueuedEditContext(target, hydrated);
+      store.setQueuedEditSource(target, {
+        openedAt,
+        removedAttachmentIds: [],
+        originals: request.attachments.map((attachment) =>
+          queuedAttachmentSource(
+            attachment,
+            context,
+            hydrated.originalPreviewAnnotations,
+            referenced,
+          ),
+        ),
+      });
     } else {
       backfillResumedQueuedEditDraft(target, hydrated);
     }
@@ -399,10 +449,20 @@ export function useQueuedRunEdit(input: {
     const originalContextRecords = draftContextRecords(hydratedDraft ?? hydrated);
     // Only the prompt was saved. As in the composer, a file goes with its last chip; an image stays.
     const savedChipIds = resume ? new Set(collectInlineContextIds(savedDraft?.prompt ?? "")) : null;
+    // Files added by our previous save still have local draft chips, so never hydrate them twice.
+    const originalFiles =
+      source?.lastSave && source.originals
+        ? new Set(source.originals.map(({ attachment }) => attachment.id))
+        : null;
     const existingAttachments =
       savedChipIds === null
         ? request.attachments
         : request.attachments.filter((attachment) => {
+            if (
+              source?.removedAttachmentIds.includes(attachment.id) ||
+              (originalFiles && !originalFiles.has(attachment.id))
+            )
+              return false;
             if (!isQueuedFileAttachment(attachment)) return true;
             const chips = attachmentContextIdsForRecord(context, attachment).filter((contextId) =>
               referenced.has(contextId),
@@ -416,6 +476,7 @@ export function useQueuedRunEdit(input: {
         threadId: activeThreadId,
         runId: request.runId,
         messageId: request.messageId,
+        expectedUpdatedAt: openedAt,
         originalText,
         followsThreadSelection,
         ...(originalModelSelection ? { originalModelSelection } : {}),
@@ -437,12 +498,13 @@ export function useQueuedRunEdit(input: {
               get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection.runs ?? null,
           ),
         }),
-        // The run started or was cancelled from another client. A changed
-        // edit moves into the thread's own draft when that draft is empty;
-        // otherwise it is dropped. Edits outlive navigation, so the toast is
-        // unscoped and names the thread: the user may be anywhere by now.
+        // The edit can outlive navigation, so the toast names its thread.
         onRunLeftQueue: (_, edit) => {
           const recovery = recoverQueuedMessageEdit({
+            originalStarted: queuedEditStarted(
+              edit,
+              appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection,
+            ),
             editTarget: queuedRunEditDraftId(routeThreadRef, edit.runId),
             threadTarget: threadDraftTarget,
             originalText: edit.originalText,
@@ -471,10 +533,10 @@ export function useQueuedRunEdit(input: {
                 title === undefined
                   ? recovery === "kept"
                     ? m(msg("Your unsaved edit was kept in the composer."))
-                    : m(msg("Your unsaved edit was discarded."))
+                    : m(msg("Your unsaved edit was kept separately."))
                   : recovery === "kept"
                     ? m(msg`Your unsaved edit in “${{ title }}” was kept in the composer.`)
-                    : m(msg`Your unsaved edit in “${{ title }}” was discarded.`),
+                    : m(msg`Your unsaved edit in “${{ title }}” was kept separately.`),
             }),
           );
         },
@@ -492,15 +554,31 @@ export function useQueuedRunEdit(input: {
   // Only runs whose message is loaded: one that is not cannot reopen and must not hide one that can.
   const savedEditRun = useComposerDraftStore((store) =>
     storedEdit === null
-      ? serverProjection?.runs.find(
-          (run) =>
-            composerDraftHasUserContent(
-              store.draftsByThreadKey[queuedRunEditDraftId(routeThreadRef, run.id)],
-            ) && findMessage(run) !== undefined,
-        )
+      ? serverProjection?.runs.find((run) => {
+          const saved = store.draftsByThreadKey[queuedRunEditDraftId(routeThreadRef, run.id)];
+          return (
+            !saved?.queuedEditSource?.detached &&
+            (composerDraftHasUserContent(saved) || retainedQueuedOriginals(saved).length > 0) &&
+            findMessage(run) !== undefined
+          );
+        })
       : undefined,
   );
   const savedEditMessage = savedEditRun && findMessage(savedEditRun);
+  const prefix = queuedRunEditDraftId(routeThreadRef, "");
+  const savedEditKey = useComposerDraftStore((store) => {
+    if (storedEdit || !serverProjection) return undefined;
+    return Object.keys(store.draftsByThreadKey).find((key) => {
+      if (!key.startsWith(prefix) || key.lastIndexOf(":") !== prefix.length - 1) return false;
+      const draft = store.draftsByThreadKey[key];
+      if (!composerDraftHasUserContent(draft) && !retainedQueuedOriginals(draft).length)
+        return false;
+      return (
+        draft?.queuedEditSource?.detached ||
+        !serverProjection.runs.some((run) => queuedRunEditDraftId(routeThreadRef, run.id) === key)
+      );
+    });
+  });
   // Edit refuses to open while a question owns the composer, so the resume waits for its answer.
   const resumeBlocked =
     savedEditRun !== undefined &&
@@ -569,6 +647,21 @@ export function useQueuedRunEdit(input: {
     }
     return true;
   });
+  const rememberEditedAttachments = () => {
+    const current = queuedRunEdits.get(editKey);
+    if (!current) return;
+    const target = queuedRunEditDraftId(routeThreadRef, current.runId);
+    const store = useComposerDraftStore.getState();
+    const source = store.getComposerDraft(target)?.queuedEditSource;
+    if (!source) return;
+    const kept = new Set(current.existingAttachments.map((file) => file.id));
+    store.setQueuedEditSource(target, {
+      ...source,
+      removedAttachmentIds: current.originalAttachments
+        .filter((file) => !kept.has(file.id))
+        .map((file) => file.id),
+    });
+  };
   const removeEditingAttachment = useStableCallback((attachmentId: string) => {
     const removed = editing?.existingAttachments.find(
       (attachment) => attachment.id === attachmentId,
@@ -580,6 +673,7 @@ export function useQueuedRunEdit(input: {
         (attachment) => attachment.id !== attachmentId,
       ),
     }));
+    rememberEditedAttachments();
     if (editing !== null && contextIds.length > 0) {
       const target = queuedRunEditDraftId(routeThreadRef, editing.runId);
       const store = useComposerDraftStore.getState();
@@ -603,6 +697,7 @@ export function useQueuedRunEdit(input: {
         existingAttachments: current.originalAttachments.filter((entry) => keptIds.has(entry.id)),
       };
     });
+    rememberEditedAttachments();
   });
 
   // The same move as the queued row's "Send now" while a turn runs.
@@ -685,7 +780,9 @@ export function useQueuedRunEdit(input: {
         draftBeforeSave,
         useComposerDraftStore.getState().getComposerDraft(draftTarget),
       );
+    const commandId = CommandId.make(randomUUID());
     const error = await submitQueuedRunEdit({
+      commandId,
       environmentId,
       draftTarget,
       editing,
@@ -697,9 +794,20 @@ export function useQueuedRunEdit(input: {
       draftChanged,
     });
     const changedAfterSave = error === null && draftChanged();
-    const current = finishSave(error === null && !changedAfterSave);
+    if (changedAfterSave && queuedRunEdits.get(editKey)?.runId === editing.runId) {
+      const store = useComposerDraftStore.getState();
+      const source = store.getComposerDraft(draftTarget)?.queuedEditSource;
+      if (source) store.setQueuedEditSource(draftTarget, { ...source, lastSave: commandId });
+    }
+    const current = finishSave(
+      error === null && !changedAfterSave,
+      changedAfterSave ? commandId : undefined,
+    );
     const activeEdit = appAtomRegistry.get(queuedRunEdits.atom)[editKey];
-    const replacedByAnotherEdit = activeEdit !== undefined && activeEdit !== editing;
+    const replacedByAnotherEdit =
+      activeEdit !== undefined &&
+      activeEdit !== editing &&
+      activeEdit.expectedEditCommandId !== commandId;
     // Once the edit has closed, there are no newer changes left to save again.
     // Nor should a settled save overwrite a different edit's error state.
     if (!replacedByAnotherEdit && (current || !changedAfterSave)) {
@@ -748,6 +856,7 @@ export function useQueuedRunEdit(input: {
   };
 
   return {
+    savedEditTarget: savedEditKey ? DraftId.make(savedEditKey) : null,
     editingRunId: editing?.runId ?? null,
     isEditing: editing !== null,
     originalContextIds: new Set<string>(

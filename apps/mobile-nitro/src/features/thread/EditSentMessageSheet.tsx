@@ -1,39 +1,62 @@
+import { savedQueueEditDescription } from "@t3tools/client-runtime/queued-run-edit";
+import {
+  useSavedQueueEdit,
+  settleSavedQueueEdit,
+  restoreSavedRevision,
+  useQueuedRunEdit,
+} from "../../state/threadRun.ts";
+import {
+  composerDraftsAtom,
+  composerDraftsReadyAtom,
+  isEmptyComposerDraft,
+} from "../../state/composerDrafts.ts";
+import { useDraftAttachments, useDraftImportsPending } from "../../state/composerAttachments.ts";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  editActionDescription,
+  editActionLabel,
   editAndResendMessage,
-  editedMessageError,
-  readLastFinishedRunId,
-} from "@t3tools/client-runtime/state/thread-rewind";
+  sentMessageDraft,
+  savedEditDescription,
+  editRestoreHint,
+  editRestoreLabel,
+  type SentMessageEdit,
+} from "@t3tools/client-runtime/state/sent-message-edit";
+import { editedMessageError } from "@t3tools/client-runtime/state/thread-rewind";
 import { CommandId, MessageId, type RunId } from "@t3tools/contracts/baseSchemas";
-import { type ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T3UIKit } from "app-t3uikit";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { renderRoot, Text, TextInput, ViewController } from "nitro-ui-renderer";
-import { useState } from "react";
+import {
+  renderRoot,
+  ScrollView,
+  ScrollViewContent,
+  Text,
+  TextInput,
+  View,
+  ViewController,
+} from "nitro-ui-renderer";
+import { useEffect, useRef, useState } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { randomUUID } from "../../platform/native.ts";
+import { copyText, randomUUID } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { flushComposerDrafts, saveUnsentMessage } from "../../state/composerDrafts.ts";
+import { sentEditRecovery } from "../../state/sentEditRecovery.ts";
 import {
-  composerSettingsAtom,
+  sentMessageEditor,
   environmentThreadDetails,
   threadEnvironment,
 } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
-import { recoverComposerText } from "./Composer.tsx";
+import { confirmAlert } from "../../ui/uikit.ts";
 
-interface SheetTarget {
+interface SheetTarget extends SentMessageEdit {
   readonly session: number;
-  readonly threadRef: ScopedThreadRef;
-  readonly messageId: MessageId;
-  readonly text: string;
-  readonly lastFinishedRunId: RunId | null;
 }
 
 const sheetTargetAtom = Atom.make<SheetTarget | null>(null).pipe(Atom.keepAlive);
@@ -43,17 +66,25 @@ let sessions = 0;
 const uikit = () => (native ??= new T3UIKit());
 const isOpen = (session: number) => appAtomRegistry.get(sheetTargetAtom)?.session === session;
 
-/** apps/mobile's EditSentMessageSheet: replaces a sent message and what came after it. */
-export function openEditSentMessageSheet(
-  input: Omit<SheetTarget, "session" | "lastFinishedRunId">,
-): void {
+export function invalidateQueueEditTap() {
+  sessions++;
+}
+
+/** Opening another editor invalidates an earlier tap, even if that editor has since closed. */
+export function pendingQueueEditor() {
+  const session = ++sessions;
+  return () => session === sessions && appAtomRegistry.get(sheetTargetAtom) === null;
+}
+
+export function openEditSentMessageSheet(input: {
+  readonly threadRef: ScopedThreadRef;
+  readonly messageId: MessageId;
+  readonly queuedRunId?: RunId;
+  readonly text: string;
+}): void {
   const target = {
-    ...input,
+    ...sentMessageEditor.open(input.threadRef, input.messageId, input.text, input.queuedRunId),
     session: ++sessions,
-    lastFinishedRunId: readLastFinishedRunId(
-      appAtomRegistry,
-      environmentThreadDetails.stateAtom(input.threadRef),
-    ),
   };
   appAtomRegistry.set(sheetTargetAtom, target);
   if (sheet === undefined) {
@@ -83,13 +114,18 @@ function SheetHost() {
 }
 
 function SheetContent({ target }: { readonly target: SheetTarget }) {
-  const { messageId, session, threadRef } = target;
+  const { session } = target;
+  const [actionAtom] = useState(() => sentMessageEditor.actionAtom(target));
+  const action = useAtomValue(actionAtom);
+  const [draft] = useState(() => sentMessageDraft(target.originalText, target.recoveredText));
+  const busy = useRef(false);
   const theme = useTheme();
   const m = useMessages();
-  const [text, setText] = useState(target.text);
+  const [text, setText] = useState(draft.text);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const prompt = text.trim();
+  const [sent, setSent] = useState(false);
+  const disabled = sent || sending || !text.trim() || action.kind === "blocked";
 
   const close = () => {
     if (!isOpen(session)) return;
@@ -97,60 +133,50 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
     uikit().dismissSheet();
   };
   const send = async () => {
+    if (!isOpen(session) || busy.current || disabled) return;
+    const prompt = draft.restore(text);
     const invalid = editedMessageError(prompt, m);
     if (invalid !== null) {
       setError(invalid);
       return;
     }
-    // Closing the sheet does not stop a rewind, so a late failure keeps the text in the composer.
-    const keepInComposer = (failure: unknown) => {
-      recoverComposerText(threadRef, prompt);
-      return showAlert(
-        errorDisplayMessage(failure, m) ?? m(msg("An error occurred.")),
-        m(msg("Your unsaved edit was kept in the composer.")),
-      );
-    };
-    const fail = (failure: unknown) => {
-      if (isOpen(session))
-        setError(errorDisplayMessage(failure, m) ?? m(msg("An error occurred.")));
-      else void keepInComposer(failure);
-    };
+    busy.current = true;
+    if (
+      !(await confirmAlert({
+        title: m(editActionLabel(action)),
+        message: m(editActionDescription(action)),
+        confirmTitle: m(editActionLabel(action)),
+        destructive: action.kind === "replace",
+      })) ||
+      !isOpen(session)
+    ) {
+      busy.current = false;
+      return;
+    }
     setSending(true);
     setError(null);
-    // The rewind removes the message, so the edit is on disk first in case the app stops before the resend.
-    let release = () => {};
     const result = await editAndResendMessage({
       registry: appAtomRegistry,
       details: environmentThreadDetails,
       commands: threadEnvironment,
-      threadRef,
-      messageId,
-      lastFinishedRunId: target.lastFinishedRunId,
+      edit: target,
+      actionAtom,
+      action,
+      creationSource: "mobile",
       text: prompt,
-      runtimeMode: appAtomRegistry.get(composerSettingsAtom(threadRef)).runtimeMode,
       newCommandId: CommandId.make(randomUUID()),
       newMessageId: MessageId.make(randomUUID()),
-      save: async () => {
-        const saved = await saveUnsentMessage(
-          `${threadRef.environmentId}:${threadRef.threadId}`,
-          prompt,
-        );
-        if (saved === null)
-          throw new Error(m(msg("Could not save your edit, so it was not sent.")));
-        release = saved;
-      },
-    }).catch((rewindError: unknown) => ({ rewindError }));
+      save: sentEditRecovery.save,
+    }).catch((resendError: unknown) => ({ resendError }));
+    busy.current = false;
+    if (!isOpen(session)) return;
     setSending(false);
-    if ("rewindError" in result) {
-      fail(result.rewindError);
-    } else if (result.resendError === undefined) {
-      close();
+    if (result.resendError !== undefined) {
+      setError(errorDisplayMessage(result.resendError, m) ?? m(msg("An error occurred.")));
     } else {
-      // UIKit drops an alert shown while the sheet closes, so the sheet closes after it.
-      void keepInComposer(result.resendError).then(close);
+      // UIKit dismisses the top sheet, which may now be the command palette.
+      setSent(true);
     }
-    release();
-    await flushComposerDrafts();
   };
 
   return (
@@ -163,18 +189,23 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
     >
       <Text fontSize={14} lineHeight={20} color={theme.muted}>
         {m(
-          sending
-            ? msg("You can close this. Your edit will still be sent.")
-            : msg(
-                "This replaces the message and removes later messages from the conversation. Your files stay unchanged.",
-              ),
+          sent
+            ? msg("Edit saved")
+            : sending
+              ? msg("You can close this. Your edit will still be sent.")
+              : editActionDescription(action),
         )}
       </Text>
+      {target.attachmentNames.length ? (
+        <Text fontSize={14} color={theme.muted}>
+          {target.attachmentNames.join(" · ")}
+        </Text>
+      ) : null}
       <TextInput
         multiline
-        defaultValue={target.text}
+        defaultValue={draft.text}
         placeholder={m(msg("Edit message"))}
-        onBeforeTextChange={(edit) => (sending ? edit.text : edit.proposedText)}
+        onBeforeTextChange={(edit) => (sending || sent ? edit.text : edit.proposedText)}
         onTextChanged={(change) => {
           setText(change.text);
           setError(null);
@@ -199,20 +230,178 @@ function SheetContent({ target }: { readonly target: SheetTarget }) {
           {error}
         </Text>
       )}
+      {sent ? null : (
+        <Button
+          label={m(editActionLabel(action))}
+          tone="primary"
+          fullWidth
+          loading={sending}
+          disabled={disabled}
+          onPress={() => void send()}
+        />
+      )}
       <Button
-        label={m(msg("Edit and resend"))}
-        tone="primary"
-        fullWidth
-        loading={sending}
-        disabled={prompt.length === 0}
-        onPress={() => void send()}
-      />
-      <Button
-        label={sending ? m(msg("Close")) : m(msg("Cancel"))}
+        label={sending || sent ? m(msg("Close")) : m(msg("Cancel"))}
         tone="text"
         fullWidth
         onPress={close}
       />
     </ScrollPage>
+  );
+}
+
+export function SavedEditNotice({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const saved = useSavedQueueEdit(threadRef);
+  return (
+    <>
+      <SavedRevision threadRef={threadRef} />
+      {saved ? <SavedQueueEdit key={saved} threadRef={threadRef} draftKey={saved} /> : null}
+    </>
+  );
+}
+
+function SavedQueueEdit({
+  threadRef,
+  draftKey,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly draftKey: string;
+}) {
+  const key = `${threadRef.environmentId}:${threadRef.threadId}`;
+  const theme = useTheme();
+  const m = useMessages();
+  const text = useAtomValue(composerDraftsAtom, (drafts) => drafts[draftKey]?.text ?? "");
+  const files = useDraftAttachments(draftKey);
+  const busy = useDraftImportsPending(key);
+  const ordinary = useDraftAttachments(key);
+  const empty = useAtomValue(composerDraftsAtom, (drafts) => isEmptyComposerDraft(drafts[key]));
+  const occupied = !empty || busy || ordinary.length > 0;
+  const [missing, setMissing] = useState<readonly ChatAttachment[]>([]);
+  const [restoring, setRestoring] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const ready = useAtomValue(composerDraftsReadyAtom);
+  return (
+    <View layout={{ gap: 4, padding: 8 }} style={{ background: theme.sheet, cornerRadius: 12 }}>
+      <Text fontSize={14} color={theme.muted}>
+        {m(
+          failed
+            ? editRestoreHint(occupied, true, missing, ready)
+            : savedQueueEditDescription(occupied),
+        )}
+      </Text>
+      <Text numberOfLines={2} fontSize={14} color={theme.muted}>
+        {[sentMessageDraft(text).text, ...files.map((file) => file.name)].join(" · ")}
+      </Text>
+      <View layout={{ flexDirection: "row", gap: 8 }}>
+        <Button
+          tone="text"
+          label={m(editRestoreLabel(missing))}
+          disabled={occupied || restoring}
+          onPress={async () => {
+            setRestoring(true);
+            setMissing([]);
+            const restored = await settleSavedQueueEdit(threadRef, draftKey, "restore", {
+              omitUnavailable: missing,
+              onUnavailable: setMissing,
+            }).catch(() => false);
+            setFailed(!restored);
+            setRestoring(false);
+          }}
+        />
+        <Button
+          tone="text"
+          label={m(msg("Discard"))}
+          disabled={restoring}
+          onPress={() => void settleSavedQueueEdit(threadRef, draftKey, "discard")}
+        />
+      </View>
+    </View>
+  );
+}
+
+function SavedRevision({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const m = useMessages();
+  const theme = useTheme();
+  useEffect(() => sentMessageEditor.watchRecovery(threadRef), [threadRef]);
+  const revision = useAtomValue(sentEditRecovery.pending, (rows) =>
+    sentEditRecovery.forThread(rows, threadRef),
+  );
+  const key = `${threadRef.environmentId}:${threadRef.threadId}`;
+  const empty = useAtomValue(composerDraftsAtom, (drafts) => isEmptyComposerDraft(drafts[key]));
+  const editing = useQueuedRunEdit(threadRef);
+  const pending = useDraftImportsPending(key);
+  const files = useDraftAttachments(key);
+  const [review, setReview] = useState<CommandId>();
+  const [restoring, setRestoring] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [missing, setMissing] = useState<readonly ChatAttachment[]>([]);
+  const ready = useAtomValue(composerDraftsReadyAtom);
+  if (!revision) return null;
+  const expanded = review === revision.commandId;
+  const occupied = !empty || pending || Boolean(editing) || files.length > 0;
+  const text = [
+    sentMessageDraft(revision.text).text,
+    ...revision.attachments.map((file) => file.name),
+  ].join("\n");
+  return (
+    <View layout={{ gap: 4, padding: 8 }} style={{ background: theme.sheet, cornerRadius: 12 }}>
+      <Text fontSize={14} color={theme.muted}>
+        {m(savedEditDescription(revision))}
+      </Text>
+      {expanded ? (
+        <>
+          <ScrollView layout={{ height: 108, flex: undefined }}>
+            <ScrollViewContent>
+              <Text fontSize={14}>{text}</Text>
+            </ScrollViewContent>
+          </ScrollView>
+          {revision.state !== "awaitingReceipt" ? (
+            <>
+              <Text fontSize={14} color={theme.muted}>
+                {m(editRestoreHint(occupied, failed, missing, ready))}
+              </Text>
+              <Button
+                label={m(editRestoreLabel(missing))}
+                tone="text"
+                disabled={occupied || restoring}
+                onPress={async () => {
+                  setRestoring(true);
+                  setMissing([]);
+                  const restored = await restoreSavedRevision(revision, {
+                    omitUnavailable: missing,
+                    onUnavailable: setMissing,
+                  });
+                  setRestoring(false);
+                  setFailed(!restored);
+                  if (restored) setReview(undefined);
+                }}
+              />
+            </>
+          ) : null}
+        </>
+      ) : (
+        <Text fontSize={14} numberOfLines={2} color={theme.muted}>
+          {text}
+        </Text>
+      )}
+      <View layout={{ flexDirection: "row", gap: 8 }}>
+        <Button
+          label={m(expanded ? msg("Close") : msg("Review edit"))}
+          tone="text"
+          disabled={restoring}
+          onPress={() => {
+            setReview(expanded ? undefined : revision.commandId);
+            setFailed(false);
+            setMissing([]);
+          }}
+        />
+        <Button label={m(msg("Copy edit"))} tone="text" onPress={() => copyText(text)} />
+        <Button
+          label={m(msg("Dismiss"))}
+          tone="text"
+          onPress={() => void sentEditRecovery.dismiss(revision).catch(() => {})}
+        />
+      </View>
+    </View>
   );
 }

@@ -22,6 +22,8 @@ import { newThreadId } from "~/lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import type { ReviewedMessageEdit } from "@t3tools/client-runtime/state/sent-message-edit";
+import { isEditableUserMessage } from "@t3tools/client-runtime/user-message";
 import { readLastFinishedRunId } from "@t3tools/client-runtime/state/thread-rewind";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { waitForThreadShell } from "../../state/entities";
@@ -31,10 +33,10 @@ import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
-import { rewindToMessage } from "./chatViewSend";
+import { rewindToMessage, sendTimelineEdit } from "./chatViewSend";
 import { makeThreadErrorSetter } from "../ChatView.logic";
 interface TimelineRewindInput {
-  readonly resend?: ((text: string) => Promise<void>) | undefined;
+  readonly canEditMessages: boolean;
   readonly environmentId: EnvironmentId;
   readonly routeThreadRef: ScopedThreadRef;
   readonly routeThreadKey: string;
@@ -93,35 +95,36 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     reportFailure: false,
   });
 
+  const setRewinding = (pending: boolean) => {
+    useComposerDraftStore.setState((store) => {
+      const keys = new Set(store.rewindingThreadKeys);
+      if (pending) keys.add(routeThreadKey);
+      else keys.delete(routeThreadKey);
+      return { rewindingThreadKeys: keys };
+    });
+  };
+
   const onRevertToTurnCount = async (
     turnCount: number,
     messageId: MessageId,
     confirmed?: {
       readonly lastFinishedRunId: RunId | null;
       readonly restoreFiles: boolean;
-      readonly editedText?: string;
     },
   ) => {
-    const editedText = confirmed?.editedText;
     const localApi = readLocalApi();
     if (
       !localApi ||
       !activeThread ||
+      !input.canEditMessages ||
+      currentRouteThreadKeyRef.current !== routeThreadKey ||
       isRevertingCheckpoint ||
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
     )
       return;
     const message = timelineMessages.find((message) => message.id === messageId);
-    if (!message || message.role !== "user") return;
+    if (!message || !isEditableUserMessage(message)) return;
 
-    if (
-      editedText !== undefined &&
-      (!input.resend ||
-        !editedText.trim() ||
-        message.attachments?.length ||
-        message.context?.records.length)
-    )
-      return;
     if (!supportsConversationRollback) {
       setThreadError(
         activeThread.id,
@@ -161,13 +164,10 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       return;
     }
 
-    useComposerDraftStore.setState((store) => ({
-      rewindingThreadKeys: new Set(store.rewindingThreadKeys).add(routeThreadKey),
-    }));
+    setRewinding(true);
     setThreadError(activeThread.id, null);
     const rewind = await rewindToMessage({
-      message: editedText === undefined ? message : { ...message, text: editedText },
-      ...(editedText !== undefined && input.resend ? { resend: input.resend } : {}),
+      message,
       environmentId,
       routeThreadRef,
       threadId: activeThread.id,
@@ -181,11 +181,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       createAssetUrl: createAttachmentAssetUrl,
       revertThreadCheckpoint,
     });
-    useComposerDraftStore.setState((store) => {
-      const remaining = new Set(store.rewindingThreadKeys);
-      remaining.delete(routeThreadKey);
-      return { rewindingThreadKeys: remaining };
-    });
+    setRewinding(false);
     if (rewind.error !== null) {
       setThreadError(activeThread.id, rewind.error);
       return;
@@ -199,14 +195,27 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       });
     }
   };
-  const editAndResend = useStableCallback(
-    (turnCount: number, messageId: MessageId, text: string, lastFinishedRunId: RunId | null) =>
-      onRevertToTurnCount(turnCount, messageId, {
-        lastFinishedRunId,
-        restoreFiles: false,
-        editedText: text,
-      }),
-  );
+  const editAndResend = useStableCallback(async (request: ReviewedMessageEdit) => {
+    const { threadRef } = request.edit;
+    if (
+      !input.canEditMessages ||
+      threadRef.environmentId !== environmentId ||
+      threadRef.threadId !== routeThreadRef.threadId ||
+      currentRouteThreadKeyRef.current !== routeThreadKey ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+    ) {
+      throw new Error(m(msg("The thread has changed. Select the message again before sending.")));
+    }
+    if (useComposerDraftStore.getState().rewindingThreadKeys.has(routeThreadKey))
+      throw new Error(m(msg("The thread is already rewinding. Wait for it to finish.")));
+    const replacing = request.action.kind === "replace";
+    if (replacing && isSendBusy)
+      throw new Error(m(msg("Wait for the current message to finish sending.")));
+    if (replacing) setRewinding(true);
+    await sendTimelineEdit(request, m).finally(() => {
+      if (replacing) setRewinding(false);
+    });
+  });
   const onRevertToTurnCountStable = useStableCallback(onRevertToTurnCount);
   const onConfirmRevert = (pending: PendingRevert, restoreFiles: boolean) => {
     void onRevertToTurnCount(pending.turnCount, pending.messageId, {
@@ -268,7 +277,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   };
   const onRevertTimelineTurnStable = useStableCallback(onRevertTimelineTurn);
   return {
-    editAndResend: input.resend ? editAndResend : undefined,
+    editAndResend: input.canEditMessages ? editAndResend : undefined,
     onConfirmRevertStable,
     onForkFromRunStable,
     onRevertTimelineTurnStable,

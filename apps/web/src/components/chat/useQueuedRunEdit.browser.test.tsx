@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as DateTime from "effect/DateTime";
 import { useImperativeHandle, useLayoutEffect, useRef, type RefObject } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
@@ -43,6 +44,7 @@ import { deriveComposerSendState } from "../ChatView.logic";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { useQueuedRunEdit } from "./useQueuedRunEdit";
+import { retainedQueuedOriginals } from "./queuedMessageEdit";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 
@@ -58,6 +60,7 @@ interface RunStatus {
   readonly modelSelection?: { readonly instanceId: ProviderInstanceId; readonly model: string };
   readonly activeAttemptId?: string;
   readonly userMessageId?: MessageId;
+  readonly startedAt?: DateTime.Utc;
 }
 
 const mocks = await vi.hoisted(async () => {
@@ -111,7 +114,9 @@ vi.mock("../../state/threads", async () => {
             projection: {
               thread: { id: ref.threadId, activeProviderThreadId: null },
               runs,
-              messages: [],
+              messages: runs.flatMap((run) =>
+                run.userMessageId ? [{ id: run.userMessageId, runId: run.id, updatedAt }] : [],
+              ),
               turnItems: [],
               providerThreads: [],
               providerSessions: [
@@ -143,12 +148,22 @@ const THREAD_C: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make(
 const THREAD_D: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make("thread-d") };
 const RUN = RunId.make("run-1");
 
+const updatedAt = DateTime.makeUnsafe("2026-12-12T00:00:00.000Z");
+const savedSource = { openedAt: DateTime.formatIso(updatedAt), removedAttachmentIds: [] };
+
 type HookResult = ReturnType<typeof useQueuedRunEdit>;
 
-function projection(runs: ReadonlyArray<RunStatus>, messages: ReadonlyArray<unknown>) {
+function projection(runs: ReadonlyArray<RunStatus>, messages: ReadonlyArray<object>) {
   return {
     runs,
-    messages,
+    messages: messages.map((message) => ({
+      role: "user",
+      createdBy: "user",
+      text: "original",
+      updatedAt,
+      attachments: [],
+      ...message,
+    })),
     runtimeRequests: [],
     turnItems: [],
     thread: {
@@ -170,7 +185,7 @@ function Harness(props: {
   readonly threadRef: ScopedThreadRef;
   readonly runStatus: string;
   readonly hookRef: RefObject<HookResult | null>;
-  readonly messages: ReadonlyArray<unknown>;
+  readonly messages: ReadonlyArray<object>;
   readonly composer?: ComposerRefs | undefined;
 }) {
   const threadKey = scopedThreadKey(props.threadRef);
@@ -234,7 +249,7 @@ function view(
   threadRef: ScopedThreadRef,
   runStatus: string,
   hook: { current: HookResult | null },
-  messages: ReadonlyArray<unknown> = [],
+  messages: ReadonlyArray<object> = [],
   composer?: ComposerRefs,
 ) {
   return (
@@ -258,6 +273,7 @@ function setup() {
   mocks.promoteQueuedRun.mockReset();
   mocks.cancelQueuedRun.mockReset();
   useAttachmentUploadStore.setState({ uploadsByImageId: {} });
+  useComposerDraftStore.persist.clearStorage();
   useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
   setRuns(THREAD_A, "queued");
   setRuns(THREAD_B, "queued");
@@ -408,7 +424,11 @@ describe("useQueuedRunEdit", () => {
           .getState()
           .setRuntimeMode(requireHook(hook).draftTarget, "full-access"),
       );
-      await act(() => setRuns(THREAD_A, "running"));
+      await act(() =>
+        appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
+          { id: RUN, status: "running", userMessageId: request.messageId, startedAt: updatedAt },
+        ]),
+      );
       expect(toast).not.toHaveBeenCalled();
       expect(requireHook(hook).isEditing).toBe(false);
       await act(() => setRuns(THREAD_A, "queued"));
@@ -552,6 +572,7 @@ describe("useQueuedRunEdit", () => {
       const prompt = state === "deleted before reload" ? "edited" : `${chip} edited`;
       const store = useComposerDraftStore.getState();
       store.setPrompt(target, prompt);
+      store.setQueuedEditSource(target, savedSource);
       await using _screen = await render(
         view(THREAD_A, "queued", hook, [
           {
@@ -792,6 +813,13 @@ describe("useQueuedRunEdit", () => {
       );
     });
     const draft = useComposerDraftStore.getState().getComposerDraft(target)!;
+    expect(draft.queuedEditSource?.originals).toEqual([
+      {
+        attachment: screenshot,
+        contextIds: [screenshotRecord.contextId],
+        annotationId: annotation.annotationId,
+      },
+    ]);
     await requireHook(hook).saveEdit({ ...savedContent(draft.prompt), ...draft }, () => {});
 
     const upgradedElement = {
@@ -842,6 +870,74 @@ describe("useQueuedRunEdit", () => {
     expect(promptOf(THREAD_A)).toBe("changed");
   });
 
+  it("keeps the exact standalone file from the saved version when a newer message has a namesake", async () => {
+    const { hook } = setup();
+    const target = queuedRunEditDraftId(THREAD_A, RUN);
+    const store = useComposerDraftStore.getState();
+    const file = {
+      type: "file" as const,
+      id: ChatAttachmentId.make("kept"),
+      mimeType: "text/plain",
+      sizeBytes: 3,
+      name: "same.txt",
+    };
+    store.setPrompt(target, "My edit");
+    store.setQueuedEditSource(target, {
+      openedAt: "2026-12-11T00:00:00.000Z",
+      removedAttachmentIds: [],
+      originals: [{ attachment: file, contextIds: [] }],
+    });
+    await using _screen = await render(
+      view(THREAD_A, "queued", hook, [
+        {
+          id: MessageId.make("message-1"),
+          text: "Newer words",
+          attachments: [{ ...file, id: ChatAttachmentId.make("unrelated") }],
+        },
+      ]),
+    );
+    expect(requireHook(hook).savedEditTarget).toBe(target);
+    expect(requireHook(hook).editingRunId).toBeNull();
+    expect(retainedQueuedOriginals(store.getComposerDraft(target))).toEqual([
+      { attachment: file, contextIds: [] },
+    ]);
+    expect(promptOf(target)).toBe("My edit");
+    expect(mocks.editQueuedRun).not.toHaveBeenCalled();
+  });
+
+  it.each(["missing", "outdated"])(
+    "preserves a saved draft separately when the queued message version is %s",
+    async (version) => {
+      const { hook } = setup();
+      const target = queuedRunEditDraftId(THREAD_A, RUN);
+      const store = useComposerDraftStore.getState();
+      store.setPrompt(THREAD_A, "ordinary");
+      store.setPrompt(target, "saved edit");
+      const file = new File(["report"], "report.pdf", { type: "application/pdf" });
+      store.addFiles(target, [
+        {
+          type: "file",
+          id: "unsaved-file",
+          name: file.name,
+          mimeType: file.type,
+          sizeBytes: file.size,
+          file,
+        },
+      ]);
+      if (version === "outdated") {
+        store.setQueuedEditSource(target, { ...savedSource, openedAt: "2026-12-11T00:00:00.000Z" });
+      }
+      await using _screen = await render(view(THREAD_A, "queued", hook));
+      expect(requireHook(hook).editingRunId).toBeNull();
+      expect(requireHook(hook).savedEditTarget).toBe(target);
+      expect(promptOf(THREAD_A)).toBe("ordinary");
+      expect(promptOf(target)).toBe("saved edit");
+      expect(store.getComposerDraft(target)?.files[0]?.file).toBe(file);
+      expect(await requireHook(hook).saveEdit(savedContent("changed"), () => {})).toBe(false);
+      expect(mocks.editQueuedRun).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     {
       thread: THREAD_C,
@@ -865,6 +961,7 @@ describe("useQueuedRunEdit", () => {
       // A reload keeps the saved edit draft but not the in-memory edit that pointed at it.
       const editTarget = queuedRunEditDraftId(thread, RUN);
       useComposerDraftStore.getState().setPrompt(editTarget, "changed");
+      useComposerDraftStore.getState().setQueuedEditSource(editTarget, savedSource);
       const message = { id: MessageId.make("message-1"), text: "original", attachments: [] };
       await using _screen = await render(view(thread, runStatus, hook, [message]));
 
@@ -974,6 +1071,29 @@ describe("useQueuedRunEdit", () => {
     );
     expect(requireHook(hook).editingRunId).toBe(scenario.editingRunId);
     expect(promptOf(THREAD_A)).toBe(scenario.threadPrompt);
+    if (scenario.act === typeMore) {
+      const source = useComposerDraftStore
+        .getState()
+        .getComposerDraft(requireHook(hook).draftTarget)?.queuedEditSource;
+      expect(mocks.editQueuedRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          input: expect.objectContaining({
+            commandId: source?.lastSave,
+            expectedUpdatedAt: savedSource.openedAt,
+          }),
+        }),
+      );
+      mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+      await act(() => requireHook(hook).saveEdit(savedContent("newer"), setThreadError));
+      expect(mocks.editQueuedRun).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          input: expect.objectContaining({
+            text: "newer",
+            expectedEditCommandId: source?.lastSave,
+          }),
+        }),
+      );
+    }
   });
 });
 

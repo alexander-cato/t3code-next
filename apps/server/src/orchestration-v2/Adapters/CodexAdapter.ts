@@ -10840,6 +10840,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const threadId = yield* getNativeThreadId(turnInput.providerThread);
               const latestTurnId = latestRunTurnId(turnInput.providerTurnId);
               const held = heldGoalTurn(turnInput.providerThread, latestTurnId);
+              const declined = () =>
+                new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                  driver: CODEX_PROVIDER,
+                  providerThreadId: turnInput.providerThread.id,
+                  providerTurnId: turnInput.providerTurnId,
+                });
+              if (
+                turnInput.exactProviderTurn &&
+                (held || latestTurnId !== turnInput.providerTurnId)
+              ) {
+                return yield* declined();
+              }
               const providerTurnId =
                 held === undefined
                   ? latestTurnId
@@ -10852,8 +10864,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 activeTurn = startingRetry;
               }
               while (activeTurn?.turnRetryPending !== undefined) {
+                if (turnInput.exactProviderTurn) return yield* declined();
                 activeTurn = yield* Deferred.await(activeTurn.turnRetryPending);
               }
+              if (
+                turnInput.exactProviderTurn &&
+                activeTurn?.providerTurnId !== turnInput.providerTurnId
+              )
+                return yield* declined();
               if (activeTurn === undefined) {
                 return yield* toProtocolError(
                   `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
@@ -10889,6 +10907,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 (entry) => sentContext?.[entry.key]?.value !== entry.text,
               );
               // Register before sending: Codex can record the steer before it answers the request.
+              if (
+                turnInput.exactProviderTurn &&
+                (latestRunTurnId(turnInput.providerTurnId) !== turnInput.providerTurnId ||
+                  activeTurn.turnRetryPending ||
+                  heldGoalTurn(turnInput.providerThread, turnInput.providerTurnId) ||
+                  !(yield* Ref.get(activeTurns)).has(activeTurn.nativeTurnId))
+              )
+                return yield* declined();
               const clientUserMessageId = turnInput.message.messageId;
               const pendingSteers = (activeTurn.pendingSteers ??= new Map());
               const pendingSteer = {
@@ -10904,31 +10930,35 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 message: turnInput.message,
               });
               yield* emitProviderEvent(pendingSteer);
-              yield* client
-                .request("turn/steer", {
-                  clientUserMessageId,
-                  expectedTurnId: activeTurn.nativeTurnId,
-                  input: [
-                    ...unsentNotes.map((entry) => ({
-                      type: "text" as const,
-                      text: `<external_${entry.key}>${entry.text}</external_${entry.key}>`,
-                    })),
-                    ...codexInput,
-                  ],
-                  threadId,
-                })
-                .pipe(
-                  // A steer Codex did not take is not waiting to be read; the caller handles the
-                  // failure. One the orchestrator requeues is reported unread instead.
-                  Effect.onError(() =>
-                    pendingSteers.delete(clientUserMessageId)
-                      ? emitProviderEvent({
+              const request = client.request("turn/steer", {
+                clientUserMessageId,
+                expectedTurnId: activeTurn.nativeTurnId,
+                input: [
+                  ...unsentNotes.map((entry) => ({
+                    type: "text" as const,
+                    text: `<external_${entry.key}>${entry.text}</external_${entry.key}>`,
+                  })),
+                  ...codexInput,
+                ],
+                threadId,
+              });
+              // A lost reply must not keep checkpoint capture behind the guarded steer forever.
+              yield* (
+                turnInput.exactProviderTurn ? request.pipe(Effect.timeout("10 seconds")) : request
+              ).pipe(
+                // A steer Codex did not take is not waiting to be read; the caller handles the
+                // failure. One the orchestrator requeues is reported unread instead.
+                Effect.onError(() =>
+                  pendingSteers.delete(clientUserMessageId)
+                    ? turnInput.exactProviderTurn
+                      ? Effect.void
+                      : emitProviderEvent({
                           ...pendingSteer,
                           status: turnInput.requeuedIfUnread === true ? "cancelled" : "completed",
                         })
-                      : Effect.void,
-                  ),
-                );
+                    : Effect.void,
+                ),
+              );
               if (unsentNotes.length > 0) {
                 yield* Ref.update(additionalContextByThread, (current) => {
                   const next = new Map(current);

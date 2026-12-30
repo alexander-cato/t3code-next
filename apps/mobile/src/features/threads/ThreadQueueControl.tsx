@@ -1,9 +1,20 @@
-import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
+import { isHeldCorrection } from "@t3tools/shared/sentMessageEdit";
+import * as DateTime from "effect/DateTime";
+import {
+  type NavigationProp,
+  type StaticScreenProps,
+  useNavigation,
+} from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  composerDraftsLoadedAtom,
+  waitForComposerDraftsLoaded,
+} from "../../state/use-composer-drafts";
+import {
   makeQueuedRunsAtom,
-  queuedRunEditBlockedReason,
+  openHydratedQueueEdit,
+  queuedEditStarted,
 } from "@t3tools/client-runtime/queued-run-edit";
 import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -13,6 +24,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
+  isEditableUserMessage,
   resolveUserMessagePresentation,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
@@ -54,12 +66,18 @@ import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   beginQueuedRunEdit,
+  hasSavedQueueEdit,
   getQueuedRunEdit,
   isQueuedRunEditSaving,
   useQueuedRunEdit,
   useQueuedRunEditSaving,
 } from "../../state/queued-run-edit";
-import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import {
+  environmentThreadDetails,
+  sentMessageEditor,
+  threadEnvironment,
+} from "../../state/threads";
+import type { SentMessageEdit } from "@t3tools/client-runtime/state/sent-message-edit";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
@@ -153,10 +171,43 @@ function QueuedRunSender(props: {
   );
 }
 
-function openQueuedEdit(target: QueueTarget, runId: RunId) {
+let latestEditTap = 0;
+
+function openQueuedEdit(
+  target: QueueTarget,
+  runId: RunId,
+  m: ReturnType<typeof useMessages>,
+  navigation: Pick<
+    NavigationProp<ReactNavigation.RootParamList>,
+    "addListener" | "isFocused" | "navigate"
+  >,
+) {
+  const tap = ++latestEditTap;
+  let current = navigation.isFocused();
+  // Coming back to this screen must not revive a tap made before leaving it.
+  const stop = navigation.addListener("blur", () => {
+    current = false;
+  });
+  return openHydratedQueueEdit({
+    read: () =>
+      appAtomRegistry
+        .get(environmentThreadDetails.queueWorkflowAtom(target))
+        ?.queuedRuns.find(({ run }) => run.id === runId),
+    load: waitForComposerDraftsLoaded,
+    ready: () => appAtomRegistry.get(composerDraftsLoadedAtom),
+    isCurrent: () => current && tap === latestEditTap,
+    open: () =>
+      openCurrentQueuedEdit(target, runId, (edit) => navigation.navigate("EditSentMessage", edit)),
+    report: (reason) => Dialog.alert(m(msg("Edit pending message")), m(reason)),
+  }).finally(stop);
+}
+
+function openCurrentQueuedEdit(
+  target: QueueTarget,
+  runId: RunId,
+  separate: (edit: SentMessageEdit) => void,
+) {
   if (!readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)) return false;
-  if (appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(target))?.userInputs.length)
-    return false;
   const entry = appAtomRegistry
     .get(environmentThreadDetails.queueWorkflowAtom(target))
     ?.queuedRuns.find(({ run }) => run.id === runId);
@@ -165,16 +216,27 @@ function openQueuedEdit(target: QueueTarget, runId: RunId) {
   if (
     !entry.message ||
     entry.context?.guest !== undefined ||
-    entry.message.context?.guest !== undefined ||
+    !isEditableUserMessage(entry.message) ||
     getQueuedRunEdit(threadKey) !== null ||
     isQueuedRunEditSaving(threadKey)
   )
     return false;
+  const pending = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(target));
+  if (
+    isHeldCorrection(entry.run, entry.message) ||
+    hasSavedQueueEdit(threadKey, runId) ||
+    pending?.userInputs.length ||
+    pending?.approvals.length
+  ) {
+    separate(sentMessageEditor.open(target, entry.messageId, entry.text, runId));
+    return false;
+  }
   beginQueuedRunEdit(
     threadKey,
     {
       runId,
       messageId: entry.messageId,
+      expectedUpdatedAt: DateTime.formatIso(entry.message.updatedAt),
       originalText: entry.text,
       modelSelection: entry.message?.followsThreadSelection
         ? (appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection.thread
@@ -192,6 +254,11 @@ function openQueuedEdit(target: QueueTarget, runId: RunId) {
         (get) => get(environmentThreadDetails.quietThreadAtom(target))?.projection.runs ?? null,
       ),
     }),
+    (edit) =>
+      queuedEditStarted(
+        edit,
+        appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection,
+      ),
   );
   if (getQueuedRunEdit(threadKey)?.runId !== runId) return false;
   void Haptics.selectionAsync();
@@ -202,15 +269,16 @@ function openQueuedEdit(target: QueueTarget, runId: RunId) {
 export function QueueEditButton({ target }: { readonly target: QueueTarget }) {
   const m = useMessages();
   const gt = useGT();
+  const navigation = useNavigation();
   const runs = useThreadQueueWorkflow(target)?.queuedRuns;
   const entry = runs?.length === 1 ? runs[0] : undefined;
-  if (!entry?.message || entry.context?.guest || entry.message.context?.guest) return null;
+  if (!entry?.message || entry.context?.guest || !isEditableUserMessage(entry.message)) return null;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={m(msg("Edit pending message"))}
-      accessibilityHint={gt`Opens this message in the composer for editing`}
-      onPress={() => openQueuedEdit(target, entry.run.id)}
+      accessibilityHint={gt`Edit queued message`}
+      onPress={() => void openQueuedEdit(target, entry.run.id, m, navigation)}
       className="size-[44px] items-center justify-center active:opacity-70"
     >
       <View className="absolute left-0 h-4 w-px bg-border" />
@@ -235,13 +303,6 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
   const editing = useQueuedRunEdit(threadKey);
   const isSavingEdit = useQueuedRunEditSaving(threadKey);
-  const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
-  const editBlockedReason = queuedRunEditBlockedReason(
-    {
-      openQuestionCount: pendingRequests?.userInputs.length ?? 0,
-    },
-    m,
-  );
   const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, "promote queued message");
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
   const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
@@ -268,7 +329,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       hadQueuedRuns.current = true;
       return;
     }
-    if (hadQueuedRuns.current) navigation.goBack();
+    if (hadQueuedRuns.current && navigation.isFocused()) navigation.goBack();
   }, [navigation, queuedRuns.length]);
 
   const act = async (runId: RunId, action: QueueAction) => {
@@ -278,7 +339,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (!current || !entry) return;
     if (action === "edit") {
       if (isSavingEdit) return;
-      if (openQueuedEdit(target, runId)) navigation.goBack();
+      if (await openQueuedEdit(target, runId, m, navigation)) navigation.goBack();
       return;
     }
     const index = current.queuedRuns.findIndex((queued) => queued.run.id === runId);
@@ -346,7 +407,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       {(workflow?.isHeld || (workflow?.queueRetry && canOperate)) && queuedRuns.length > 0 ? (
         <View className="gap-2 px-5 py-3">
           <Text className="text-sm text-foreground-muted">
-            {workflow.queueRetry ? (
+            {workflow.correctionReview ? (
+              m(workflow.correctionReview)
+            ) : workflow.queueRetry ? (
               gt`Retrying sends queued messages without restarting the cancelled turn.`
             ) : (
               <T>Queue paused</T>
@@ -355,7 +418,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           <Button
             key={workflow.queueRetry?.cancelledStartAttemptId ?? "held"}
             label={workflow.queueRetry ? gt`Retry queue` : gt`Resume queue`}
-            disabled={!canOperate || workspaceMissing || resuming || busyRunId !== null}
+            disabled={
+              !!workflow.correctionReview ||
+              !canOperate ||
+              workspaceMissing ||
+              resuming ||
+              busyRunId !== null
+            }
             onPress={async () => {
               if (!mayMutate() || workspaceMissing || busyRef.current) return;
               busyRef.current = true;
@@ -388,9 +457,6 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           />
         </View>
       ) : null}
-      {editBlockedReason !== null && queuedRuns.length > 0 ? (
-        <Text className="px-5 py-3 text-sm text-foreground-muted">{editBlockedReason}</Text>
-      ) : null}
       {queuedRuns.length === 0 ? (
         <Text className="px-5 pt-6 text-center text-sm text-foreground-muted">
           <T>No messages waiting in this queue.</T>
@@ -406,7 +472,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
           canSendNow: !workspaceMissing && workflow?.canSendNow === true,
           attachmentCount: attachments.length,
-          editBlocked: !message || editing !== null || editBlockedReason !== null,
+          editBlocked: !message || !isEditableUserMessage(message) || editing !== null,
           isEditing: editing?.runId === run.id,
           isSavingEdit,
           isGuestMessage: context?.guest !== undefined || message?.context?.guest !== undefined,
@@ -476,11 +542,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={accessibleLabel}
-                        accessibilityHint={
-                          controls.canEdit
-                            ? gt`Opens this message in the composer for editing`
-                            : (editBlockedReason ?? undefined)
-                        }
+                        accessibilityHint={controls.canEdit ? gt`Edit queued message` : undefined}
                         disabled={!controls.canEdit}
                         onPress={() => void act(run.id, "edit")}
                         className="min-h-14 flex-row items-center gap-2.5 py-2.5 active:opacity-70"

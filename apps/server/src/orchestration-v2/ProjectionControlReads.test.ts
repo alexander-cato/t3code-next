@@ -1,3 +1,4 @@
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
@@ -413,6 +414,16 @@ it.effect("controls and replies read only their exact durable targets", () =>
         providerSessionId,
         messageId,
       });
+      // The first offer may already have reached the provider before a receipt write failed.
+      yield* control.steer({
+        threadId,
+        providerThreadId,
+        providerTurnId,
+        providerSessionId,
+        messageId,
+        correctionAttempt: 2,
+      });
+      assert.deepEqual(calls, ["interrupt", "Use the smaller fix."]);
       yield* reply.respond({ threadId, providerSessionId, requestId, decision: "accept" });
       assert.deepEqual(calls, ["interrupt", "Use the smaller fix.", "reply"]);
       const wrongSession = ProviderSessionId.make("session:wrong");
@@ -488,6 +499,7 @@ it.effect("controls and replies read only their exact durable targets", () =>
               layerSessions,
               layerEvents,
               McpAppModelContext.layerEmpty,
+              ThreadCommandExecutor.layer,
             ),
           ),
         ),

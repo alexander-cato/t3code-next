@@ -23,6 +23,7 @@ import { imageMimeType } from "@t3tools/shared/image";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
+import { isHumanPrompt } from "@t3tools/shared/sentMessageEdit";
 import { msg } from "gt-i18n";
 
 /** The working row while T3 Code's own compaction runs. */
@@ -200,6 +201,21 @@ export function resolveUserMessagePresentation(message: {
             : null,
     scheduledTaskId: undefined,
   };
+}
+
+/** A user-role row can also be an automation, a guest, or a message from another thread. */
+export function isEditableUserMessage(
+  message: Parameters<typeof resolveUserMessagePresentation>[0] & {
+    readonly idleCompaction?: unknown;
+    readonly workflowScript?: boolean | undefined;
+    readonly notification?: unknown;
+    readonly delegatedCompletion?: unknown;
+  },
+): boolean {
+  return (
+    isHumanPrompt(message) &&
+    (message.text.trim().length > 0 || Boolean(message.attachments?.length))
+  );
 }
 
 export function messageActivityLabel(

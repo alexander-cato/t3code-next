@@ -57,6 +57,7 @@ import {
   readPrimaryEnvironmentTarget,
   type PrimaryEnvironmentTarget,
 } from "../environments/primary/target";
+import { sentEditRecovery } from "../state/sentEditRecovery";
 import { clearComposerDraftsEnvironment } from "../composerDraftStore";
 import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
@@ -922,6 +923,9 @@ const layerEnvironmentOwnedDataCleanup = Layer.succeed(
         clearComposerDraftsEnvironment(environmentId);
         clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId);
       }).pipe(
+        Effect.andThen(
+          Effect.promise(() => sentEditRecovery.clearEnvironment(environmentId).catch(() => {})),
+        ),
         Effect.andThen(
           Effect.ignore(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),
         ),

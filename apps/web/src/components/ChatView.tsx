@@ -76,6 +76,7 @@ import {
   emptyOptimisticUserMessages,
   reconcileOptimisticUserMessages,
 } from "./chat/optimisticUserMessages";
+import { SavedEditNotice } from "./chat/SavedEditNotice";
 import { useTimelineRewind } from "./chat/useTimelineRewind";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
@@ -374,7 +375,9 @@ import {
 import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
-import { environmentThreadDetails, threadEnvironment } from "../state/threads";
+import { environmentThreadDetails, sentMessageEditor, threadEnvironment } from "../state/threads";
+import type { SentMessageEdit } from "@t3tools/client-runtime/state/sent-message-edit";
+import { InlineMessageEditor } from "./chat/TimelineUserMessageRow";
 import {
   resolveProviderMentionSkillsForCwd,
   resolveProvidersForCwd,
@@ -2417,6 +2420,9 @@ export default function ChatView(props: ChatViewProps) {
   };
   const sendAppMessageStable = useStableCallback(sendThreadText);
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
+  const [queueEditor, setQueueEditor] = useState<SentMessageEdit | null>(null);
+  const queueEdit =
+    queueEditor && scopedThreadKey(queueEditor.threadRef) === routeThreadKey ? queueEditor : null;
   const steerNextQueuedMessage = (repeat = false) =>
     routeKind !== "draft" && queuedRunsControlRef.current?.steerNext(repeat) === true;
   const steerNextQueuedMessageStable = useStableCallback(steerNextQueuedMessage);
@@ -3776,17 +3782,13 @@ export default function ChatView(props: ChatViewProps) {
   const sendSideChatStable = useStableCallback(sideChat.open);
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable, editAndResend } =
     useTimelineRewind({
-      resend:
+      canEditMessages:
+        isServerThread &&
         canOperateThread &&
-        canRunThreadCommand &&
-        !isWorking &&
-        !isSendBusy &&
-        !isRevertingCheckpoint &&
-        !activeEnvironmentUnavailable &&
+        !isProviderSubagent &&
         !missingWorkspace &&
-        !serverProjection?.runs.some((run) => run.status === "queued")
-          ? sendThreadText
-          : undefined,
+        activeThreadShell?.archivedAt == null &&
+        threadHandoffSendBlockReason(activeThreadShell, messages) === null,
       environmentId,
       routeThreadRef,
       routeThreadKey,
@@ -4195,6 +4197,9 @@ export default function ChatView(props: ChatViewProps) {
               inlineEditor,
             )
           : composer;
+  const separateQueueEditor =
+    (pendingUserInputs.length > 0 || (serverPendingRequests?.approvals.length ?? 0) > 0) &&
+    editAndResend !== undefined;
   const queuedRunsControl =
     isServerThread && activeThread ? (
       <>
@@ -4216,11 +4221,29 @@ export default function ChatView(props: ChatViewProps) {
           editingRunId={queuedRunEdit.editingRunId}
           isSavingEdit={queuedRunEdit.isSaving}
           workspaceMissing={missingWorkspace !== null}
-          editBlockedReason={queuedRunEditBlockedReason(
-            { openQuestionCount: pendingUserInputs.length },
-            messages,
-          )}
-          onEditQueuedRun={queuedRunEdit.beginEdit}
+          separateEditor={separateQueueEditor}
+          editBlockedReason={
+            queueEdit
+              ? gt`Edit queued message`
+              : separateQueueEditor
+                ? null
+                : queuedRunEditBlockedReason(
+                    { openQuestionCount: pendingUserInputs.length },
+                    messages,
+                  )
+          }
+          onEditQueuedRun={(request) => {
+            if (separateQueueEditor || request.reviewCorrection) {
+              setQueueEditor(
+                sentMessageEditor.open(
+                  routeThreadRef,
+                  request.messageId,
+                  request.text,
+                  request.runId,
+                ),
+              );
+            } else queuedRunEdit.beginEdit(request);
+          }}
           onCancelEdit={queuedRunEdit.cancelEdit}
           timestampFormat={timestampFormat}
           onOpenThread={onOpenRelatedThreadStable}
@@ -4314,6 +4337,7 @@ export default function ChatView(props: ChatViewProps) {
     threadStatusLine === null &&
     pendingGuestMessageCount === 0 &&
     !hasQueuedTurns &&
+    queueEdit === null &&
     missingWorkspace === null ? (
       pendingHandoff
     ) : (
@@ -4339,6 +4363,22 @@ export default function ChatView(props: ChatViewProps) {
           />
         ) : null}
         {hasQueuedTurns ? queuedRunsControl : null}
+        {queueEdit && canOperateThread ? (
+          <div className="chat-content-lane">
+            <div className="ms-auto w-4/5 rounded-xl bg-message px-3.5 py-2.5">
+              <InlineMessageEditor
+                key={queueEdit.messageId}
+                edit={queueEdit}
+                text={queueEdit.originalText}
+                onDraft={undefined}
+                onResend={editAndResend}
+                onClose={() =>
+                  setQueueEditor((current) => (current === queueEdit ? null : current))
+                }
+              />
+            </div>
+          </div>
+        ) : null}
         {missingWorkspace !== null && activeThreadRef !== null ? (
           <MissingWorkspaceWarning
             thread={activeThreadRef}
@@ -4912,6 +4952,13 @@ export default function ChatView(props: ChatViewProps) {
                   data-chat-composer-stack="true"
                   className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
                 >
+                  {isServerThread && canOperateThread ? (
+                    <SavedEditNotice
+                      threadRef={routeThreadRef}
+                      editTarget={queuedRunEdit.savedEditTarget}
+                      draftTarget={baseComposerDraftTarget}
+                    />
+                  ) : null}
                   {isDraftHeroState ? (
                     <div className="absolute inset-x-0 bottom-full">
                       <div

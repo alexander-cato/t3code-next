@@ -11,6 +11,8 @@ import type { HydratedQueuedEditContext } from "../components/chat/queuedMessage
 import { appAtomRegistry } from "../rpc/atomRegistry";
 
 export interface EditingQueuedRun {
+  readonly expectedUpdatedAt?: string;
+  readonly expectedEditCommandId?: import("@t3tools/contracts/baseSchemas").CommandId;
   readonly threadId: ThreadId;
   readonly runId: RunId;
   readonly messageId: MessageId;
