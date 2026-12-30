@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import * as Struct from "effect/Struct";
 
 import { ThreadId, TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
 import { SettingsSecretValue } from "./settingsSecretValue.ts";
@@ -9,6 +10,7 @@ import {
   VirtualMachineHostInventory,
   VirtualMachineInventoryTarget,
   VirtualMachineName,
+  VirtualMachineOperation,
   VirtualMachineState,
 } from "./virtualMachine.ts";
 
@@ -714,7 +716,8 @@ export const DeviceToolListResult = Schema.Struct({
       /** Present only while no VM can be opened or created, with what the user can do. */
       problem: Schema.optional(Schema.String),
       machines: VirtualMachineState.fields.machines,
-      operations: VirtualMachineState.fields.operations,
+      // `lumeRefused` picks the text the apps show. Agents already have it in `error`.
+      operations: Schema.Array(VirtualMachineOperation.mapFields(Struct.omit(["lumeRefused"]))),
       open: Schema.Array(VirtualMachineName),
       /** Guests opened since the server started, keyed by VM name. */
       guests: Schema.optional(Schema.Record(Schema.String, VirtualMachineGuest)),

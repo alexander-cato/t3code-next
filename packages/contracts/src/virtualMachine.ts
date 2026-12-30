@@ -117,6 +117,14 @@ const VirtualMachineInventoryEntry = Schema.Struct({
 });
 export type VirtualMachineInventoryEntry = typeof VirtualMachineInventoryEntry.Type;
 
+export const VirtualMachineOperation = Schema.Struct({
+  name: VirtualMachineName,
+  status: Schema.Literals(["creating", "failed"]),
+  error: Schema.NullOr(Schema.String),
+  lumeRefused: Schema.optionalKey(Schema.Boolean),
+  input: Schema.optionalKey(VirtualMachineProvisionInput),
+});
+
 export const VirtualMachineState = Schema.Struct({
   enabled: Schema.Boolean,
   available: Schema.Boolean,
@@ -136,15 +144,7 @@ export const VirtualMachineState = Schema.Struct({
   closedSessions: Schema.optionalKey(
     Schema.Array(Schema.Struct({ ...VirtualMachineSession.fields, id: Schema.String })),
   ),
-  operations: Schema.Array(
-    Schema.Struct({
-      name: VirtualMachineName,
-      status: Schema.Literals(["creating", "failed"]),
-      error: Schema.NullOr(Schema.String),
-      lumeRefused: Schema.optionalKey(Schema.Boolean),
-      input: Schema.optionalKey(VirtualMachineProvisionInput),
-    }),
-  ),
+  operations: Schema.Array(VirtualMachineOperation),
 });
 export type VirtualMachineState = typeof VirtualMachineState.Type;
 

@@ -411,6 +411,7 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
         host: hostInventory,
       },
     });
+    expect(JSON.stringify(listed)).not.toContain("lumeRefused");
     const opened = yield* server.callTool({
       name: "device_open",
       arguments: { virtualMachine: "native-tile", reuseIdentity: "a".repeat(64) },
@@ -500,6 +501,7 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
         list: Effect.succeed({
           ...vmState,
           lumeRefused: true,
+          operations: [{ name: "new-mac", status: "failed", error: "Refused.", lumeRefused: true }],
           sessions: [
             ...vmState.sessions,
             { name: "native-tile", threadId: ThreadId.make("parent") },
