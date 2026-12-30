@@ -438,6 +438,14 @@ const ACCESS_REQUEST_FIELDS: Readonly<Record<string, string | Msg>> = {
   prompt: msg({ context: "noun, instructions for an agent" })`Prompt`,
   gateScript: msg("Check script"),
   "modelSelection.model": msg({ context: "noun, an AI model" })`Model`,
+  command: msg({ context: "noun, a shell command" })`Command`,
+  template: msg({ context: "noun, the kind of sandbox a job runs in" })`Template`,
+  image: msg("Container image"),
+  network: msg("Allowed network hosts"),
+  cpus: msg("CPUs"),
+  memoryMiB: msg("Memory (MiB)"),
+  diskMiB: msg("Disk space (MiB)"),
+  runMinutes: msg("Run time (minutes)"),
 };
 
 const ACCESS_MODES: Readonly<Record<string, string | Msg>> = {
@@ -558,6 +566,7 @@ function accessRowKind(setting: string) {
     case "gateScript":
     case "outputSchema":
     case "tool":
+    case "command":
     case "modelSelection.model":
       return "code";
     default:

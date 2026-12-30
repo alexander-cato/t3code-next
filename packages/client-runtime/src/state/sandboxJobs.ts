@@ -13,7 +13,7 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as Stream from "effect/Stream";
-import { type M, msg, type Msg, part, plural } from "gt-i18n";
+import { type M, msg, type Msg } from "gt-i18n";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
@@ -217,13 +217,11 @@ export function sandboxJobFacts(job: SandboxJob, m: M): ReadonlyArray<SandboxJob
   add(
     "source",
     m(msg({ context: "the files a CCloud job ran on" })`Files`),
-    job.source.edited
-      ? m(
-          msg`${plural({ count: job.source.fileCount }, { one: part`${{ count: job.source.fileCount }} file`, other: part`${{ count: job.source.fileCount }} files` })} from commit ${{ commit }}, with your edits`,
-        )
-      : m(
-          msg`${plural({ count: job.source.fileCount }, { one: part`${{ count: job.source.fileCount }} file`, other: part`${{ count: job.source.fileCount }} files` })} from commit ${{ commit }}`,
-        ),
+    m(
+      job.source.edited
+        ? msg`${{ count: job.source.fileCount }} from commit ${{ commit }}, with your edits`
+        : msg`${{ count: job.source.fileCount }} from commit ${{ commit }}`,
+    ),
   );
   if (job.source.newFiles.length > 0) {
     add("new-files", m(msg("New files sent")), paths(job.source.newFiles));
