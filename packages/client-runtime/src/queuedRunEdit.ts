@@ -6,7 +6,9 @@ import type { M } from "gt-i18n";
  * once, when the projection reports it, wherever the user is in the app. It also
  * owns the edit's save, because a save outlives the view that started it.
  */
-import type { RunId } from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import type { CommandId, MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Atom from "effect/reactivity/Atom";
@@ -49,21 +51,26 @@ export function makeQueuedRunsAtom(input: {
 
 function runLeftQueue(runs: ReadonlyArray<QueuedRunStatus> | null, runId: RunId): boolean {
   if (runs === null) return false;
-  return !runs.some((run) => run.id === runId && run.status === "queued");
+  // A promotion can still fail before the provider gets the queued message.
+  // Keep watching for the same version to start, get requeued, or fail.
+  return !runs.some(
+    (run) =>
+      run.id === runId &&
+      (run.status === "queued" || run.status === "preparing" || run.status === "starting"),
+  );
 }
 
 /**
  * What happens to an open edit when its run leaves the queue: an unchanged
  * edit just closes; a changed one moves into the thread's own draft when that
- * draft is empty, and is dropped otherwise so it never overwrites the user's
- * other work.
+ * draft is empty. Otherwise the separate draft remains available for review.
  */
 export function resolveQueuedEditExit(input: {
   readonly editChanged: boolean;
   readonly threadDraftEmpty: boolean;
-}): "kept" | "discarded" | "clean" {
+}): "kept" | "saved" | "clean" {
   if (!input.editChanged) return "clean";
-  return input.threadDraftEmpty ? "kept" : "discarded";
+  return input.threadDraftEmpty ? "kept" : "saved";
 }
 
 /**
@@ -92,6 +99,23 @@ export function queuedRunEditBlockedReason(
   return input.openQuestionCount > 0
     ? resolve(msg("Answer the question to edit queued messages"))
     : null;
+}
+
+export function withReferencedScreenshots(
+  records: ReadonlyArray<ComposerContextRecord>,
+  referenced: ReadonlySet<string>,
+) {
+  const ids = new Set(referenced);
+  for (const record of records) {
+    if (
+      ids.has(record.contextId) &&
+      record.kind === "preview-annotation" &&
+      "screenshotContextId" in record &&
+      record.screenshotContextId
+    )
+      ids.add(record.screenshotContextId);
+  }
+  return records.filter((record) => ids.has(record.contextId));
 }
 
 /** The records a save sends, where an annotation no longer names a screenshot the edit removed. */
@@ -125,7 +149,96 @@ interface ExitWatch<E> {
  * ended or begun again meanwhile. Success ends the edit; failure resumes its
  * exit watch and returns whether the edit survived it.
  */
-export type FinishQueuedRunEditSave = (succeeded: boolean) => boolean;
+export type FinishQueuedRunEditSave = (succeeded: boolean, savedVersion?: CommandId) => boolean;
+
+export async function openHydratedQueueEdit<Result>(input: {
+  readonly read: () =>
+    | {
+        readonly run: QueuedRunStatus;
+        readonly message?: Pick<
+          OrchestrationV2ThreadProjection["messages"][number],
+          "id" | "lastEditCommandId" | "updatedAt"
+        >;
+      }
+    | undefined;
+  readonly load: () => Promise<void>;
+  readonly ready: () => boolean;
+  readonly isCurrent: () => boolean;
+  readonly open: () => Result;
+  readonly report: (reason: string) => void;
+}): Promise<Result | false> {
+  const before = input.read();
+  if (!before?.message || !input.isCurrent()) return false;
+  if (!input.ready()) {
+    await input.load().catch(() => undefined);
+    if (!input.isCurrent()) return false;
+    if (!input.ready()) {
+      input.report(msg("Saved drafts could not be loaded. Try again."));
+      return false;
+    }
+    const current = input.read();
+    if (
+      !current?.message ||
+      current.run.status !== "queued" ||
+      current.run.id !== before.run.id ||
+      current.message.id !== before.message.id ||
+      current.message.lastEditCommandId !== before.message.lastEditCommandId ||
+      DateTime.formatIso(current.message.updatedAt) !== DateTime.formatIso(before.message.updatedAt)
+    ) {
+      input.report(msg("The thread has changed. Select the message again before sending."));
+      return false;
+    }
+  }
+  return input.open();
+}
+
+export function savedQueueEditDescription(occupied: boolean) {
+  return occupied
+    ? msg("Your queue edit is saved. Send or clear your draft to restore it.")
+    : msg("Your queue edit is saved separately.");
+}
+
+export interface QueuedEditVersion {
+  readonly expectedUpdatedAt?: string;
+  readonly expectedEditCommandId?: CommandId;
+}
+
+export function queuedEditVersion(edit: QueuedEditVersion): QueuedEditVersion {
+  if (edit.expectedEditCommandId) return { expectedEditCommandId: edit.expectedEditCommandId };
+  return edit.expectedUpdatedAt ? { expectedUpdatedAt: edit.expectedUpdatedAt } : {};
+}
+
+/** Leaving a queue is not proof that the provider started the revision in this editor. */
+export function queuedEditStarted(
+  edit: QueuedEditVersion & { readonly runId: RunId; readonly messageId: MessageId },
+  projection:
+    | {
+        readonly runs: readonly Pick<
+          OrchestrationV2ThreadProjection["runs"][number],
+          "id" | "status" | "startedAt" | "userMessageId"
+        >[];
+        readonly messages: readonly Pick<
+          OrchestrationV2ThreadProjection["messages"][number],
+          "id" | "runId" | "updatedAt" | "lastEditCommandId"
+        >[];
+      }
+    | undefined,
+) {
+  const run = projection?.runs.find((row) => row.id === edit.runId);
+  if (
+    !run?.startedAt ||
+    run.userMessageId !== edit.messageId ||
+    (run.status !== "running" && run.status !== "waiting" && run.status !== "completed")
+  )
+    return false;
+  const message = projection?.messages.find((row) => row.id === edit.messageId);
+  return (
+    message?.runId === run.id &&
+    (edit.expectedEditCommandId
+      ? message.lastEditCommandId === edit.expectedEditCommandId
+      : edit.expectedUpdatedAt === DateTime.formatIso(message.updatedAt))
+  );
+}
 
 export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(options: {
   readonly registry: AtomRegistry.AtomRegistry;
@@ -246,7 +359,7 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
       setSaving(threadKey, true);
       unsubscribe(watch);
       let settled = false;
-      return (succeeded) => {
+      return (succeeded, savedVersion) => {
         if (settled) return false;
         settled = true;
         setSaving(threadKey, false);
@@ -256,6 +369,10 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
           write(threadKey, null);
           return true;
         }
+        // Newer keystrokes continue from this save even before its projection arrives.
+        const current = get(threadKey);
+        if (current && savedVersion)
+          write(threadKey, { ...current, expectedEditCommandId: savedVersion });
         subscribe(threadKey, watch);
         return watches.get(threadKey) === watch;
       };

@@ -1,8 +1,13 @@
 import { requireNativeModule } from "expo";
 import { getMessages, msg } from "gt-react-native";
+import {
+  restoreEditFiles,
+  type EditFileRecovery,
+} from "@t3tools/client-runtime/state/sent-message-edit";
 import { translatableError } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
@@ -264,6 +269,64 @@ async function importAttachment(
   } finally {
     temporary.dispose();
   }
+}
+
+export async function restoreHostFiles(
+  environmentId: EnvironmentId,
+  attachments: readonly ChatAttachment[],
+  install: (
+    files: readonly DraftComposerAttachment[],
+    missing: readonly ChatAttachment[],
+  ) => boolean,
+  recovery?: EditFileRecovery,
+) {
+  return restoreEditFiles({
+    ...recovery,
+    registry: appAtomRegistry,
+    createAssetUrl: assetEnvironment.createUrl,
+    environmentId,
+    attachments,
+    install,
+    release: (file: DraftComposerAttachment) => {
+      if (file.fileUri) void removePersistedComposerAttachmentFile(file.fileUri);
+    },
+    async prepare(attachment, relativeUrl): Promise<DraftComposerAttachment> {
+      const connection = appAtomRegistry.get(
+        environmentSession.preparedConnectionValueAtom(environmentId),
+      );
+      const url =
+        Option.isSome(connection) &&
+        resolveEnvironmentAssetUrl(connection.value.httpBaseUrl, relativeUrl);
+      if (!url) throw new Error("Attachment URL unavailable");
+      const temporary = await downloadAttachmentForPreview({
+        attachment,
+        url,
+        signal: new AbortController().signal,
+        maxDownloadBytes: attachment.sizeBytes,
+      });
+      if (!temporary) throw new Error("Attachment import cancelled");
+      try {
+        const { File } = await import("expo-file-system");
+        if (new File(temporary.uri).size !== attachment.sizeBytes)
+          throw new Error("Incomplete attachment");
+        const fileUri = await persistComposerAttachmentFile(
+          temporary.uri,
+          attachment.name,
+          attachment.sizeBytes,
+        );
+        const uploaded = {
+          fileUri,
+          uploadedAttachmentId: attachment.id,
+          uploadEnvironmentId: environmentId,
+        };
+        return attachment.type === "image"
+          ? { ...attachment, ...uploaded, previewUri: fileUri }
+          : { ...attachment, ...uploaded };
+      } finally {
+        temporary.dispose();
+      }
+    },
+  });
 }
 
 async function persistImportedAttachment(

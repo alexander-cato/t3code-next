@@ -616,7 +616,8 @@ function UserMessageCopyButton(props: {
     ...(edit ? [EDIT_MESSAGE_MENU_ACTION] : []),
     ...(linkable ? [COPY_PROMPT_LINK_MENU_ACTION] : []),
   ];
-  if (actions.length === 0) return button;
+  const canCopy = props.text.trim().length > 0;
+  if (actions.length === 0) return canCopy ? button : null;
   const menu = (
     <Menu
       actions={actions.map((action) => ({ ...action, title: m(action.title) }))}
@@ -632,7 +633,7 @@ function UserMessageCopyButton(props: {
       {button}
     </Menu>
   );
-  if (!edit) return menu;
+  if (!edit) return canCopy ? menu : null;
   return (
     <>
       <Pressable
@@ -643,7 +644,7 @@ function UserMessageCopyButton(props: {
       >
         <SymbolView name="pencil" size={14} tintColor={props.tintColor} />
       </Pressable>
-      {menu}
+      {canCopy ? menu : null}
     </>
   );
 }
@@ -3258,24 +3259,22 @@ function renderFeedEntry(
                   <SymbolView name="pencil" size={14} tintColor={iconSubtleColor} />
                 </Pressable>
               ) : null}
-              {renderedText.trim().length > 0 ? (
-                <UserMessageCopyButton
-                  text={renderedText}
-                  message={message}
-                  onBeforeCopy={props.onCancelPendingWorkRowCopy}
-                  onCopy={
-                    message.context && presentation.attribution !== "guest"
-                      ? () =>
-                          writeComposerContextClipboard(message.text, {
-                            version: 1,
-                            source: { environmentId: props.environmentId, messageId: message.id },
-                            records: message.context!.records,
-                          })
-                      : undefined
-                  }
-                  tintColor={iconSubtleColor}
-                />
-              ) : null}
+              <UserMessageCopyButton
+                text={renderedText}
+                message={message}
+                onBeforeCopy={props.onCancelPendingWorkRowCopy}
+                onCopy={
+                  message.context && presentation.attribution !== "guest"
+                    ? () =>
+                        writeComposerContextClipboard(message.text, {
+                          version: 1,
+                          source: { environmentId: props.environmentId, messageId: message.id },
+                          records: message.context!.records,
+                        })
+                    : undefined
+                }
+                tintColor={iconSubtleColor}
+              />
             </View>
           ) : null}
         </Animated.View>

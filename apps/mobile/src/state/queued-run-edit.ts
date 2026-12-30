@@ -1,3 +1,8 @@
+import {
+  draftFromRevision,
+  type EditFileRecovery,
+} from "@t3tools/client-runtime/state/sent-message-edit";
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment, UploadChatAttachment } from "@t3tools/contracts/chatAttachment";
@@ -35,6 +40,10 @@ import { setThreadComposerError } from "./thread-composer-error";
 import {
   clearComposerDraft,
   getComposerDraftSnapshot,
+  composerDraftsAtom,
+  composerDraftsLoadedAtom,
+  restoreEditDraft,
+  waitForComposerDraftsLoaded,
   mergeComposerDraftContent,
   removeComposerDraftAttachment,
   setComposerDraftContext,
@@ -43,6 +52,8 @@ import {
 } from "./use-composer-drafts";
 
 export interface QueuedRunEdit {
+  readonly expectedUpdatedAt?: string;
+  readonly expectedEditCommandId?: import("@t3tools/contracts/baseSchemas").CommandId;
   readonly modelSelection?: ModelSelection;
   readonly followsThreadSelection?: boolean;
   readonly runId: RunId;
@@ -101,15 +112,62 @@ export function useQueuedRunEditSaving(threadKey: string | null): boolean {
   return threadKey !== null && threadKey in saving;
 }
 
-/**
- * The run started or was cancelled elsewhere. A changed edit goes back into
- * the thread's composer when that is empty; otherwise it is dropped. Either
- * way the thread says so, wherever the user is when it happens.
- */
-function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
+export function useSavedQueueEdit(threadKey: string) {
+  const active = useQueuedRunEdit(threadKey);
+  const prefix = queuedEditDraftKey(threadKey, "");
+  return useAtomValue(composerDraftsAtom, (drafts) =>
+    active
+      ? undefined
+      : Object.keys(drafts).find(
+          (key) =>
+            key.startsWith(prefix) &&
+            (drafts[key]?.text.trim() ||
+              drafts[key]?.attachments.length ||
+              drafts[key]?.queuedAttachments?.length),
+        ),
+  );
+}
+
+export async function restoreSavedQueueEdit(
+  threadKey: string,
+  key: string,
+  recovery?: EditFileRecovery,
+) {
+  await waitForComposerDraftsLoaded();
+  const saved = appAtomRegistry.get(composerDraftsAtom)[key];
+  if (!saved || !key.startsWith(queuedEditDraftKey(threadKey, ""))) return false;
+  const install = (files: typeof saved.attachments, missing: readonly ChatAttachment[] = []) => {
+    if (
+      appAtomRegistry.get(composerDraftsAtom)[key] !== saved ||
+      getQueuedRunEdit(threadKey) ||
+      hasComposerDraftOperations(threadKey) ||
+      hasComposerDraftOperations(key)
+    )
+      return false;
+    return restoreEditDraft(
+      threadKey,
+      {
+        ...draftFromRevision({ ...saved, attachments: saved.queuedAttachments ?? [] }, missing),
+        attachments: [...files, ...saved.attachments],
+      },
+      key,
+    );
+  };
+  if (!saved.queuedAttachments?.length) return install([]);
+  const ref = parseScopedThreadKey(threadKey);
+  if (!ref) return false;
+  const { restoreHostFiles } = await import("../lib/composerContextClipboard");
+  return restoreHostFiles(ref.environmentId, saved.queuedAttachments, install, recovery);
+}
+function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit, started: boolean): void {
   const editDraftKey = queuedEditDraftKey(threadKey, edit.runId);
   const editDraft = getComposerDraftSnapshot(editDraftKey);
   const threadDraft = getComposerDraftSnapshot(threadKey);
+  const kept = keptQueuedEditAttachments(edit, editDraft.context);
+  if (!started && kept.length) {
+    setComposerDraftContext(editDraftKey, editDraft.context, kept);
+    return;
+  }
   // The started message keeps its own attachments, so their chips must not follow the edit back.
   const startedIds = new Set(
     edit.context?.records.flatMap((record) => ("attachmentId" in record ? [record.contextId] : [])),
@@ -117,6 +175,13 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
   const recoveredText = replaceComposerContextReferences(editDraft.text, (ref) =>
     startedIds.has(ref.contextId) ? "" : ref.source,
   );
+  const referenced = referencedComposerContext(recoveredText, editDraft.context);
+  const context = referenced && {
+    ...referenced,
+    records: withoutRemovedScreenshots(
+      referenced.records.filter((record) => !startedIds.has(record.contextId)),
+    ),
+  };
   const importing = hasComposerAttachmentImports(editDraftKey);
   const editRestorable =
     recoveredText.trim().length > 0 || editDraft.attachments.length > 0 || importing;
@@ -130,10 +195,10 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
       editDraft.attachments.length > 0 ||
       importing ||
       edit.removedExistingAttachment === true,
-    // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
       editRestorable &&
-      threadDraft.text.trim().length === 0 &&
+      threadDraft.text.length === 0 &&
+      !threadDraft.context?.records.length &&
       threadDraft.attachments.length === 0 &&
       !hasComposerAttachmentImports(threadKey),
   });
@@ -144,19 +209,32 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
     mergeComposerDraftContent(threadKey, {
       text: recoveredText,
       attachments: editDraft.attachments,
-      ...(editDraft.context ? { context: editDraft.context } : {}),
+      ...(context ? { context } : {}),
     }).catch((error: unknown) => {
       console.warn("[queued-run-edit] could not persist the recovered edit", error);
     });
     moveComposerAttachmentImports(editDraftKey, threadKey);
   }
+  if (recovery === "saved" && editRestorable) {
+    setComposerDraftText(editDraftKey, recoveredText);
+    setComposerDraftContext(editDraftKey, context, []);
+    return;
+  }
   clearComposerDraft(editDraftKey, { deferAttachmentCleanup: recovery === "kept" });
-  if (recovery === "clean") return;
+  if (recovery !== "kept") return;
   setThreadComposerError(
     threadKey,
-    recovery === "kept"
-      ? msg("That message already started. Your edit is back in the composer.")
-      : msg("That message already started, so the edit was discarded."),
+    msg("That message left the queue. Your edit is back in the composer."),
+  );
+}
+
+export function hasSavedQueueEdit(threadKey: string, runId: RunId) {
+  const draft = getComposerDraftSnapshot(queuedEditDraftKey(threadKey, runId));
+  return Boolean(
+    draft.text ||
+    draft.attachments.length ||
+    draft.queuedAttachments?.length ||
+    draft.context?.records.length,
   );
 }
 
@@ -165,8 +243,9 @@ export function beginQueuedRunEdit(
   threadKey: string,
   edit: QueuedRunEdit,
   runs: QueuedRunsAtom,
+  started?: (edit: QueuedRunEdit) => boolean,
 ): void {
-  if (edit.context?.guest !== undefined) return;
+  if (edit.context?.guest !== undefined || !appAtomRegistry.get(composerDraftsLoadedAtom)) return;
   if (
     getQueuedRunEdit(threadKey) !== null ||
     isQueuedRunEditSaving(threadKey) ||
@@ -174,14 +253,7 @@ export function beginQueuedRunEdit(
   )
     return;
   const draftKey = queuedEditDraftKey(threadKey, edit.runId);
-  const existing = getComposerDraftSnapshot(draftKey);
-  if (
-    existing.text !== "" ||
-    existing.attachments.length ||
-    existing.context?.records.length ||
-    hasComposerDraftOperations(draftKey)
-  )
-    return;
+  if (hasSavedQueueEdit(threadKey, edit.runId) || hasComposerDraftOperations(draftKey)) return;
   const draftText = edit.existingAttachments.length
     ? stripAttachmentOnlyBootstrapPrompt(edit.originalText)
     : edit.originalText;
@@ -199,11 +271,12 @@ export function beginQueuedRunEdit(
     withoutVoice === draftText
       ? edit.context
       : referencedComposerContext(originalText, edit.context),
+    edit.existingAttachments,
   );
   queuedRunEdits.begin(
     threadKey,
     { ...edit, originalText },
-    { runs, onRunLeftQueue: exitQueuedRunEdit },
+    { runs, onRunLeftQueue: (key, left) => exitQueuedRunEdit(key, left, started?.(left) ?? false) },
   );
 }
 

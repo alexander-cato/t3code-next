@@ -33,6 +33,8 @@ import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens"
 import * as Equal from "effect/Equal";
 import {
   composerDraftHasUserContent,
+  installIntoEmptyComposer,
+  type ComposerThreadDraftState,
   composerTargetKey,
   terminalContextDedupKey,
   useComposerDraftStore,
@@ -42,6 +44,7 @@ import {
 } from "../../composerDraftStore";
 import { getMessages, msg } from "gt-react";
 
+import { serializeComposerImages } from "./composerImagePersistence";
 import { movePendingKeys } from "./pendingKeys";
 import {
   countPreparingComposerImages,
@@ -91,6 +94,25 @@ export function attachmentContextIdsForRecord(
       ? [record.contextId]
       : [],
   );
+}
+
+export function queuedAttachmentSource(
+  attachment: ChatAttachment,
+  context: OrchestrationMessageContext | undefined,
+  annotations: ReadonlyMap<string, PreviewAnnotationContextRecord>,
+  referenced?: ReadonlySet<string>,
+) {
+  const contextIds = attachmentContextIdsForRecord(context, attachment).filter(
+    (id) => attachment.type === "image" || !referenced || referenced.has(id),
+  );
+  const annotationId =
+    attachment.type === "image"
+      ? [...annotations].find(
+          ([, record]) =>
+            record.screenshotContextId && contextIds.includes(record.screenshotContextId),
+        )?.[0]
+      : undefined;
+  return { attachment, contextIds, ...(annotationId ? { annotationId } : {}) };
 }
 
 export function matchRestorableQueuedAttachment(input: {
@@ -175,7 +197,21 @@ function withUniqueId<T extends { readonly id: string }>(
     : entry;
 }
 
-function rewriteChips(text: string, chips: ReadonlyMap<string, string>): string {
+export function applyQueuedEditContext(
+  target: ComposerThreadTarget,
+  hydrated: HydratedQueuedEditContext,
+) {
+  const store = useComposerDraftStore.getState();
+  store.setThreadContexts(target, hydrated.threadContexts);
+  store.setEnvironmentContexts(target, hydrated.environmentContexts);
+  store.setWindowContexts(target, hydrated.windowContexts);
+  store.setTerminalContexts(target, hydrated.terminalContexts);
+  store.setReviewComments(target, hydrated.reviewComments);
+  store.setPreviewAnnotations(target, hydrated.previewAnnotations);
+  if (hydrated.reply) store.setReplyTo(target, hydrated.reply);
+}
+
+export function rewriteChips(text: string, chips: ReadonlyMap<string, string>): string {
   return chips.size === 0
     ? text
     : replaceComposerContextReferences(
@@ -352,7 +388,97 @@ export function discardQueuedEditDraft(target: ComposerThreadTarget): void {
   useComposerDraftStore.getState().clearDraftThread(target);
 }
 
+export function retainedQueuedOriginals(draft: ComposerThreadDraftState | null | undefined) {
+  const source = draft?.queuedEditSource;
+  if (!source?.originals?.length) return [];
+  const references = new Set<string>(collectInlineContextIds(draft?.prompt ?? ""));
+  return source.originals.filter(
+    ({ attachment, contextIds }) =>
+      !source.removedAttachmentIds.includes(attachment.id) &&
+      (attachment.type !== "file" ||
+        !contextIds.length ||
+        contextIds.some((id) => references.has(id))),
+  );
+}
+
+const savingImages = new WeakMap<
+  ComposerThreadDraftState,
+  Promise<ComposerThreadDraftState | null>
+>();
+
+// Detaching unmounts the composer and cancels its image write. Retain the source
+// until the same images are durable, even when Restore is pressed immediately.
+export function prepareQueuedEditImages(target: ComposerThreadTarget) {
+  const store = useComposerDraftStore.getState();
+  const draft = store.getComposerDraft(target);
+  if (!draft) return Promise.resolve(null);
+  const key = composerTargetKey(target);
+  if (countPreparingComposerImages(key) > 0) {
+    // A detached editor no longer owns an image effect. Finish compression
+    // directly into its draft while saving the images already in it below.
+    movePreparingComposerImagesToThread(key, target);
+  }
+  if (draft.images.every(({ id }) => draft.persistedAttachments.some((item) => item.id === id)))
+    return Promise.resolve(countPreparingComposerImages(key) ? null : draft);
+  const saving = savingImages.get(draft);
+  if (saving) return saving;
+  const pending = serializeComposerImages(draft.images, draft.persistedAttachments)
+    .then(async (records) => {
+      if (store.getComposerDraft(target)?.queuedEditSource !== draft.queuedEditSource) return null;
+      await store.appendPersistedAttachments(target, draft.images, records);
+      const current = store.getComposerDraft(target);
+      return current &&
+        current.queuedEditSource === draft.queuedEditSource &&
+        !countPreparingComposerImages(key) &&
+        current.images.every(({ id }) =>
+          current.persistedAttachments.some((item) => item.id === id),
+        )
+        ? current
+        : null;
+    })
+    .catch(() => null)
+    .finally(() => savingImages.delete(draft));
+  savingImages.set(draft, pending);
+  return pending;
+}
+
+export function restoreQueuedEditDraft(
+  editTarget: ComposerThreadTarget,
+  threadTarget: ComposerThreadTarget,
+  restoreOriginals?: () => boolean,
+) {
+  const store = useComposerDraftStore.getState();
+  const draft = store.getComposerDraft(editTarget);
+  if (
+    !draft ||
+    countPreparingComposerImages(composerTargetKey(editTarget)) > 0 ||
+    (!restoreOriginals && retainedQueuedOriginals(draft).length)
+  )
+    return false;
+  const model = draft.activeProvider
+    ? draft.modelSelectionByProvider[draft.activeProvider]
+    : undefined;
+  const installed = installIntoEmptyComposer(
+    threadTarget,
+    () => {
+      store.moveComposerContent(editTarget, threadTarget);
+      if (composerDraftHasUserContent(store.getComposerDraft(editTarget))) return false;
+      if (restoreOriginals && !restoreOriginals()) return false;
+      if (model && draft.modelSelectionExplicit)
+        store.setModelSelection(threadTarget, model, { explicit: true, replaceOptions: true });
+      return true;
+    },
+    editTarget,
+  );
+  if (!installed) return false;
+  movePreparingComposerImagesToThread(composerTargetKey(editTarget), threadTarget);
+  movePendingKeys(composerTargetKey(editTarget), composerTargetKey(threadTarget));
+  store.clearDraftThread(editTarget);
+  return true;
+}
+
 export function recoverQueuedMessageEdit(input: {
+  readonly originalStarted?: boolean;
   readonly editTarget: ComposerThreadTarget;
   readonly threadTarget: ComposerThreadTarget;
   readonly originalText: string;
@@ -361,9 +487,14 @@ export function recoverQueuedMessageEdit(input: {
   readonly originalContextRecords?: ReadonlyArray<ComposerContextRecord> | undefined;
   readonly removedExistingAttachment?: boolean;
   readonly existingAttachmentContextIds?: ReadonlyArray<string>;
-}): "kept" | "discarded" | "clean" {
+}): "kept" | "saved" | "clean" {
   const store = useComposerDraftStore.getState();
   const draft = store.getComposerDraft(input.editTarget);
+  if (!input.originalStarted && draft?.queuedEditSource && retainedQueuedOriginals(draft).length) {
+    store.setQueuedEditSource(input.editTarget, { ...draft.queuedEditSource, detached: true });
+    void prepareQueuedEditImages(input.editTarget);
+    return "saved";
+  }
   const strippedPrompt =
     draft && (input.existingAttachmentContextIds?.length ?? 0) > 0
       ? input.existingAttachmentContextIds!.reduce(
@@ -393,34 +524,55 @@ export function recoverQueuedMessageEdit(input: {
       editPreparingImages > 0 ||
       (draft !== null &&
         (draft.prompt !== input.originalText || draft.images.length > 0 || draft.files.length > 0)),
-    // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
       (composerDraftHasUserContent(recoveredDraft) || editPreparingImages > 0) &&
       !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)) &&
       countPreparingComposerImages(composerTargetKey(input.threadTarget)) === 0,
   });
+  if (
+    recovery === "kept" ||
+    (recovery === "saved" &&
+      (composerDraftHasUserContent(recoveredDraft) || editPreparingImages > 0))
+  ) {
+    if (draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt)
+      store.setPrompt(input.editTarget, strippedPrompt);
+    // The started message retains its files. Only the local additions follow a detached draft.
+    store.setQueuedEditSource(input.editTarget, {
+      openedAt: draft?.queuedEditSource?.openedAt ?? "",
+      removedAttachmentIds: [],
+      detached: true,
+    });
+    void prepareQueuedEditImages(input.editTarget);
+    if (
+      recovery === "kept" &&
+      installIntoEmptyComposer(
+        input.threadTarget,
+        () => {
+          store.moveComposerContent(input.editTarget, input.threadTarget);
+          if (modelChanged)
+            store.setModelSelection(input.threadTarget, modelSelection, {
+              explicit: true,
+              replaceOptions: true,
+            });
+          return true;
+        },
+        input.editTarget,
+      )
+    ) {
+      movePendingKeys(composerTargetKey(input.editTarget), composerTargetKey(input.threadTarget));
+      movePreparingComposerImagesToThread(composerTargetKey(input.editTarget), input.threadTarget);
+      store.clearDraftThread(input.editTarget);
+      return "kept";
+    }
+    return "saved";
+  }
   // Keys can join an occupied draft without copying the original queued message back into it.
   const movedKeys = movePendingKeys(
     composerTargetKey(input.editTarget),
     composerTargetKey(input.threadTarget),
   );
-  if (recovery === "kept") {
-    if (draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt) {
-      store.setPrompt(input.editTarget, strippedPrompt);
-    }
-    store.moveComposerContent(input.editTarget, input.threadTarget);
-    movePreparingComposerImagesToThread(composerTargetKey(input.editTarget), input.threadTarget);
-    if (modelChanged)
-      store.setModelSelection(input.threadTarget, modelSelection, {
-        explicit: true,
-        replaceOptions: true,
-      });
-    store.clearComposerContent(input.editTarget);
-    store.clearDraftThread(input.editTarget);
-  } else {
-    discardQueuedEditDraft(input.editTarget);
-  }
-  return movedKeys && recovery === "clean" ? "kept" : recovery;
+  discardQueuedEditDraft(input.editTarget);
+  return movedKeys ? "kept" : "clean";
 }
 
 export async function prepareQueuedEditAttachments(input: {

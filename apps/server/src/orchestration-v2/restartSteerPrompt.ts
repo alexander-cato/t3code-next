@@ -141,6 +141,8 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
           })).turnItems
             .flatMap((item) =>
               item.type === "user_message" &&
+              // A correction was confirmed for the previous attempt only.
+              item.correctionOf === undefined &&
               item.providerThreadId === attempt.providerThreadId &&
               item.messageId !== providerMessage.id &&
               !item.textOmitted &&

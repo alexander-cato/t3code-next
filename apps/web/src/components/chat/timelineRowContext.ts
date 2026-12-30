@@ -1,3 +1,4 @@
+import type { ReviewedMessageEdit } from "@t3tools/client-runtime/state/sent-message-edit";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
@@ -69,14 +70,7 @@ export interface TimelineRowSharedState {
   citationRequest: AssistantCitationTarget | null;
   /** Absent hides "Reply", as in the guest view. */
   onReplyToResponse: ((response: ResponseContextRecord) => boolean) | undefined;
-  onEditAndResend?:
-    | ((
-        turnCount: number,
-        messageId: MessageId,
-        text: string,
-        lastFinishedRunId: RunId | null,
-      ) => Promise<void>)
-    | undefined;
+  onEditAndResend?: ((request: ReviewedMessageEdit) => Promise<void>) | undefined;
   onDraftCorrection?: ((text: string) => boolean) | undefined;
   listRef: React.RefObject<LegendListRef | null>;
   timestampFormat: TimestampFormat;

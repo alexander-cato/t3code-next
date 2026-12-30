@@ -64,6 +64,7 @@ export interface CompactThreadCallView extends CallViewBase {
 }
 
 export interface SteerTurnCallView extends CallViewBase {
+  readonly attachments: ReadonlyArray<string>;
   readonly providerThreadId: ProviderThreadId;
   readonly providerTurnId: ProviderTurnId;
   readonly messageId: MessageId;

@@ -158,6 +158,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadForceStop: Schema.optionalKey(Schema.Boolean),
   /** Refuses overlapping rewinds and honors `lastFinishedRunId`; older servers accept both edits. */
   guardedRewind: Schema.optionalKey(Schema.Boolean),
+  /** Validates sent-message intent and queued message revisions under the thread lock. */
+  guardedMessageEdit: Schema.optionalKey(Schema.Boolean),
   /** Sends `hostPressureUpdated` to config subscribers that ask for it. */
   hostPressure: Schema.optionalKey(Schema.Boolean),
   /** Every protocol-2 server sends this; older mobile builds still read it. */

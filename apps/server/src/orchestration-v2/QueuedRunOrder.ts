@@ -7,7 +7,59 @@ import type {
 import * as DateTime from "effect/DateTime";
 
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
+import { openingPromptHoldsQueue } from "./RestartBackgroundNote.ts";
 import { isOrchestratorThreadId } from "@t3tools/contracts/orchestrators";
+
+export function checkpointSelection(runs: ReadonlyArray<OrchestrationV2Run>) {
+  return runs.find(
+    (run) =>
+      run.status === "queued" &&
+      !run.queueHeld &&
+      run.queuePosition === 1 &&
+      run.queueStartAfter !== undefined,
+  );
+}
+
+/** A delayed Start cannot decide an earlier prompt's uncertain delivery for the user. */
+export function queueSelectionMayResume(
+  records: Pick<OrchestrationV2ThreadProjection, "attempts" | "providerTurns" | "turnItems">,
+  selection: Pick<NonNullable<OrchestrationV2Run["queueStartAfter"]>, "attemptId" | "runId">,
+) {
+  const attempt = records.attempts.find((row) => row.id === selection.attemptId);
+  return (
+    attempt?.runId === selection.runId &&
+    // The shared check below decides an unconfirmed prompt, because old Claude CLIs never confirm one.
+    (attempt.localPromptTurnId === undefined ||
+      attempt.promptDelivery === "confirmed" ||
+      attempt.promptDelivery === "unconfirmed") &&
+    !openingPromptHoldsQueue(attempt, records.providerTurns, records.turnItems, selection.attemptId)
+  );
+}
+
+export function selectedQueueRevisions(
+  selected: OrchestrationV2Run,
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+) {
+  const after = selected.queueStartAfter;
+  if (!after) return;
+  const versions = new Map(after.messages.map(({ id, updatedAt }) => [id, updatedAt]));
+  const unchanged = new Set(
+    messages
+      .filter(
+        (message) =>
+          !message.sentMessageEdit &&
+          versions.get(message.id) === DateTime.formatIso(message.updatedAt),
+      )
+      .map((message) => message.id),
+  );
+  return unchanged.has(selected.userMessageId) ? unchanged : undefined;
+}
+
+export function withoutQueueStart(run: OrchestrationV2Run) {
+  if (!run.queueStartAfter && !run.queueStartFollower) return run;
+  const { queueStartAfter: _, queueStartFollower: _follower, ...rest } = run;
+  return rest;
+}
 
 export function isClientSend(
   message: Pick<
@@ -93,6 +145,63 @@ export function moveQueuedRun(
     previous = Math.max(run === moving ? target : positionOf(run), previous + 1);
     return run.queuePosition === previous ? [] : [{ ...run, queuePosition: previous }];
   });
+}
+
+export function reorderQueuedRuns(
+  { runs, messages }: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  moving: OrchestrationV2Run,
+  next: OrchestrationV2Run | undefined,
+): ReadonlyArray<OrchestrationV2Run> {
+  const moved = moveQueuedRun(runs, moving, next);
+  if (!moved.some((run) => run.queueStartAfter)) return moved;
+
+  // Moving the selected row invalidates the delayed Start. A person's messages keep running in
+  // the new order. Everything else waits for review, even arrivals the move did not touch.
+  const positions = new Map(moved.map((run) => [run.id, run]));
+  return runs.flatMap((run) => {
+    const changed = positions.get(run.id);
+    if (run.status !== "queued" || (!changed && run.queueHoldReason === "manual")) {
+      return changed ? [changed] : [];
+    }
+    const row = withoutQueueStart(changed ?? run);
+    if (isClientSentRun(run, messages)) return row === run ? [] : [row];
+    return [{ ...row, queueHeld: true, queueHoldReason: "manual" as const }];
+  });
+}
+
+/** Acting on one message never pauses another that a person sent. Only its own hold does. */
+export function isClientSentRun(
+  run: OrchestrationV2Run,
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+) {
+  const message = messages.find((candidate) => candidate.id === run.userMessageId);
+  return message !== undefined && isClientSend(message);
+}
+
+/** The queue goes back to its ordinary rules, except that rows the Start never approved wait for a person. */
+export function afterDroppedStart(
+  run: OrchestrationV2Run,
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+): OrchestrationV2Run {
+  if (run.queueStartAfter || run.queueStartFollower) return withoutQueueStart(run);
+  if (run.queueHoldReason === "manual" || isClientSentRun(run, messages)) return run;
+  return { ...run, queueHeld: true, queueHoldReason: "manual" };
+}
+
+/** Puts one message first. An earlier delayed Start gives way, and only the messages it approved stay free. */
+export function moveQueuedRunFirst(
+  { runs, messages }: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  moving: OrchestrationV2Run,
+): ReadonlyArray<OrchestrationV2Run> {
+  const moved = moveQueuedRun(runs, moving, "first");
+  const waiting = runs.filter((run) => run.status === "queued" && run.id !== moving.id);
+  if (!waiting.some((run) => run.queueStartAfter)) return moved;
+  const positions = new Map(moved.map((run) => [run.id, run]));
+  return [
+    withoutQueueStart(positions.get(moving.id) ?? moving),
+    ...moved.filter((run) => run.status !== "queued" && run.id !== moving.id),
+    ...waiting.map((run) => afterDroppedStart(positions.get(run.id) ?? run, messages)),
+  ];
 }
 
 export function queuedRunsInDeliveryOrder(

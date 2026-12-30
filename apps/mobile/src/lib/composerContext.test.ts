@@ -195,6 +195,17 @@ describe("mobile composer context", () => {
     expect(
       referencedComposerContext(formatComposerContextReference(annotation), context)?.records,
     ).toEqual([annotation, image]);
+    const text = formatComposerContextReference(annotation);
+    const { screenshotContextId: _removed, ...withoutImage } = annotation;
+    const omitted = referencedComposerContext(text, context, new Set([image.contextId]));
+    expect(uploadedComposerContext(omitted, [], [])?.records).toEqual([withoutImage]);
+    expect(
+      uploadedComposerContext(
+        referencedComposerContext(text, context),
+        [{ id: image.attachmentId }],
+        [{ id: "new-host-id" }],
+      )?.records,
+    ).toEqual([annotation, { ...image, attachmentId: "new-host-id" }]);
     expect(referencedComposerContext("plain text", context)).toBeUndefined();
   });
 

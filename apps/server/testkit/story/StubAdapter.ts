@@ -315,6 +315,7 @@ export const make = (input: {
               providerTurnId: steer.providerTurnId,
               messageId: steer.message.messageId,
               text: steer.message.text,
+              attachments: steer.message.attachments.map((file) => file.name),
               requeuedIfUnread: steer.requeuedIfUnread === true,
               delegatedCompletion: steer.message.delegatedCompletion !== undefined,
               raw: steer,

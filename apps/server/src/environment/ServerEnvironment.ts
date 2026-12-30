@@ -277,6 +277,7 @@ export const make = Effect.gen(function* () {
       threadSnooze: true,
       threadForceStop: true,
       guardedRewind: true,
+      guardedMessageEdit: true,
       hostPressure: true,
       environmentThemes: true,
       usageLimitSources: true,

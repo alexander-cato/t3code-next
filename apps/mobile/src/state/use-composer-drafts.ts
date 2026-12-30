@@ -20,7 +20,10 @@ import {
   ThreadId as ThreadIdSchema,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import {
+  ChatAttachment,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+} from "@t3tools/contracts/chatAttachment";
 import {
   ComposerContextId,
   ComposerContextRecord,
@@ -374,6 +377,13 @@ function withReferencedContextFiles(
     text,
     context,
     attachments: attachments.length === draft.attachments.length ? draft.attachments : attachments,
+    ...(draft.queuedAttachments?.length
+      ? {
+          queuedAttachments: draft.queuedAttachments.filter(
+            (file) => file.type !== "file" || !previousIds.has(file.id) || retainedIds.has(file.id),
+          ),
+        }
+      : {}),
   };
 }
 
@@ -451,11 +461,43 @@ export function createComposerDraftContextHistory() {
 export function setComposerDraftContext(
   draftKey: string,
   context: OrchestrationMessageContext | undefined,
+  queuedAttachments?: readonly ChatAttachment[],
 ): void {
   updateComposerDrafts((current) => ({
     ...current,
-    [draftKey]: { ...normalizeDraft(current[draftKey]), context },
+    [draftKey]: {
+      ...normalizeDraft(current[draftKey]),
+      context,
+      ...(queuedAttachments ? { queuedAttachments } : {}),
+    },
   }));
+}
+
+export function restoreEditDraft(
+  threadKey: string,
+  content: ComposerDraftContent,
+  savedKey?: string,
+) {
+  if (!appAtomRegistry.get(composerDraftsLoadedAtom) || hasComposerAttachmentImports(threadKey))
+    return false;
+  if (!content.text.trim() && !content.attachments.length) return false;
+  const target = getComposerDraftSnapshot(threadKey);
+  if (target.text || target.attachments.length || target.context?.records.length) return false;
+  updateComposerDrafts((current) => {
+    const saved = savedKey ? current[savedKey] : undefined;
+    const updated = withComposerDraft(
+      current,
+      threadKey,
+      restoreMissingComposerFileReferences({
+        ...target,
+        ...content,
+        ...(saved?.modelSelection ? { modelSelection: saved.modelSelection } : {}),
+      }),
+    );
+    if (savedKey && saved) delete updated[savedKey];
+    return updated;
+  });
+  return true;
 }
 
 export function insertComposerDraftContext(
@@ -535,6 +577,7 @@ export class ComposerDraftPersistenceError extends Schema.TaggedError<ComposerDr
 const isComposerDraftPersistenceError = Schema.is(ComposerDraftPersistenceError);
 
 export interface ComposerDraft {
+  readonly queuedAttachments?: ReadonlyArray<ChatAttachment>;
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
@@ -619,6 +662,7 @@ const PersistedComposerContextSchema = Schema.Struct({
 });
 
 const ComposerDraftSchema = Schema.Struct({
+  queuedAttachments: Schema.optional(Schema.Array(ChatAttachment)),
   text: Schema.String,
   context: Schema.optional(PersistedComposerContextSchema),
   attachments: Schema.Array(DraftComposerAttachmentSchema),
@@ -849,6 +893,7 @@ function isEmptyDraft(draft: ComposerDraft): boolean {
   return (
     draft.text.length === 0 &&
     draft.attachments.length === 0 &&
+    !draft.queuedAttachments?.length &&
     draft.modelSelection === undefined &&
     draft.runtimeMode === undefined &&
     draft.interactionMode === undefined &&
@@ -971,6 +1016,7 @@ export function decodePersistedComposerState(value: unknown): {
               draft.modelSelection &&
               draft.text.length === 0 &&
               draft.attachments.length === 0 &&
+              !draft.queuedAttachments?.length &&
               draft.runtimeMode === undefined &&
               draft.interactionMode === undefined &&
               draft.workspaceSelection === undefined
@@ -980,11 +1026,9 @@ export function decodePersistedComposerState(value: unknown): {
           ),
         )
         // Retain contentless drafts with import receipts to prevent re-importing native shares after restart.
-        .filter(([, draft]) => !isEmptyDraft(draft) || (draft.importedShareIds?.length ?? 0) > 0)
-        // Queued-edit sessions are memory-only; persisted drafts would outlive their run association and become unreachable.
-        .filter(([key]) => !isQueuedEditDraftKey(key)),
+        .filter(([, draft]) => !isEmptyDraft(draft) || (draft.importedShareIds?.length ?? 0) > 0),
     ),
-    unreadableDrafts: live.unreadableDrafts.filter(({ key }) => !isQueuedEditDraftKey(key)),
+    unreadableDrafts: live.unreadableDrafts,
     stickyModelSelection: Option.getOrNull(decodeModelSelection(parsed.stickyModelSelection)),
     modelOptionMemory: Option.getOrElse(
       decodeModelOptionMemory(parsed.modelOptionMemory),
@@ -1952,7 +1996,7 @@ export function replaceComposerDraftAttachments(
     const draft = {
       ...existing,
       text,
-      context: referencedComposerContext(text, existing.context),
+      context: referencedComposerContext(text, existing.context, droppedContextIds),
       attachments,
     };
     return withComposerDraft(current, draftKey, draft);
@@ -1977,8 +2021,9 @@ export function removeComposerDraftAttachment(draftKey: string, imageId: string)
     const draft = {
       ...existing,
       text,
-      context: referencedComposerContext(text, existing.context),
+      context: referencedComposerContext(text, existing.context, removedIds),
       attachments: existing.attachments.filter((image) => image.id !== imageId),
+      queuedAttachments: existing.queuedAttachments?.filter((file) => file.id !== imageId),
     };
     return withComposerDraft(current, draftKey, draft);
   });
@@ -2169,6 +2214,7 @@ export function clearComposerDraftContentState(
   }
   const {
     importedShareIds: _importedShareIds,
+    queuedAttachments: _queuedAttachments,
     context: _context,
     modelSelection,
     workspaceSelection,

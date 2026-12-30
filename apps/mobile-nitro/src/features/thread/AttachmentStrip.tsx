@@ -369,10 +369,21 @@ export function AttachmentStrip(props: {
         ))}
         {props.attachments.map((attachment) => (
           <View key={attachment.id} layout={tileLayout(attachment)}>
-            <Pressable onPress={() => props.onPreview(attachment.id)}>
-              <DraftTile environmentId={props.environmentId} attachment={attachment} />
-            </Pressable>
-            <UploadBadge environmentId={props.environmentId} attachment={attachment} />
+            {attachment.hostFile ? (
+              <Pressable onPress={() => props.onPreviewQueued(attachment.hostFile!.attachment)}>
+                <QueuedTile
+                  environmentId={attachment.hostFile.environmentId}
+                  attachment={attachment.hostFile.attachment}
+                />
+              </Pressable>
+            ) : (
+              <>
+                <Pressable onPress={() => props.onPreview(attachment.id)}>
+                  <DraftTile environmentId={props.environmentId} attachment={attachment} />
+                </Pressable>
+                <UploadBadge environmentId={props.environmentId} attachment={attachment} />
+              </>
+            )}
             {props.enabled ? (
               <RemoveButton name={attachment.name} onPress={() => props.onRemove(attachment.id)} />
             ) : null}

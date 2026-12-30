@@ -10,6 +10,7 @@ import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { draftModelPickMatchesThread } from "@t3tools/shared/model";
+import { isHeldCorrection } from "@t3tools/shared/sentMessageEdit";
 import { mSource, msg, type M } from "gt-i18n";
 
 import { compactionBlocksSteering } from "./composerDispatch.ts";
@@ -57,6 +58,7 @@ export interface QueuedThreadRun {
 }
 
 export interface ThreadQueueWorkflowState {
+  readonly correctionReview?: string;
   readonly activeRun: Run | null;
   readonly queuedRuns: ReadonlyArray<QueuedThreadRun>;
   readonly isHeld: boolean;
@@ -115,7 +117,7 @@ export function hasPendingMergeBack(
   );
 }
 
-function resolveThreadProviderSession(
+export function resolveThreadProviderSession(
   projection: ProviderSessionSource,
   activeRun = resolveActiveThreadRun(projection),
 ): ProviderSession | null {
@@ -400,7 +402,9 @@ export function deriveThreadQueueWorkflowState(
       text: message?.context?.guest?.text ?? message?.text ?? resolve(msg("Queued message")),
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
-      stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
+      stopBlocksPromotion:
+        message?.sentMessageEdit !== undefined ||
+        (stopRequested && !(message !== undefined && isSlashCommand(message))),
       startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
@@ -408,6 +412,8 @@ export function deriveThreadQueueWorkflowState(
   });
 
   const isHeld = projection.runs.some((run) => run.status === "queued" && run.queueHeld === true);
+  const needsReview =
+    isHeld && queuedRuns.some(({ run, message }) => isHeldCorrection(run, message));
   const claim = activeRun?.cancelledStartClaim;
   const attemptId = claim?.attemptId ?? activeRun?.cancelledStartAttemptId;
   const retry =
@@ -440,6 +446,15 @@ export function deriveThreadQueueWorkflowState(
     activeRun,
     queuedRuns,
     isHeld,
+    ...(needsReview
+      ? {
+          correctionReview: resolve(
+            msg(
+              "A paused correction needs review. Edit it to queue it as a follow-up, or remove it.",
+            ),
+          ),
+        }
+      : {}),
     ...(retry && {
       queueRetry: {
         threadId: projection.thread.id,
@@ -448,10 +463,12 @@ export function deriveThreadQueueWorkflowState(
       },
     }),
     canSendNow:
+      !needsReview &&
       activeRun === null &&
       projection.thread.archivedAt == null &&
       projection.thread.deletedAt == null,
     canPromoteToSteer:
+      !needsReview &&
       attemptId === undefined &&
       (promoteSkipsCompaction ||
         ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&

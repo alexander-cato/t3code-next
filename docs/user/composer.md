@@ -97,9 +97,19 @@ After a turn completes on Claude, Codex, Cursor, OpenCode, or Antigravity, the e
 
 ## Edit an earlier prompt
 
-On web and desktop, click an earlier text prompt to edit it in place when the thread is idle and the provider supports rewind. Press Escape to cancel. Press Enter or choose **Edit and resend** to review the confirmation. Confirming replaces that prompt and removes later messages, keeping your workspace files and current draft.
+Choose **Edit** under your message on web or desktop, or tap the pencil on mobile. You can start editing while CCode is still starting or working. Your composer draft stays separate. Cancel the edit to leave the conversation and current turn alone.
 
-On mobile, tap the pencil under a sent text prompt, change the text, and tap **Edit and resend**. If the edit is refused, your text stays in the editor, and nothing else changes. If the app closes first, the connection drops or CCode cannot tell whether the edit went through, your text is kept in the composer. Check the thread before sending it again. The pencil needs a host running a recent version of CCode.
+The editor tells you how your change will be sent before you confirm it.
+
+- **Save edit** replaces a message that the provider has yet to receive. Only your revision goes to the provider.
+- **Send correction** sends a labelled revision to the current turn and keeps the original. The provider may have read the original already. A running tool might stop.
+- **Queue correction** adds the revision after work already in progress. The original may run first. Open questions and approvals stay open. Use the queue to edit or cancel the correction.
+- **Send as follow-up** adds a new message when the turn finishes during editing or the original cannot be safely replaced. Attachments and references stay with your revision unless you remove their labels.
+- **Edit and resend** replaces the prompt and removes later messages from the conversation after you confirm. Your workspace files stay as they are.
+
+If the connection drops, check the thread for your revision. CCode keeps unconfirmed edits above the composer and won’t send them again automatically. Choose **Review edit** to check what was saved. When the composer is empty, choose **Restore draft** to bring the edit back without sending it. If a file is unavailable, you can restore the rest and reattach the missing file.
+
+If a correction is paused after a restart, review it before sending it as a follow-up. Starting that correction leaves other paused messages waiting until you choose **Resume**.
 
 For attachments, context, or file restoration, on web and desktop select **Edit from here** under a sent message to rewind the conversation to before that message and return it to the composer:
 
@@ -167,10 +177,10 @@ Dictate into the composer with the microphone button or `mod+shift+d` (web and d
 Queued messages appear at the end of the thread (web/desktop) or above the composer (mobile). From a queued message you can:
 
 - **Send now**: Injects it immediately into a running turn (or moves a slash command to the front of the queue).
-- **Edit**: Opens the message and its attachments in the composer without losing your existing draft. On web and desktop, click plain queued text to edit it in place. Use the checkmark to save or press Escape to cancel.
+- **Edit** opens the message and its attachments without losing your existing draft. While a question is open, you can edit the queued message in a separate editor without answering the question. On web and desktop, you can also click queued text to edit it in place. Press Escape to cancel.
 - **Remove**: Cancels the queued message.
 
-On web and desktop, a steer marked **Waiting to be read** has already been sent to the provider. Click the message or choose **Draft correction** to revise the text in place. Choose **Add to chat** to append the correction to your draft, then send when ready. Escape cancels the edit. The original stays in the conversation.
+On web and desktop, a message marked **Waiting to be read** has already been sent to the provider. Click your message or choose **Edit** to review the available correction options. Press Escape to cancel. The original stays in the conversation.
 
 If you stop the agent, the server restarts, or you use **Edit from here** on a turn that hit a usage limit, queued messages pause in order. Click **Resume** in an empty composer (or send a new message) to continue. When the provider supports native continuation, **Resume** continues without sending a new prompt.
 

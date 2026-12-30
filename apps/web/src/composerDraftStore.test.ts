@@ -299,6 +299,8 @@ describe("composerDraftStore addImages", () => {
     const second = makeImage({ id: "second", previewUrl: "blob:second", sizeBytes: 6 });
     const threadKey = queuedRunEditDraftId(threadRef, "run:edit");
     store.addImages(threadKey, [first, second]);
+    const opening = { openedAt: "2026-12-12T00:00:00.000Z", removedAttachmentIds: ["file-2"] };
+    store.setQueuedEditSource(threadKey, opening);
     useComposerDraftStore.setState((state) => ({
       draftsByThreadKey: {
         ...state.draftsByThreadKey,
@@ -317,6 +319,7 @@ describe("composerDraftStore addImages", () => {
     const edited = new File([new Uint8Array(12).fill(3)], "second.png", { type: "image/png" });
 
     const saved = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+    expect(saved.draftsByThreadKey[threadKey]?.queuedEditSource).toEqual(opening);
     expect(store.replaceImageFile(threadKey, "second", edited)).toBe(true);
     store.moveComposerContent(threadKey, threadRef);
 
@@ -757,6 +760,332 @@ describe("composerDraftStore context persistence", () => {
     const seedText = (uploader: DraftActions) => uploader.setPrompt(threadRef, "draft");
     const seedSettings = (uploader: DraftActions) =>
       uploader.setRuntimeMode(threadRef, "approval-required");
+
+    const openWindow = async () => {
+      const view = new EventTarget();
+      vi.stubGlobal("window", view);
+      vi.resetModules();
+      const { useComposerDraftStore: store, installIntoEmptyComposer } =
+        await import("./composerDraftStore");
+      return {
+        store,
+        installIntoEmptyComposer,
+        flush: () => view.dispatchEvent(new Event("beforeunload")),
+      };
+    };
+
+    it.each(["before", "during", "after", "typed-before", "typed-after", "changed-source"])(
+      "preserves a second window's save %s restoring a queued edit",
+      async (when) => {
+        const edit = queuedRunEditDraftId(threadRef, "queue:cross-window");
+        const first = await openWindow();
+        first.store.getState().setPrompt(edit, "Unsaved revision");
+        first.store.getState().setQueuedEditSource(edit, {
+          openedAt: "2026-01-01T00:00:00.000Z",
+          removedAttachmentIds: [],
+          detached: true,
+        });
+        first.flush();
+        const other = await openWindow();
+        const changed = when === "changed-source";
+        if (changed) other.store.getState().setPrompt(edit, "Revised elsewhere");
+        else {
+          other.store.getState().setPrompt(threadRef, "*");
+          other.store.getState().addImages(threadRef, hydrateImagesFromPersisted([image]), {
+            persisted: [image],
+          });
+        }
+        if (when === "before" || changed) other.flush();
+        const installed = first.installIntoEmptyComposer(
+          threadRef,
+          () => {
+            first.store.getState().moveComposerContent(edit, threadRef);
+            if (when === "during") other.flush();
+            return true;
+          },
+          edit,
+        );
+        const typing = when === "typed-before" || when === "typed-after";
+        expect(installed).toBe(when === "after" || typing);
+        if (installed) {
+          expect((await openWindow()).store.getState().getComposerDraft(edit)).toBeNull();
+          if (typing) first.store.getState().setPrompt(threadRef, "Typed after restoring");
+          if (when === "typed-before") first.flush();
+          other.flush();
+          if (!typing) first.store.getState().clearComposerContent(threadRef);
+        } else
+          expect(first.store.getState().getComposerDraft(edit)?.prompt).toBe("Unsaved revision");
+        first.flush();
+        for (const tab of [await openWindow(), await openWindow()]) {
+          const saved = tab.store.getState();
+          if (changed) expect(saved.getComposerDraft(threadRef)).toBeNull();
+          else
+            expect(saved.getComposerDraft(threadRef)).toMatchObject({
+              prompt: "*",
+              images: [{ id: image.id, name: image.name }],
+            });
+          // The window that restored the edit cleared it, so its backup goes too.
+          if (when === "after") {
+            expect(saved.getComposerDraft(edit)).toBeNull();
+            continue;
+          }
+          expect(saved.getComposerDraft(edit)?.prompt).toBe(
+            changed ? "Revised elsewhere" : typing ? "Typed after restoring" : "Unsaved revision",
+          );
+          expect(saved.getComposerDraft(edit)?.images).toHaveLength(0);
+        }
+      },
+    );
+
+    const pinnedEdit = async (localImage = false) => {
+      const first = await openWindow();
+      const { restoreQueuedEditDraft, recoverQueuedMessageEdit, prepareQueuedEditImages } =
+        await import("./components/chat/queuedMessageEdit");
+      const edit = queuedRunEditDraftId(threadRef, "queue:linked");
+      const actions = first.store.getState();
+      actions.setPrompt(edit, "Pinned edit");
+      actions.setModelSelection(
+        edit,
+        { instanceId: CODEX_INSTANCE, model: "pinned" },
+        { explicit: true },
+      );
+      actions.setQueuedEditSource(edit, {
+        openedAt: "2026-01-01T00:00:00.000Z",
+        removedAttachmentIds: [],
+        detached: true,
+      });
+      actions.addImages(
+        edit,
+        hydrateImagesFromPersisted([image]),
+        localImage ? {} : { persisted: [image] },
+      );
+      first.flush();
+      return {
+        first,
+        actions,
+        edit,
+        recoverQueuedMessageEdit,
+        prepareQueuedEditImages,
+        restore: () => restoreQueuedEditDraft(edit, threadRef),
+      };
+    };
+
+    it.each(["cleanup", "late save"])(
+      "keeps the model and file when %s flushes first",
+      async (order) => {
+        const { first, edit, restore } = await pinnedEdit();
+        const other = await openWindow();
+        other.store.getState().setPrompt(threadRef, "*");
+        expect(restore()).toBe(true);
+        const backup = {
+          prompt: "Pinned edit",
+          modelSelectionExplicit: true,
+          attachments: [image],
+        };
+        expect(savedDraft()).toMatchObject(backup);
+        expect(readSavedDrafts(sharedStorage)[edit]).toMatchObject(backup);
+        for (const tab of order === "cleanup" ? [first, other] : [other, first]) {
+          tab.flush();
+          expect(readSavedDrafts(sharedStorage)[edit]).toMatchObject(backup);
+        }
+        const fresh = (await openWindow()).store.getState();
+        expect(fresh.getComposerDraft(threadRef)?.prompt).toBe("*");
+        expect(fresh.getComposerDraft(edit)).toMatchObject({
+          prompt: "Pinned edit",
+          images: [{ id: image.id, previewUrl: image.dataUrl }],
+          modelSelectionExplicit: true,
+          modelSelectionByProvider: { [CODEX_INSTANCE]: { model: "pinned" } },
+        });
+      },
+    );
+
+    it.each(["typing", "clear"])(
+      "checks the linked revision when stale %s flushes first",
+      async (order) => {
+        const { first, actions, restore } = await pinnedEdit();
+        expect(restore()).toBe(true);
+        const stale = await openWindow();
+        actions.setPrompt(threadRef, "Keep my newer typing");
+        stale.store.getState().clearComposerContent(threadRef);
+        for (const tab of order === "clear" ? [stale, first] : [first, stale]) tab.flush();
+        const latest = { prompt: "Keep my newer typing", attachments: [image] };
+        expect(savedDraft()).toMatchObject(latest);
+        const copies = Object.values(readSavedDrafts(sharedStorage));
+        expect(copies).toHaveLength(2);
+        for (const copy of copies) expect(copy).toMatchObject(latest);
+        expect((await openWindow()).store.getState().getComposerDraft(threadRef)).toMatchObject({
+          prompt: latest.prompt,
+          images: [{ id: image.id, previewUrl: image.dataUrl }],
+        });
+      },
+    );
+
+    it.each(["together", "separate", "sent"])(
+      "checks the saved revision across windows, %s",
+      async (order) => {
+        const { first, actions, edit, restore } = await pinnedEdit();
+        const other = await openWindow();
+        const { discardQueuedEditDraft } = await import("./components/chat/queuedMessageEdit");
+        expect(restore()).toBe(true);
+        const added = {
+          ...image,
+          id: "revision",
+          name: "extra.png",
+          dataUrl: "data:image/png;base64,AQ==",
+        };
+        actions.setPrompt(threadRef, "Revised after restore");
+        actions.addImages(threadRef, hydrateImagesFromPersisted([added]), { persisted: [added] });
+        first.flush();
+        const latest = { prompt: "Revised after restore", attachments: [image, added] };
+        expect(savedDraft()).toMatchObject(latest);
+        expect(readSavedDrafts(sharedStorage)[edit]).toMatchObject(latest);
+        other.store.getState().setPrompt(threadRef, "*");
+        if (order !== "together") other.flush();
+        if (order === "sent") {
+          const receipt = Promise.withResolvers<void>();
+          actions.clearComposerContent(threadRef, { keepSavedUntil: receipt.promise });
+          first.flush();
+          expect(readSavedDrafts(sharedStorage)[edit]).toMatchObject(latest);
+          receipt.resolve();
+          await receipt.promise;
+          first.flush();
+          expect(readSavedDrafts(sharedStorage)[edit]).toBeUndefined();
+        } else {
+          discardQueuedEditDraft(edit);
+          other.flush();
+          expect(readSavedDrafts(sharedStorage)[edit]).toMatchObject(latest);
+        }
+        const cold = (await openWindow()).store.getState();
+        expect(cold.getComposerDraft(threadRef)).toMatchObject({ prompt: "*", images: [] });
+        if (order === "sent") expect(cold.getComposerDraft(edit)).toBeNull();
+        else
+          expect(cold.getComposerDraft(edit)).toMatchObject({
+            prompt: latest.prompt,
+            images: latest.attachments.map(({ id, dataUrl }) => ({ id, previewUrl: dataUrl })),
+          });
+      },
+    );
+
+    it("retains the local file through detachment, failed encoding and immediate unmount", async () => {
+      const { actions, edit, restore, recoverQueuedMessageEdit, prepareQueuedEditImages } =
+        await pinnedEdit(true);
+      const bytes = Promise.withResolvers<string>();
+      const read = vi
+        .spyOn(await import("./lib/imageCompression"), "readFileAsDataUrl")
+        .mockReturnValueOnce(bytes.promise)
+        .mockResolvedValueOnce(image.dataUrl);
+      try {
+        actions.setPrompt(threadRef, "*");
+        expect(
+          recoverQueuedMessageEdit({
+            editTarget: edit,
+            threadTarget: threadRef,
+            originalText: "Before",
+            originalReplyTo: null,
+          }),
+        ).toBe("saved");
+        const pending = prepareQueuedEditImages(edit);
+        actions.clearComposerContent(threadRef);
+        expect(restore()).toBe(false);
+        bytes.reject(new Error("Unavailable image"));
+        expect(await pending).toBeNull();
+        expect(restore()).toBe(false);
+        expect(actions.getComposerDraft(edit)?.images[0]?.id).toBe(image.id);
+        expect(await prepareQueuedEditImages(edit)).not.toBeNull();
+        expect(restore()).toBe(true);
+        expect(savedDraft().attachments).toEqual([image]);
+        expect(readSavedDrafts(sharedStorage)[edit].attachments).toEqual([image]);
+        expect(
+          (await openWindow()).store.getState().getComposerDraft(threadRef)?.images[0]?.previewUrl,
+        ).toBe(image.dataUrl);
+      } finally {
+        read.mockRestore();
+      }
+    });
+
+    it("binds a restored screenshot to its annotation on the next send after a cold read", async () => {
+      const first = await openWindow();
+      const { restoreQueuedEditDraft } = await import("./components/chat/queuedMessageEdit");
+      const { buildMessageContext } = await import("./lib/composerContextRecords");
+      const edit = queuedRunEditDraftId(threadRef, "queue:annotated");
+      const actions = first.store.getState();
+      const annotation: PreviewAnnotationPayload = {
+        id: image.id,
+        pageUrl: "https://example.invalid/board",
+        pageTitle: "Board",
+        comment: "Move the filter",
+        elements: [],
+        regions: [],
+        strokes: [],
+        styleChanges: [],
+        screenshot: null,
+        createdAt: "2026-12-05T10:00:00.000Z",
+      };
+      actions.setPrompt(
+        edit,
+        "[Move](t3-context://v1/preview-annotation/preview-annotation_first)",
+      );
+      actions.setPreviewAnnotations(edit, [annotation]);
+      first.flush();
+      expect(
+        restoreQueuedEditDraft(
+          edit,
+          threadRef,
+          () =>
+            actions.addImages(threadRef, hydrateImagesFromPersisted([image]), {
+              persisted: [image],
+            }).length === 1,
+        ),
+      ).toBe(true);
+      const cold = (await openWindow()).store.getState();
+      const outgoing = () => {
+        const draft = cold.getComposerDraft(threadRef)!;
+        return buildMessageContext({
+          terminalContexts: [],
+          reviewComments: [],
+          previewAnnotations: draft.previewAnnotations,
+          attachments: draft.images.map((attachment) => ({
+            attachment,
+            attachmentId: "uploaded-shot",
+          })),
+        })?.records;
+      };
+      expect(outgoing()).toMatchObject([
+        { kind: "preview-annotation", screenshotContextId: "image_first" },
+        { kind: "image", contextId: "image_first", attachmentId: "uploaded-shot" },
+      ]);
+      cold.removeImage(threadRef, image.id);
+      expect(outgoing()).toHaveLength(1);
+      expect(outgoing()?.[0]).not.toHaveProperty("screenshotContextId");
+    });
+
+    it("persists the restored image before unmount and releases only the acknowledged copy", async () => {
+      const edit = queuedRunEditDraftId(threadRef, "queue:screenshot");
+      const first = await openWindow();
+      first.store.getState().setPrompt(edit, "See picture");
+      first.flush();
+      expect(
+        first.installIntoEmptyComposer(
+          threadRef,
+          () => {
+            const store = first.store.getState();
+            store.moveComposerContent(edit, threadRef);
+            store.addImages(threadRef, hydrateImagesFromPersisted([image]), { persisted: [image] });
+            return true;
+          },
+          edit,
+        ),
+      ).toBe(true);
+      const reopened = await openWindow();
+      expect(reopened.store.getState().getComposerDraft(threadRef)).toMatchObject({
+        prompt: "See picture",
+        images: [{ id: image.id, previewUrl: image.dataUrl }],
+      });
+      expect(reopened.store.getState().getComposerDraft(edit)).toBeNull();
+      reopened.store.getState().clearComposerContent(threadRef);
+      reopened.flush();
+      expect(readSavedDrafts(sharedStorage)[edit]).toBeUndefined();
+    });
 
     it("keeps the first image the other tab saved when this tab edits the prompt", async () => {
       const editor = await openEditorBeforeUpload(seedText);

@@ -2,6 +2,10 @@ import {
   collectComposerModelMentions,
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  withReferencedScreenshots,
+  withoutRemovedScreenshots,
+} from "@t3tools/client-runtime/queued-run-edit";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
@@ -209,20 +213,17 @@ export function composerContextEditorTokens(
   ].sort((a, b) => a.start - b.start);
 }
 
-export function referencedComposerContext(text: string, context?: OrchestrationMessageContext) {
+export function referencedComposerContext(
+  text: string,
+  context?: OrchestrationMessageContext,
+  removed?: ReadonlySet<string>,
+) {
   if (!context) return undefined;
   const ids = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
-  for (const record of context.records) {
-    if (
-      ids.has(record.contextId) &&
-      record.kind === "preview-annotation" &&
-      "screenshotContextId" in record &&
-      record.screenshotContextId
-    ) {
-      ids.add(record.screenshotContextId);
-    }
-  }
-  const records = context.records.filter((record) => ids.has(record.contextId));
+  const live = withReferencedScreenshots(context.records, ids);
+  const records = removed?.size
+    ? withoutRemovedScreenshots(live.filter((record) => !removed.has(record.contextId)))
+    : live;
   if (records.length === 0) return undefined;
   return records.length === context.records.length ? context : { version: 1 as const, records };
 }
@@ -237,10 +238,12 @@ export function uploadedComposerContext(
   const ids = new Map(drafts.map((draft, index) => [draft.id, uploaded[index]?.id]));
   return {
     version: 1,
-    records: context.records.map((record) =>
-      "attachmentId" in record
-        ? { ...record, attachmentId: ids.get(record.attachmentId) ?? record.attachmentId }
-        : record,
+    records: withoutRemovedScreenshots(
+      context.records.map((record) =>
+        "attachmentId" in record
+          ? { ...record, attachmentId: ids.get(record.attachmentId) ?? record.attachmentId }
+          : record,
+      ),
     ),
   };
 }

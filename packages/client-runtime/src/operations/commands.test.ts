@@ -372,6 +372,22 @@ describe("V2 environment commands", () => {
           ...(mode === "queue" || mode === "start" ? {} : { deliveryIntent: mode }),
         });
       }
+      // A delivery intent would steer whichever run the host sees now, losing the edit's target.
+      const correction = { type: "steer_active", targetRunId: RunId.make("edited-run") } as const;
+      yield* startThreadTurn({
+        threadId: v2ThreadId,
+        message: {
+          messageId: MessageId.make("edited"),
+          role: "user",
+          text: "Correction",
+          attachments: [],
+        },
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
+        dispatchMode: correction,
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+      expect(commands.at(-1)).toMatchObject({ type: "message.dispatch", dispatchMode: correction });
+      expect(commands.at(-1)).not.toHaveProperty("deliveryIntent");
       expect(projectionRequests).toEqual([]);
     }).pipe(Effect.provide(layerTestRandom)),
   );

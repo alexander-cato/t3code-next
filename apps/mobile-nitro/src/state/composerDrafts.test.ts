@@ -1,4 +1,5 @@
-import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import { ComposerContextId, type ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import {
   EnvironmentId,
   MessageId,
@@ -17,7 +18,9 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
 const {
+  delayRead,
   writeDocumentFile,
+  writeUnreadableCopy,
   removeCacheFiles,
   environmentClears,
   unreadableDraft,
@@ -25,9 +28,11 @@ const {
   setComposerModelSelection,
   selectThreadModel,
 } = vi.hoisted(() => ({
+  delayRead: vi.fn(async () => {}),
   unreadableDraft: { text: "Saved by another build", context: { version: 999 } },
   removeCacheFiles: vi.fn(async (_path: string) => {}),
   writeDocumentFile: vi.fn(async (_name: string, _contents: string) => {}),
+  writeUnreadableCopy: vi.fn(async (_name: string, _contents: string) => {}),
   environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
   savedEditInput: { current: undefined as unknown },
   setComposerModelSelection: vi.fn(),
@@ -42,30 +47,40 @@ vi.mock("../connection/environmentOwnedData.ts", () => ({
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "00000000-0000-4000-8000-000000000001",
   t3Platform: () => ({
-    readDocumentFile: async () =>
-      writeDocumentFile.mock.lastCall?.[1] ??
-      JSON.stringify({
-        version: 1,
-        unreadableDrafts: [{ key: "recovered:chat", draft: savedNewChat("Recovered", "old") }],
-        drafts: {
-          "recovered:chat": savedNewChat("Typed since", "new"),
-          "env:idle~queued-edit~run-1": {
-            text: "Unsaved edit [notes.txt](t3-context://v1/file/att-1)",
+    readDocumentFile: async (name: string) => {
+      if (name !== "composer-drafts.json") return undefined;
+      await delayRead();
+      return (
+        writeDocumentFile.mock.lastCall?.[1] ??
+        JSON.stringify({
+          version: 1,
+          unreadableDrafts: [{ key: "recovered:chat", draft: savedNewChat("Recovered", "old") }],
+          drafts: {
+            "recovered:chat": savedNewChat("Typed since", "new"),
+            "env:idle~queued-edit~run-1": {
+              text: "Unsaved edit [notes.txt](t3-context://v1/file/att-1)",
+            },
+            "env:stale": {
+              text: "",
+              context: { version: 1, records: [threadContextRecord(ref, "Build")] },
+            },
+            "env:stale~queued-edit~run-3": { text: "Recovered over a deleted mention" },
+            "env:typing": { text: "Unsent draft" },
+            "unread:thread": unreadableDraft,
+            "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
           },
-          "env:stale": {
-            text: "",
-            context: { version: 1, records: [threadContextRecord(ref, "Build")] },
-          },
-          "env:stale~queued-edit~run-3": { text: "Recovered over a deleted mention" },
-          "env:typing": { text: "Unsent draft" },
-          "unread:thread": unreadableDraft,
-          "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
-        },
-      }),
-    writeDocumentFile,
+        })
+      );
+    },
+    writeDocumentFile: (name: string, contents: string) =>
+      name.endsWith(".unreadable")
+        ? writeUnreadableCopy(name, contents)
+        : writeDocumentFile(name, contents),
+    readCacheFile: async () => undefined,
     removeCacheFiles,
   }),
 }));
+vi.mock("./assets.ts", () => ({ assetEnvironment: {} }));
 vi.mock("./server.ts", () => ({ readEnvironmentScope: () => true }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
@@ -95,6 +110,7 @@ const {
   clearComposerDraft,
   composerDraftContext,
   deferFailedDraft,
+  draftFilesAtom,
   failedDraftsAtom,
   flushComposerDrafts,
   keepUnsentMessage,
@@ -103,6 +119,7 @@ const {
   saveUnsentMessage,
   setComposerDraftText,
   setNewChatTarget,
+  setLiveDraftFiles,
   waitForComposerDraftsLoaded,
   watchEnvironmentRemoval,
 } = await import("./composerDrafts.ts");
@@ -253,7 +270,114 @@ it("returns an edit left open at quit to its thread's composer only when that is
   expect(readComposerDraft("env:idle~queued-edit~run-1").text).toBe("");
   expect(readComposerDraft("env:stale").text).toBe("Recovered over a deleted mention");
   expect(readComposerDraft("env:typing").text).toBe("Unsent draft");
-  expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");
+  expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("Other unsaved edit");
+});
+
+it("keeps a file-only queue edit and an occupied draft distinct across a cold launch", async () => {
+  const key = "env:has-files";
+  const saved = key + "~queued-edit~q";
+  const photo = {
+    ...savedNewChat("", "local").newChatPicks.attachments[0]!,
+    kind: "file" as const,
+  };
+  setComposerDraftText(key, "*");
+  setLiveDraftFiles(saved, { environmentId: ref.environmentId, attachments: [photo] });
+  setLiveDraftFiles("env:empty~queued-edit~q", {
+    environmentId: ref.environmentId,
+    attachments: [{ ...photo, id: "moved" }],
+  });
+  await flushComposerDrafts();
+  vi.resetModules();
+  const reopened = await import("./composerDrafts.ts");
+  const { appAtomRegistry: fresh } = await import("./registry.ts");
+  await reopened.waitForComposerDraftsLoaded();
+  expect(reopened.readComposerDraft(key).text).toBe("*");
+  const files = fresh.get(reopened.draftFilesAtom);
+  expect(files[key]).toBeUndefined();
+  expect(files[saved]?.attachments).toEqual([photo]);
+  expect(files["env:empty"]?.attachments).toEqual([{ ...photo, id: "moved" }]);
+  expect(files["env:empty~queued-edit~q"]).toBeUndefined();
+});
+
+it("waits for a successful cold read of both text and files before permitting an edit restore", async () => {
+  const key = "env:thread";
+  const saved = key + "~queued-edit~read";
+  const photo = { ...savedNewChat("", "kept").newChatPicks.attachments[0]!, kind: "file" as const };
+  setComposerDraftText(key, "*");
+  const mention = threadContextRecord(ref, "Build");
+  addComposerDraftRecord(key, mention);
+  setLiveDraftFiles(key, {
+    environmentId: ref.environmentId,
+    attachments: [photo],
+    fromEdit: true,
+  });
+  setComposerDraftText(saved, "Recovered text");
+  await flushComposerDrafts();
+  vi.resetModules();
+  const reopened = await import("./composerDrafts.ts");
+  const { appAtomRegistry: fresh } = await import("./registry.ts");
+  const { settleSavedQueueEdit } = await import("./threadRun.ts");
+  const read = Promise.withResolvers<void>();
+  delayRead.mockImplementationOnce(() => read.promise);
+  const restore = settleSavedQueueEdit(ref, saved, "restore");
+  expect(fresh.get(reopened.composerDraftsReadyAtom)).toBe(false);
+  read.reject(new Error("Read failed"));
+  expect(await restore).toBe(false);
+  expect(fresh.get(reopened.composerDraftsReadyAtom)).toBe(false);
+  expect(await settleSavedQueueEdit(ref, saved, "restore")).toBe(false);
+  expect(fresh.get(reopened.composerDraftsReadyAtom)).toBe(true);
+  expect(reopened.readComposerDraft(key)).toMatchObject({ text: "*", records: [mention] });
+  expect(fresh.get(reopened.draftFilesAtom)[key]?.attachments).toEqual([photo]);
+  expect(reopened.readComposerDraft(saved).text).toBe("Recovered text");
+});
+
+it("does not open a new revision over an older queue draft during a failed or delayed cold read", async () => {
+  const target = { ...ref, threadId: ThreadId.make("queued-hydration") };
+  const key = composerDraftKey(target);
+  const saved = key + "~queued-edit~queued";
+  const { recoveredHostFile } = await import("./attachmentCache.ts");
+  const old = recoveredHostFile(ref.environmentId, {
+    type: "file",
+    id: ChatAttachmentId.make("old"),
+    name: "old.txt",
+    mimeType: "text/plain",
+    sizeBytes: 3,
+  });
+  setComposerDraftText(key, "*");
+  setComposerDraftText(saved, "Older local changes");
+  setLiveDraftFiles(saved, { environmentId: ref.environmentId, attachments: [old] });
+  await flushComposerDrafts();
+  vi.resetModules();
+  const cold = await import("./composerDrafts.ts");
+  const queue = await import("./threadRun.ts");
+  const { appAtomRegistry: fresh } = await import("./registry.ts");
+  const open = () =>
+    queue.beginQueuedRunEdit(target, {
+      runId,
+      messageId: MessageId.make("revised"),
+      originalText: "Revised elsewhere",
+      expectedUpdatedAt: "2026-11-14T14:00:00.000Z",
+      existingAttachments: [],
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
+      followsThreadSelection: true,
+    });
+  const gate = Promise.withResolvers<void>();
+  delayRead.mockImplementationOnce(() => gate.promise);
+  const load = cold.waitForComposerDraftsLoaded();
+  open();
+  expect(queue.currentQueuedRunEdit(target)).toBeNull();
+  gate.reject(new Error("Read failed"));
+  await load;
+  open();
+  expect(queue.currentQueuedRunEdit(target)).toBeNull();
+  await cold.waitForComposerDraftsLoaded();
+  open();
+  expect(queue.currentQueuedRunEdit(target)).toBeNull();
+  expect(cold.readComposerDraft(key).text).toBe("*");
+  expect(cold.readComposerDraft(saved).text).toBe("Older local changes");
+  expect(fresh.get(cold.draftFilesAtom)[saved]?.attachments).toEqual([old]);
+  await cold.flushComposerDrafts();
+  expect(writeDocumentFile.mock.lastCall?.[1]).not.toContain("Revised elsewhere");
 });
 
 it("writes an edit at once when the app leaves the foreground", async () => {
@@ -286,6 +410,7 @@ it("keeps a draft it cannot read beside the one typed since, until its environme
 
   for (const clear of environmentClears) await clear("unread");
   expect((await savedDocument()).unreadableDrafts).toBeUndefined();
+  expect(writeUnreadableCopy).toHaveBeenCalledWith("composer-drafts.json.unreadable", "");
 });
 
 it("keeps sent messages in the file, ahead of the next text, until they have left", async () => {
@@ -398,16 +523,19 @@ vi.mock("./environments.ts", () => ({
     catalogValueAtom: Atom.make({ entries: new Map([["destination", { enabled: true }]]) }),
   },
 }));
-vi.mock("./composerAttachments.ts", () => ({
-  draftAttachmentKeysAtom: Atom.make([]),
-  clearDraftAttachments: vi.fn(),
-  draftImportsPending: () => false,
-  draftPastePending: () => false,
-  moveDraftAttachments: vi.fn(),
-  moveDraftImports: vi.fn(),
-  readDraftAttachments: () => [],
-  uploadAttachmentsForSend: async () => ({ _tag: "Ready", references: [] }),
-}));
+vi.mock("./composerAttachments.ts", () => {
+  const none: [] = [];
+  return {
+    draftAttachmentKeysAtom: Atom.make([]),
+    clearDraftAttachments: vi.fn(),
+    draftImportsPending: () => false,
+    draftPastePending: () => false,
+    moveDraftAttachments: vi.fn(),
+    moveDraftImports: vi.fn(),
+    readDraftAttachments: () => none,
+    uploadAttachmentsForSend: async () => ({ _tag: "Ready", references: [] }),
+  };
+});
 vi.mock("./threads.ts", () => ({
   environmentThreadShells: {
     threadRefsAtom: Atom.make([ref]),
@@ -435,7 +563,8 @@ const detail = Atom.make({ projection: { runs: [{ id: runId, status: "queued" }]
   Atom.keepAlive,
 );
 
-it("does not switch drafts or cancel dictation while a recording or its send is pending", () => {
+it("does not switch drafts or cancel dictation while a recording or its send is pending", async () => {
+  await waitForComposerDraftsLoaded();
   const key = composerDraftKey(ref);
   for (const phase of ["preparing", "recording", "transcribing", "post-processing", "idle"]) {
     voice.getSnapshot.mockReturnValueOnce({
@@ -456,7 +585,195 @@ it("does not switch drafts or cancel dictation while a recording or its send is 
   }
 });
 
-it("keeps a queued message's existing mention when the run starts during the edit", () => {
+function annotatedScreenshot() {
+  const shot = {
+    type: "image" as const,
+    id: ChatAttachmentId.make("server-shot"),
+    name: "screenshot.png",
+    mimeType: "image/png",
+    sizeBytes: 4,
+  };
+  const image = {
+    version: 1,
+    kind: "image",
+    contextId: ComposerContextId.make("image_card"),
+    label: shot.name,
+    attachmentId: shot.id,
+    name: shot.name,
+    mimeType: shot.mimeType,
+    sizeBytes: shot.sizeBytes,
+  } as const;
+  const annotation = {
+    version: 1,
+    kind: "preview-annotation",
+    contextId: ComposerContextId.make("preview-annotation_card"),
+    label: "Move the filter",
+    annotationId: "card",
+    pageUrl: "http://localhost/board",
+    pageTitle: "Board",
+    comment: "Move the filter",
+    targetSummary: "1 selected element",
+    styleChanges: [],
+    screenshotContextId: image.contextId,
+  } as const;
+  const text = formatComposerContextReference(annotation);
+  return { shot, image, annotation, text };
+}
+
+it.each(["pending", "file-only", "failed", "moved"])(
+  "retains only durable host bindings across a %s send",
+  async (cut) => {
+    const { recoveredHostFile } = await import("./attachmentCache.ts");
+    const { shot, image, annotation, text } = annotatedScreenshot();
+    const key = "env:send-" + cut;
+    const host = recoveredHostFile(
+      cut === "moved" ? EnvironmentId.make("previous-host") : ref.environmentId,
+      shot,
+    );
+    const sending = [{ ...host, path: "transient-path", thumbnailPath: "temporary-thumbnail" }];
+    const prompt = cut === "file-only" ? "" : text;
+    const records = cut === "file-only" ? [] : [image, annotation];
+    restoreComposerDraft(key, prompt, records);
+    setLiveDraftFiles(key, {
+      environmentId: ref.environmentId,
+      attachments: sending,
+      fromEdit: true,
+    });
+    setLiveDraftFiles(key, { environmentId: ref.environmentId, attachments: [] });
+    const release = keepUnsentMessage(key, prompt, records, sending);
+    clearComposerDraft(key);
+    if (cut === "failed") {
+      release();
+      const cleared = readComposerDraft(key);
+      setComposerDraftText(key, "New draft");
+      expect(
+        deferFailedDraft(key, cleared, { text: prompt, records, attachments: sending }, true),
+      ).toBe(true);
+    }
+    await flushComposerDrafts();
+    const cache = writeDocumentFile.mock.lastCall?.[1];
+    expect(cache).not.toContain("transient-path");
+    expect(cache).not.toContain("temporary-thumbnail");
+    vi.resetModules();
+    const cold = await import("./composerDrafts.ts");
+    const { appAtomRegistry: fresh } = await import("./registry.ts");
+    await cold.waitForComposerDraftsLoaded();
+    if (cut === "failed") {
+      expect(cold.readComposerDraft(key).text).toBe("New draft");
+      expect(fresh.get(cold.draftFilesAtom)[key]).toBeUndefined();
+      expect(fresh.get(cold.failedDraftsAtom(key))).toEqual([
+        { text, records, attachments: [host] },
+      ]);
+    } else {
+      expect(cold.readComposerDraft(key).text).toBe(prompt);
+      expect(fresh.get(cold.draftFilesAtom)[key]?.attachments).toEqual([host]);
+      expect(cold.composerDraftContext(key, prompt)).toEqual(records);
+      if (cut === "pending") {
+        cold.setLiveDraftFiles(key, { environmentId: ref.environmentId, attachments: [] });
+        const { screenshotContextId: _removed, ...withoutShot } = annotation;
+        expect(cold.composerDraftContext(key, prompt)).toEqual([withoutShot]);
+      }
+    }
+    release();
+    await flushComposerDrafts();
+  },
+);
+
+it.each(["annotated", "file-only", "with-local-pick"])(
+  "separates a pending %s message when typing beats hydration",
+  async (mode) => {
+    await waitForComposerDraftsLoaded();
+    const { recoveredHostFile } = await import("./attachmentCache.ts");
+    const { shot, image, annotation, text } = annotatedScreenshot();
+    const key = "env:pending-open-" + mode;
+    const host = recoveredHostFile(ref.environmentId, shot);
+    const prompt = mode === "file-only" ? "" : text;
+    const records = mode === "file-only" ? [] : [image, annotation];
+    const local = {
+      ...savedNewChat("", "pinned").newChatPicks.attachments[0]!,
+      kind: "file" as const,
+    };
+    const picks = mode === "with-local-pick" ? [local] : [];
+    const release = keepUnsentMessage(key, prompt, records, [
+      { ...host, path: "private-picker-path", thumbnailPath: "temporary-picker-thumb" },
+      ...picks,
+    ]);
+    await flushComposerDrafts();
+    const gate = Promise.withResolvers<void>();
+    delayRead.mockImplementationOnce(() => gate.promise);
+    vi.resetModules();
+    const cold = await import("./composerDrafts.ts");
+    const { appAtomRegistry: fresh } = await import("./registry.ts");
+    const opened = cold.waitForComposerDraftsLoaded();
+    cold.setComposerDraftText(key, "*");
+    gate.resolve();
+    await opened;
+    expect(cold.readComposerDraft(key)).toMatchObject({ text: "*", records: [] });
+    expect(fresh.get(cold.draftFilesAtom)[key]).toBeUndefined();
+    expect(cold.composerDraftContext(key, "*")).toEqual([]);
+    const saved = { text: prompt, records, attachments: [host, ...picks] };
+    expect(fresh.get(cold.failedDraftsAtom(key))).toEqual([saved]);
+    await cold.flushComposerDrafts();
+    expect(writeDocumentFile.mock.lastCall?.[1]).not.toContain("private-picker-path");
+    expect(writeDocumentFile.mock.lastCall?.[1]).not.toContain("temporary-picker-thumb");
+    vi.resetModules();
+    const again = await import("./composerDrafts.ts");
+    const { appAtomRegistry: reopened } = await import("./registry.ts");
+    await again.waitForComposerDraftsLoaded();
+    expect(again.readComposerDraft(key).text).toBe("*");
+    expect(reopened.get(again.draftFilesAtom)[key]).toBeUndefined();
+    const queue = reopened.get(again.failedDraftsAtom(key));
+    expect(queue).toEqual([saved]);
+    const earlier = queue[0]!;
+    again.clearComposerDraft(key);
+    again.restoreComposerDraft(key, earlier.text, earlier.records);
+    again.setLiveDraftFiles(key, {
+      environmentId: ref.environmentId,
+      attachments: earlier.attachments,
+    });
+    again.removeFailedDraft(key, earlier);
+    expect(again.composerDraftContext(key, prompt)).toEqual(records);
+    expect(reopened.get(again.draftFilesAtom)[key]?.attachments).toEqual(saved.attachments);
+    expect(reopened.get(again.failedDraftsAtom(key))).toEqual([]);
+    await again.flushComposerDrafts();
+    release();
+    await flushComposerDrafts();
+  },
+);
+
+it("recovers a cancelled queue edit with its screenshot and clears the link if the file goes away", async () => {
+  await waitForComposerDraftsLoaded();
+  const target = { ...ref, threadId: ThreadId.make("queued-screenshot") };
+  const original = composerDraftKey(target);
+  const { shot, image, annotation, text } = annotatedScreenshot();
+  appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "queued" }] } });
+  setComposerDraftText(original, "Separate draft");
+  beginQueuedRunEdit(target, {
+    runId,
+    messageId: MessageId.make("screenshot"),
+    originalText: text,
+    existingAttachments: [shot],
+    context: { version: 1, records: [image, annotation] },
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    followsThreadSelection: true,
+  });
+  const saved = composerDraftKey(target);
+  expect(saved).not.toBe(original);
+  appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "cancelled" }] } });
+  expect(composerDraftKey(target)).toBe(original);
+  expect(readComposerDraft(original).text).toBe("Separate draft");
+  expect(appAtomRegistry.get(draftFilesAtom)[saved]?.attachments).toMatchObject([
+    { id: shot.id, hostFile: { environmentId: ref.environmentId, attachment: shot } },
+  ]);
+  expect(composerDraftContext(saved, text)).toEqual([image, annotation]);
+  setLiveDraftFiles(saved, { environmentId: ref.environmentId, attachments: [] });
+  const { screenshotContextId: _removed, ...withoutShot } = annotation;
+  expect(composerDraftContext(saved, text)).toEqual([withoutShot]);
+  appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "queued" }] } });
+});
+
+it("keeps a queued message's existing mention when the run starts during the edit", async () => {
+  await waitForComposerDraftsLoaded();
   const record = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Release");
   const text = `Read ${formatComposerContextReference(record)}`;
   const target = { ...ref, threadId: ThreadId.make("queued-thread") };
