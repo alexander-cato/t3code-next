@@ -60,7 +60,14 @@ import {
   isDelegatedResultItem,
   isUnreadSteer,
 } from "./NotificationMailbox.ts";
-import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import {
+  checkpointSelection,
+  isClientSentRun,
+  queuedRunsInDeliveryOrder,
+  queueSelectionMayResume,
+  selectedQueueRevisions,
+  withoutQueueStart,
+} from "./QueuedRunOrder.ts";
 import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
@@ -74,6 +81,7 @@ import {
   mergeRestartCancelledBackgroundWork,
   latestStartedRun,
   restartContinuationBlockReason,
+  restartContinuationBlocked,
   isRestartContinuationMessage,
   restoreRestartQueue,
   retiredUnsentTurn,
@@ -488,6 +496,67 @@ export const make = Effect.gen(function* () {
         ),
       };
     },
+  );
+
+  const selectedRevisions = Effect.fn("ProviderRuntimeRecoveryService.selectedRevisions")(
+    function* (
+      projection: ProjectionStore.ProjectionRuntimeRecoveryState,
+      selected: OrchestrationV2ThreadProjection["runs"][number],
+      queuedMessages: OrchestrationV2ThreadProjection["messages"],
+      now: DateTime.Utc,
+    ) {
+      const { thread } = projection;
+      const after = selected.queueStartAfter;
+      if (!after || (thread.handoff && thread.handoff.state !== "failed")) return;
+      // The recovery snapshot can end with a queued ordinal and omit its completed owner.
+      const records = yield* projections.getThreadRecords(
+        thread.id,
+        ["runs", "attempts", "providerTurns", "turnItems"],
+        {
+          latestStartedRunOnly: true,
+          attemptIds: [after.attemptId],
+          providerTurnAttemptIds: [after.attemptId],
+          turnItemRunId: after.runId,
+          turnItemTypes: ["user_message"],
+        },
+      );
+      const owner = records.runs[0];
+      if (
+        !queueSelectionMayResume(records, after) ||
+        owner?.status !== "completed" ||
+        owner.id !== after.runId ||
+        owner.activeAttemptId !== after.attemptId ||
+        owner.providerInstanceId !== thread.providerInstanceId ||
+        (thread.activeProviderThreadId !== null &&
+          thread.activeProviderThreadId !== owner.providerThreadId) ||
+        restartContinuationBlocked(projection, owner, now, true) ||
+        (yield* restartStopRequested(projections.getThreadRecords, thread, owner))
+      )
+        return;
+      const capture = Option.getOrUndefined(
+        yield* outbox.get(`effect:checkpoint.capture:${owner.id}`),
+      );
+      if (
+        capture?.threadId !== thread.id ||
+        capture.status === "cancelled" ||
+        capture.request.type !== "checkpoint.capture" ||
+        capture.request.runId !== owner.id ||
+        capture.request.scopeId !== after.scopeId
+      )
+        return;
+      return selectedQueueRevisions(selected, queuedMessages);
+    },
+    (effect, projection) =>
+      effect.pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderRuntimeRecoveryError({
+              operation: "reconcile",
+              threadId: projection.thread.id,
+              cause,
+            }),
+        ),
+      ),
   );
 
   const reconcileProjection = Effect.fn("ProviderRuntimeRecoveryService.reconcileProjection")(
@@ -1315,6 +1384,11 @@ export const make = Effect.gen(function* () {
         (!cleanup || validCleanup)
           ? restartContinuationRun(projection, now, validCleanup ? monitor?.run.id : undefined)
           : undefined;
+      const selected = checkpointSelection(queuedRuns);
+      const free =
+        selected && continueAfterRestart === true && runs.length === 0 && unstartedRuns.length === 0
+          ? yield* selectedRevisions(projection, selected, queuedMessages, now)
+          : undefined;
       const heldRuns = [
         ...retryableRuns,
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
@@ -1330,8 +1404,16 @@ export const make = Effect.gen(function* () {
       );
       const reindex = retryableRuns.length > parkedPromotions.size;
       for (const [index, run] of heldRuns.entries()) {
+        if (!run.queueHeld && !run.queueHoldReason && free?.has(run.userMessageId)) continue;
+        // A person's later message takes only the ordinary restart pause, which their next send lifts.
+        const pin =
+          selected &&
+          run.status === "queued" &&
+          run.queueHoldReason !== "manual" &&
+          !(free && isClientSentRun(run, queuedMessages));
         const restored = parkedPromotions.get(run.id);
         if (
+          !pin &&
           !restored &&
           run.queueHoldReason !== "manual" &&
           bufferedMessageIds.has(run.userMessageId)
@@ -1339,7 +1421,7 @@ export const make = Effect.gen(function* () {
           runs.push(run);
           continue;
         }
-        if (run.queueHeld === true && !reindex) continue;
+        if (run.queueHeld === true && !pin && !reindex) continue;
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -1348,10 +1430,12 @@ export const make = Effect.gen(function* () {
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
           payload: {
-            ...(restored ?? run),
+            ...withoutQueueStart(restored ?? run),
             status: "queued",
             queueHeld: true,
-            ...(run.status === "queued" &&
+            ...(pin && { queueHoldReason: "manual" as const }),
+            ...(!pin &&
+              run.status === "queued" &&
               !run.queueHeld &&
               !run.queueHoldReason &&
               automaticWaits.has(run.userMessageId) && { queueHoldReason: "restart" as const }),

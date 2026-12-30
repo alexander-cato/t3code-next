@@ -1,3 +1,5 @@
+import { sentEditRecovery } from "./sentEditRecovery";
+import { createSentMessageEditor } from "@t3tools/client-runtime/state/sent-message-edit";
 import { createOrchestratorRequestRowsAtom } from "@t3tools/client-runtime/orchestrator-presentation";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
@@ -34,6 +36,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { serverEnvironment } from "./server";
+import { environmentSession } from "./session";
 import { environmentShell } from "./shell";
 import { environmentPresentations } from "./presentation";
 
@@ -56,6 +59,14 @@ export const trackActiveThread = environmentThreads.trackActiveThread;
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
+export const sentMessageEditor = createSentMessageEditor({
+  recovery: sentEditRecovery,
+  registry: appAtomRegistry,
+  details: environmentThreadDetails,
+  sessionStateAtom: environmentSession.sessionStateAtom,
+  configValueAtom: serverEnvironment.configValueAtom,
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+});
 
 // The host can finish a message's run before its dispatch reply arrives. An ended run proves the
 // host took the message, so the send settles instead of holding the composer and the thread's queue.

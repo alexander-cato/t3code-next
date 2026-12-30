@@ -10,6 +10,7 @@ import { forgetPinnedTlsEnvironment } from "../native/pinnedTls";
 import { appAtomRegistry } from "../state/atom-registry";
 import { clearThreadComposerErrorsForEnvironment } from "../state/thread-composer-error";
 import { clearThreadOutboxEnvironment } from "../state/thread-outbox-removal";
+import { sentEditRecovery } from "../state/sentEditRecovery";
 import { clearComposerDraftsEnvironment } from "../state/use-composer-drafts";
 import { mobileThreadTriageOutboxStore } from "../state/thread-triage-outbox-storage";
 
@@ -43,6 +44,7 @@ export const layer = Layer.succeed(
         [
           settle("outbox", clearThreadOutboxEnvironment),
           settle("drafts", clearComposerDraftsEnvironment),
+          settle("drafts", sentEditRecovery.clearEnvironment),
           settle("pinned-tls", forgetPinnedTlsEnvironment),
           Effect.sync(() => clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId)),
           Effect.sync(() => clearThreadComposerErrorsForEnvironment(environmentId)),

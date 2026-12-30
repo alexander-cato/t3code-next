@@ -3,19 +3,591 @@ import * as NodeVM from "node:vm";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import type {
+  OrchestrationV2ServerCommand,
+  OrchestrationV2ThreadProjection,
+  SentMessageEditGuard,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  CommandId,
+  ProviderSessionId,
+  TurnItemId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import {
+  editQueue,
+  editRequests,
+  editTarget,
+  lastFinishedRunId,
+} from "@t3tools/shared/sentMessageEdit";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import type { CommandBuilder } from "../testkit/story/ThreadCommands.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+
+// A second device can dispatch from the view it confirmed even after this story advances.
+function reviewedEdit(threadId: ThreadId) {
+  let seen: OrchestrationV2ThreadProjection;
+  const capture = Story.projection(threadId, (projection) => {
+    seen = projection;
+  });
+  const rewindId = CommandId.make(`edit-rewind:${threadId}`);
+  const submit = (
+    mode: "amend" | "steer" | "queue" | "rewind" | "replace",
+    text: string,
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `edit (${mode})`,
+    threadId,
+    build: Effect.fn("Story.reviewedEdit")(
+      (ctx, id): Effect.Effect<OrchestrationV2ServerCommand> => {
+        const active = seen.runs[0]!;
+        const source = seen.turnItems.find((row) => row.type === "user_message")!;
+        if (source.type !== "user_message") throw new Error("Expected a human prompt");
+        const rewind = mode === "rewind" || mode === "replace";
+        const guard: SentMessageEditGuard = {
+          sourceMessageId: source.messageId,
+          sourceRunId: source.runId,
+          sourceUpdatedAt: DateTime.formatIso(
+            seen.messages.find((row) => row.id === source.messageId)!.updatedAt,
+          ),
+          active: rewind ? null : editTarget(active),
+          lastFinishedRunId: lastFinishedRunId(seen.runs),
+          queuedRunIds: editQueue(seen.runs),
+          requestIds: editRequests(seen.runtimeRequests),
+          modelSelection: seen.thread.modelSelection,
+          runtimeMode: seen.thread.runtimeMode,
+          interactionMode: seen.thread.interactionMode,
+          delivery: rewind
+            ? { kind: "replace", rollbackRequestId: rewindId, turnCount: 0 }
+            : mode === "steer"
+              ? { kind: mode, providerTurnId: seen.providerTurns.at(-1)!.id }
+              : { kind: mode },
+        };
+        if (mode === "rewind") {
+          const baseline = seen.checkpoints.find(
+            (checkpoint) => checkpoint.ordinalWithinScope === 0,
+          )!;
+          return Effect.succeed({
+            type: "checkpoint.rollback" as const,
+            commandId: rewindId,
+            threadId: id,
+            checkpointId: baseline.id,
+            scopeId: baseline.scopeId,
+            restoreFiles: false,
+            lastFinishedRunId: active.id,
+            sentMessageEdit: guard,
+          });
+        }
+        const common = {
+          commandId: ctx.nextCommandId("edit"),
+          threadId: id,
+          text,
+          attachments: source.attachments,
+          sentMessageEdit: guard,
+        };
+        if (mode === "amend")
+          return Effect.succeed({
+            ...common,
+            type: "queued-run.edit" as const,
+            runId: active.id,
+          });
+        return Effect.succeed({
+          ...common,
+          type: "message.dispatch" as const,
+          createdBy: "user" as const,
+          creationSource: "mobile" as const,
+          messageId: ctx.nextMessageId("edit"),
+          dispatchMode:
+            mode === "steer"
+              ? { type: "steer_active" as const, targetRunId: active.id }
+              : { type: "queue_after_active" as const },
+        });
+      },
+    ),
+  });
+  const secret: CommandBuilder = {
+    _tag: "CommandBuilder",
+    label: "request secret",
+    threadId,
+    build: (ctx, id) =>
+      Effect.succeed({
+        type: "secret_request.record" as const,
+        commandId: ctx.nextCommandId("request-secret"),
+        threadId: id,
+        runId: seen.runs[0]!.id,
+        nodeId: seen.runs[0]!.rootNodeId!,
+        turnItemId: TurnItemId.make("edit-secret"),
+        label: "Test value",
+        reason: "Synthetic request",
+        secretStatus: "pending" as const,
+      }),
+  };
+  return { capture, submit, secret };
+}
 
 describe("Spec: Provider turn startup", () => {
   const story = Story.make({
     name: "provider-turn-start",
     providers: { codex: { supportsResumeTurn: true } },
   });
+
+  it.effect.each([true, false])(
+    "sends one prompt and file when startup Edit wins the handoff = %s",
+    (wins) => {
+      const thread = Thread.ref("edit-opening");
+      const edit = reviewedEdit(thread);
+      const file = ChatFileAttachment.make({
+        type: "file",
+        id: ChatAttachmentId.make("edit-opening-12345678-1234-1234-1234-123456789abc"),
+        name: "rows.csv",
+        mimeType: "text/csv",
+        sizeBytes: 3,
+      });
+      const run = Story.make({
+        name: "edit-opening",
+        providers: { codex: { scriptOpenSession: true, scriptEnsureThread: true } },
+      });
+      return run(
+        Story.when(Thread.create(thread)),
+        Story.when(Thread.send(thread, "Sort the rows", { attachments: [file] })),
+        Story.call(Provider.openSession, { threadId: thread }),
+        edit.capture,
+        wins
+          ? [
+              Story.when(edit.submit("amend", "Sort the rows by date")),
+              Story.when(edit.submit("amend", "A stale second edit")),
+              Story.rejected("OrchestratorCommandRejectedError", /thread has changed/),
+            ]
+          : [],
+        Story.succeed(Provider.openSession),
+        Story.call(Provider.ensureThread, { threadId: thread }),
+        Story.projection(thread, ({ runs, attempts }) => {
+          assert.equal(runs[0]?.status, "starting");
+          assert.isTrue(attempts[0]?.promptLocked);
+        }),
+        wins
+          ? []
+          : [
+              Story.when(edit.submit("amend", "Too late for replacement")),
+              Story.rejected("OrchestratorCommandRejectedError", /thread has changed/),
+            ],
+        Story.succeed(Provider.ensureThread),
+        Story.call(Provider.startTurn, {
+          threadId: thread,
+          text: wins ? "Sort the rows by date" : "Sort the rows",
+          attachments: ["rows.csv"],
+        }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(thread, ["completed"]),
+        Story.projection(thread, ({ messages }) => {
+          const prompts = messages.filter((row) => row.role === "user");
+          assert.deepEqual(
+            prompts.map((prompt) => prompt.text),
+            [wins ? "Sort the rows by date" : "Sort the rows"],
+          );
+          assert.deepEqual(
+            prompts[0]?.attachments.map((attachment) => attachment.id),
+            [file.id],
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect("does not convert a late correction into a new request or a provider command", () => {
+    const thread = Thread.ref("edit-target");
+    const edit = reviewedEdit(thread);
+    return story(
+      Story.runningTurn(thread, "Sort the rows"),
+      edit.capture,
+      Story.when(edit.submit("steer", "/goal switch tasks")),
+      Story.rejected("OrchestratorCommandRejectedError", /thread has changed/),
+      Story.when(edit.submit("steer", "Sort by date")),
+      Story.call(Provider.steerTurn, {
+        threadId: thread,
+        text: /Correction to my earlier message[\s\S]+Sort by date$/,
+      }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+      Story.when(edit.submit("queue", "Stale queue decision")),
+      Story.rejected("OrchestratorCommandRejectedError", /thread has changed/),
+      Story.runs(thread, ["completed"]),
+    );
+  });
+
+  it.effect(
+    "keeps an unread correction out of a replacement attempt and refuses a stale second client",
+    () => {
+      const thread = Thread.ref("edit-restart");
+      const edit = reviewedEdit(thread);
+      const receipts = Story.make({
+        name: "edit-restart",
+        providers: { codex: { reportsSteerAcceptance: true } },
+      });
+      const file = ChatFileAttachment.make({
+        type: "file",
+        id: ChatAttachmentId.make("edit-restart-12345678-1234-1234-1234-123456789abc"),
+        name: "calendar.csv",
+        mimeType: "text/csv",
+        sizeBytes: 3,
+      });
+      return receipts(
+        Story.when(Thread.create(thread)),
+        Story.when(Thread.send(thread, "Find the date", { attachments: [file] })),
+        Story.turnStarts(thread, "Find the date"),
+        edit.capture,
+        Story.when(edit.submit("steer", "Find the time")),
+        Story.call(Provider.steerTurn, {
+          threadId: thread,
+          text: /Find the time$/,
+          attachments: ["calendar.csv"],
+        }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(thread, { status: "pending" })),
+        Story.when(Thread.restart(thread, "New task")),
+        Story.turnInterrupts(thread),
+        Story.call(Provider.startTurn, { threadId: thread, text: "New task", attachments: [] }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.when(edit.submit("steer", "Stale decision")),
+        Story.rejected("OrchestratorCommandRejectedError", /thread has changed/),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(thread, ["completed"]),
+        Story.projection(thread, ({ turnItems }) => {
+          assert.lengthOf(
+            turnItems.filter(
+              (item) =>
+                item.type === "user_message" && item.correctionOf && item.status === "cancelled",
+            ),
+            1,
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect("rejects steering a correction through a session that may start a fresh turn", () => {
+    const thread = Thread.ref("edit-session-only");
+    const edit = reviewedEdit(thread);
+    const sessionOnly = Story.make({
+      name: "edit-session-only",
+      providers: { codex: { capabilities: { turns: { supportsTargetedSteering: false } } } },
+    });
+    return sessionOnly(
+      Story.runningTurn(thread, "Current task"),
+      edit.capture,
+      Story.when(edit.submit("steer", "Changed task")),
+      Story.rejected("OrchestratorCommandRejectedError", /thread has changed/),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed"]),
+    );
+  });
+
+  it.effect("settles a declined correction once without delivering it as another prompt", () => {
+    const thread = Thread.ref("edit-declined");
+    const edit = reviewedEdit(thread);
+    return story(
+      Story.runningTurn(thread, "Current task"),
+      edit.capture,
+      Story.when(edit.submit("steer", "Review the totals")),
+      Story.call(Provider.steerTurn, { threadId: thread, text: /Review the totals$/ }),
+      Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+      Story.projection(thread, ({ turnItems }) => {
+        assert.lengthOf(
+          turnItems.filter(
+            (item) => item.type === "user_message" && item.correctionFailure === "declined",
+          ),
+          1,
+        );
+        assert.lengthOf(
+          turnItems.filter(
+            (item) => item.type === "system_notice" && item.title === "Correction not sent",
+          ),
+          1,
+        );
+      }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed"]),
+    );
+  });
+
+  it.effect.each([false, true])(
+    "checks the exact rollback before resending with intervening work = %s",
+    (intervening) => {
+      const thread = Thread.ref("edit-rollback");
+      const edit = reviewedEdit(thread);
+      return story(
+        Story.runningTurn(thread, "Sort the rows"),
+        Story.emit(Provider.turnCompleted(thread)),
+        edit.capture,
+        Story.when(edit.submit("rewind", "")),
+        Story.call(Provider.rollbackThread, { threadId: thread }),
+        Story.succeed(Provider.rollbackThread),
+        Story.runs(thread, ["rolled_back"]),
+        ...(intervening
+          ? [
+              Story.when(Thread.send(thread, "Newer task")),
+              ...Story.turnStarts(thread, "Newer task"),
+              Story.emit(Provider.turnCompleted(thread)),
+            ]
+          : []),
+        Story.when(edit.submit("replace", "Sort the rows by date")),
+        intervening
+          ? Story.rejected("OrchestratorCommandRejectedError", /thread has changed/)
+          : [
+              ...Story.turnStarts(thread, "Sort the rows by date"),
+              Story.emit(Provider.turnCompleted(thread)),
+            ],
+        Story.runs(thread, ["rolled_back", "completed"]),
+      );
+    },
+  );
+
+  it.effect("leaves requests that arrived after confirmation untouched", () => {
+    const thread = Thread.ref("edit-requests");
+    const edit = reviewedEdit(thread);
+    return story(
+      Story.runningTurn(thread, "Review the results"),
+      edit.capture,
+      Story.emit(Provider.approvalRequest(thread, { id: "approval" })),
+      Story.when(edit.submit("steer", "Stale steer")),
+      Story.rejected("OrchestratorCommandRejectedError", /thread has changed/),
+      edit.capture,
+      Story.when(edit.submit("queue", "Check totals")),
+      edit.capture,
+      Story.when(edit.secret),
+      Story.when(edit.submit("queue", "A stale second decision")),
+      Story.rejected("OrchestratorCommandRejectedError", /thread has changed/),
+      Story.projection(thread, ({ runtimeRequests, turnItems, runs }) => {
+        assert.deepEqual(
+          runtimeRequests.map((row) => row.status),
+          ["pending"],
+        );
+        assert.isTrue(
+          turnItems.some((row) => row.type === "secret_request" && row.secretStatus === "pending"),
+        );
+        assert.lengthOf(
+          runs.filter((row) => row.status === "queued"),
+          1,
+        );
+      }),
+    );
+  });
+
+  it.effect(
+    "keeps queued corrections editable and cancellable and labels the delivered revision",
+    () => {
+      const thread = Thread.ref("edit-queue");
+      const edit = reviewedEdit(thread);
+      let originalVersion = "";
+      return story(
+        Story.runningTurn(thread, "Sort the rows"),
+        edit.capture,
+        Story.when(edit.submit("queue", "Sort by name")),
+        Story.projection(thread, ({ messages }) => {
+          originalVersion = DateTime.formatIso(
+            messages.find((message) => message.text === "Sort by name")!.updatedAt,
+          );
+        }),
+        Story.when(Thread.editQueued(thread, 0, { text: "Sort by size" })),
+        Story.when(
+          Thread.editQueued(thread, 0, {
+            text: "Stale save",
+            expectedUpdatedAt: () => originalVersion,
+          }),
+        ),
+        Story.rejected("OrchestratorCommandRejectedError", /thread has changed/),
+        Story.when(Thread.cancelQueued(thread, 0)),
+        edit.capture,
+        Story.when(edit.submit("queue", "Sort by duration")),
+        Story.when(Thread.editQueued(thread, 0, { text: "Sort by date" })),
+        Story.projection(thread, ({ messages }) => {
+          const queued = messages.find((message) => message.text === "Sort by date");
+          assert.equal(queued?.sentMessageEdit?.delivery.kind, "queue");
+        }),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(thread, /Correction to my earlier message[\s\S]+Sort by date$/),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(thread, ["completed", "cancelled", "completed"]),
+      );
+    },
+  );
+
+  it.effect("delivers a queued correction after a later message restarts the turn", () => {
+    const thread = Thread.ref("edit-steered");
+    const edit = reviewedEdit(thread);
+    return story(
+      Story.runningTurn(thread, "Sort the rows"),
+      edit.capture,
+      Story.when(edit.submit("queue", "Sort by name")),
+      Story.when(Thread.restart(thread, "Also trim the names")),
+      Story.turnInterrupts(thread),
+      Story.turnStarts(thread, /Also trim the names/),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, /Correction to my earlier message[\s\S]+Sort by name$/),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed", "completed"]),
+    );
+  });
+
+  it.effect("lets a person review one paused correction without releasing later work", () => {
+    const thread = Thread.ref("edit-paused");
+    const edit = reviewedEdit(thread);
+    return story(
+      Story.runningTurn(thread, "Current task"),
+      edit.capture,
+      Story.when(edit.submit("queue", "Update the date")),
+      Story.when(Thread.queue(thread, "Keep paused")),
+      Story.when(Thread.stop(thread)),
+      Story.turnInterrupts(thread),
+      Story.runs(thread, ["interrupted", "queued:held", "queued:held"]),
+      Story.when(Thread.send(thread, "Next task", { createdBy: "user", creationSource: "web" })),
+      Story.turnStarts(thread, /Next task/),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.when(Thread.queue(thread, "Then this", { createdBy: "user", creationSource: "web" })),
+      Story.runs(thread, ["interrupted", "queued:held", "queued:held", "running", "queued"]),
+      Story.emit(Provider.turnFailed(thread, { message: "Provider error" })),
+      Story.runs(thread, ["interrupted", "queued:held", "queued:held", "failed", "queued:held"]),
+      Story.when(Thread.resumeQueue(thread)),
+      Story.rejected("OrchestratorDispatchError", /paused correction needs review/),
+      Story.when(Thread.editQueued(thread, 0, { text: "Update the time", reviewAsFollowUp: true })),
+      Story.when(Thread.startQueued(thread)),
+      Story.turnStarts(thread, /Correction to my earlier message[\s\S]+Update the time$/),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["interrupted", "queued:held", "failed", "queued:held", "completed"]),
+    );
+  });
+
+  it.effect.each([
+    { action: "steer", outcome: "is declined", next: "is removed" },
+    { action: "send now", outcome: "is declined", next: "is sent" },
+    { action: "steer", outcome: "misses its turn", next: "is sent" },
+    { action: "send now", outcome: "misses its turn", next: "is removed" },
+  ])(
+    "runs a message whose $action $outcome by itself once a paused correction $next",
+    ({ action, outcome, next }) => {
+      const thread = Thread.ref("edit-undelivered-steer");
+      const edit = reviewedEdit(thread);
+      const person = { createdBy: "user", creationSource: "web" } as const;
+      return story(
+        Story.runningTurn(thread, "Current task"),
+        edit.capture,
+        Story.when(edit.submit("queue", "Update the date")),
+        Story.when(Thread.stop(thread)),
+        Story.turnInterrupts(thread),
+        Story.when(Thread.send(thread, "Next task", person)),
+        Story.turnStarts(thread, /Next task/),
+        Story.emit(Provider.turnRunning(thread)),
+        ...(action === "steer"
+          ? [Story.when(Thread.steer(thread, "Then this", person))]
+          : [
+              Story.when(Thread.queue(thread, "Then this", person)),
+              Story.when(Thread.promoteQueued(thread, 1)),
+            ]),
+        Story.call(Provider.steerTurn, { threadId: thread, text: /Then this$/ }),
+        ...(outcome === "is declined"
+          ? [
+              Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+              Story.emit(Provider.turnCompleted(thread)),
+            ]
+          : [
+              Story.emit(Provider.turnCompleted(thread)),
+              Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+            ]),
+        Story.projection(thread, ({ runs }) =>
+          assert.deepEqual(
+            runs.flatMap((run) => (run.status === "queued" ? [run.queueHeld === true] : [])),
+            [true, false],
+          ),
+        ),
+        ...(next === "is removed"
+          ? [Story.when(Thread.cancelQueued(thread, 0))]
+          : [
+              Story.when(
+                Thread.editQueued(thread, 0, { text: "Update the time", reviewAsFollowUp: true }),
+              ),
+              Story.when(Thread.startQueued(thread)),
+              Story.turnStarts(thread, /Update the time$/),
+              Story.emit(Provider.turnCompleted(thread)),
+            ]),
+        Story.turnStarts(thread, /Then this$/),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.projection(thread, ({ runs }) =>
+          assert.isFalse(runs.some((run) => run.status === "queued")),
+        ),
+      );
+    },
+  );
+
+  it.effect.each([true, false])(
+    "keeps a correction for review after a restarted /compact (already paused: %s)",
+    (paused) => {
+      const thread = Thread.ref("edit-restart-compact");
+      const edit = reviewedEdit(thread);
+      const compaction = [
+        Story.call(Provider.compactThread, { threadId: thread, text: "/compact" }),
+        Story.succeed(Provider.compactThread),
+        Story.emit(Provider.turnRunning(thread)),
+      ];
+      return Story.make({
+        name: "edit-restart-compact",
+        continueThreadsAfterServerUpdate: true,
+      })(
+        Story.runningTurn(thread, "Current task"),
+        edit.capture,
+        Story.when(edit.submit("queue", "Update the date")),
+        ...(paused
+          ? [
+              Story.when(Thread.stop(thread)),
+              Story.turnInterrupts(thread),
+              Story.when(Thread.send(thread, "/compact")),
+            ]
+          : [
+              Story.when(Thread.queue(thread, "/compact")),
+              Story.when(Thread.reorderQueued(thread, 1, 0)),
+              Story.emit(Provider.turnCompleted(thread)),
+            ]),
+        compaction,
+        Story.when(Thread.queue(thread, "Before the correction")),
+        Story.when(Thread.reorderQueued(thread, 1, 0)),
+        Story.when(Thread.queue(thread, "After the correction")),
+        Story.reconcile("startup"),
+        compaction,
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(thread, "Before the correction"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.projection(thread, ({ runs, messages }) =>
+          assert.deepEqual(
+            runs.flatMap((run) =>
+              run.status === "queued"
+                ? [
+                    [
+                      messages
+                        .find((message) => message.id === run.userMessageId)
+                        ?.text.split("\n")
+                        .at(-1),
+                      run.queueHeld,
+                    ],
+                  ]
+                : [],
+            ),
+            [
+              ["Update the date", true],
+              ["After the correction", false],
+            ],
+          ),
+        ),
+      );
+    },
+  );
 
   it.effect.each([true, false])(
     "continues the original request with native acceptance = %s",

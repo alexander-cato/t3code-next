@@ -1,10 +1,39 @@
-import { PastedTextAttachmentSource } from "@t3tools/contracts/chatAttachment";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  ChatImageAttachment,
+  ChatFileAttachment,
+  PastedTextAttachmentSource,
+} from "@t3tools/contracts/chatAttachment";
 import type { PickedAttachment } from "app-t3uikit";
 import * as Schema from "effect/Schema";
 
 import { t3Platform } from "../platform/native.ts";
 
+export const HostFile = Schema.Struct({
+  environmentId: EnvironmentId,
+  attachment: Schema.Union([ChatImageAttachment, ChatFileAttachment]),
+});
+
+export function recoveredHostFile(
+  environmentId: EnvironmentId,
+  attachment: (typeof HostFile.Type)["attachment"],
+) {
+  return {
+    id: attachment.id,
+    name: attachment.name,
+    kind: attachment.type,
+    mimeType: attachment.mimeType,
+    sizeBytes: attachment.sizeBytes,
+    path: "",
+    thumbnailPath: "",
+    width: 0,
+    height: 0,
+    hostFile: { environmentId, attachment },
+  };
+}
+
 export const SavedDraftAttachment = Schema.Struct({
+  hostFile: Schema.optionalKey(HostFile),
   id: Schema.String,
   kind: Schema.Literals(["image", "video", "file"]),
   path: Schema.String,

@@ -775,6 +775,8 @@ export function resumeTurnInput(input: ProviderAdapterResumeTurnInput): Provider
 }
 
 export interface ProviderAdapterSteerInput {
+  /** A reviewed correction belongs to this native turn, including across retries. */
+  readonly exactProviderTurn?: true;
   readonly threadId: ThreadId;
   readonly runId: RunId;
   readonly providerThread: OrchestrationV2ProviderThread;

@@ -39,6 +39,7 @@ function ForkButton({ onFinished }: { onFinished: () => void }) {
   const routeThreadKey = scopedThreadKey(routeThreadRef);
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
   const { onForkFromRunStable } = useTimelineRewind({
+    canEditMessages: true,
     environmentId,
     routeThreadRef,
     routeThreadKey,

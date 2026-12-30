@@ -1,13 +1,11 @@
 import {
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  type RuntimeMode,
-} from "@t3tools/contracts/providerPolicy";
-import {
   findProviderHandoffAtRewindBoundary,
+  isProviderNativeSubagentThread,
   REWIND_BUSY_MESSAGE,
   REWIND_THREAD_CHANGED_MESSAGE,
   threadChangedSinceRun,
   type OrchestrationV2ProviderTurn,
+  type SentMessageEditGuard,
 } from "@t3tools/contracts/orchestrationV2";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 
@@ -15,6 +13,7 @@ import type { CommandId, MessageId, RunAttemptId, RunId } from "@t3tools/contrac
 
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
+import { isEditCommand, lastFinishedRunId } from "@t3tools/shared/sentMessageEdit";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   isClearComposerCommand,
@@ -29,9 +28,10 @@ import { getLocale, msg, mSource, part, plural, type M } from "gt-i18n";
 
 import { translatableError } from "../errors/translatable.ts";
 import { EnvironmentRpcUnavailableError, isLostTransportCause } from "../rpc/client.ts";
-import { resolveUserMessagePresentation } from "../userMessage.ts";
+import { isEditableUserMessage } from "../userMessage.ts";
 import type { ThreadOutline, ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
-import { runAtomCommand, squashAtomCommandFailure, type AtomCommandResult } from "./runtime.ts";
+import { threadHandoffClosesComposer } from "./peerLinks.ts";
+import { squashAtomCommandFailure, type AtomCommandResult } from "./runtime.ts";
 import { findRevertCheckpoint } from "./threadCheckpoints.ts";
 import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import type { ThreadHistoryGapSeam, ThreadHistoryMeta } from "./threadHistoryMerge.ts";
@@ -170,21 +170,6 @@ export function isRunOpeningIntent(intent: string | null | undefined): boolean {
   return intent === "turn_start" || intent === "queued_turn";
 }
 
-/** Whether a sent message is the person's own plain text, so an edit can replace all of it. */
-export function isEditableUserMessage(
-  message: Parameters<typeof resolveUserMessagePresentation>[0] & {
-    readonly context?: { readonly records: ReadonlyArray<unknown> } | undefined;
-  },
-): boolean {
-  return (
-    message.role === "user" &&
-    !message.attachments?.length &&
-    !message.context?.records.length &&
-    message.text.trim().length > 0 &&
-    resolveUserMessagePresentation(message).attribution === null
-  );
-}
-
 function* rewindRows(
   rows: ReadonlyArray<ThreadStructureVisibleTurnItem>,
 ): Generator<RewindTimelineRow> {
@@ -205,39 +190,53 @@ function* rewindRows(
   }
 }
 
-/** The turn count each editable message rewinds to, by message id. Empty while the thread is busy. */
-export type EditableMessages = Readonly<Record<string, number>>;
+/** A number is a verified rewind boundary. Null means a correction can only add to history. */
+export type EditableMessages = Readonly<Record<string, number | null>>;
 
-export const NO_EDITABLE_MESSAGES: EditableMessages = Object.freeze({});
+export const NO_EDITABLE_MESSAGES: EditableMessages = Object.freeze(
+  Object.create(null) as EditableMessages,
+);
+
+export function canEditSentMessages(thread: ThreadStructure["thread"]) {
+  return (
+    thread.archivedAt == null &&
+    thread.deletedAt == null &&
+    !threadHandoffClosesComposer(thread.handoff) &&
+    !isProviderNativeSubagentThread(thread)
+  );
+}
 
 export function deriveEditableMessages(
   projection: ThreadStructure | null,
   visibleTurnItems: ReadonlyArray<ThreadStructureVisibleTurnItem>,
   history: Pick<ThreadHistoryMeta, "gaps" | "hasMoreHistory">,
 ): EditableMessages {
-  if (
-    projection === null ||
-    resolveActiveThreadRun(projection) !== null ||
-    projection.runs.some((run) => run.status === "queued")
-  )
-    return NO_EDITABLE_MESSAGES;
-  const turnCountByRunId = deriveAvailableRevertTurnCounts(projection);
-  const targets = deriveRewindTargets({
-    rows: rewindRows(visibleTurnItems),
-    turnCountByRunId,
-    historyGaps: history.gaps,
-    threadStartAvailable:
-      turnCountByRunId.has(null) && hasThreadStartCheckpoint(projection, history.hasMoreHistory),
-  });
-  const editable: Record<string, number> = {};
-  for (const { item } of visibleTurnItems) {
-    if (item.type !== "user_message") continue;
-    const target = targets.get(item.messageId);
+  if (!projection || !canEditSentMessages(projection.thread)) return NO_EDITABLE_MESSAGES;
+  const queued = new Set(
+    projection.runs.filter((run) => run.status === "queued").map((run) => run.id),
+  );
+  const idle = resolveActiveThreadRun(projection) === null && queued.size === 0;
+  const turnCountByRunId = deriveAvailableRevertTurnCounts(idle ? projection : null);
+  const targets = idle
+    ? deriveRewindTargets({
+        rows: rewindRows(visibleTurnItems),
+        turnCountByRunId,
+        historyGaps: history.gaps,
+        threadStartAvailable:
+          turnCountByRunId.has(null) &&
+          hasThreadStartCheckpoint(projection, history.hasMoreHistory),
+      })
+    : null;
+  const editable: Record<string, number | null> = Object.create(null);
+  for (const { item, visibility } of visibleTurnItems) {
     if (
-      target !== undefined &&
-      isEditableUserMessage({ ...item, id: item.messageId, role: "user" })
+      visibility !== "local" ||
+      item.type !== "user_message" ||
+      (item.runId !== null && queued.has(item.runId)) ||
+      !isEditableUserMessage({ ...item, id: item.messageId, role: "user" })
     )
-      editable[item.messageId] = target;
+      continue;
+    editable[item.messageId] = targets?.get(item.messageId) ?? null;
   }
   return editable;
 }
@@ -268,7 +267,12 @@ export function promptLengthError(
 
 /** Why an edited message cannot be sent, or null when it can. */
 export function editedMessageError(text: string, resolve: M = mSource): string | null {
-  if (isClearComposerCommand(text) || isForkComposerCommand(text) || parseSideChatCommand(text))
+  if (
+    isEditCommand(text) ||
+    isClearComposerCommand(text) ||
+    isForkComposerCommand(text) ||
+    parseSideChatCommand(text)
+  )
     return resolve(msg("Command unavailable in this request."));
   return promptLengthError(text, resolve);
 }
@@ -306,20 +310,7 @@ export function readLastFinishedRunId(
   registry: AtomRegistry.AtomRegistry,
   threadAtom: ThreadStateAtom,
 ): RunId | null {
-  const runs = Option.getOrNull(registry.get(threadAtom).data)?.runs ?? [];
-  return (
-    runs.reduce<(typeof runs)[number] | null>(
-      (latest, run) =>
-        (run.status === "completed" ||
-          run.status === "interrupted" ||
-          run.status === "failed" ||
-          run.status === "cancelled") &&
-        (latest === null || run.ordinal > latest.ordinal)
-          ? run
-          : latest,
-      null,
-    )?.id ?? null
-  );
+  return lastFinishedRunId(Option.getOrNull(registry.get(threadAtom).data)?.runs ?? []);
 }
 
 /**
@@ -422,6 +413,7 @@ export async function rewindThread(input: {
   /** From `readLastFinishedRunId` when the person started choosing this rewind. */
   readonly lastFinishedRunId: RunId | null;
   readonly restoreFiles: boolean;
+  readonly sentMessageEdit?: SentMessageEditGuard;
   readonly checkpoint: ReturnType<typeof findRevertCheckpoint>;
   readonly revert: (
     value: Parameters<ThreadCommands["revertCheckpoint"]["run"]>[1],
@@ -443,6 +435,7 @@ export async function rewindThread(input: {
           threadId: threadRef.threadId,
           turnCount,
           restoreFiles: input.restoreFiles,
+          ...(input.sentMessageEdit ? { sentMessageEdit: input.sentMessageEdit } : {}),
           ...(lastFinishedRunId === null ? {} : { lastFinishedRunId }),
           ...(checkpoint === undefined
             ? {}
@@ -469,90 +462,6 @@ export async function rewindThread(input: {
   } catch (error) {
     return { unrestored, resendError: error };
   }
-}
-
-const editsInFlight = new Set<string>();
-
-/**
- * Replaces a sent message: rewinds to before it, leaving files alone, and sends the new text.
- * `save` stores the text first, since the rewind removes the message. A thread takes one edit at a
- * time, even after the editor that started it closed.
- */
-export async function editAndResendMessage(
-  input: Parameters<typeof resendEditedMessage>[0] & { readonly save: () => Promise<void> },
-): ReturnType<typeof resendEditedMessage> {
-  const key = JSON.stringify([input.threadRef.environmentId, input.threadRef.threadId]);
-  if (editsInFlight.has(key))
-    throw translatableError(msg("Another edit is still being sent. Wait for it to finish."));
-  editsInFlight.add(key);
-  try {
-    await input.save();
-    return await resendEditedMessage(input);
-  } finally {
-    editsInFlight.delete(key);
-  }
-}
-
-async function resendEditedMessage(input: {
-  readonly registry: AtomRegistry.AtomRegistry;
-  readonly details: {
-    readonly stateAtom: (ref: ScopedThreadRef) => ThreadStateAtom;
-    readonly editableMessagesAtom: (ref: ScopedThreadRef) => Atom.Atom<EditableMessages>;
-  };
-  readonly commands: Pick<ThreadCommands, "revertCheckpoint" | "startTurn">;
-  readonly threadRef: ScopedThreadRef;
-  readonly messageId: MessageId;
-  /** From `readLastFinishedRunId` when the editor opened. */
-  readonly lastFinishedRunId: RunId | null;
-  readonly text: string;
-  readonly runtimeMode?: RuntimeMode | undefined;
-  readonly newCommandId: CommandId;
-  readonly newMessageId: MessageId;
-}): Promise<{ readonly resendError?: unknown }> {
-  const { commands, registry, threadRef } = input;
-  const threadAtom = input.details.stateAtom(threadRef);
-  const projection = Option.getOrNull(registry.get(threadAtom).data);
-  const turnCount = registry.get(input.details.editableMessagesAtom(threadRef))[input.messageId];
-  if (projection === null || turnCount === undefined) throw threadChanged();
-  return rewindThread({
-    registry,
-    threadAtom,
-    threadRef,
-    commandId: input.newCommandId,
-    turnCount,
-    lastFinishedRunId: input.lastFinishedRunId,
-    restoreFiles: false,
-    checkpoint: findRevertCheckpoint(projection, turnCount),
-    revert: (value) =>
-      runAtomCommand(registry, commands.revertCheckpoint, value, { reportFailure: false }),
-    resend: async () => {
-      const result = await runAtomCommand(
-        registry,
-        commands.startTurn,
-        {
-          environmentId: threadRef.environmentId,
-          input: {
-            threadId: threadRef.threadId,
-            message: {
-              messageId: input.newMessageId,
-              role: "user",
-              text: input.text,
-              attachments: [],
-            },
-            runtimeMode: input.runtimeMode ?? projection.thread.runtimeMode,
-            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-            dispatchMode: "queue",
-          },
-        },
-        { reportFailure: false },
-      );
-      if (result._tag !== "Failure") return;
-      // The reply can be lost after the message arrived.
-      const runs = Option.getOrNull(registry.get(threadAtom).data)?.runs;
-      if (runs?.some((run) => run.userMessageId === input.newMessageId)) return;
-      throw squashAtomCommandFailure(result);
-    },
-  });
 }
 
 /** Whether a draft already holds this text as its own paragraphs, so recovery adds it only once. */

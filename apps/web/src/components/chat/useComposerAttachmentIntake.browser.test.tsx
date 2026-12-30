@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  ChatAttachmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
@@ -16,10 +17,13 @@ import {
   type ComposerImageAttachment,
   DraftId,
   composerTargetKey,
+  queuedRunEditDraftId,
+  readStoredComposerDrafts,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import { readComposerImageBytes } from "./composerAttachmentFiles";
+import { prepareQueuedEditImages, recoverQueuedMessageEdit } from "./queuedMessageEdit";
 import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../../lib/imageCompression";
 import {
   getPreparingComposerImages,
@@ -30,11 +34,15 @@ import {
   useComposerAttachmentIntake,
 } from "./useComposerAttachmentIntake";
 
-const compression = vi.hoisted(() => ({ prepare: vi.fn() }));
-vi.mock("../../lib/imageCompression", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../lib/imageCompression")>()),
-  prepareImageForAttachment: compression.prepare,
-}));
+const compression = vi.hoisted(() => ({ prepare: vi.fn(), read: vi.fn() }));
+vi.mock("../../lib/imageCompression", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../lib/imageCompression")>();
+  return {
+    ...original,
+    prepareImageForAttachment: compression.prepare,
+    readFileAsDataUrl: (file: Blob) => compression.read(file) ?? original.readFileAsDataUrl(file),
+  };
+});
 vi.mock("../../hooks/showThreadUndoNotice", () => ({ showThreadUndoNotice: vi.fn() }));
 
 type IntakeInput = Parameters<typeof useComposerAttachmentIntake>[0];
@@ -78,6 +86,128 @@ const compress = async (source: File) => {
 };
 const visiblePreparing = (targetKey: string) =>
   getPreparingComposerImages(targetKey).filter((image) => !image.hidden);
+
+it.each(["alone", "encoding-first", "compression-first"])(
+  "persists a detached queue edit while a screenshot is still preparing (%s)",
+  async (order) => {
+    const store = useComposerDraftStore.getState();
+    const thread = scopeThreadRef(EnvironmentId.make("images-" + order), ThreadId.make("thread"));
+    const edit = queuedRunEditDraftId(thread, "pending");
+    const prompt = "Detached " + order;
+    const file = {
+      type: "file" as const,
+      id: ChatAttachmentId.make("kept"),
+      mimeType: "text/plain",
+      sizeBytes: 3,
+      name: "notes.txt",
+    };
+    using _draft = {
+      [Symbol.dispose]: () => {
+        store.clearDraftThread(edit);
+        store.clearComposerContent(thread);
+        compression.read.mockReset();
+      },
+    };
+    store.setPrompt(thread, "*");
+    store.setPrompt(edit, prompt);
+    store.setQueuedEditSource(edit, {
+      openedAt: "",
+      removedAttachmentIds: [],
+      originals: [{ attachment: file, contextIds: [] }],
+    });
+    const pending = deferred<void>();
+    const bytes = deferred<string>();
+    const firstUrl = "data:image/png;base64,AA==";
+    if (order !== "alone") {
+      const first = new File([new Uint8Array(1)], "prior.png", { type: "image/png" });
+      store.addImages(edit, [
+        {
+          type: "image",
+          id: "prior",
+          file: first,
+          name: first.name,
+          mimeType: first.type,
+          sizeBytes: first.size,
+          previewUrl: URL.createObjectURL(first),
+        },
+      ]);
+      compression.read.mockReturnValueOnce(bytes.promise);
+    }
+    compression.prepare.mockReset().mockImplementation(async (source: File) => {
+      await pending.promise;
+      return compress(source);
+    });
+    const add = vi.fn(() => []);
+    const attach = async () => {
+      let intake!: Intake;
+      await using _screen = await render(
+        <Harness
+          input={{
+            activeThreadId: thread.threadId,
+            activePendingProgress: null,
+            activePendingIsResponding: false,
+            pendingUserInputs: [],
+            supportsQuestionAttachments: false,
+            isLiteralPendingAnswer: false,
+            projectSelectionRequired: false,
+            questionAttachmentTarget: null,
+            attachmentTargetKey: edit,
+            attachmentDraftTarget: edit,
+            fileStagingLimit: null,
+            indirectUploadRoute: null,
+            promptRef: { current: prompt },
+            composerImagesRef: { current: store.getComposerDraft(edit)!.images },
+            composerFilesRef: { current: [] },
+            composerEditorRef: { current: null },
+            isRevertingCheckpointRef: { current: false },
+            setThreadError: () => {},
+            countReservedAttachments: () => 0,
+            addComposerImage: add,
+            addComposerImagesToDraft: add,
+            addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
+            removeComposerImageFromDraft: () => {},
+            insertAttachmentReferences: () => false,
+          }}
+          ready={(value) => {
+            intake = value;
+          }}
+        />,
+      );
+      const attaching = intake.addComposerAttachments([pastedImage(2)]);
+      expect(visiblePreparing(edit)).toHaveLength(1);
+      expect(
+        recoverQueuedMessageEdit({
+          editTarget: edit,
+          threadTarget: thread,
+          originalText: "Original",
+          originalReplyTo: null,
+        }),
+      ).toBe("saved");
+      return { attaching, encoding: prepareQueuedEditImages(edit) };
+    };
+    const { attaching, encoding } = await attach();
+    if (order === "encoding-first") {
+      bytes.resolve(firstUrl);
+      await encoding;
+    }
+    pending.resolve();
+    await attaching;
+    bytes.resolve(firstUrl);
+    await encoding;
+    expect(add).not.toHaveBeenCalled();
+    expect(getPreparingComposerImages(edit)).toHaveLength(0);
+    const fromDisk = readStoredComposerDrafts().find((draft) => draft.prompt === prompt);
+    expect(fromDisk?.queuedEditSource?.originals?.[0]?.attachment).toEqual(file);
+    const names = order === "alone" ? ["image.png"] : ["prior.png", "image.png"];
+    expect(fromDisk?.attachments.map((image) => image.name)).toEqual(names);
+    expect(
+      fromDisk?.attachments.every((image) => image.dataUrl.startsWith("data:image/png;base64,")),
+    ).toBe(true);
+    await useComposerDraftStore.persist.rehydrate();
+    expect(store.getComposerDraft(edit)?.images.map(({ name }) => name)).toEqual(names);
+    expect(store.getComposerDraft(thread)).toMatchObject({ prompt: "*", images: [] });
+  },
+);
 
 it.each(["available", "full", "duplicate"] as const)(
   "finishes a cancelled question's screenshot and handles a waiting send (%s)",

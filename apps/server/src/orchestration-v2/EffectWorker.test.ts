@@ -1,3 +1,4 @@
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { ServerSettingsError } from "@t3tools/contracts/settings";
 import { assert, it } from "@effect/vitest";
 import {
@@ -90,6 +91,7 @@ function makeExecutorLayer(input: {
       })),
     ).pipe(
       Layer.provide(ProviderTurnControlService.layer),
+      Layer.provide(ThreadCommandExecutor.layer),
       Layer.provide(McpAppModelContext.layer.pipe(Layer.provide(layerDatabase))),
       Layer.provide(baseRuntime),
     ),
@@ -342,15 +344,29 @@ it.effect("a steer never reads every run of the thread", () =>
     };
     const readsAfter = Effect.fnUntraced(function* (
       outcome: Effect.Effect<void, ProviderTurnControlService.ProviderTurnControlError>,
+      correctionAttempt?: number,
     ) {
       const reads = yield* Ref.make<ReadonlyArray<"every run" | "narrowed">>([]);
       yield* Effect.gen(function* () {
         const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
-        yield* Effect.exit(executor.execute(steer, { willRetry: true }));
+        if (steer.request.type !== "provider-turn.steer") throw new Error("Expected a steer");
+        const request =
+          correctionAttempt === undefined
+            ? steer.request
+            : { ...steer.request, correction: true as const };
+        yield* Effect.exit(
+          executor.execute(
+            { ...steer, request, attemptCount: correctionAttempt ?? 1 },
+            { willRetry: true },
+          ),
+        );
       }).pipe(
         Effect.provide(
           makeExecutorLayer({
-            steer: () => outcome,
+            steer: (input) => {
+              assert.equal(input.correctionAttempt, correctionAttempt);
+              return outcome;
+            },
             decorateThreads: (threads) => ({
               ...threads,
               getThreadRecords: (id, fields, filter) =>
@@ -379,6 +395,21 @@ it.effect("a steer never reads every run of the thread", () =>
           turnCompleted: true,
         }),
       ),
+    );
+    assert.deepEqual(yield* readsAfter(Effect.void, 1), []);
+    assert.deepEqual(
+      yield* readsAfter(
+        Effect.fail(
+          new ProviderTurnControlService.ProviderTurnControlError({
+            threadId,
+            operation: "steer",
+            providerTurnId,
+            steerDeclined: true,
+          }),
+        ),
+        2,
+      ),
+      [],
     );
     assert.notInclude(accepted, "every run");
     assert.notInclude(turnEnded, "every run");

@@ -44,6 +44,7 @@ import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isDelegatedResultItem, isLaunchNoticeItem } from "./NotificationMailbox.ts";
+import { correctionNotice } from "./sentMessageEdit.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failure";
@@ -934,6 +935,9 @@ export const layer: Layer.Layer<
                 (item?.type !== "user_message" && item?.type !== "notification") ||
                 item.runId !== input.event.runId ||
                 item.status === status ||
+                (item.type === "user_message" &&
+                  item.correctionOf !== undefined &&
+                  item.status !== "pending") ||
                 (item.status !== "pending" && item.status !== "completed") ||
                 // A launch notice the provider dropped unread stays pending so it is requeued.
                 (status === "cancelled" && isLaunchNoticeItem(item))
@@ -941,20 +945,36 @@ export const layer: Layer.Layer<
                 return [];
               }
               const occurredAt = yield* DateTime.now;
+              const correction =
+                status === "cancelled" && item.type === "user_message" && item.correctionOf
+                  ? item
+                  : null;
+              const base = {
+                type: "turn-item.updated" as const,
+                threadId: item.threadId,
+                runId: item.runId,
+                nodeId: item.nodeId,
+                occurredAt,
+              };
               return [
                 yield* makeDomainEvent(input, {
-                  type: "turn-item.updated",
-                  threadId: item.threadId,
+                  ...base,
                   payload: {
                     ...item,
                     status,
+                    ...(correction ? { correctionFailure: "unconfirmed" as const } : {}),
                     completedAt: status === "pending" ? null : occurredAt,
                     updatedAt: occurredAt,
                   },
-                  runId: item.runId,
-                  nodeId: item.nodeId,
-                  occurredAt,
                 }),
+                ...(correction
+                  ? [
+                      yield* makeDomainEvent(input, {
+                        ...base,
+                        payload: correctionNotice(correction, "unconfirmed", occurredAt),
+                      }),
+                    ]
+                  : []),
               ];
             }
             case "background_work.updated":
@@ -1091,15 +1111,28 @@ export const layer: Layer.Layer<
             }
             if (input.writeIfRunCurrent === undefined) {
               const update = events[0];
+              // A recovered outbox claim may have already resolved this receipt and its notice.
+              const onlyIf =
+                input.event.type === "steer.updated" &&
+                update?.type === "turn-item.updated" &&
+                update.payload.type === "user_message" &&
+                update.payload.correctionOf !== undefined
+                  ? projections
+                      .getTurnItem({ threadId: update.payload.threadId, itemId: update.payload.id })
+                      .pipe(
+                        Effect.map((item) => item?.status === "pending"),
+                        Effect.orDie,
+                      )
+                  : input.keepLaterEnd === true
+                    ? endedAfterSnapshot(input).pipe(
+                        Effect.map((ended) => !ended),
+                        Effect.orDie,
+                      )
+                    : undefined;
               return yield* eventSink
                 .write({
                   ...(compareAtCommit && { skipUnchangedNode: true }),
-                  ...(input.keepLaterEnd === true && {
-                    onlyIf: endedAfterSnapshot(input).pipe(
-                      Effect.map((ended) => !ended),
-                      Effect.orDie,
-                    ),
-                  }),
+                  ...(onlyIf && { onlyIf }),
                   ...(events.every((event) => decodedEvents.has(event)) && { decoded: true }),
                   guardPendingRequestCancellations,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),

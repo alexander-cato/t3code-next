@@ -19,11 +19,12 @@ import {
 } from "./components/chat/preparingComposerImages";
 import { base64Bytes } from "./lib/base64";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PastedTextAttachmentSource,
   SnapShotSource,
+  ChatAttachment,
 } from "@t3tools/contracts/chatAttachment";
 import {
   WindowContextRecord,
@@ -125,6 +126,7 @@ import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
 import { draftModelSelectionApplies } from "./lib/chatThreadActions";
+import { randomUUID } from "./lib/utils";
 import { createComposerDraftImageStorage } from "./lib/composerDraftImageStorage";
 import { createDeferredStorage, createMemoryStorage, mergeTabRecord } from "./lib/storage";
 import { getDefaultServerModel } from "./providerModels";
@@ -176,6 +178,13 @@ interface ComposerDraftWrite {
 let composerDraftLoadedState: PersistedComposerDraftStoreState | null = null;
 let composerDraftLastWrite: ComposerDraftWrite | null = null;
 let composerDraftPendingWrite: ComposerDraftWrite | null = null;
+let restoring:
+  | {
+      readonly text: string | null;
+      preparing: boolean;
+      backup?: { readonly key: string; readonly draft: PersistedComposerThreadDraftState };
+    }
+  | undefined;
 // Drafts sent or cleared here since the last save. What is typed next is a new message,
 // so it must not take over images another tab saved for the old one. A draft restored
 // unchanged (undo, failed send) equals the last save and is skipped like any unedited draft.
@@ -245,6 +254,7 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
   if (!("capturedState" in value.state)) {
     return JSON.stringify({ state: value.state, version: value.version });
   }
+  if (restoring?.preparing) return null;
   const baseline = composerDraftLastWrite?.local ?? composerDraftLoadedState;
   let stored;
   try {
@@ -263,8 +273,63 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
         composerDraftHasUserContent(draftsByThreadKey[key]),
     ),
   );
-  const merged =
+  const mergedState =
     stored && baseline ? mergeComposerDraftStates(stored, local, baseline, cleared) : local;
+  const drafts = { ...mergedState.draftsByThreadKey };
+  for (const [key, previous] of Object.entries(baseline?.draftsByThreadKey ?? {})) {
+    const saved = stored?.draftsByThreadKey[key];
+    if (previous.queuedEditSource) {
+      // Discard in an old window can target a key now backing another window's restore.
+      if (cleared.has(key) && saved && !Equal.equals(saved, previous)) drafts[key] = saved;
+      continue;
+    }
+    const id = previous.queueRestoreId;
+    if (!id) continue;
+    const current = local.draftsByThreadKey[key];
+    const backupKey = Object.keys(drafts).find(
+      (source) => drafts[source]?.queuedEditSource && drafts[source].queueRestoreId === id,
+    );
+    const editing =
+      current?.queueRestoreId === id &&
+      !Equal.equals(current, previous) &&
+      persistedComposerDraftHasUserContent(current);
+    // A clear acknowledges only the revision this window actually saw. The same
+    // restore id can include later typing or new files from another window.
+    if (cleared.has(key) && current?.queueRestoreId !== id) {
+      const backup = backupKey && drafts[backupKey];
+      if (
+        backupKey &&
+        backup &&
+        Equal.equals(backup, { ...previous, queuedEditSource: backup.queuedEditSource })
+      )
+        delete drafts[backupKey];
+      if (
+        saved &&
+        !Equal.equals(saved, previous) &&
+        (!current || !persistedComposerDraftHasUserContent(current))
+      )
+        drafts[key] = saved;
+      continue;
+    }
+    if (saved?.queueRestoreId !== id) {
+      if (saved && persistedComposerDraftHasUserContent(saved)) drafts[key] = saved;
+      else if (!editing) {
+        if (saved) drafts[key] = saved;
+        else delete drafts[key];
+      } else drafts[key] = current;
+    }
+    if (editing) {
+      // The other window may already have sent the earlier copy. Keep typing that
+      // was still pending here even if that consumed both stored keys.
+      const source = backupKey ?? `${QUEUED_RUN_EDIT_DRAFT_PREFIX}${key}:restored-${id}`;
+      drafts[source] = {
+        ...current,
+        queuedEditSource: { openedAt: "", detached: true, removedAttachmentIds: [] },
+      };
+    }
+  }
+  if (restoring?.backup) drafts[restoring.backup.key] = restoring.backup.draft;
+  const merged = { ...mergedState, draftsByThreadKey: drafts };
   const { state, images } = composerDraftImages.extract(merged);
   const text = JSON.stringify({ state, version: value.version });
   composerDraftPendingWrite = { text, local, merged, images, cleared };
@@ -282,10 +347,11 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
     },
     setItem: (name, text) => {
       try {
+        if (restoring && composerDraftBaseStorage.getItem(name) !== restoring.text) return;
         if (composerDraftPendingWrite?.text !== text) {
           composerDraftBaseStorage.setItem(name, text);
         } else {
-          composerDraftImages.write(name, text, composerDraftPendingWrite.images);
+          composerDraftImages.write(name, text, composerDraftPendingWrite.images, restoring?.text);
           composerDraftLastWrite = composerDraftPendingWrite;
           for (const key of composerDraftPendingWrite.cleared) composerDraftClearedKeys.delete(key);
           confirmWrittenAttachments(composerDraftLastWrite.merged);
@@ -423,7 +489,33 @@ const PersistedTerminalContextDraft = Schema.Struct({
 });
 type PersistedTerminalContextDraft = typeof PersistedTerminalContextDraft.Type;
 
+const QueuedEditSource = Schema.Struct({
+  openedAt: Schema.String,
+  lastSave: Schema.optionalKey(CommandId),
+  removedAttachmentIds: Schema.Array(Schema.String),
+  originals: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        attachment: ChatAttachment,
+        annotationId: Schema.optionalKey(Schema.String),
+        contextIds: Schema.Array(Schema.String),
+      }),
+    ),
+  ),
+  detached: Schema.optionalKey(Schema.Boolean),
+});
+type QueuedEditSource = typeof QueuedEditSource.Type;
+const isQueuedEditSource = Schema.is(QueuedEditSource);
+function copyQueuedEditSource(source: QueuedEditSource) {
+  return {
+    ...source,
+    removedAttachmentIds: [...source.removedAttachmentIds],
+  } as Types.DeepMutable<QueuedEditSource>;
+}
+
 const PersistedComposerThreadDraftState = Schema.Struct({
+  queuedEditSource: Schema.optionalKey(QueuedEditSource),
+  queueRestoreId: Schema.optionalKey(Schema.String),
   prompt: Schema.String,
   attachments: Schema.Array(PersistedComposerImageAttachment),
   files: Schema.optionalKey(Schema.Array(PersistedComposerDraftFileAttachment)),
@@ -549,6 +641,8 @@ export type ComposerContextInsertionHandler = (
 const contextInsertionHandlers = new Map<string, ComposerContextInsertionHandler>();
 
 export interface ComposerThreadDraftState {
+  queuedEditSource?: QueuedEditSource;
+  queueRestoreId?: string | undefined;
   prompt: string;
   images: ComposerImageAttachment[];
   files: ComposerFileAttachment[];
@@ -755,6 +849,7 @@ interface ComposerDraftStoreState {
   finalizePromotedDraftThread: (threadRef: ComposerThreadTarget) => void;
   clearDraftThread: (threadRef: ComposerThreadTarget) => void;
   setStickyModelSelection: (modelSelection: ModelSelection | null | undefined) => void;
+  setQueuedEditSource: (target: ComposerThreadTarget, source: QueuedEditSource) => void;
   setPrompt: (threadRef: ComposerThreadTarget, prompt: string) => void;
   setTerminalContexts: (threadRef: ComposerThreadTarget, contexts: TerminalContextDraft[]) => void;
   setModelSelection: (
@@ -798,6 +893,7 @@ interface ComposerDraftStoreState {
     options?: {
       allowDuplicates?: boolean;
       onCapacityExceeded?: (image: ComposerImageAttachment) => void;
+      persisted?: ReadonlyArray<PersistedComposerImageAttachment>;
       /** The act that added them, when they took time to prepare: keeps them in added order. */
       addition?: AttachmentAddition;
     },
@@ -1175,6 +1271,7 @@ function normalizeTerminalContextsForThread(
 
 function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
   return (
+    !draft.queuedEditSource?.originals?.length &&
     draft.prompt.length === 0 &&
     draft.images.length === 0 &&
     draft.files.length === 0 &&
@@ -2466,6 +2563,10 @@ function normalizePersistedDraftsByThreadId(
       Object.keys(modelSelectionByProvider).length > 0 || activeProvider !== null;
     if (
       promptCandidate.length === 0 &&
+      !(
+        isQueuedEditSource(draftCandidate.queuedEditSource) &&
+        draftCandidate.queuedEditSource.originals?.length
+      ) &&
       attachments.length === 0 &&
       files.length === 0 &&
       terminalContexts.length === 0 &&
@@ -2494,6 +2595,12 @@ function normalizePersistedDraftsByThreadId(
                 : threadKeyOrId;
             })();
     nextDraftsByThreadKey[normalizedThreadKey] = {
+      ...(typeof draftCandidate.queueRestoreId === "string"
+        ? { queueRestoreId: draftCandidate.queueRestoreId }
+        : {}),
+      ...(draftCandidate.queuedEditSource && isQueuedEditSource(draftCandidate.queuedEditSource)
+        ? { queuedEditSource: copyQueuedEditSource(draftCandidate.queuedEditSource) }
+        : {}),
       prompt,
       attachments,
       ...(files.length > 0 ? { files } : {}),
@@ -2637,6 +2744,7 @@ export function partializeComposerDraftStoreState(
       Object.keys(draft.modelSelectionByProvider).length > 0 || draft.activeProvider !== null;
     if (
       draft.prompt.length === 0 &&
+      !draft.queuedEditSource?.originals?.length &&
       attachments.length === 0 &&
       draft.files.length === 0 &&
       draft.terminalContexts.length === 0 &&
@@ -2653,6 +2761,10 @@ export function partializeComposerDraftStoreState(
       continue;
     }
     const persistedDraft: Types.DeepMutable<PersistedComposerThreadDraftState> = {
+      ...(draft.queueRestoreId ? { queueRestoreId: draft.queueRestoreId } : {}),
+      ...(draft.queuedEditSource
+        ? { queuedEditSource: copyQueuedEditSource(draft.queuedEditSource) }
+        : {}),
       prompt: draft.prompt,
       attachments,
       ...(draft.files.length > 0
@@ -2996,6 +3108,10 @@ function toHydratedThreadDraft(
   const hydratedImageIds = new Set(images.map((image) => image.id));
 
   return {
+    ...(persistedDraft.queueRestoreId ? { queueRestoreId: persistedDraft.queueRestoreId } : {}),
+    ...(persistedDraft.queuedEditSource
+      ? { queuedEditSource: persistedDraft.queuedEditSource }
+      : {}),
     prompt: ensureInlineContextReferences(persistedDraft.prompt, [
       ...(persistedDraft.reviewComments ?? []).map(reviewCommentContextReference),
       ...(persistedDraft.previewAnnotations ?? []).map(previewAnnotationContextReference),
@@ -3593,6 +3709,19 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
         },
+        setQueuedEditSource: (target, source) => {
+          const key = resolveComposerDraftKey(get(), target);
+          if (!key || !queuedRunEditThreadRef(key)) return;
+          set((state) => {
+            const existing = state.draftsByThreadKey[key] ?? createEmptyThreadDraft();
+            return {
+              draftsByThreadKey: {
+                ...state.draftsByThreadKey,
+                [key]: { ...existing, queuedEditSource: source },
+              },
+            };
+          });
+        },
         setPrompt: (threadRef, prompt) => {
           const current = get();
           const threadKey = resolveComposerDraftKey(current, threadRef);
@@ -3945,6 +4074,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 [threadKey]: {
                   ...existing,
                   images: insertInAddedOrder(existing.images, dedupedIncoming, options?.addition),
+                  ...(options?.persisted?.length && {
+                    persistedAttachments: [
+                      ...existing.persistedAttachments,
+                      ...options.persisted.filter(({ id }) => acceptedIds.includes(id)),
+                    ],
+                  }),
                 },
               },
             };
@@ -4916,6 +5051,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           composerDraftClearedKeys.add(threadKey);
           const nextDraft: ComposerThreadDraftState = {
             ...current,
+            queueRestoreId: undefined,
             ...composerDraftContent(createEmptyThreadDraft()),
           };
           set((state) => {
@@ -4961,6 +5097,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const nextDraft: ComposerThreadDraftState = {
               ...current,
+              queueRestoreId: undefined,
               prompt: ensureInlineContextReferences("", [
                 ...current.terminalContexts.map(terminalContextReference),
                 ...current.reviewComments.map(reviewCommentContextReference),
@@ -5003,13 +5140,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   parseScopedThreadKey(toKey)?.environmentId ??
                   null)
                 : to.environmentId;
+            const { queuedEditSource: _source, ...local } = source;
             const nextDestination = clearStaleFileUploadMetadata(
-              { ...destination, ...composerDraftContent(source), movedFromDraftKey: fromKey },
+              { ...destination, ...composerDraftContent(local), movedFromDraftKey: fromKey },
               destinationEnvironmentId,
             );
             // Moved images still use these blob URLs at the destination; do not revoke them.
             const nextSource: ComposerThreadDraftState = {
-              ...source,
+              ...local,
               ...composerDraftContent(createEmptyThreadDraft()),
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
@@ -5039,11 +5177,21 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
       merge: (persistedState, currentState) => {
         const normalizedPersisted =
           normalizeCurrentPersistedComposerDraftStoreState(persistedState);
+        const drafts = Object.entries(normalizedPersisted.draftsByThreadKey);
+        const restored = new Set(
+          drafts.flatMap(([, draft]) =>
+            !draft.queuedEditSource && draft.queueRestoreId ? [draft.queueRestoreId] : [],
+          ),
+        );
         const draftsByThreadKey = Object.fromEntries(
-          Object.entries(normalizedPersisted.draftsByThreadKey).map(([threadKey, draft]) => [
-            threadKey,
-            toHydratedThreadDraft(draft),
-          ]),
+          drafts
+            .filter(
+              ([, draft]) =>
+                !draft.queuedEditSource ||
+                !draft.queueRestoreId ||
+                !restored.has(draft.queueRestoreId),
+            )
+            .map(([threadKey, draft]) => [threadKey, toHydratedThreadDraft(draft)]),
         );
         const draftThreadsByThreadKey = Object.fromEntries(
           Object.entries(normalizedPersisted.draftThreadsByThreadKey).map(
@@ -5068,6 +5216,104 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
 composerDraftLoadedState = partializeComposerDraftStoreState(composerDraftStore.getState());
 
 export const useComposerDraftStore = composerDraftStore;
+
+export function anotherWindowHasDraft(target: ComposerThreadTarget) {
+  const current = composerDraftStore.getState();
+  const key = resolveComposerDraftKey(current, target);
+  if (!key || composerDraftHasUserContent(current.getComposerDraft(target))) return false;
+  try {
+    const saved = readStoredComposerDraftState()?.draftsByThreadKey[key];
+    return Boolean(saved && (saved.prompt || persistedComposerDraftHasUserContent(saved)));
+  } catch {
+    return false;
+  }
+}
+
+/** A second window can save a draft while the first is importing an edit's files.
+ * Compare again at the synchronous write, before the usual debounced save can win. */
+export function installIntoEmptyComposer(
+  target: ComposerThreadTarget,
+  install: () => boolean,
+  sourceTarget?: ComposerThreadTarget,
+) {
+  const before = composerDraftStore.getState();
+  const key = resolveComposerDraftKey(before, target);
+  const draft = before.getComposerDraft(target);
+  if (
+    !key ||
+    draft?.prompt ||
+    composerDraftHasUserContent(draft) ||
+    before.sendingDraftsByThreadKey[key] ||
+    countPreparingComposerImages(key) ||
+    hasPendingKeys(key) ||
+    restoring
+  )
+    return false;
+  const previous = composerDraftLastWrite;
+  let committed = false;
+  try {
+    const raw = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+    if (raw !== null && typeof raw !== "string") return false;
+    const state = readStoredComposerDraftState();
+    if (raw !== null && !state) return false;
+    const stored = state?.draftsByThreadKey[key];
+    if (stored && (stored.prompt || persistedComposerDraftHasUserContent(stored))) return false;
+    restoring = { text: raw, preparing: true };
+    if (!install()) return false;
+    const destination = composerDraftStore.getState().draftsByThreadKey[key];
+    const sourceKey = sourceTarget
+      ? resolveComposerDraftKey(before, sourceTarget)
+      : destination?.movedFromDraftKey;
+    if (sourceKey && before.draftsByThreadKey[sourceKey] && queuedRunEditThreadRef(sourceKey)) {
+      const baseline = previous?.local ?? composerDraftLoadedState;
+      if (
+        !Equal.equals(state?.draftsByThreadKey[sourceKey], baseline?.draftsByThreadKey[sourceKey])
+      )
+        return false;
+      if (!destination) return false;
+      const moved = partializeComposerDraftStoreState(
+        composerDraftStore.getState(),
+        baseline,
+        state,
+      ).draftsByThreadKey[key];
+      if (
+        !moved ||
+        destination.images.some(
+          (image) =>
+            !destination.persistedAttachments.some((item) => item.id === image.id && item.dataUrl),
+        )
+      )
+        return false;
+      const queueRestoreId = randomUUID();
+      restoring.backup = {
+        key: sourceKey,
+        draft: {
+          ...moved,
+          queueRestoreId,
+          queuedEditSource: { openedAt: "", removedAttachmentIds: [], detached: true },
+        },
+      };
+      // A pinned model can leave a metadata-only source after moving its content.
+      // Remove it in this write so later cleanup cannot delete the linked copy.
+      composerDraftStore.setState((current) => {
+        const { [sourceKey]: _source, ...drafts } = current.draftsByThreadKey;
+        return { draftsByThreadKey: { ...drafts, [key]: { ...destination, queueRestoreId } } };
+      });
+    }
+    restoring.preparing = false;
+    committed =
+      composerDebouncedStorage.flush() &&
+      composerDraftLastWrite !== previous &&
+      composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) === composerDraftLastWrite?.text;
+    return committed;
+  } catch {
+    return false;
+  } finally {
+    restoring = undefined;
+    if (!committed && composerDraftStore.getState() !== before)
+      composerDraftStore.setState(before, true);
+  }
+}
 
 export function subscribeComposerDraftModelReconciliation(input: {
   readonly registry: AtomRegistry.AtomRegistry;

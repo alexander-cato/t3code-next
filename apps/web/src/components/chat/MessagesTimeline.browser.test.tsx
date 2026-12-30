@@ -32,7 +32,7 @@ import {
 import { createPortal } from "react-dom";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { environmentThreadDetails } from "../../state/threads";
+import { environmentThreadDetails, sentMessageEditor } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { observeResize } from "~/lib/observeResize";
 import { findAssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
@@ -299,6 +299,72 @@ function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: strin
 const TASK_ID = ScheduledTaskId.make("task-1");
 const AUTOMATION_PROMPT = "Triage the inbox\n\nLabel every new issue and close duplicates.";
 
+it.each(["thread", "orchestrator:sample"])(
+  "edits the startup message in %s before there is a rewind point",
+  async (threadId) => {
+    const runId = RunId.make("starting");
+    const action = { kind: "amend", runId, view: {} as never } as const;
+    const onEditAndResend = vi.fn(async () => {});
+    const onRevertToTurnCount = vi.fn();
+    vi.spyOn(environmentThreadDetails, "stateAtom").mockReturnValue(
+      Atom.make({
+        data: Option.some({ runs: [{ id: runId, status: "starting" }], visibleTurnItems: [] }),
+      }) as never,
+    );
+    vi.spyOn(environmentThreadDetails, "editableMessagesAtom").mockReturnValue(
+      Atom.make({ "message-1": null }),
+    );
+    vi.spyOn(sentMessageEditor, "actionAtom").mockReturnValue(Atom.make(action));
+    await using screen = await renderElement(
+      <RegistryContext value={appAtomRegistry}>
+        <MessagesTimeline
+          {...baseProps()}
+          routeThreadKey={`${ENVIRONMENT_ID}:${threadId}`}
+          canOperateThread
+          isWorking
+          timelineEntries={[message("Find the sort order", { runId, inputIntent: "turn_start" })]}
+          onEditAndResend={onEditAndResend}
+          onRevertToTurnCount={onRevertToTurnCount}
+        />
+      </RegistryContext>,
+    );
+    const edit = screen.getByRole("button", { name: "Edit message" });
+    await edit.click();
+    const field = screen.getByRole("textbox", { name: "Edit message" });
+    await expect.element(field).toHaveValue("Find the sort order");
+    await field.fill("Discard me");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(field).not.toBeInTheDocument();
+    expect(onEditAndResend).not.toHaveBeenCalled();
+    await edit.click();
+    await expect.element(field).toHaveValue("Find the sort order");
+    await field.fill("Find the stable sort order");
+    await userEvent.keyboard("{Enter}");
+    expect(onEditAndResend).not.toHaveBeenCalled();
+    const dialog = page.getByRole("alertdialog");
+    await expect
+      .element(
+        dialog.getByText(
+          "Only the edited message will reach the provider. The turn will continue.",
+        ),
+      )
+      .toBeInTheDocument();
+    await dialog.getByRole("button", { name: "Save edit" }).click();
+    expect(onEditAndResend).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        action,
+        text: "Find the stable sort order",
+        edit: expect.objectContaining({
+          threadRef: { environmentId: ENVIRONMENT_ID, threadId },
+          active: expect.objectContaining({ id: runId }),
+          turnCount: null,
+        }),
+      }),
+    );
+    expect(onRevertToTurnCount).not.toHaveBeenCalled();
+  },
+);
+
 it("opens Edit on the first destination prompt and only offers a conversation rewind", async () => {
   const props = baseProps();
   const runs = ["failed", "destination", "later"].map((id) => RunId.make(id));
@@ -306,10 +372,19 @@ it("opens Edit on the first destination prompt and only offers a conversation re
   const onConfirm = vi.fn();
   const resend = vi.fn(async () => {});
   const finished = (ids: ReadonlyArray<RunId>) => ({
-    data: Option.some({ runs: ids.map((id, ordinal) => ({ id, ordinal, status: "completed" })) }),
+    data: Option.some({
+      visibleTurnItems: [],
+      runs: ids.map((id, ordinal) => ({ id, ordinal, status: "completed" })),
+    }),
   });
   const thread = Atom.make(finished(runs)).pipe(Atom.keepAlive);
   vi.spyOn(environmentThreadDetails, "stateAtom").mockReturnValue(thread as never);
+  vi.spyOn(environmentThreadDetails, "editableMessagesAtom").mockReturnValue(
+    Atom.make({ destination: 1 }),
+  );
+  vi.spyOn(sentMessageEditor, "actionAtom").mockReturnValue(
+    Atom.make({ kind: "replace", turnCount: 1, view: {} as never } as const),
+  );
   const capturedAt = DateTime.makeUnsafe(CREATED_AT);
   const projection = {
     checkpointScopes: [],
@@ -337,6 +412,7 @@ it("opens Edit on the first destination prompt and only offers a conversation re
         {...props}
         timelineEntries={entries}
         supportsConversationRollback
+        canOperateThread
         onEditAndResend={resend}
         availableRevertTurnCounts={new Map(runs.map((id, index) => [id, index + 1]))}
         onRevertToTurnCount={(turnCount, messageId) =>
@@ -358,7 +434,7 @@ it("opens Edit on the first destination prompt and only offers a conversation re
     </RegistryContext>,
   );
   await screen.getByText("destination", { exact: true }).click();
-  const editor = screen.getByRole("textbox", { name: "Edit and resend" });
+  const editor = screen.getByRole("textbox", { name: "Edit message" });
   await expect.element(editor).toHaveFocus();
   await editor.fill("/side investigate");
   await userEvent.keyboard("{Enter}");
@@ -382,10 +458,14 @@ it("opens Edit on the first destination prompt and only offers a conversation re
   await userEvent.keyboard("{Enter}");
   await dialog.getByRole("button", { name: "Edit and resend" }).click();
   expect(resend).toHaveBeenCalledExactlyOnceWith(
-    1,
-    MessageId.make("destination"),
-    atLimit,
-    runs[2],
+    expect.objectContaining({
+      action: expect.objectContaining({ kind: "replace", turnCount: 1 }),
+      edit: expect.objectContaining({
+        messageId: MessageId.make("destination"),
+        lastFinishedRunId: runs[2],
+      }),
+      text: atLimit,
+    }),
   );
   const edits = screen.getByRole("button", { name: "Edit from here" });
   await expect.element(edits.nth(1)).toBeEnabled();

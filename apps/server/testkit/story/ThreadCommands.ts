@@ -516,6 +516,8 @@ export const Thread = {
     indexOrRunId: number | RunId,
     input: {
       readonly text: string;
+      readonly expectedUpdatedAt?: () => string;
+      readonly reviewAsFollowUp?: true;
       readonly modelSelection?: ModelSelection;
       readonly attachments?: ReadonlyArray<ChatAttachment>;
     },
@@ -524,12 +526,22 @@ export const Thread = {
     label: `queued-run.edit (${String(indexOrRunId)})`,
     threadId,
     build: Effect.fn("Story.Thread.editQueued")(function* (ctx, tid) {
+      const projection = yield* projectionOf(ctx.orchestrator, tid);
       const runId = yield* orFail(
-        queuedRunId(yield* projectionOf(ctx.orchestrator, tid), indexOrRunId),
+        queuedRunId(projection, indexOrRunId),
         `Thread.editQueued: no queued run ${String(indexOrRunId)} on ${tid}`,
       );
+      const run = projection.runs.find((row) => row.id === runId);
+      const message = projection.messages.find((row) => row.id === run?.userMessageId);
       return {
         type: "queued-run.edit" as const,
+        ...(message
+          ? {
+              expectedUpdatedAt:
+                input.expectedUpdatedAt?.() ?? DateTime.formatIso(message.updatedAt),
+            }
+          : {}),
+        ...(input.reviewAsFollowUp ? { reviewAsFollowUp: true as const } : {}),
         commandId: ctx.nextCommandId("edit-queued"),
         threadId: tid,
         runId,

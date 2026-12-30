@@ -1,4 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  withReferencedScreenshots,
+  withoutRemovedScreenshots,
+} from "@t3tools/client-runtime/queued-run-edit";
 import { draftHoldsText } from "@t3tools/client-runtime/state/thread-rewind";
 import {
   ForwardCompatibleArray,
@@ -19,6 +23,7 @@ import {
   mergeSavedDraftAttachments,
   readSavedDrafts,
   UnreadableSavedDraft,
+  decodeSavedFile,
 } from "@t3tools/client-runtime/state/saved-drafts";
 import {
   collectComposerContextReferences,
@@ -32,17 +37,22 @@ import type { RefObject } from "react";
 import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { t3Platform } from "../platform/native.ts";
 import type { DraftAttachment } from "./composerAttachments.ts";
-import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
+import {
+  discardAttachmentFiles,
+  recoveredHostFile,
+  SavedDraftAttachment,
+} from "./attachmentCache.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 
 /**
  * apps/mobile's composer drafts: each composer's unsent text and the context records its mention
  * chips name, kept as a documents file so a draft survives leaving the thread, relaunching and the
- * OS purging the cache. Attachments stay in `composerAttachments.ts`, except a new chat's, which are
- * saved with its picks so the unsent thread reopens whole after a relaunch.
+ * OS purging the cache. Attachments stay in `composerAttachments.ts`, except those of a new chat and
+ * of a detached edit, which are saved with the draft so it reopens whole after a relaunch.
  */
 const DRAFTS_FILE = "composer-drafts.json";
+const UNREADABLE_DRAFTS_FILE = `${DRAFTS_FILE}.unreadable`;
 const SAVE_DELAY_MS = 300;
 
 const NewChat = Schema.Struct({
@@ -68,6 +78,12 @@ const NewChatPicks = Schema.Struct({
 export interface ComposerDraft {
   readonly newChat?: typeof NewChat.Type;
   readonly newChatFromCache?: true;
+  readonly queueSnapshot?:
+    | ((text: string) => {
+        readonly files: LiveFiles;
+        readonly records: readonly ComposerContextRecord[];
+      })
+    | undefined;
   readonly newChatPicks?: typeof NewChatPicks.Type;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
@@ -112,7 +128,38 @@ export function isEmptyComposerDraft(draft: ComposerDraft | undefined): boolean 
 const isEmptyDraft = (draft: ComposerDraft | undefined) =>
   draft === undefined || (draft.text.trim() === "" && draft.records.length === 0);
 
+const EditFiles = Schema.Struct({
+  environmentId: EnvironmentId,
+  attachments: Schema.Array(SavedDraftAttachment),
+});
+
+type LiveFiles = {
+  readonly environmentId: EnvironmentId;
+  readonly attachments: ReadonlyArray<DraftAttachment>;
+  readonly fromEdit?: true;
+};
+
+export const draftFilesAtom = Atom.make<Readonly<Record<string, LiveFiles>>>({}).pipe(
+  Atom.keepAlive,
+);
+
+export function setLiveDraftFiles(key: string, input: LiveFiles) {
+  const { [key]: previous, ...rest } = appAtomRegistry.get(draftFilesAtom);
+  const fromEdit = input.fromEdit || previous?.fromEdit || key.includes(QUEUED_EDIT_MARKER);
+  const files = fromEdit ? { ...input, fromEdit: true as const } : input;
+  appAtomRegistry.set(draftFilesAtom, files.attachments.length ? { ...rest, [key]: files } : rest);
+  if (
+    fromEdit ||
+    files.attachments.some((file) => file.hostFile) ||
+    previous?.attachments.some((file) => file.hostFile)
+  ) {
+    void load();
+    scheduleSave();
+  }
+}
+
 const SavedDraft = Schema.Struct({
+  editFiles: Schema.optionalKey(EditFiles),
   text: Schema.String,
   context: Schema.optional(OrchestrationMessageContext),
   newChat: Schema.optionalKey(NewChat),
@@ -129,6 +176,7 @@ const draftsDocument = <Draft extends Schema.Top>(draft: Draft) =>
             Schema.Struct({
               text: Schema.String,
               records: OrchestrationMessageContext.fields.records,
+              attachments: Schema.optionalKey(Schema.Array(SavedDraftAttachment)),
             }),
           ),
         ),
@@ -137,7 +185,7 @@ const draftsDocument = <Draft extends Schema.Top>(draft: Draft) =>
       unreadableDrafts: Schema.optionalKey(Schema.Array(UnreadableSavedDraft)),
     }),
   );
-const decodeDocument = Schema.decodeUnknownOption(draftsDocument(Schema.Unknown));
+const decodeDocument = Schema.decodeUnknownSync(draftsDocument(Schema.Unknown));
 const decodeDraft = Schema.decodeUnknownOption(SavedDraft);
 const encodeDocument = Schema.encodeUnknownSync(draftsDocument(SavedDraft));
 const decodeUnreadableFiles = Schema.decodeUnknownOption(
@@ -163,7 +211,36 @@ const unsentMessages = new Set<{
   readonly key: string;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
+  readonly attachments: ReadonlyArray<DraftAttachment>;
 }>();
+
+function cachedPick(path: string) {
+  const [folder, file, extra] = path.split("/");
+  return (
+    folder === "composer-attachments" &&
+    !!file &&
+    file !== "." &&
+    file !== ".." &&
+    !file.includes("\\") &&
+    extra === undefined
+  );
+}
+
+// A host upload can still carry transient picker paths. Retain only its host
+// binding alongside any local picks already copied to the composer cache. A thread
+// moved to another machine keeps the original binding, so its file stays visible.
+function durableDraftFiles(attachments: ReadonlyArray<DraftAttachment>) {
+  return attachments.flatMap<DraftAttachment>((file) => {
+    const { hostFile } = file;
+    if (!hostFile) {
+      return cachedPick(file.path)
+        ? [{ ...file, thumbnailPath: cachedPick(file.thumbnailPath) ? file.thumbnailPath : "" }]
+        : [];
+    }
+    const { environmentId, attachment } = hostFile;
+    return file.id === attachment.id ? [recoveredHostFile(environmentId, attachment)] : [];
+  });
+}
 
 // Drafts no composer can show. They are written back as they were read.
 let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
@@ -186,15 +263,51 @@ function mergeNewChatPicks(
 
 function load() {
   loading ??= readDocumentFileMovedFromCache(t3Platform(), DRAFTS_FILE)
-    .catch(() => undefined)
-    .then((raw) => {
-      const document = raw === undefined ? undefined : decodeDocument(raw);
+    .then((raw) =>
+      decodeSavedFile(raw, decodeDocument, (contents) => {
+        console.warn("[composer-drafts] set aside a drafts file this build cannot read");
+        return t3Platform().writeDocumentFile(UNREADABLE_DRAFTS_FILE, contents);
+      }),
+    )
+    .then((document) => {
       const saved: Record<string, ComposerDraft> = {};
-      if (document?._tag === "Some") {
-        const read = readSavedDrafts(document.value, decodeDraft);
+      const { drafts: current, failed: pending } = appAtomRegistry.get(state);
+      const files = { ...appAtomRegistry.get(draftFilesAtom) };
+      const failed = { ...pending };
+      if (document) {
+        const read = readSavedDrafts(document, decodeDraft);
         unreadableDrafts = read.unreadableDrafts;
+        for (const [key, queue] of Object.entries(document.failed ?? {})) {
+          failed[key] = [
+            ...queue.map(({ attachments, ...draft }) => ({
+              ...draft,
+              attachments: durableDraftFiles(attachments ?? []),
+            })),
+            ...(pending[key] ?? []),
+          ];
+        }
         for (const [key, draft] of read.drafts) {
           const records = draft.context?.records ?? [];
+          const edit = draft.editFiles;
+          if (edit && key.startsWith(`${edit.environmentId}:`) && edit.attachments.length) {
+            // A pending send is one message. Never join its file to typing that
+            // arrived before the cache, even if the saved message was file-only.
+            if (!key.includes(QUEUED_EDIT_MARKER) && (key in current || files[key])) {
+              const attachments = durableDraftFiles(edit.attachments);
+              if (attachments.length || !isEmptyDraft({ text: draft.text, records })) {
+                failed[key] = [...(failed[key] ?? []), { text: draft.text, records, attachments }];
+              }
+              continue;
+            }
+            files[key] = {
+              environmentId: edit.environmentId,
+              attachments: mergeSavedDraftAttachments(
+                files[key]?.attachments ?? [],
+                edit.attachments,
+              ),
+              fromEdit: true,
+            };
+          }
           const existing = saved[key];
           const newChat = existing?.newChat ?? draft.newChat;
           const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
@@ -206,25 +319,14 @@ function load() {
         }
       }
       // Edits made before the file was read win over what it holds.
-      const { drafts: current, failed: pending } = appAtomRegistry.get(state);
-      const failed = { ...pending };
-      if (document?._tag === "Some") {
-        for (const [key, queue] of Object.entries(document.value.failed ?? {})) {
-          failed[key] = [
-            ...queue.map((draft) => ({ ...draft, attachments: [] })),
-            ...(pending[key] ?? []),
-          ];
-        }
-      }
       const drafts = { ...saved, ...current };
-      // An edit of a queued message ends with the app, so the draft it left goes back to its
-      // thread's composer when that is empty and is dropped otherwise.
+      // After restart, a queue draft has no live version to compare with the host.
       for (const [key, draft] of Object.entries(saved)) {
         const marker = key.indexOf(QUEUED_EDIT_MARKER);
         if (marker === -1 || key in current) continue;
         delete drafts[key];
         const threadKey = key.slice(0, marker);
-        // Attachment chips with no record are the queued message's own, which stay with it.
+        // Legacy drafts may still contain a chip whose file was only in the live queue.
         const recordIds = new Set(draft.records.map((record) => record.contextId));
         const text = replaceComposerContextReferences(draft.text, (reference) =>
           (reference.kind === "file" || reference.kind === "image") &&
@@ -232,9 +334,26 @@ function load() {
             ? ""
             : reference.source,
         );
-        if (isEmptyComposerDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
+        // A detached host file must be authorized again before joining the ordinary draft.
+        if (
+          isEmptyComposerDraft(drafts[threadKey]) &&
+          !files[threadKey] &&
+          !files[key]?.attachments.some((file) => file.hostFile)
+        ) {
+          drafts[threadKey] = { ...draft, text };
+          if (files[key]) {
+            files[threadKey] = files[key];
+            delete files[key];
+          }
+        } else if (text.trim() || files[key]) drafts[key] = { ...draft, text };
       }
+      appAtomRegistry.set(draftFilesAtom, files);
       appAtomRegistry.set(state, { drafts, failed, ready: true });
+    })
+    .catch((error: unknown) => {
+      // A file that failed to read is not an empty composer. A later restore or flush can retry.
+      loading = undefined;
+      console.warn("[composer-drafts] could not load drafts", error);
     });
   return loading;
 }
@@ -246,7 +365,8 @@ function recordsForCache(draft: ComposerDraft) {
   const referenced = new Set(
     collectComposerContextReferences(draft.text).map((ref) => ref.contextId),
   );
-  return draft.records.filter((record) => !seen.has(record) || referenced.has(record.contextId));
+  const retained = new Set(withReferencedScreenshots(draft.records, referenced));
+  return draft.records.filter((record) => !seen.has(record) || retained.has(record));
 }
 
 function save() {
@@ -256,29 +376,74 @@ function save() {
     .then(load)
     .then(() => {
       const current = appAtomRegistry.get(state);
+      if (!current.ready) {
+        writeFailed = true;
+        return;
+      }
       // One draft over the limit would stop the save of all of them.
       const capped = (records: ReadonlyArray<ComposerContextRecord>) =>
         records.slice(0, COMPOSER_CONTEXT_MAX_RECORDS);
-      // Like the editor, retain text and mentions across launches, never transient file paths.
+      const withUnsent = { ...current.drafts };
+      const files = { ...appAtomRegistry.get(draftFilesAtom) };
+      const failures = { ...current.failed };
+      for (const [key, file] of Object.entries(files)) {
+        if (file.fromEdit || file.attachments.some((row) => row.hostFile))
+          withUnsent[key] ??= EMPTY_DRAFT;
+      }
+      // A pending host attachment belongs to its message. If another draft has
+      // appeared, preserve the pending message separately through a cold start.
+      for (const { key, text, records, attachments } of [...unsentMessages].reverse()) {
+        const durable = durableDraftFiles(attachments);
+        if (durable.some((file) => file.hostFile)) {
+          if (!isEmptyDraft(withUnsent[key]) || files[key]) {
+            failures[key] = [{ text, records, attachments }, ...(failures[key] ?? [])];
+            continue;
+          }
+          files[key] = {
+            environmentId: EnvironmentId.make(key.slice(0, key.indexOf(":"))),
+            attachments: durable,
+          };
+        }
+        withUnsent[key] = putAhead(withUnsent[key] ?? EMPTY_DRAFT, text, records);
+      }
       const failed = Object.fromEntries(
-        Object.entries(current.failed).flatMap(([key, queue]) => {
-          const saved = queue
-            .filter((draft) => !isEmptyDraft(draft))
-            .map(({ text, records }) => ({ text, records: capped(records) }));
+        Object.entries(failures).flatMap(([key, queue]) => {
+          const saved = queue.flatMap((draft) => {
+            const attachments = durableDraftFiles(draft.attachments);
+            if (isEmptyDraft(draft) && !attachments.length) return [];
+            return [
+              {
+                text: draft.text,
+                records: capped(draft.records),
+                ...(attachments.length ? { attachments } : {}),
+              },
+            ];
+          });
           return saved.length ? [[key, saved] as const] : [];
         }),
       );
-      const withUnsent = { ...current.drafts };
-      // Newest first, because each goes on top of the one before.
-      for (const { key, text, records } of [...unsentMessages].reverse()) {
-        withUnsent[key] = putAhead(withUnsent[key] ?? EMPTY_DRAFT, text, records);
-      }
       const drafts = Object.fromEntries(
         Object.entries(withUnsent).flatMap(([key, draft]) => {
-          const records = capped(recordsForCache(draft));
+          const snapshot = draft.queueSnapshot?.(draft.text);
+          const live = files[key];
+          const local =
+            live && (live.fromEdit || live.attachments.some((file) => file.hostFile))
+              ? {
+                  environmentId: live.environmentId,
+                  attachments: durableDraftFiles(live.attachments),
+                }
+              : undefined;
+          const records = capped([...recordsForCache(draft), ...(snapshot?.records ?? [])]);
+          const editFiles = snapshot?.files.attachments.length
+            ? {
+                environmentId: snapshot.files.environmentId,
+                attachments: [...snapshot.files.attachments, ...(local?.attachments ?? [])],
+              }
+            : local;
           if (
             draft.text.trim() === "" &&
             records.length === 0 &&
+            !editFiles &&
             !draft.newChatPicks?.attachments.length
           )
             return [];
@@ -287,6 +452,14 @@ function save() {
               key,
               {
                 text: draft.text,
+                ...(editFiles
+                  ? {
+                      editFiles: {
+                        environmentId: editFiles.environmentId,
+                        attachments: editFiles.attachments,
+                      },
+                    }
+                  : {}),
                 ...(draft.newChat ? { newChat: draft.newChat } : {}),
                 ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
                 ...(records.length > 0 ? { context: { version: 1 as const, records } } : {}),
@@ -422,12 +595,29 @@ export function composerDraftContext(
   text: string,
 ): ReadonlyArray<ComposerContextRecord> {
   const named = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
-  return readComposerDraft(key).records.filter((record) => named.has(record.contextId));
+  const draft = readComposerDraft(key);
+  const records = withReferencedScreenshots(draft.records, named);
+  // While editing a queue row, the host records join the text at Save.
+  if (draft.queueSnapshot) return records;
+  const files = appAtomRegistry.get(draftFilesAtom)[key]?.attachments;
+  return withoutRemovedScreenshots(
+    records.filter(
+      (record) =>
+        !("attachmentId" in record) || files?.some((file) => file.id === record.attachmentId),
+    ),
+  );
+}
+
+export function setQueuedFileSnapshot(key: string, queueSnapshot: ComposerDraft["queueSnapshot"]) {
+  update(key, (draft) => ({ ...draft, queueSnapshot }));
 }
 
 export function clearComposerDraft(key: string): void {
   // Each send needs a distinct snapshot even when a newer send has also emptied the editor.
-  update(key, ({ text: _text, records: _records, ...newChat }) => ({ ...EMPTY_DRAFT, ...newChat }));
+  update(key, ({ text: _text, records: _records, queueSnapshot: _queueSnapshot, ...newChat }) => ({
+    ...EMPTY_DRAFT,
+    ...newChat,
+  }));
 }
 
 export interface FailedDraft extends ComposerDraft {
@@ -469,8 +659,9 @@ export function keepUnsentMessage(
   key: string,
   text: string,
   records: ReadonlyArray<ComposerContextRecord>,
+  attachments: ReadonlyArray<DraftAttachment> = [],
 ): () => void {
-  const message = { key, text, records };
+  const message = { key, text, records, attachments };
   unsentMessages.add(message);
   scheduleSave();
   return () => {
@@ -540,6 +731,12 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
   appAtomRegistry.set(state, { ...current, drafts, failed });
   scheduleSave();
   await flushComposerDrafts();
+});
+
+// Nothing tells whose text the damaged copy holds, so removing any environment erases it.
+clearWhenEnvironmentRemoved(async () => {
+  await load();
+  await t3Platform().writeDocumentFile(UNREADABLE_DRAFTS_FILE, "");
 });
 
 function putAhead(
