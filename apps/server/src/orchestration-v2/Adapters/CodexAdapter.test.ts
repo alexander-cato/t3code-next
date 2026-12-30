@@ -1033,7 +1033,11 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   it.effect("offers an access request once, and closes it when nobody answers", () =>
     Effect.gen(function* () {
       const message = "Allow the agent to change a project's settings, once?";
-      const accessRequest = { action: "project-update", scopes: ["settings:write"], values: [] };
+      const accessRequest = {
+        action: "project-update",
+        scopes: ["settings:write"],
+        values: [{ field: "project", name: "Trail guide", value: "project:guide" }],
+      };
       let response: unknown;
       const { harness, thread } = yield* openCodexHarness({
         scenario: "access-request",
@@ -1053,6 +1057,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         },
       });
       const sessions = yield* McpProviderSessions.McpProviderSessions;
+      assert.isTrue(
+        yield* sessions.areApprovalRequestsShown(CODEX_DEFAULT_INSTANCE_ID, "one-time-access"),
+      );
       yield* sessions.recordApprovalRequest(harness.defaultThreadId, { message, accessRequest });
       const turn = yield* thread.startTurn("Add the script.");
       yield* turn.awaitRequest();

@@ -33,7 +33,6 @@ export const MessageCopyButton = memo(function MessageCopyButton({
   const { copyToClipboard, isCopied } = useCopyToClipboard<void>({
     onError: (error: Error) => showAnchoredCopyErrorToast(ref, error, m),
     timeout: ANCHORED_COPY_TOAST_TIMEOUT_MS,
-    ...(extraFlavors ? { extraFlavors } : {}),
   });
   const label = isCopied ? gt`Copied` : idleLabel;
 
@@ -42,7 +41,11 @@ export const MessageCopyButton = memo(function MessageCopyButton({
       render={
         <Button
           aria-label={label}
-          onClick={() => copyToClipboard(text)}
+          onClick={(event) =>
+            copyToClipboard(text, undefined, extraFlavors, {
+              ownerDocument: event.currentTarget.ownerDocument,
+            })
+          }
           ref={ref}
           type="button"
           size={size}

@@ -1,3 +1,4 @@
+import { ThreadApproval } from "./ChildThreadApprovals.tsx";
 import { environmentPresentations } from "../../state/environments.ts";
 import { questionKey, reconcileQuestionQueue } from "@t3tools/client-runtime/state/question-inbox";
 import { questionEmphasis } from "@t3tools/client-runtime/project-work";
@@ -75,7 +76,7 @@ export function NextActions({
   const theme = useTheme();
   const catchUp = useCatchUp(shell, previousVisit);
   const sources = useAtomValue(questionInbox.sources);
-  const { entries } = useAtomValue(questionInbox.queue);
+  const { entries } = useAtomValue(questionInbox.decisions);
   // Kept here, not in the panel, so closing Decisions does not lose the question being answered.
   const [position, setPosition] = useState<QueuePosition>({ keys: [], current: null });
   const queue = open
@@ -343,7 +344,7 @@ function DecisionQueue({
   const size = useTextRoles();
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const environments = useAtomValue(environmentPresentations.presentationsAtom);
-  const { entries, loading } = useAtomValue(questionInbox.queue);
+  const { entries, loading } = useAtomValue(questionInbox.decisions);
   const current = entries.find((entry) => entry.key === queue.current);
   const source = current?.source;
   const environment = source && environments.get(source.environmentId)?.entry.target.label;
@@ -390,7 +391,7 @@ function DecisionQueue({
         {entries.length > 1 ? (
           <>
             <HeaderButton
-              label={m(msg("Previous question"))}
+              label={m(msg("Previous decision"))}
               icon="chevron.left"
               onPress={() => move(-1)}
             />
@@ -409,7 +410,18 @@ function DecisionQueue({
       <Divider color={theme.borderSubtle} />
       {current ? (
         <MoreBelowScrollView key={current.key}>
-          <QuestionAnswer threadRef={current.ref} request={current.request} bare />
+          {"approval" in current ? (
+            <ThreadApproval
+              heading={false}
+              entry={{
+                thread: current.ref,
+                title: current.source.title,
+                approval: current.approval,
+              }}
+            />
+          ) : (
+            <QuestionAnswer threadRef={current.ref} request={current.request} bare />
+          )}
         </MoreBelowScrollView>
       ) : (
         <Text
@@ -417,7 +429,7 @@ function DecisionQueue({
           color={theme.muted}
           layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12 }}
         >
-          {loading ? m(msg("Loading…")) : m(msg("No pending questions."))}
+          {loading ? m(msg("Loading…")) : m(msg("No pending decisions."))}
         </Text>
       )}
     </QuestionPanel>

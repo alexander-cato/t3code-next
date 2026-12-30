@@ -20,6 +20,7 @@ import { usePendingUserInputDraft } from "../chat/usePendingThreadRequests";
 import { questionInbox } from "../../state/questionInbox";
 import { Kbd } from "../ui/kbd";
 import { restoreComposerActivityFocusOnRemoval } from "../chat/ComposerActivity";
+import { InboxAccessRequest } from "../chat/ChildThreadApprovals";
 import { ComposerBanner } from "../chat/ComposerBanner";
 import ChatMarkdown, { type MarkdownPreviewHost } from "../ChatMarkdown";
 import { Button } from "../ui/button";
@@ -351,18 +352,27 @@ export function QuestionAnswer({
 
 export function InboxAnswers({ thread }: { thread: EnvironmentThreadShell }) {
   const rows = useAtomValue(orchestratorRequestRowsAtom(thread));
-  return rows.map(({ source, questions }) =>
-    questions.map((request) => (
-      <div
-        key={JSON.stringify([source.environmentId, source.id, request.requestId])}
-        className="px-2 pb-3"
-      >
-        {source.id !== thread.id && <p className="text-xs text-muted-foreground">{source.title}</p>}
-        <QuestionAnswer
-          threadRef={scopeThreadRef(source.environmentId, source.id)}
-          request={request}
-        />
-      </div>
-    )),
-  );
+  return rows.map(({ source, questions, approvals }) => {
+    const ref = scopeThreadRef(source.environmentId, source.id);
+    return [
+      ...approvals
+        .filter((approval) => approval.accessRequest)
+        .map((approval) => (
+          <div key={questionKey(ref, approval)} className="min-w-0 px-2 pb-3">
+            <InboxAccessRequest
+              entry={{ thread: ref, title: source.title, approval }}
+              heading={source.id !== thread.id}
+            />
+          </div>
+        )),
+      ...questions.map((request) => (
+        <div key={questionKey(ref, request)} className="px-2 pb-3">
+          {source.id !== thread.id && (
+            <p className="text-xs text-muted-foreground">{source.title}</p>
+          )}
+          <QuestionAnswer threadRef={ref} request={request} />
+        </div>
+      )),
+    ];
+  });
 }

@@ -6,6 +6,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  ProviderSessionId,
   RunAttemptId,
   RunId,
   RuntimeRequestId,
@@ -1240,6 +1241,74 @@ it("finds a streaming reply's text without rescanning the thread on each delta",
     expect(registry.get(textAtom)).toBe(text);
     expect(itemReads).toBeLessThanOrEqual(2);
   }
+  registry.dispose();
+});
+
+it("holds MCP decisions until the matching item arrives, in either delivery order", () => {
+  const registry = AtomRegistry.make();
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  const state = (
+    runtimeRequests: OrchestrationV2ThreadProjection["runtimeRequests"],
+    turnItems: OrchestrationV2ThreadProjection["turnItems"],
+  ) =>
+    AsyncResult.success({
+      ...EMPTY_ENVIRONMENT_THREAD_STATE,
+      data: Option.some({ ...v2Projection, runtimeRequests, turnItems }),
+    });
+  const request = {
+    ...questionRequest("pending"),
+    kind: "mcp-elicitation" as const,
+    responseCapability: {
+      type: "live" as const,
+      providerSessionId: ProviderSessionId.make("session"),
+    },
+  };
+  const provider = {
+    ...assistant,
+    type: "approval_request" as const,
+    requestId: request.id,
+    requestKind: request.kind,
+    prompt: "Share the report?",
+    options: [{ decision: "accept" as const, label: "Share" }],
+  };
+  const permission = {
+    ...provider,
+    accessRequest: {
+      action: "thread-send",
+      scopes: [],
+      values: [{ field: "message", value: "Check the map." }],
+    },
+  };
+  const requests = [request];
+  const stateAtom = Atom.make(state(requests, []));
+  const pending = createEnvironmentThreadDetailAtoms(() => stateAtom).pendingRequestsAtom(ref);
+  registry.mount(pending);
+  const approvals = () => registry.get(pending)?.approvals;
+  expect(approvals()).toMatchObject([
+    { requestId: request.id, responseCapability: "loading", options: [] },
+  ]);
+  registry.set(
+    stateAtom,
+    state(requests, [{ ...permission, requestId: RuntimeRequestId.make("unrelated") }]),
+  );
+  expect(approvals()).toMatchObject([{ responseCapability: "loading", options: [] }]);
+  registry.set(stateAtom, state(requests, [permission]));
+  expect(approvals()).toMatchObject([
+    { responseCapability: "live", accessRequest: permission.accessRequest },
+  ]);
+
+  registry.set(stateAtom, state([], [provider]));
+  expect(approvals()).toEqual([]);
+  registry.set(stateAtom, state(requests, [provider]));
+  expect(approvals()).toMatchObject([{ responseCapability: "live", options: provider.options }]);
+  expect(approvals()?.[0]?.accessRequest).toBeUndefined();
+
+  registry.set(stateAtom, state(requests, []));
+  expect(approvals()).toMatchObject([{ responseCapability: "loading" }]);
+  const resolved = [{ ...request, status: "resolved" as const, resolvedAt: later }];
+  registry.set(stateAtom, state(resolved, []));
+  registry.set(stateAtom, state(resolved, [permission]));
+  expect(approvals()).toEqual([]);
   registry.dispose();
 });
 

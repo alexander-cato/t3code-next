@@ -1,3 +1,4 @@
+import { ThreadApproval } from "./ChildThreadApprovals";
 import { useProjects } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { questionKey, reconcileQuestionQueue } from "@t3tools/client-runtime/state/question-inbox";
@@ -57,7 +58,7 @@ export function NextActions({
   const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
   const decisions = pending?.userInputs.filter((request) => request.decisionCard);
   const sources = useAtomValue(questionInbox.sources);
-  const { entries } = useAtomValue(questionInbox.queue);
+  const { entries } = useAtomValue(questionInbox.decisions);
   // Kept here, not in the panel, so closing Decisions does not lose the question being answered.
   const [position, setPosition] = useState<QueuePosition>({ keys: [], current: null });
   const queue = open
@@ -263,7 +264,7 @@ function DecisionQueue({
   const gt = useGT();
   const projects = useProjects();
   const { environments } = useEnvironments();
-  const { entries, loading } = useAtomValue(questionInbox.queue);
+  const { entries, loading } = useAtomValue(questionInbox.decisions);
   const current = entries.find((entry) => entry.key === queue.current);
   const source = current?.source;
   const environment = environments.find(
@@ -299,7 +300,7 @@ function DecisionQueue({
           <>
             <ControlPill
               className="bg-transparent"
-              accessibilityLabel={gt`Previous question`}
+              accessibilityLabel={gt`Previous decision`}
               icon="chevron.left"
               onPress={() => move(-1)}
             />
@@ -323,16 +324,27 @@ function DecisionQueue({
       </View>
       {current ? (
         <MoreBelowScrollView key={current.key}>
-          <QuestionAnswer
-            threadRef={current.ref}
-            request={current.request}
-            onInputFocusChange={onInputFocusChange}
-            bare
-          />
+          {"approval" in current ? (
+            <ThreadApproval
+              heading={false}
+              entry={{
+                thread: current.ref,
+                title: current.source.title,
+                approval: current.approval,
+              }}
+            />
+          ) : (
+            <QuestionAnswer
+              threadRef={current.ref}
+              request={current.request}
+              onInputFocusChange={onInputFocusChange}
+              bare
+            />
+          )}
         </MoreBelowScrollView>
       ) : (
         <AppText className="px-4 py-3 text-sm text-foreground-muted">
-          {loading ? gt`Loading…` : gt`No pending questions.`}
+          {loading ? gt`Loading…` : gt`No pending decisions.`}
         </AppText>
       )}
     </View>
