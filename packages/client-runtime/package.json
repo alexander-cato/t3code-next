@@ -365,6 +365,7 @@
     "./thread-state-copy": "./src/threadStateCopy.ts",
     "./project-work": "./src/projectWork.ts",
     "./state/virtual-machines": "./src/state/virtualMachines.ts",
+    "./state/virtual-machines-copy": "./src/state/virtualMachinesCopy.ts",
     "./state/computer-use": "./src/state/computerUse.ts",
     "./state/orchestrators": "./src/state/orchestrators.ts"
   },

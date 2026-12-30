@@ -65,7 +65,10 @@ export function threadDevicesMenuItems(
               title: running
                 ? resolve(msg`Open ${{ name: machine.name }}`)
                 : resolve(msg`Start ${{ name: machine.name }}`),
-              subtitle: resolve(msg("macOS virtual machine")),
+              subtitle:
+                virtualMachines.lumeRefused && !running
+                  ? resolve(msg("Lume refused Cua's request. Updating Cua Spaces may fix it."))
+                  : resolve(msg("macOS virtual machine")),
               icon: "desktopcomputer" as const,
               disabled: !input.canOpenVirtualMachines,
               deviceKey: virtualMachinePreviewKey(machine.name),

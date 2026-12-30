@@ -116,6 +116,12 @@ won't delete it automatically. Choose **Keep VM** to go on using it. Neither
 action deletes files. If CCode can't confirm that the files are gone, **Remove
 record** changes nothing and tells you why.
 
+If CCode says **Lume refused Cua's request**, it can't start or create VMs. Newer
+Lume versions need a sign-in token that older Cua Spaces versions don't send.
+Update Cua Spaces on the Mac that runs the VMs, which may fix it, then try again.
+The message goes away once Lume accepts Cua, without restarting CCode. This can
+take a few minutes.
+
 The panel distinguishes VMs managed by this environment, VMs you adopted from
 Lume, and VMs discovered in Lume. For discoveries, Lume can report the storage
 location and allocated disk space, but generally cannot tell CCode what created

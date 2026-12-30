@@ -14638,6 +14638,7 @@
   "a7c449875a6b6cfb": "Nouvelle tentative",
   "c32a91cc31751eeb": "Relancé pour réorienter",
   "512b9b5604508e81": "Reprise après une erreur du fournisseur",
+  "28bc81e33148849f": "Lume a refusé la requête de Cua. CCode ne peut donc ni démarrer ni créer de VM macOS. Les versions récentes de Lume exigent un jeton de connexion que les anciennes versions de Cua Spaces n'envoient pas. Mettez à jour Cua Spaces sur l'ordinateur qui exécute les VM, ce qui peut résoudre le problème, puis réessayez.",
   "3c22944378fea57c": "Tours des dernières 24 heures",
   "7c566d9063cccacc": ["Tours des dernières 24 heures · ", ["environment"]],
   "14d8e8ca5150c1f1": "Regrouper les tours par",

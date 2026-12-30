@@ -182,8 +182,12 @@ const Configuration = Schema.Struct({ enabled: Schema.Boolean });
 const encodeConfiguration = Schema.encodeEffect(Schema.fromJsonString(Configuration));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
+const isLumeRefusal = (output: string) =>
+  /lume API 401\b/i.test(NodeUtil.stripVTControlCharacters(output));
+
 const commandFailure = (output: string): NonNullable<VirtualMachineError["failure"]> => {
   const text = NodeUtil.stripVTControlCharacters(output.slice(-64_000));
+  if (isLumeRefusal(text)) return "local-service";
   if (/cua-netgw.{0,150}(?:not available|not found|missing)/i.test(text)) return "network-gateway";
   if (
     /no space left on device|not enough (?:free )?(?:disk |storage )?space|insufficient (?:disk |free )?space|ENOSPC/i.test(
@@ -711,6 +715,12 @@ const make = Effect.gen(function* () {
     if (next !== previous) yield* PubSub.publish(changes, next);
     return next;
   });
+  const withLumeRefusal = (value: VirtualMachineState, refused: boolean): VirtualMachineState => {
+    if ((value.lumeRefused ?? false) === refused) return value;
+    const { lumeRefused: _previous, ...rest } = value;
+    return refused ? { ...rest, lumeRefused: true } : rest;
+  };
+  const setLumeRefused = (refused: boolean) => publish((value) => withLumeRefusal(value, refused));
 
   const childEnvironment = Effect.fn("VirtualMachineService.childEnvironment")(
     function* () {
@@ -733,10 +743,13 @@ const make = Effect.gen(function* () {
     cause: ProcessRunner.ProcessRunError | ProcessRunner.ProcessRunOutput,
   ) {
     const result = "stdout" in cause ? cause : undefined;
+    const text = result
+      ? `${result.stderr.slice(-32_000)}\n${result.stdout.slice(-32_000)}`
+      : undefined;
     const failure = result
       ? result.timedOut
         ? "timeout"
-        : commandFailure(`${result.stderr.slice(-32_000)}\n${result.stdout.slice(-32_000)}`)
+        : commandFailure(text ?? "")
       : isProcessTimeoutError(cause)
         ? "timeout"
         : isProcessSpawnError(cause)
@@ -766,12 +779,15 @@ const make = Effect.gen(function* () {
             : args[0] === "delete"
               ? "lume delete"
               : "cua";
+    const lumeRefused = text !== undefined && isLumeRefusal(text);
+    if (lumeRefused) yield* setLumeRefused(true);
     const diagnosticId = `vm-${(yield* random.uuidV4().pipe(Effect.orDie)).replaceAll("-", "").slice(0, 12)}`;
     const details = {
       operation,
       reason: "command-failed" as const,
       command,
       failure,
+      ...(lumeRefused ? { lumeRefused } : {}),
       exitCode: result?.code ?? undefined,
       diagnosticId,
     };
@@ -960,6 +976,37 @@ const make = Effect.gen(function* () {
         adopted.has(name) ? { name, status, adopted: true } : { name, status },
       );
   });
+  /**
+   * Whether Lume turns Cua away. `cua sandbox ls` hides that and repeats each VM's last known
+   * status, so this asks about one VM. Any other failure proves nothing and counts as no.
+   */
+  const lumeRefuses = (name: string) =>
+    run("check", ["sandbox", "info", `local:${name}`], {
+      allowFailure: true,
+      timeout: "15 seconds",
+    }).pipe(
+      Effect.map(
+        (result) => result.code !== 0 && isLumeRefusal(`${result.stderr}\n${result.stdout}`),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+  /** Fails before anything changes: a copy made now could not be opened. */
+  const requireLumeAccess = Effect.fn("VirtualMachineService.requireLumeAccess")(function* (
+    operation: string,
+    name: string | undefined,
+  ) {
+    if (name === undefined) return;
+    const refused = yield* lumeRefuses(name);
+    yield* setLumeRefused(refused);
+    if (refused)
+      return yield* new VirtualMachineError({
+        operation,
+        reason: "command-failed",
+        command: "cua sandbox info",
+        failure: "local-service",
+        lumeRefused: true,
+      });
+  });
   const list = Effect.fn("VirtualMachineService.list")(function* (withExternal = false) {
     const request = ++inventoryRequest;
     let revision = inventoryRevision;
@@ -983,9 +1030,17 @@ const make = Effect.gen(function* () {
         : { ...value, available, unavailableReason },
     );
     if (!before.enabled || !available) return before;
-    const [machines, snapshot] = yield* Effect.all(
+    const [{ machines, refused }, snapshot] = yield* Effect.all(
       [
-        managedMachines(),
+        managedMachines().pipe(
+          // Without a listing nothing is known, so an earlier refusal no longer stands.
+          Effect.tapError((error) => (error.lumeRefused ? Effect.void : setLumeRefused(false))),
+          Effect.flatMap((machines) =>
+            withExternal && machines[0]
+              ? Effect.map(lumeRefuses(machines[0].name), (refused) => ({ machines, refused }))
+              : Effect.succeed({ machines, refused: false }),
+          ),
+        ),
         // A failed Lume refresh must not hide CCode's own VMs or offer stale external actions.
         withExternal ? loadLumeInventory().pipe(Effect.option) : Effect.succeedNone,
       ],
@@ -1054,6 +1109,7 @@ const make = Effect.gen(function* () {
         ) {
           next = { ...value, external, inventory: details, policies: saved };
         }
+        next = withLumeRefusal(next, refused);
       }
       if (request < publishedInventoryRequest) return next;
       publishedInventoryRequest = request;
@@ -1740,7 +1796,8 @@ const make = Effect.gen(function* () {
   const adoptMachine = Effect.fn("VirtualMachineService.adopt")(function* (name: string) {
     yield* requireEnabled();
     yield* requireAdoptedRegistry;
-    if ((yield* list()).machines.some((machine) => machine.name === name)) return yield* list(true);
+    const { machines: managed } = yield* list();
+    if (managed.some((machine) => machine.name === name)) return yield* list(true);
     const [machines, owned] = yield* Effect.all([lumeMachines(), cuaOwned], { concurrency: 2 });
     const candidates = machines.filter((machine) => machineKey(machine.name) === machineKey(name));
     const source =
@@ -1757,6 +1814,7 @@ const make = Effect.gen(function* () {
       if (!disk || [disk.identity, disk.legacyIdentity].includes(temporary.identity))
         return yield* new VirtualMachineError({ operation: "adopt", reason: "protected" });
     }
+    yield* requireLumeAccess("adopt", managed[0]?.name);
     const vmm = cuaVmm(name);
     const tokenPath = path.join(vmm, "setup", "env-token");
     // The guest service reads its token at boot. A guest CCode suspended still holds the old one.
@@ -2174,6 +2232,7 @@ const make = Effect.gen(function* () {
       hosts?.some((entry) => machineKey(entry.name) === key)
     )
       return yield* new VirtualMachineError({ operation: "create", reason: "already-exists" });
+    yield* requireLumeAccess("create", current.machines[0]?.name);
     const startedAt = yield* Clock.currentTimeMillis;
     // A VM adopted under this name was deleted outside CCode; the new one is CCode's to delete.
     if (adopted.delete(input.name))
@@ -2247,7 +2306,12 @@ const make = Effect.gen(function* () {
           ...value,
           operations: value.operations.map((operation) =>
             operation.name === input.name
-              ? { ...operation, status: "failed", error: error.message }
+              ? {
+                  ...operation,
+                  status: "failed",
+                  error: error.message,
+                  ...(error.lumeRefused ? { lumeRefused: true } : {}),
+                }
               : operation,
           ),
         })),
@@ -2327,7 +2391,10 @@ const make = Effect.gen(function* () {
       withSlotHolders(
         run("start", ["sandbox", "resume", `local:${input.name}`], { timeout: "5 minutes" }),
       ),
-    ).pipe(Effect.ensuring(Effect.sync(() => guestSettings.delete(input.name))));
+    ).pipe(
+      Effect.tap(() => setLumeRefused(false)),
+      Effect.ensuring(Effect.sync(() => guestSettings.delete(input.name))),
+    );
     // Resume takes seconds even for a running guest, so a guest listed as running tries its
     // desktop first. The listing can be stale after a host restart; resume settles it then.
     const listedRunning = machine.status === "running" || machine.status === "ready";
@@ -2618,8 +2685,12 @@ const make = Effect.gen(function* () {
       idleSince.clear();
       return;
     }
-    // Saved identities are updated by a full listing, so do not wait for a client to ask for one.
-    if (policies.length > 0 && publishedExternalRequest === 0)
+    // Only a full listing updates saved identities or notices that Lume accepts Cua again, so do
+    // not wait for a client to ask for one.
+    if (
+      (policies.length > 0 && publishedExternalRequest === 0) ||
+      (yield* Ref.get(state)).lumeRefused
+    )
       yield* list(true).pipe(Effect.ignore);
     const now = yield* Clock.currentTimeMillis;
     for (const policy of policies) {
@@ -2737,6 +2808,9 @@ const make = Effect.gen(function* () {
                 operation: "open",
                 reason: "inventory-changed",
               });
+            // A failed start would discard the release and leave this VM kept for good.
+            if (!input.renew && verified.lease.releasedState !== undefined)
+              yield* requireLumeAccess("open", input.name);
             if (!input.renew)
               yield* updateLease(input.name, ({ releasedState: _previous, ...lease }) => lease);
           }

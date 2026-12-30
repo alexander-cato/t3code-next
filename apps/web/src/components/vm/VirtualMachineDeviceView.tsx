@@ -15,10 +15,11 @@ import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
+import { useEnvironmentQuery } from "~/state/query";
 import { usePreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import {
+  formatVirtualMachineError,
   virtualMachineEnvironment as vm,
   useVirtualMachinesSupported,
 } from "~/state/virtualMachines";
@@ -87,7 +88,7 @@ export function VirtualMachineDeviceView({
         toastManager.add({
           type: "error",
           title: gt`Could not confirm ${{ name }} disconnected`,
-          description: gt`The view is closed, but VM control may still be connected on the server. ${{ error: formatEnvironmentQueryError(result.cause, m) }}`,
+          description: gt`The view is closed, but VM control may still be connected on the server. ${{ error: formatVirtualMachineError(result.cause, m) }}`,
         });
     });
   const [viewer, setViewer] = useState<HeldViewer | null>(null);
@@ -181,7 +182,7 @@ export function VirtualMachineDeviceView({
         return false;
       }
       if (result._tag === "Failure") {
-        setError(formatEnvironmentQueryError(result.cause, m));
+        setError(formatVirtualMachineError(result.cause, m));
         return false;
       }
       if (result.value.expiresInMs <= 0) {
@@ -196,7 +197,7 @@ export function VirtualMachineDeviceView({
       if (state?.operations.some((entry) => entry.name === name && entry.status === "failed")) {
         const dismissed = await dismiss({ environmentId, input: { name } });
         if (mounted.current && request === generation.current && dismissed._tag === "Failure")
-          setError(formatEnvironmentQueryError(dismissed.cause, m));
+          setError(formatVirtualMachineError(dismissed.cause, m));
       }
       return true;
     };
@@ -273,7 +274,7 @@ export function VirtualMachineDeviceView({
   const refresh = useEffectEvent(() => {
     void list({ environmentId, input: {} }).then((result) => {
       if (!mounted.current) return;
-      if (result._tag === "Failure") setError(formatEnvironmentQueryError(result.cause, m));
+      if (result._tag === "Failure") setError(formatVirtualMachineError(result.cause, m));
       else
         setMissingFromInventory(
           !result.value.machines.some((entry) => entry.name === name) &&
@@ -322,7 +323,7 @@ export function VirtualMachineDeviceView({
     const result = await stop({ environmentId, input: { name } });
     if (!mounted.current) return;
     setBusy(false);
-    if (result._tag === "Failure") setError(formatEnvironmentQueryError(result.cause, m));
+    if (result._tag === "Failure") setError(formatVirtualMachineError(result.cause, m));
     else {
       useRightPanelStore.getState().releaseVirtualMachineTabs(environmentId, name);
       closeFloating();
@@ -355,7 +356,7 @@ export function VirtualMachineDeviceView({
       toastManager.add({
         type: "error",
         title: gt`Could not save screenshot`,
-        description: formatEnvironmentQueryError(result.cause, m),
+        description: formatVirtualMachineError(result.cause, m),
       });
       return;
     }

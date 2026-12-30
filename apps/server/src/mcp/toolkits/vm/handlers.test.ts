@@ -406,6 +406,7 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
         open: ["native-tile"],
         guests: { "native-tile": guest },
         openInOtherThreads: { "native-tile": 2 },
+        problem: expect.stringContaining("Ask the user to update Cua Spaces"),
         needsAttention: [{ name: "deleted-copy", reason: expect.stringContaining("Lume") }],
         host: hostInventory,
       },
@@ -498,6 +499,7 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
           Effect.sync(() => void calls.push(`remove ${name} for ${options?.forThread}`)),
         list: Effect.succeed({
           ...vmState,
+          lumeRefused: true,
           sessions: [
             ...vmState.sessions,
             { name: "native-tile", threadId: ThreadId.make("parent") },

@@ -711,6 +711,8 @@ export const DeviceToolListResult = Schema.Struct({
       enabled: VirtualMachineState.fields.enabled,
       available: VirtualMachineState.fields.available,
       unavailableReason: VirtualMachineState.fields.unavailableReason,
+      /** Present only while no VM can be opened or created, with what the user can do. */
+      problem: Schema.optional(Schema.String),
       machines: VirtualMachineState.fields.machines,
       operations: VirtualMachineState.fields.operations,
       open: Schema.Array(VirtualMachineName),

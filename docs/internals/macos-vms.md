@@ -147,6 +147,15 @@ These are Cua's private formats, checked against Cua 0.24.1, so a Cua update
 that changes them breaks this path at `device_open` and nothing else.
 `cua sandbox rm` deletes the clone, its folder, and its record.
 
+Newer Lume versions answer a request without a sign-in token with a 401, and
+older Cua versions send none. `cua sandbox ls` hides this: it exits 0 and repeats
+each VM's last known status. So a full listing also runs `cua sandbox info` for one
+VM, and only its 401 counts as a refusal. Any other failure proves nothing. The same
+check runs before a create, an adoption, or a start that would discard a release,
+because Cua would fail only after CCode had changed something. With no VM in
+Cua's list there is nothing to ask about, so the first create reports the refusal
+itself. CCode never reads Lume's token or passes one on.
+
 Cua's own VMs sit behind its network gateway, which forwards guest ports to
 127.0.0.1. A clone made this way stays on Lume's NAT, and Cua reaches its guest
 service at the guest's 192.168.64.x address. macOS lets an app reach that
