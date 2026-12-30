@@ -4,6 +4,7 @@ import type {
   OrchestrationV2RuntimeRequest,
   OrchestrationV2UserInputQuestion,
 } from "@t3tools/contracts/orchestrationV2";
+import { ACCESS_HIDDEN_CHARACTER, hasAccessEscape } from "@t3tools/contracts/providerPolicy";
 import type {
   ProviderApprovalAccessRequest,
   ProviderApprovalFullAccessOverride,
@@ -87,7 +88,7 @@ export interface ThreadPendingApproval {
   /** Set when CCode asks to let one call exceed its chat's access; `detail` is the same in English. */
   readonly accessRequest?: ProviderApprovalAccessRequest;
   readonly options?: ReadonlyArray<ProviderApprovalOption>;
-  readonly responseCapability: "live" | "not_resumable";
+  readonly responseCapability: "live" | "loading" | "not_resumable";
   readonly supportsFeedback?: boolean;
 }
 
@@ -99,7 +100,7 @@ export interface ApprovalTextPart {
 
 // Control, format, separator and ignorable characters draw as nothing or as a blank box, and some
 // reorder the text beside them. A line feed and a tab draw as themselves and are not in the set.
-const UNDRAWN = /[\0-\x08\x0B-\x1F\x7F-\x9F\p{Zl}\p{Zp}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+const UNDRAWN = new RegExp(ACCESS_HIDDEN_CHARACTER.source, "gu");
 const UNDRAWN_NAMES: Readonly<Record<string, string>> = {
   "\r": "\\r",
   "\b": "\\b",
@@ -141,12 +142,12 @@ function codePointBefore(text: string, end: number): number {
  * emoji, or a presentation selector directly after an emoji or in a keycap. It reads at most two
  * code points before the character and one after it.
  */
-function isInsideEmoji(text: string, index: number, codePoint: number): boolean {
+function isInsideEmoji(text: string, index: number, codePoint: number, end = index + 1): boolean {
   if (codePoint !== JOINER && codePoint !== EMOJI_SELECTOR && codePoint !== TEXT_SELECTOR) {
     return false;
   }
   const before = codePointBefore(text, index);
-  const after = text.codePointAt(index + 1) ?? -1;
+  const after = text.codePointAt(end) ?? -1;
   if (codePoint !== JOINER) {
     return (
       isPicture(before) ||
@@ -380,44 +381,38 @@ export function pushHooksApprovalRows(
   ];
 }
 
+export const APPROVAL_DETAILS_LOADING = msg("Loading permission details…");
 export const ACCESS_REQUEST_LABEL = msg("One-time permission");
 const ACCESS_REQUEST_NOTE = msg(
-  "This allows one call with exactly these values. The chat's access stays the same.",
+  "Allow once permits only this action with these values. The requesting chat keeps its current access.",
 );
 const ACCESS_REQUEST_DENIED_NOTE = msg(
   "This connection does not have the permissions this change needs, so it can only decline.",
 );
 
 const ACCESS_REQUEST_QUESTIONS: Readonly<Record<string, string>> = {
-  "project-create": msg("Allow the agent to add a project, once?"),
-  "project-update": msg("Allow the agent to change a project's settings, once?"),
-  "project-delete": msg("Allow the agent to delete a project, once?"),
-  "project-clone": msg("Allow the agent to clone a repository, once?"),
-  "preferences-update": msg("Allow the agent to change this environment's preferences, once?"),
-  "theme-set": msg("Allow the agent to change the app theme, once?"),
-  "scheduled-task-run": msg("Allow the agent to run a scheduled task now, once?"),
-  "thread-send": msg("Allow the agent to send a message to a chat with broader access, once?"),
-  "thread-interrupt": msg("Allow the agent to stop work in a chat with broader access, once?"),
-  "thread-change": msg("Allow the agent to change a chat with broader access, once?"),
-  "pull-request-link": msg(
-    "Allow the agent to link pull requests to a chat with broader access, once?",
-  ),
-  "pull-request-unlink": msg(
-    "Allow the agent to remove pull request links from a chat with broader access, once?",
-  ),
-  "pull-request-unwatch": msg(
-    "Allow the agent to stop a chat with broader access from watching a pull request, once?",
-  ),
-  "issue-link": msg("Allow the agent to link an issue to a chat with broader access, once?"),
-  "issue-unlink": msg(
-    "Allow the agent to remove an issue link from a chat with broader access, once?",
-  ),
+  "project-create": msg("Add a project?"),
+  "project-update": msg("Change project settings?"),
+  "project-delete": msg("Delete this project?"),
+  "project-clone": msg("Clone a repository?"),
+  "preferences-update": msg("Change this environment's preferences?"),
+  "theme-set": msg("Change the app theme?"),
+  "scheduled-task-run": msg("Run this scheduled task now?"),
+  "thread-send": msg("Send a message?"),
+  "thread-interrupt": msg("Stop work in a chat with broader access?"),
+  "thread-change": msg("Change a chat with broader access?"),
+  "pull-request-link": msg("Link pull requests to a chat with broader access?"),
+  "pull-request-unlink": msg("Remove pull request links from a chat with broader access?"),
+  "pull-request-unwatch": msg("Stop a chat with broader access from watching a pull request?"),
+  "issue-link": msg("Link an issue to a chat with broader access?"),
+  "issue-unlink": msg("Remove an issue link from a chat with broader access?"),
 };
 
 const ACCESS_REQUEST_FIELDS: Readonly<Record<string, string | Msg>> = {
   thread: msg({ context: "noun, a chat thread" })`Chat`,
   runtimeMode: msg("Access mode"),
-  message: msg({ context: "noun, text sent to a chat" })`Message`,
+  message: msg("Message from the agent"),
+  outputSchema: msg("Output schema"),
   queuedMessage: msg("Queued message"),
   attachment: msg({ context: "noun, a file sent with a message" })`Attachment`,
   project: msg({ context: "noun, field label" })`Project`,
@@ -460,61 +455,310 @@ const CURRENT_VALUE = msg({ context: "label of a setting's value before a change
 const known = <Value>(table: Readonly<Record<string, Value>>, key: string) =>
   Object.hasOwn(table, key) ? table[key] : undefined;
 
-/**
- * One call an agent asks to make above its chat's access, for a card to show whole. An action or
- * field this client does not know keeps the server's own words. `canAllow`: this session holds
- * every permission in the request's `scopes`; without them it can only decline.
- */
+export const ACCESS_REQUEST_DETAILS = msg("Request details");
+export const ACCESS_REVIEW_GUARD_MS = 450;
+export const copyAccessValueLabel = (label: string) => msg`Copy ${{ label }}`;
+
+export interface AccessRequestRow {
+  readonly kind: "target" | "access" | "message" | "code" | "value";
+  readonly label: string;
+  readonly name?: string;
+  readonly text: string;
+  readonly raw: string;
+  readonly copyHint?: string;
+}
+
+const ACCESS_IDS: Readonly<Record<string, string>> = {
+  thread: msg("Chat ID"),
+  project: msg("Project ID"),
+  task: msg("Task ID"),
+};
+
+// Older servers flattened JSON. A second dot may belong to a key, and the string "false"
+// looked just like a boolean. A plain single-key string such as type=object is still exact.
+function ambiguousSchemaField(field: string, value: string) {
+  if (!field.startsWith("outputSchema.")) return false;
+  if (field.slice("outputSchema.".length).includes(".")) return true;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (typeof parsed === "string") return false;
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      Object.keys(parsed).length
+    ) {
+      return false;
+    }
+    return JSON.stringify(parsed) === value;
+  } catch {
+    return false;
+  }
+}
+
+// The access formatter preserves emoji presentation (FE0F), but always escapes text presentation
+// (FE0E). For a literal escape, look past the entire spelling to check its right-hand neighbour.
+function accessEmoji(text: string, start: number, point: number, end = start + 1) {
+  return point !== TEXT_SELECTOR && isInsideEmoji(text, start, point, end);
+}
+
+export function hasAmbiguousAccessRequest(request: ProviderApprovalAccessRequest) {
+  return request.values.some(
+    (entry) =>
+      ambiguousSchemaField(entry.field, entry.value) ||
+      (entry.originalValue === undefined && hasAccessEscape(entry.value, accessEmoji)) ||
+      (entry.originalField === undefined && hasAccessEscape(entry.field, accessEmoji)) ||
+      (entry.name !== undefined &&
+        entry.originalName === undefined &&
+        hasAccessEscape(entry.name, accessEmoji)),
+  );
+}
+
+function unicodeCode(point: number) {
+  return "U+" + point.toString(16).toUpperCase().padStart(4, "0");
+}
+
+// Markers are plain text for every renderer, including screen readers. Quote a literal
+// opener so an agent cannot make a marker of its own look like a real control.
+function accessText(text: string, resolve: M) {
+  if (!text) return "⟦" + resolve(msg("Empty text")) + "⟧";
+  if (!text.trim()) {
+    const codes = Array.from(text, (character) => unicodeCode(character.codePointAt(0)!)).join(" ");
+    return "⟦" + resolve(msg`Whitespace ${{ codes }}`) + "⟧";
+  }
+  return text
+    .replaceAll("⟦", "⟦U+27E6⟧")
+    .replace(UNDRAWN, (character, index: number, source: string) => {
+      const point = character.codePointAt(0)!;
+      if (accessEmoji(source, index, point)) return character;
+      const code = unicodeCode(point);
+      return "⟦" + resolve(msg`Hidden character ${{ code }}`) + "⟧";
+    });
+}
+
+function accessRowLabel(field: string, resolve: M) {
+  const label = known(ACCESS_REQUEST_FIELDS, field);
+  if (label) return resolve(label);
+  if (!field.startsWith("current.")) return accessText(field, resolve);
+  const setting = field.slice("current.".length);
+  const original = known(ACCESS_REQUEST_FIELDS, setting);
+  return `${resolve(CURRENT_VALUE)}: ${original ? resolve(original) : accessText(setting, resolve)}`;
+}
+
+function accessRowKind(setting: string) {
+  switch (setting) {
+    case "message":
+    case "queuedMessage":
+    case "prompt":
+      return "message";
+    case "script":
+    case "scriptBefore":
+    case "scriptRemoved":
+    case "gateScript":
+    case "outputSchema":
+    case "tool":
+    case "modelSelection.model":
+      return "code";
+    default:
+      return setting.endsWith("Id") ? "code" : "value";
+  }
+}
+
+/** All values stay readable. Only identifiers and the raw equivalents of translated values fold. */
 export function accessRequestView(
   approval: ThreadPendingApproval,
-  canAllow: boolean,
+  { canOperate, canAllow, live }: { canOperate: boolean; canAllow: boolean; live: boolean },
   resolve: M = mSource,
-):
-  | {
-      readonly question: string;
-      readonly rows: ReadonlyArray<ApprovalDetailRow>;
-      readonly note: string;
-      readonly options: ReadonlyArray<ProviderApprovalOption>;
+) {
+  const request = approval.accessRequest;
+  if (!request) return undefined;
+  const send = request.action === "thread-send";
+  const attachments = send && request.values.some(({ field }) => field === "attachment");
+  const hasMessage = send && request.values.some(({ field }) => field === "message");
+  const messageOnly =
+    hasMessage &&
+    request.values.every(({ field }) =>
+      ["thread", "runtimeMode", "message", "tool"].includes(field),
+    );
+  const question = attachments
+    ? hasMessage
+      ? msg("Send a message with attachments?")
+      : msg("Send attachments?")
+    : known(ACCESS_REQUEST_QUESTIONS, request.action);
+  const rows: AccessRequestRow[] = [];
+  const details: AccessRequestRow[] = [];
+  const uncertain = hasAmbiguousAccessRequest(request);
+  for (const entry of request.values) {
+    const field = entry.originalField ?? entry.field;
+    const name = entry.originalName ?? entry.name;
+    const value = entry.originalValue ?? entry.value;
+    const label = accessRowLabel(field, resolve);
+    const setting = field.replace(/^current\./, "");
+    const legacy = entry.originalValue === undefined && hasAccessEscape(entry.value, accessEmoji);
+    const copyHint =
+      value !== entry.value
+        ? resolve(msg("Brackets mark hidden characters. Copy keeps the original text."))
+        : legacy
+          ? resolve(
+              msg(
+                "This server may have escaped invisible characters. Copy uses the displayed text.",
+              ),
+            )
+          : undefined;
+    const exact: AccessRequestRow = {
+      label,
+      ...(name === undefined ? {} : { name: accessText(name, resolve) }),
+      text: accessText(value, resolve),
+      raw: value,
+      ...(copyHint === undefined ? {} : { copyHint }),
+      kind: "code",
+    };
+    if (
+      entry.originalField !== undefined ||
+      field.startsWith("outputSchema.") ||
+      field.includes("⟦")
+    ) {
+      details.push({
+        kind: "code",
+        label: resolve(msg("Field name")),
+        text: accessText(field, resolve),
+        raw: field,
+      });
     }
-  | undefined {
-  const { accessRequest } = approval;
-  if (accessRequest === undefined) return undefined;
-  const question = known(ACCESS_REQUEST_QUESTIONS, accessRequest.action);
+    if (name !== undefined && (entry.originalName !== undefined || name !== exact.name)) {
+      details.push({
+        kind: "value",
+        label: resolve(msg("Name")),
+        text: exact.name!,
+        raw: name,
+      });
+    }
+    const id = known(ACCESS_IDS, field);
+    if (id) {
+      if (name?.trim()) {
+        rows.push({
+          label: send && field === "thread" ? resolve(msg("To chat")) : label,
+          kind: "target",
+          text: accessText(name, resolve),
+          raw: name,
+        });
+        const { name: _title, ...identity } = exact;
+        details.push({ ...identity, label: resolve(id) });
+      } else {
+        rows.push({ ...exact, label: resolve(id) });
+      }
+    } else if (field === "tool") {
+      details.push(exact);
+    } else {
+      const word =
+        setting === "runtimeMode"
+          ? known(ACCESS_MODES, value)
+          : setting.startsWith("script.")
+            ? known(SWITCHES, value)
+            : undefined;
+      if (word) details.push(exact);
+      if (send && field === "runtimeMode" && word) {
+        const mode = resolve(word);
+        rows.push({
+          ...exact,
+          kind: "access",
+          text:
+            value === "full-access" && hasMessage
+              ? resolve(msg("The receiving chat can act on this message with full access."))
+              : resolve(msg`The receiving chat has broader access (${{ mode }}).`),
+        });
+      } else {
+        rows.push({
+          ...exact,
+          kind: accessRowKind(setting),
+          text: word ? resolve(word) : exact.text,
+        });
+      }
+    }
+  }
+  const options: ProviderApprovalOption[] = canOperate
+    ? [
+        {
+          decision: "decline",
+          label: resolve(msg({ context: "verb, response to an approval request" })`Decline`),
+        },
+      ]
+    : [];
+  if (canOperate && canAllow && !uncertain)
+    options.push({ decision: "accept", label: resolve(msg("Allow once")) });
   return {
     question:
       question === undefined
-        ? (approval.detail?.split("\n", 1)[0] ?? accessRequest.action)
+        ? accessText(approval.detail?.split("\n", 1)[0] || request.action, resolve)
         : resolve(question),
-    rows: accessRequest.values.map(({ field, name, value }) => {
-      const current = field.startsWith("current.") ? field.slice("current.".length) : undefined;
-      const setting = current ?? field;
-      const replaced = known(ACCESS_REQUEST_FIELDS, field);
-      const plain = known(ACCESS_REQUEST_FIELDS, setting);
-      const label =
-        replaced === undefined && current !== undefined
-          ? `${resolve(CURRENT_VALUE)}: ${plain === undefined ? setting : resolve(plain)}`
-          : replaced && resolve(replaced);
-      const words =
-        setting === "runtimeMode"
-          ? ACCESS_MODES
-          : setting.startsWith("script.")
-            ? SWITCHES
-            : undefined;
-      const word = words && known(words, value);
-      return {
-        label: label ?? field,
-        ...(name === undefined ? {} : { name }),
-        code: word === undefined ? value : resolve(word),
-      };
-    }),
-    note: resolve(canAllow ? ACCESS_REQUEST_NOTE : ACCESS_REQUEST_DENIED_NOTE),
-    options: [
-      {
-        decision: "decline",
-        label: resolve(msg({ context: "verb, response to an approval request" })`Decline`),
-      },
-      ...(canAllow ? [{ decision: "accept" as const, label: resolve(msg("Allow once")) }] : []),
-    ],
+    rows,
+    details,
+    disabled: !canOperate || !live || approval.responseCapability !== "live",
+    context: [
+      approval.appName && accessText(approval.appName, resolve),
+      approval.reason && accessText(approval.reason, resolve),
+      approval.fullAccessOverride &&
+        fullAccessOverrideExplanation(approval.fullAccessOverride, resolve),
+    ].filter((line): line is string => Boolean(line)),
+    note: resolve(
+      !canOperate
+        ? msg("This connection cannot respond to approvals.")
+        : approval.responseCapability !== "live"
+          ? msg(
+              "The provider process for this request is no longer available. Interrupt or restart the run to continue.",
+            )
+          : !live
+            ? msg("Wait for this chat to finish syncing before responding.")
+            : !canAllow
+              ? ACCESS_REQUEST_DENIED_NOTE
+              : uncertain
+                ? msg("This server cannot show the exact text, so you can only decline.")
+                : messageOnly
+                  ? msg("Allow once sends this exact message. Neither chat's access changes.")
+                  : ACCESS_REQUEST_NOTE,
+    ),
+    reviewLabel: resolve(messageOnly ? msg("Review full message") : msg("Review full request")),
+    options,
+  };
+}
+
+export type AccessRequestView = NonNullable<ReturnType<typeof accessRequestView>>;
+
+function accessPreview(text: string, limit: number) {
+  const head = text
+    .slice(0, splitsCodePoint(text, limit) ? limit - 1 : limit)
+    .split("\n", 3)
+    .join("\n");
+  if (head === text) return text;
+  return `${head.trimEnd()}…`;
+}
+
+/** A preview can be declined, but only the complete presentation can offer approval. */
+export function accessRequestLayout(
+  view: AccessRequestView,
+  space: "compact" | "inline" | "reader",
+) {
+  const full = { rows: view.rows, options: view.options, reviewLabel: null };
+  if (space === "reader") return full;
+  const roomy = space === "inline";
+  const cost = (text: string) => text.length + (text.match(/\n/g)?.length ?? 0) * (roomy ? 60 : 30);
+  const size = view.rows.reduce(
+    (total, row) => total + cost(row.label) + cost(row.name ?? "") + cost(row.text),
+    cost(view.context.join("\n")),
+  );
+  if (view.rows.length <= (roomy ? 6 : 3) && size <= (roomy ? 1200 : 260)) return full;
+  return {
+    rows: view.rows.slice(0, 3).map((row) => ({
+      ...row,
+      label: accessPreview(row.label, 64),
+      ...(row.name === undefined ? {} : { name: accessPreview(row.name, 64) }),
+      text:
+        row.kind === "access"
+          ? row.text
+          : accessPreview(row.text, row.kind === "message" ? (roomy ? 280 : 116) : 96),
+    })),
+    options: view.options.filter(({ decision }) => decision === "decline"),
+    reviewLabel: view.reviewLabel,
   };
 }
 
@@ -888,6 +1132,8 @@ export function derivePendingThreadRequests(
     const item = projection.turnItems.findLast(
       (candidate) => candidate.type === "approval_request" && candidate.requestId === request.id,
     );
+    // Claude can announce a live MCP request before the turn item identifies its choices.
+    const loading = request.kind === "mcp-elicitation" && !item && responseCapability === "live";
     approvals.push({
       requestId: request.id,
       requestKind: request.kind,
@@ -909,8 +1155,15 @@ export function derivePendingThreadRequests(
       ...(item?.type === "approval_request" && item.options !== undefined
         ? { options: item.options }
         : {}),
-      responseCapability: responseCapability === "live" ? "live" : "not_resumable",
-      ...(request.responseCapability.type === "live" && request.responseCapability.supportsFeedback
+      responseCapability: loading
+        ? "loading"
+        : responseCapability === "live"
+          ? "live"
+          : "not_resumable",
+      ...(loading ? { options: [] } : {}),
+      ...(!loading &&
+      request.responseCapability.type === "live" &&
+      request.responseCapability.supportsFeedback
         ? { supportsFeedback: true }
         : {}),
     });

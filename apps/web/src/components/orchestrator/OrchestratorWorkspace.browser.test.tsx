@@ -589,7 +589,7 @@ describe("OrchestratorWorkspace", () => {
     },
   );
 
-  it("answers a decision once beside the task it names, with a separate approval in project Work", async () => {
+  it("answers a decision once beside the task it names, with separate and one-time approvals in project Work", async () => {
     await page.viewport(700, 1200);
     const owner = makeOwner();
     const question = hostAsking(1);
@@ -682,6 +682,138 @@ describe("OrchestratorWorkspace", () => {
     workspace.publishDetail(askingDecisions([]));
     workspace.publishThreads([host, idleAgent]);
     await expect.element(needs.getByText("Release now?")).not.toBeInTheDocument();
+
+    const requestId = RuntimeRequestId.make("handoff");
+    const message = "Check the printable map.\n".repeat(80) + "Leave the draft unpublished.";
+    const oneTime = askingDecisions([], true);
+    workspace.publishDetail({
+      ...oneTime,
+      runtimeRequests: oneTime.runtimeRequests.map((request) => ({
+        ...request,
+        id: requestId,
+        kind: "mcp-elicitation" as const,
+      })),
+      turnItems: [
+        {
+          ...turnItemBase("handoff", host.id, 0),
+          type: "approval_request",
+          requestKind: "mcp-elicitation",
+          requestId,
+          accessRequest: {
+            action: "thread-send",
+            scopes: [],
+            values: [
+              { field: "thread", name: "Trail guide", value: "demo:chat:trail" },
+              { field: "runtimeMode", value: "full-access" },
+              { field: "message", value: message },
+            ],
+          },
+        },
+      ],
+    });
+    workspace.publishThreads([
+      {
+        ...host,
+        pendingRuntimeRequest: { id: requestId, kind: "mcp-elicitation", createdAt: ASKED_AT },
+      },
+      idleAgent,
+    ]);
+    const review = approval.getByRole("button", { name: "Review full message" });
+    await expect.element(review).toBeVisible();
+    await expect
+      .element(approval.getByRole("button", { name: "Allow once" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(review);
+    const reader = page.getByRole("dialog", { name: "Send a message?" });
+    const allow = reader.getByRole("button", { name: "Allow once" });
+    await expect.element(allow).toBeEnabled();
+    expect(reader.element().textContent).toContain(message);
+    expect(dispatched("runtime-request.respond")).toHaveLength(3);
+    await userEvent.click(allow);
+    await vi.waitFor(() =>
+      expect(dispatched("runtime-request.respond").slice(3)).toMatchObject([
+        { requestId, decision: "accept", threadId: host.id },
+      ]),
+    );
+  });
+
+  it("opens a one-time message in full and keeps a restricted inbox session decline-only across navigation", async () => {
+    const requestId = RuntimeRequestId.make("release-approval");
+    const pending = askingDecisions(["Check the map?"], true);
+    const message = "Check the printable map.\n".repeat(80) + "Leave the draft unpublished.";
+    const announced = {
+      ...pending,
+      runtimeRequests: pending.runtimeRequests.map((request) =>
+        request.id === requestId ? { ...request, kind: "mcp-elicitation" as const } : request,
+      ),
+    };
+    await using workspace = await connectWorkspace({
+      threads: [
+        {
+          ...hostAsking(1),
+          pendingRuntimeRequest: { id: requestId, kind: "mcp-elicitation", createdAt: ASKED_AT },
+        },
+      ],
+      details: [announced],
+    });
+    await using _screen = await render(inApp(<DecisionInbox />));
+    try {
+      await act(openDecisionInbox);
+      const dialog = page.getByRole("dialog", { name: /Needs you/ });
+      const decline = dialog.getByRole("button", { name: "Decline", exact: true });
+      await expect.element(dialog).toBeVisible();
+      await expect.element(dialog.getByText("Loading permission details…")).toBeVisible();
+      await expect
+        .element(dialog.getByRole("button", { name: "Approve", exact: true }))
+        .not.toBeInTheDocument();
+      await expect.element(decline).not.toBeInTheDocument();
+      await expect
+        .element(dialog.getByRole("button", { name: /session/i }))
+        .not.toBeInTheDocument();
+      workspace.publishDetail({
+        ...announced,
+        turnItems: [
+          ...pending.turnItems,
+          {
+            ...turnItemBase("handoff", host.id, 1),
+            type: "approval_request",
+            requestKind: "mcp-elicitation",
+            requestId,
+            accessRequest: {
+              action: "thread-send",
+              scopes: ["unavailable:future-scope"],
+              values: [
+                { field: "thread", name: "Trail guide", value: "demo:chat:trail" },
+                { field: "runtimeMode", value: "full-access" },
+                { field: "message", value: message },
+              ],
+            },
+          },
+        ],
+      });
+      await vi.waitFor(() => expect(dialog.element().textContent).toContain(message));
+      await expect
+        .element(dialog.getByRole("button", { name: "Review full message" }))
+        .not.toBeInTheDocument();
+      await expect
+        .element(dialog.getByRole("button", { name: "Allow once" }))
+        .not.toBeInTheDocument();
+      await userEvent.keyboard("j");
+      await expect
+        .element(dialog.getByText("Check the map?", { exact: true }).last())
+        .toBeVisible();
+      await userEvent.keyboard("k");
+      await expect.element(decline).toBeEnabled();
+      expect(workspace.dispatched("runtime-request.respond")).toHaveLength(0);
+      await decline.click();
+      await vi.waitFor(() =>
+        expect(workspace.dispatched("runtime-request.respond")).toMatchObject([
+          { requestId, decision: "decline", threadId: host.id },
+        ]),
+      );
+    } finally {
+      await act(() => appAtomRegistry.set(decisionInboxOpen, false));
+    }
   });
 
   it("keeps only unconfirmed delivery in the queue and closes it when the visit arrives", async () => {

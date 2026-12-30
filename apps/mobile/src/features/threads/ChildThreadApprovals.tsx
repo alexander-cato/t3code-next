@@ -12,20 +12,26 @@ import { useEnvironmentScope } from "../../state/session";
 import { ScrollView, View } from "react-native";
 import Animated, { useAnimatedStyle, type DerivedValue } from "react-native-reanimated";
 import { AppText } from "../../components/ui/AppText";
-import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads";
+import {
+  childThreadApprovalsAtom,
+  environmentThreadDetails,
+  threadEnvironment,
+} from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 
 export function ThreadApproval({
   entry,
   heading = true,
-  live = true,
+  live,
 }: {
   readonly entry: ChildThreadApproval;
   readonly heading?: boolean;
   readonly live?: boolean;
 }) {
   const gt = useGT();
+  const connected = useAtomValue(environmentThreadDetails.statusAtom(entry.thread)) === "live";
+  const available = live ?? connected;
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const [responding, setResponding] = useState(false);
@@ -40,13 +46,13 @@ export function ThreadApproval({
         </AppText>
       ) : null}
       <PendingApprovalCard
-        environmentId={entry.thread.environmentId}
+        threadRef={entry.thread}
         canOperateThread={canRespond}
-        live={live}
+        live={available}
         approval={entry.approval}
         respondingApprovalId={responding ? entry.approval.requestId : null}
         onRespond={async (requestId, decision) => {
-          if (!canRespond || !live || responding) return;
+          if (!canRespond || !available || responding) return;
           setResponding(true);
           setError(null);
           const result = await respond({

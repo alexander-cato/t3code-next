@@ -15,9 +15,12 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  NodeId,
   ProjectId,
+  ProviderSessionId,
   ProviderThreadId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -81,6 +84,7 @@ import {
   threadWithHistory,
   userMessage,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
@@ -1186,6 +1190,201 @@ it("returns focus to the pop-out composer when one of its menus closes", async (
     expect(popout.activeElement?.getAttribute("contenteditable")).toBe("true"),
   );
 });
+
+it.each(["available", "absent", "rejected", "closed", "missing event data"])(
+  "copies exact permission values only in the thread pop-out with the clipboard %s",
+  async (api) => {
+    const thread = threadWithHistory("permission-popup", 1);
+    const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+    const last = thread.items.at(-1)!;
+    const requestId = RuntimeRequestId.make("handoff");
+    const nodeId = NodeId.make("handoff-node");
+    const message = "North\rA\\u{000d}B\r\nSouth\n" + "Compare the routes.\n".repeat(30);
+    const schema = JSON.stringify({ type: "string", description: "Trail segment. ".repeat(100) });
+    const pending: FakeThread = {
+      ...thread,
+      runtimeRequests: [
+        {
+          id: requestId,
+          nodeId,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          status: "pending",
+          responseCapability: {
+            type: "live",
+            providerSessionId: ProviderSessionId.make("session"),
+          },
+          createdAt: last.updatedAt,
+          resolvedAt: null,
+          kind: "mcp-elicitation",
+        },
+      ],
+      items: [
+        ...thread.items,
+        {
+          id: TurnItemId.make("handoff"),
+          threadId: thread.id,
+          runId: last.runId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          title: null,
+          startedAt: last.updatedAt,
+          updatedAt: last.updatedAt,
+          ordinal: last.ordinal + 1,
+          nodeId,
+          status: "waiting",
+          completedAt: null,
+          type: "approval_request",
+          requestId,
+          requestKind: "mcp-elicitation",
+          accessRequest: {
+            action: "thread-send",
+            scopes: [],
+            values: [
+              { field: "thread", name: "Trail guide", value: "demo:chat:trail" },
+              { field: "runtimeMode", value: "full-access" },
+              {
+                field: "message",
+                value: message.replaceAll("\r", "\\u{000d}"),
+                originalValue: message,
+              },
+              { field: "notes", value: "  " },
+              { field: "description", value: "" },
+              { field: "outputSchema", value: schema },
+            ],
+          },
+        },
+      ],
+    };
+    // Returning the active thread to its window refocuses its composer independently of Copy.
+    const opener = threadWithHistory("permission-opener", 1);
+    using _environment = installFakeEnvironment([opener, pending]);
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${opener.id}`);
+    await expect.element(page.getByText(`Answer 0 for ${opener.id}.`)).toBeVisible();
+    expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
+    const child = threadPopoutWindow(threadRef)!;
+    const popout = child.document;
+    const review = await vi.waitFor(() => {
+      const button = [...popout.querySelectorAll("button")].find(
+        (node) => node.textContent === "Review full request",
+      );
+      expect(button).toBeDefined();
+      return button!;
+    });
+    await act(() => review.click());
+    const dialog = await vi.waitFor(() => {
+      const node = popout.querySelector('[data-slot="dialog-popup"]');
+      expect(node?.querySelector('button[aria-label="Copy Message from the agent"]')).toBeTruthy();
+      return node!;
+    });
+    expect(dialog.textContent).toContain("⟦Empty text⟧");
+    expect(dialog.querySelector('button[aria-label="Copy description"]')).toBeNull();
+
+    const openerText = document.body.appendChild(document.createElement("p"));
+    using _remove = { [Symbol.dispose]: () => openerText.remove() };
+    openerText.textContent = "Leave this selected";
+    const range = document.createRange();
+    range.selectNodeContents(openerText);
+    const selection = document.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    child.focus();
+    using openerWrite = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    using openerCommand = vi.spyOn(document, "execCommand").mockReturnValue(false);
+    const closed = api === "closed";
+    const delayed = api === "rejected" || closed ? Promise.withResolvers<void>() : null;
+    const writeText = vi.fn<Clipboard["writeText"]>().mockResolvedValue(undefined);
+    if (delayed)
+      writeText.mockRejectedValue(new Error("Denied")).mockReturnValueOnce(delayed.promise);
+    const childNavigator = child.navigator;
+    const original = Object.getOwnPropertyDescriptor(childNavigator, "clipboard");
+    using _restore = {
+      [Symbol.dispose]() {
+        if (original) Object.defineProperty(childNavigator, "clipboard", original);
+        else Reflect.deleteProperty(childNavigator, "clipboard");
+      },
+    };
+    Object.defineProperty(childNavigator, "clipboard", {
+      configurable: true,
+      value: api === "available" || delayed ? { writeText } : undefined,
+    });
+    const missing = api === "missing event data";
+    const data = missing ? null : new DataTransfer();
+    const fields: HTMLTextAreaElement[] = [];
+    using copy = vi.spyOn(popout, "execCommand").mockImplementation((command) => {
+      const field = dialog.querySelector("textarea");
+      if (
+        command !== "copy" ||
+        !field ||
+        field !== popout.activeElement ||
+        field.selectionStart !== 0 ||
+        field.selectionEnd !== field.value.length
+      )
+        return false;
+      fields.push(field);
+      return !field.dispatchEvent(
+        new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData: data }),
+      );
+    });
+    for (const [label, text] of [
+      ["Message from the agent", message],
+      ["notes", "  "],
+      ["Output schema", schema],
+    ] as const) {
+      const button = dialog.querySelector<HTMLButtonElement>(
+        'button[aria-label="Copy ' + label + '"]',
+      )!;
+      button.focus();
+      using error =
+        missing || closed ? vi.spyOn(console, "error").mockImplementation(() => {}) : undefined;
+      await act(async () => button.click());
+      let focus = button;
+      if (delayed && text === message) {
+        expect(writeText).toHaveBeenCalledExactlyOnceWith(message);
+        expect(copy).not.toHaveBeenCalled();
+        if (closed) {
+          child.close();
+          await vi.waitFor(() => {
+            expect(child.closed).toBe(true);
+            expect(threadPopoutWindow(threadRef)).toBeUndefined();
+            expect(button.isConnected).toBe(false);
+          });
+        } else {
+          focus = dialog.querySelector<HTMLButtonElement>('button[aria-label="Copy notes"]')!;
+          focus.focus();
+          window.focus();
+        }
+        expect(selection.toString()).toBe(openerText.textContent);
+        await act(async () => delayed.reject(new Error("Denied")));
+      }
+      if (error) {
+        expect(error).toHaveBeenCalledTimes(closed ? 0 : 1);
+        expect(button.getAttribute("aria-label")).toBe("Copy " + label);
+      } else {
+        expect(button.getAttribute("aria-label")).toBe("Copied");
+        if (api !== "available") expect(data?.getData("text/plain")).toBe(text);
+      }
+      if (api === "available" || api === "rejected")
+        expect(writeText).toHaveBeenLastCalledWith(text);
+      if (!closed) expect(popout.activeElement).toBe(focus);
+      expect(selection.toString()).toBe(openerText.textContent);
+      if (missing || closed) break;
+    }
+    expect(copy).toHaveBeenCalledTimes(api === "available" || closed ? 0 : missing ? 1 : 3);
+    expect(fields).toHaveLength(copy.mock.calls.length);
+    for (const field of fields) {
+      expect(field.ownerDocument).toBe(popout);
+      expect(field.isConnected).toBe(false);
+    }
+    expect(openerWrite).not.toHaveBeenCalled();
+    expect(openerCommand).not.toHaveBeenCalled();
+    expect(dispatchedCommands().map((command) => command.type)).not.toContain(
+      "runtime-request.respond",
+    );
+  },
+);
 
 it("copies selected Markdown and user context chips in a thread pop-out", async () => {
   const baseThread = threadWithHistory("copy-popout", 1);

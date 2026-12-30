@@ -4,6 +4,7 @@ import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { ProviderContinuationRequests } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -634,6 +635,11 @@ describe("CopilotAdapter", () => {
               });
             },
           });
+          const sessions = yield* McpProviderSessions;
+          assert.isTrue(yield* sessions.areApprovalRequestsShown(MODEL.instanceId));
+          assert.isFalse(
+            yield* sessions.areApprovalRequestsShown(MODEL.instanceId, "one-time-access"),
+          );
           const turn = yield* thread.startTurn("Delete it");
           const pending = yield* turn.awaitRequest();
           yield* turn.respond({ requestId: pending.id, decision: "decline" });

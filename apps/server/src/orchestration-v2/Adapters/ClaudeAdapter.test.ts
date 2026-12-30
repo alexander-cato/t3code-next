@@ -7039,7 +7039,17 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         yield* h.startTurn("Add the script.");
         const sessions = yield* McpProviderSessions.McpProviderSessions;
         const message = "Allow the agent to change a project's settings, once?";
-        const accessRequest = { action: "project-update", scopes: ["settings:write"], values: [] };
+        assert.isTrue(
+          yield* sessions.areApprovalRequestsShown(
+            ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+            "one-time-access",
+          ),
+        );
+        const accessRequest = {
+          action: "project-update",
+          scopes: ["settings:write"],
+          values: [{ field: "project", name: "Trail guide", value: "project:guide" }],
+        };
         yield* sessions.recordApprovalRequest(h.threadId, { message, accessRequest });
         const reply = yield* h.claude
           .requestElicitation({

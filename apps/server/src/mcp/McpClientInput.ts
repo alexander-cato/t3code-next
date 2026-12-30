@@ -56,12 +56,15 @@ const threadRequests = Effect.gen(function* () {
   return sessions === undefined || thread === undefined ? undefined : { sessions, thread };
 });
 
-/** Whether an approval for this call can only be the person's own answer in the app. */
-export const personAnswers = Effect.fn("McpClientInput.personAnswers")(function* () {
+/** Ordinary consent can carry a person's answer without the exact values and scopes. */
+export const canAskForOneTimeAccess = Effect.gen(function* () {
   const requests = yield* threadRequests;
   return (
     requests !== undefined &&
-    (yield* requests.sessions.areApprovalRequestsShown(requests.thread.providerInstanceId))
+    (yield* requests.sessions.areApprovalRequestsShown(
+      requests.thread.providerInstanceId,
+      "one-time-access",
+    ))
   );
 });
 
@@ -121,7 +124,8 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
   if (
     context === undefined ||
     elicitation === undefined ||
-    (elicitation.form === undefined && elicitation.url !== undefined)
+    (elicitation.form === undefined && elicitation.url !== undefined) ||
+    (input.accessRequest !== undefined && !(yield* canAskForOneTimeAccess))
   ) {
     return "unavailable";
   }

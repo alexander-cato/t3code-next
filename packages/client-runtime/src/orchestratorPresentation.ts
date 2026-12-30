@@ -648,11 +648,14 @@ export function orchestratorChatStatusDetail(
   status: OrchestratorChatStatus,
   requests: PendingThreadRequests | null = null,
 ): string | undefined {
+  const approval = requests?.approvals[0];
+  // The one-time review already shows the action. Its fallback prompt also includes technical IDs.
+  if (status.phase === "approval" && approval?.accessRequest) return undefined;
   let detail =
     status.phase === "question"
       ? requests?.userInputs[0]?.questions[0]?.question
       : status.phase === "approval"
-        ? (requests?.approvals[0]?.reason ?? requests?.approvals[0]?.detail)
+        ? (approval?.reason ?? approval?.detail)
         : "detail" in status
           ? status.detail
           : undefined;

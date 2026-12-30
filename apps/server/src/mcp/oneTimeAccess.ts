@@ -13,6 +13,8 @@ import * as McpClientInput from "./McpClientInput.ts";
 import type { Caller, CallerLimits } from "./threadAccess.ts";
 import { type AuthEnvironmentScope } from "@t3tools/contracts/auth";
 import {
+  ACCESS_HIDDEN_CHARACTER,
+  hasAccessEscape,
   isRuntimeModeAbove,
   type ProviderApprovalAccessRequest,
   type RuntimeMode,
@@ -43,7 +45,11 @@ export const CallingTool = Context.Reference<string | undefined>("t3/mcp/Calling
   defaultValue: () => undefined,
 });
 
-export type AccessValue = ProviderApprovalAccessRequest["values"][number];
+type ShownValue = ProviderApprovalAccessRequest["values"][number];
+export type AccessValue = ShownValue & {
+  /** Keep the original size limits when a structured value replaces several rows. */
+  readonly expanded?: ReadonlyArray<ShownValue>;
+};
 
 export interface AccessDescription {
   readonly action: keyof typeof QUESTIONS;
@@ -76,23 +82,26 @@ const QUESTIONS = {
   "issue-unlink": "remove an issue link from a chat with broader access",
 } as const;
 
-/** Every given field of a call as text, so nothing the call carries is left out of the question. */
+const fieldsAsText = (field: string, value: unknown): ReadonlyArray<ShownValue> => {
+  if (value === undefined) return [];
+  if (Predicate.isObject(value) && !Array.isArray(value) && Object.keys(value).length > 0) {
+    return Object.entries(value).flatMap(([key, entry]) => fieldsAsText(`${field}.${key}`, entry));
+  }
+  return [{ field, value: typeof value === "string" ? value : JSON.stringify(value) }];
+};
+
+/** Arbitrary schema keys can contain dots and any JSON value, including a string like "false". */
 export const accessValues = (
   params: object,
   shownElsewhere: ReadonlyArray<string> = [],
 ): ReadonlyArray<AccessValue> =>
-  Object.entries(params).flatMap(([field, value]) =>
-    value === undefined || shownElsewhere.includes(field)
-      ? []
-      : Predicate.isObject(value) && !Array.isArray(value) && Object.keys(value).length > 0
-        ? accessValues(value).map((inner) => ({ ...inner, field: `${field}.${inner.field}` }))
-        : [
-            {
-              field,
-              value: typeof value === "string" ? value : JSON.stringify(value),
-            },
-          ],
-  );
+  Object.entries(params).flatMap(([field, value]): ReadonlyArray<AccessValue> => {
+    if (value === undefined || shownElsewhere.includes(field)) return [];
+    const expanded = fieldsAsText(field, value);
+    return field === "outputSchema"
+      ? [{ field, value: JSON.stringify(value), expanded }]
+      : expanded;
+  });
 
 export const threadValues = (
   target: Pick<OrchestrationV2ThreadShell, "id" | "title" | "runtimeMode">,
@@ -114,7 +123,7 @@ const UNSEEN = new RegExp(
   [
     String.raw`((?<=${PICTURE}\ufe0f?|\p{Emoji_Modifier_Base}\p{Emoji_Modifier})\u200d(?=${PICTURE})`,
     String.raw`(?<=${PICTURE})\ufe0f|(?<=[0-9#*])\ufe0f(?=\u20e3))`,
-    String.raw`[\0-\x08\x0b-\x1f\x7f-\x9f\p{Zl}\p{Zp}\p{Cf}\p{Default_Ignorable_Code_Point}]`,
+    ACCESS_HIDDEN_CHARACTER.source,
   ].join("|"),
   "gu",
 );
@@ -250,7 +259,7 @@ export const once = Effect.fn("mcp.oneTimeAccess")(function* <A, E, R, E2, R2, R
       caller.limits.interactionMode !== "default" ||
       callerLinkOrigin(caller) !== undefined ||
       isRuntimeModeAbove(call.reach, caller.scope.runtimeModeCeiling ?? "full-access") ||
-      !(yield* McpClientInput.personAnswers())
+      !(yield* McpClientInput.canAskForOneTimeAccess)
     ) {
       return yield* refusal;
     }
@@ -260,13 +269,32 @@ export const once = Effect.fn("mcp.oneTimeAccess")(function* <A, E, R, E2, R2, R
       );
     }
     const { action, scopes, bound, files, limits, ...described } = yield* call.describe;
+    let shown = 0;
+    let count = 0;
     // The tool is always shown, so no two tools share a card.
     const values = [...described.values, { field: "tool", value: tool }].map(
-      ({ field, name, value }: AccessValue) => ({
-        field: visible(field),
-        ...(name === undefined ? {} : { name: visible(name) }),
-        value: visible(value),
-      }),
+      ({ field, name, value, expanded }: AccessValue) => {
+        const text = visible(value);
+        const key = visible(field);
+        const title = name === undefined ? undefined : visible(name);
+        count += Math.max(1, expanded?.length ?? 1);
+        shown += Math.max(
+          key.length + (title?.length ?? 0) + text.length,
+          expanded?.reduce(
+            (total, item) => total + visible(item.field).length + visible(item.value).length,
+            0,
+          ) ?? 0,
+        );
+        return {
+          field: key,
+          ...(title === undefined ? {} : { name: title }),
+          value: text,
+          // A literal escape and a control can look identical. The client never has to guess.
+          ...(hasAccessEscape(key) ? { originalField: field } : {}),
+          ...(title !== undefined && hasAccessEscape(title) ? { originalName: name } : {}),
+          ...(hasAccessEscape(text) ? { originalValue: value } : {}),
+        };
+      },
     );
     const digest = hashToolInput({
       tool,
@@ -287,11 +315,7 @@ export const once = Effect.fn("mcp.oneTimeAccess")(function* <A, E, R, E2, R2, R
         "The call or what it changes is not what the user was shown any more, so nothing changed. Check the current state and call again to ask them.",
       );
     }
-    const shown = values.reduce(
-      (total, { field, name, value }) => total + field.length + (name?.length ?? 0) + value.length,
-      0,
-    );
-    if (shown > MAX_SHOWN_LENGTH || values.length > MAX_SHOWN_VALUES) {
+    if (shown > MAX_SHOWN_LENGTH || count > MAX_SHOWN_VALUES) {
       return yield* refused(
         `${refusal.message} This call is too large to show the user whole, so they cannot allow it once.`,
       );
