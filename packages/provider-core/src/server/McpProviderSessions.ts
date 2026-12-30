@@ -86,6 +86,11 @@ export interface KeptApprovalRequest extends T3ApprovalRequest {
   readonly approved?: boolean | undefined;
 }
 
+interface ApprovalSupport {
+  /** The adapter passes the complete request and its required scopes to the app. */
+  readonly oneTimeAccess: boolean;
+}
+
 interface ToolResultState {
   readonly entries: ReadonlyMap<ThreadId, ReadonlyArray<KeptToolResult>>;
   readonly epochs: ReadonlyMap<ThreadId, number>;
@@ -232,7 +237,10 @@ export class McpProviderSessions extends Context.Service<
     // each answer the person gave in the app. It is handed the message and no id, so the answer
     // counts for every request of the thread asking `message` that has none yet. For those
     // instances that answer, not the client's reply, is what T3 goes by.
-    readonly showsApprovalRequests: (providerInstanceId: ProviderInstanceId) => Effect.Effect<void>;
+    readonly showsApprovalRequests: (
+      providerInstanceId: ProviderInstanceId,
+      support?: ApprovalSupport,
+    ) => Effect.Effect<void>;
     // An adapter that recovers T3 tool results says so for its provider instance, so screenshot
     // results are kept only where something will take them back out.
     readonly recoversToolResultImages: (
@@ -243,6 +251,7 @@ export class McpProviderSessions extends Context.Service<
     ) => Effect.Effect<boolean>;
     readonly areApprovalRequestsShown: (
       providerInstanceId: ProviderInstanceId,
+      kind?: "consent" | "one-time-access",
     ) => Effect.Effect<boolean>;
     readonly answerApprovalRequests: (
       threadId: ThreadId,
@@ -414,7 +423,9 @@ const make = Effect.gen(function* () {
     toolResultState: { entries: new Map(), epochs: new Map() },
     approvalRequests: new Map(),
   });
-  const approvalRequestsShownBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
+  const approvalRequestsShownBy = yield* Ref.make<ReadonlyMap<ProviderInstanceId, ApprovalSupport>>(
+    new Map(),
+  );
   const toolResultImagesRecoveredBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
   const withoutThread = <A>(kept: ReadonlyMap<ThreadId, A>, threadId: ThreadId) => {
     const next = new Map(kept);
@@ -726,20 +737,26 @@ const make = Effect.gen(function* () {
         );
       },
     ),
-    showsApprovalRequests: Effect.fn("McpProviderSessions.showsApprovalRequests")(
-      function (providerInstanceId) {
-        return Ref.update(approvalRequestsShownBy, (current) =>
-          new Set(current).add(providerInstanceId),
-        );
-      },
-    ),
-    areApprovalRequestsShown: Effect.fn("McpProviderSessions.areApprovalRequestsShown")(
-      function (providerInstanceId) {
-        return Ref.get(approvalRequestsShownBy).pipe(
-          Effect.map((current) => current.has(providerInstanceId)),
-        );
-      },
-    ),
+    showsApprovalRequests: Effect.fn("McpProviderSessions.showsApprovalRequests")(function (
+      providerInstanceId,
+      support = { oneTimeAccess: false },
+    ) {
+      return Ref.update(approvalRequestsShownBy, (current) =>
+        new Map(current).set(providerInstanceId, support),
+      );
+    }),
+    areApprovalRequestsShown: Effect.fn("McpProviderSessions.areApprovalRequestsShown")(function (
+      providerInstanceId,
+      kind = "consent",
+    ) {
+      return Ref.get(approvalRequestsShownBy).pipe(
+        Effect.map((current) =>
+          kind === "one-time-access"
+            ? current.get(providerInstanceId)?.oneTimeAccess === true
+            : current.has(providerInstanceId),
+        ),
+      );
+    }),
     answerApprovalRequests: Effect.fn("McpProviderSessions.answerApprovalRequests")(
       function (threadId, message, approved) {
         return Ref.update(store, (current) => {

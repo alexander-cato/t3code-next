@@ -8,7 +8,7 @@ import {
 import { msg, type Msg } from "gt-react";
 
 import { useStableCallback } from "./useStableCallback";
-import { focusedClipboard } from "../threadPopoutStore";
+import { focusedClipboard, focusedThreadPopout } from "../threadPopoutStore";
 
 /** `msg()` sentences, resolved when the error is shown, so users read whole ones. */
 export interface ClipboardTarget {
@@ -34,6 +34,7 @@ const DEFAULT_CLIPBOARD_TARGET = "text";
 type ClipboardWriteOptions = {
   requireHtml?: boolean;
   fallbackContainer?: HTMLElement;
+  ownerDocument?: Document;
 };
 
 function clipboardTargetFields(
@@ -114,13 +115,15 @@ export class ClipboardReadError extends Schema.TaggedError<ClipboardReadError>()
 }
 
 function writeTextWithExecCommand(
+  doc: Document | undefined,
   value: string,
   extraFlavors?: Readonly<Record<string, string>>,
   { requireHtml = false, fallbackContainer }: ClipboardWriteOptions = {},
 ): boolean {
-  if (typeof document === "undefined" || typeof document.execCommand !== "function") return false;
+  if (!doc?.defaultView || doc.defaultView.closed || typeof doc.execCommand !== "function")
+    return false;
 
-  const textarea = document.createElement("textarea");
+  const textarea = doc.createElement("textarea");
   textarea.value = value;
   textarea.setAttribute("readonly", "");
   textarea.setAttribute("aria-hidden", "true");
@@ -130,23 +133,30 @@ function writeTextWithExecCommand(
   textarea.style.opacity = "0";
   textarea.style.fontSize = "16px";
 
-  const previouslyFocused = document.activeElement;
+  const previouslyFocused = doc.activeElement;
+  // A textarea normalizes CR and CRLF to LF, even for an exact permission value.
+  let copiedOriginal = textarea.value === value;
   let copiedHtml = false;
   const copy = (event: ClipboardEvent) => {
-    if (!extraFlavors || !event.clipboardData) return;
-    event.clipboardData.setData("text/plain", value);
-    for (const [type, data] of Object.entries(extraFlavors))
-      event.clipboardData.setData(type, data);
+    if (!event.clipboardData) {
+      if (!copiedOriginal) event.preventDefault();
+      return;
+    }
     event.preventDefault();
-    copiedHtml = Boolean(extraFlavors["text/html"]);
+    event.clipboardData.setData("text/plain", value);
+    copiedOriginal = true;
+    for (const [type, data] of Object.entries(extraFlavors ?? {}))
+      event.clipboardData.setData(type, data);
+    copiedHtml = Boolean(extraFlavors?.["text/html"]);
   };
-  (fallbackContainer ?? document.body).appendChild(textarea);
+  const dialog = previouslyFocused?.closest('dialog, [role="dialog"]');
+  (fallbackContainer ?? dialog ?? doc.body).appendChild(textarea);
   textarea.addEventListener("copy", copy);
   try {
     textarea.focus({ preventScroll: true });
     textarea.select();
     textarea.setSelectionRange(0, value.length);
-    return document.execCommand("copy") && (!requireHtml || copiedHtml);
+    return doc.execCommand("copy") && copiedOriginal && (!requireHtml || copiedHtml);
   } catch {
     return false;
   } finally {
@@ -154,7 +164,7 @@ function writeTextWithExecCommand(
     textarea.remove();
     const restoreFocus = (previouslyFocused as { focus?: unknown } | null)?.focus;
     if (typeof restoreFocus === "function") {
-      restoreFocus.call(previouslyFocused);
+      restoreFocus.call(previouslyFocused, { preventScroll: true });
     }
   }
 }
@@ -186,15 +196,23 @@ export async function writeTextToClipboard(
       ),
     };
 
-  if (typeof navigator === "undefined" || !focusedClipboard()?.writeText) {
-    if (writeTextWithExecCommand(value, extraFlavors, options)) return true;
+  // A pop-out renders from the opener's React tree. Focus may move while a write is pending.
+  const owner =
+    options?.fallbackContainer?.ownerDocument ??
+    options?.ownerDocument ??
+    focusedThreadPopout()?.window.document;
+  const doc = owner ?? (typeof document === "undefined" ? undefined : document);
+  const clipboard = (owner ? owner.defaultView?.navigator : globalThis.navigator)?.clipboard;
+  const fallback = () => writeTextWithExecCommand(doc, value, extraFlavors, options);
+  if (!clipboard?.writeText) {
+    if (fallback()) return true;
     throw new ClipboardApiUnavailableError(clipboardTargetFields(target, "unavailable"));
   }
 
   try {
-    if (extraFlavors && typeof ClipboardItem !== "undefined" && focusedClipboard().write) {
+    if (extraFlavors && typeof ClipboardItem !== "undefined" && clipboard.write) {
       try {
-        await focusedClipboard().write([
+        await clipboard.write([
           new ClipboardItem({
             "text/plain": new Blob([value], { type: "text/plain" }),
             ...Object.fromEntries(
@@ -211,7 +229,7 @@ export async function writeTextToClipboard(
         const html = extraFlavors["text/html"];
         if (html) {
           try {
-            await focusedClipboard().write([
+            await clipboard.write([
               new ClipboardItem({
                 "text/plain": new Blob([value], { type: "text/plain" }),
                 "text/html": new Blob([html], { type: "text/html" }),
@@ -223,13 +241,13 @@ export async function writeTextToClipboard(
       }
     }
     if (options?.requireHtml) {
-      if (writeTextWithExecCommand(value, extraFlavors, options)) return true;
+      if (fallback()) return true;
       throw new Error("HTML clipboard writing is unavailable or was rejected");
     }
-    await focusedClipboard().writeText(value);
+    await clipboard.writeText(value);
     return true;
   } catch (cause) {
-    if (!options?.requireHtml && writeTextWithExecCommand(value, extraFlavors)) {
+    if (!options?.requireHtml && fallback()) {
       return true;
     }
     throw new ClipboardWriteError({ ...clipboardTargetFields(target, "failure"), cause });
@@ -299,26 +317,30 @@ export function useCopyToClipboard<TContext = void>({
   isCopied: boolean;
 } {
   const [isCopied, setIsCopied] = React.useState(false);
+  const latestWrite = React.useRef<Promise<boolean> | null>(null);
   const timeoutIdRef = React.useRef<NodeJS.Timeout | null>(null);
   const settleCopy = (write: Promise<boolean>, ctx: TContext): void => {
+    latestWrite.current = write;
+    if (timeoutIdRef.current !== null) {
+      clearTimeout(timeoutIdRef.current);
+      timeoutIdRef.current = null;
+    }
+    setIsCopied(false);
     void write.then(
       (didCopy) => {
-        if (!didCopy) return;
-        if (timeoutIdRef.current) {
-          clearTimeout(timeoutIdRef.current);
-        }
+        if (!didCopy || latestWrite.current !== write) return;
         setIsCopied(true);
-
-        onCopy?.(ctx);
-
         if (timeout !== 0) {
           timeoutIdRef.current = setTimeout(() => {
+            if (latestWrite.current !== write) return;
             setIsCopied(false);
             timeoutIdRef.current = null;
           }, timeout);
         }
+        onCopy?.(ctx);
       },
       (error) => {
+        if (latestWrite.current !== write) return;
         console.error(error);
         onError?.(error, ctx);
       },
@@ -341,7 +363,8 @@ export function useCopyToClipboard<TContext = void>({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the copied-state reset timer on unmount
   React.useEffect(() => {
     return (): void => {
-      if (timeoutIdRef.current) {
+      latestWrite.current = null;
+      if (timeoutIdRef.current !== null) {
         clearTimeout(timeoutIdRef.current);
       }
     };

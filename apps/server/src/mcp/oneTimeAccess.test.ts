@@ -253,6 +253,7 @@ const seedMessage = Effect.fnUntraced(function* (
 /** One chat in a turn, its provider's client, and the person who reads its cards. */
 const makeChat = Effect.fnUntraced(function* (options: {
   readonly id: string;
+  readonly registerApprovals?: boolean;
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: ProviderInteractionMode;
   readonly scheduled?: boolean;
@@ -260,7 +261,9 @@ const makeChat = Effect.fnUntraced(function* (options: {
   readonly message?: Partial<OrchestrationV2ConversationMessage>;
 }) {
   const sessions = yield* McpProviderSessions.McpProviderSessions;
-  yield* sessions.showsApprovalRequests(instanceId);
+  if (options.registerApprovals !== false) {
+    yield* sessions.showsApprovalRequests(instanceId, { oneTimeAccess: true });
+  }
   const threadId = ThreadId.make(options.id);
   yield* createThread(
     threadId,
@@ -368,6 +371,32 @@ const targetMessages = Effect.gen(function* () {
 });
 
 const send = { threadId: targetThreadId, message: "Publish the notes.\nThen stop." };
+
+it.effect("ordinary consent cannot request or authorize a one-time call", () =>
+  Effect.gen(function* () {
+    yield* createThread(targetThreadId, "Garden release", "full-access");
+    const chat = yield* makeChat({
+      id: makeOrchestratorThreadId("garden"),
+      registerApprovals: false,
+    });
+    const { sessions } = chat;
+    yield* sessions.showsApprovalRequests(ProviderInstanceId.make("other"), {
+      oneTimeAccess: true,
+    });
+    const unavailable = yield* chat.call("t3_thread_send", send);
+    refused(unavailable, "escalation_denied");
+    assert.isUndefined(unavailable.asked);
+
+    yield* sessions.showsApprovalRequests(instanceId, { oneTimeAccess: true });
+    const pending = yield* chat.ask("t3_thread_send", send);
+    yield* sessions.showsApprovalRequests(instanceId);
+    const ordinary = yield* chat.call("t3_thread_send", send);
+    refused(ordinary, "escalation_denied");
+    assert.isUndefined(ordinary.asked);
+    refused(yield* chat.answer(pending, true, "t3_thread_send", send), "escalation_denied");
+    assert.deepEqual(yield* targetMessages, []);
+  }).pipe(Effect.provide(layerServer())),
+);
 
 it.effect("an orchestrator below full access sends to a full-access chat once, if allowed", () =>
   Effect.gen(function* () {
@@ -552,6 +581,30 @@ it.effect("a project's script is shown in full, and changes once", () =>
       icon: "play",
       runOnWorktreeCreate: false,
     };
+    for (const name of ["Build\u200bA\\u{200b}B", "Build\\u{200b}A\u200bB"]) {
+      const { card } = yield* chat.ask("t3_project_update", {
+        projectId: garden.id,
+        scripts: [{ ...script, name }],
+      });
+      assert.deepInclude(card.values, {
+        field: "script",
+        name: "Build\\u{200b}A\\u{200b}B",
+        value: script.command,
+        originalName: name,
+      });
+    }
+    for (const command of ["echo North\u200bA\\u{200b}B", "echo North\\u{200b}A\u200bB"]) {
+      const { card } = yield* chat.ask("t3_project_update", {
+        projectId: garden.id,
+        scripts: [{ ...script, command }],
+      });
+      assert.deepInclude(card.values, {
+        field: "script",
+        name: script.name,
+        value: "echo North\\u{200b}A\\u{200b}B",
+        originalValue: command,
+      });
+    }
     const update = { projectId: garden.id, scripts: [script] };
     const asked = yield* chat.ask("t3_project_update", update);
     assert.equal(asked.card.action, "project-update");
@@ -845,6 +898,39 @@ it.effect("what a person reads leaves nothing out and hides no character", () =>
       "Ship \u{1f468}\u200d\u{1f469}\u2764\ufe0f\\u{202e} txt\\u{e0041}\\u{200d}\nruntimeMode: auto",
     );
     assert.include(asked.message, "\n  runtimeMode: auto");
+    assert.equal(asked.card.values.at(-2)?.originalValue, hidden);
+    for (const [message, visible] of [
+      ["North\r\nSouth", "North\\u{000d}\nSouth"],
+      ["North\\u{000d}\nSouth", "North\\u{000d}\nSouth"],
+      ["North\rA\\u{000d}B", "North\\u{000d}A\\u{000d}B"],
+      ["North\\u{000d}A\rB", "North\\u{000d}A\\u{000d}B"],
+    ] as const) {
+      const result = yield* chat.ask("t3_thread_send", { threadId: targetThreadId, message });
+      assert.equal(result.card.values.at(-2)?.value, visible);
+      assert.equal(result.card.values.at(-2)?.originalValue, message);
+    }
+    const schemas = [
+      {
+        type: "object",
+        properties: { item: { type: "object" }, "item.properties.code": { type: "string" } },
+      },
+      {
+        type: "object",
+        properties: { item: { type: "object", properties: { code: { type: "string" } } } },
+      },
+      ...["Build\u200bA\\u{200b}B", "Build\\u{200b}A\u200bB", "Build A", "Build\tA"].map((key) => ({
+        type: "object",
+        properties: { [key]: { type: "string" } },
+      })),
+      { enum: ["false", false, "1", 1, "null", null, "{}", {}, "[]", []] },
+    ];
+    for (const outputSchema of schemas) {
+      const { card } = yield* chat.ask("t3_thread_send", { ...send, outputSchema });
+      const schema = card.values.find((item) => item.field === "outputSchema")!;
+      assert.equal(schema.originalValue ?? schema.value, JSON.stringify(outputSchema));
+      assert.notInclude(schema.value, "\u200b");
+      assert.notProperty(schema, "expanded");
+    }
     assert.deepEqual(OneTimeAccess.accessValues({ settings: { env: {}, on: false }, to: null }), [
       { field: "settings.env", value: "{}" },
       { field: "settings.on", value: "false" },
@@ -852,5 +938,11 @@ it.effect("what a person reads leaves nothing out and hides no character", () =>
     ]);
     const large = { threadId: targetThreadId, message: "x".repeat(20_001) };
     refused(yield* chat.call("t3_thread_send", large), "too large to show");
+    for (const outputSchema of [
+      Object.fromEntries(Array.from({ length: 100 }, (_, index) => [index, true])),
+      { ["x".repeat(10_000)]: { a: true, b: false } },
+    ]) {
+      refused(yield* chat.call("t3_thread_send", { ...send, outputSchema }), "too large to show");
+    }
   }).pipe(Effect.provide(layerServer())),
 );

@@ -23,12 +23,14 @@ Open **Settings → MCP servers → CCode tools** to revoke an approval. On mobi
 
 When a chat below **Full access** tries a CCode action its mode doesn't cover, such as adding a project script or messaging a chat with **Full access**, CCode asks you instead of failing. The request appears in that chat, in its parent chat for a subagent, and wherever CCode lists chats that need you.
 
-- The request shows exactly what would change, including a script's full command or a message's full text.
+- Check the destination and its current access, then read what the agent wants to send or change. On a small screen or for a long request, choose **Review full message** or **Review full request** to see everything before allowing it. Closing the review leaves the request pending.
+- Open **Request details** for exact identifiers and the CCode tool. You can copy the full message and other nonempty values. If a message requests a structured result, **Output schema** shows the full JSON you can copy.
+- CCode marks hidden characters in place, such as **⟦Hidden character U+000D⟧** for a carriage return. Copying keeps the original characters. If an older server cannot show the exact text or structure, you can inspect what it sent and decline the request.
 - **Allow once** runs that one call and the agent carries on. The chat's mode stays the same, and the next such call asks again.
 - **Decline** changes nothing, and the agent is told you declined. A request nobody answers closes after 30 minutes.
 - If you stop the turn, or what the call would change is different by the time you answer, nothing runs.
 
-This works with Claude and Codex. Other providers, Plan mode, scheduled runs, linked environments and anything above a [managed policy](./managed-policy.md#permission-modes) limit are still refused, as are actions with lasting effects, such as adding an MCP server, scheduling work or starting a chat in a broader mode, watching a pull request from a broader chat, or saving a project script that runs by itself. Deleting a project together with its chats is refused too. To answer, your own connection needs permission to make the change; otherwise you can only decline.
+This works with Claude and Codex. Other providers, Plan mode, scheduled runs, linked environments and anything above a [managed policy](./managed-policy.md#permission-modes) limit are still refused, as are actions with lasting effects, such as adding an MCP server, scheduling work or starting a chat in a broader mode, watching a pull request from a broader chat, or saving a project script that runs by itself. Deleting a project together with its chats is refused too. A read-only connection can review the request. If you can answer requests but lack permission to make this change, you can only decline.
 
 ## Git push hooks below Full access
 

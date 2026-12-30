@@ -1,12 +1,14 @@
+import { AccessRequestCard } from "./AccessRequestCard";
 import { Button } from "../../components/ui/Button";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type {
   ProviderApprovalDecision,
   ProviderApprovalOption,
 } from "@t3tools/contracts/providerPolicy";
 import {
-  accessRequestView,
+  APPROVAL_DETAILS_LOADING,
   approvalDetailNeedsExpansion,
   approvalDetailPreview,
   type ApprovalDetailRow,
@@ -26,10 +28,10 @@ import { Pressable, ScrollView, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { PendingApproval } from "@t3tools/client-runtime/work-log/thread-feed";
-import { useEnvironmentScope, useEnvironmentScopes } from "../../state/session";
+import { useEnvironmentScope } from "../../state/session";
 
 export interface PendingApprovalCardProps {
-  readonly environmentId: EnvironmentId;
+  readonly threadRef: ScopedThreadRef;
   readonly canOperateThread: boolean;
   /** False while the thread's environment is disconnected. */
   readonly live?: boolean;
@@ -44,54 +46,55 @@ export interface PendingApprovalCardProps {
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
   const m = useMessages();
-  const canRememberApproval = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
-  const canAllow = useEnvironmentScopes(props.environmentId, props.approval.accessRequest?.scopes);
-  const access = accessRequestView(props.approval, canAllow, m);
-  const options: ReadonlyArray<ProviderApprovalOption> = access?.options ??
-    props.approval.options ?? [
-      { decision: "accept", label: gt`Allow once` },
-      { decision: "acceptForSession", label: gt`Allow session` },
-      {
-        decision: "decline",
-        label: gt({ context: "verb, rejects the approval request" })`Decline`,
-      },
-    ];
+  const canRememberApproval = useEnvironmentScope(
+    props.threadRef.environmentId,
+    AuthSettingsWriteScope,
+  );
+  const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
+    { decision: "accept", label: gt`Allow once` },
+    { decision: "acceptForSession", label: gt`Allow session` },
+    {
+      decision: "decline",
+      label: gt({ context: "verb, rejects the approval request" })`Decline`,
+    },
+  ];
   const warning = options.find((option) => option.warning)?.warning;
   const canRespond = props.approval.responseCapability === "live";
   const disabled =
     !canRespond || props.live === false || props.respondingApprovalId === props.approval.requestId;
   const [explanationOpen, setExplanationOpen] = useState(false);
-  // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
+  if (props.approval.responseCapability === "loading") {
+    return (
+      <Text accessibilityLiveRegion="polite" className="p-4 text-sm text-foreground-muted">
+        {m(APPROVAL_DETAILS_LOADING)}
+      </Text>
+    );
+  }
+  if (props.approval.accessRequest) {
+    return (
+      <AccessRequestCard
+        key={props.approval.requestId}
+        approval={props.approval}
+        threadRef={props.threadRef}
+        disabled={disabled}
+        canOperate={props.canOperateThread}
+        onRespond={(decision) => props.onRespond(props.approval.requestId, decision)}
+      />
+    );
+  }
   const { pushHooks } = props.approval;
-  const providerDetails = pushHooks || access ? undefined : providerApprovalRows(props.approval, m);
+  const providerDetails = pushHooks ? undefined : providerApprovalRows(props.approval, m);
   return (
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
       <Text className="font-t3-bold text-2xs tracking-[1.1px] text-foreground-secondary">
         {gt`Approval needed`.toUpperCase()}
       </Text>
       <Text className="font-t3-bold text-lg text-foreground">
-        {access
-          ? access.question
-          : pushHooks
-            ? m(PUSH_HOOKS_APPROVAL_QUESTION)
-            : (props.approval.appName ?? props.approval.requestKind)}
+        {pushHooks
+          ? m(PUSH_HOOKS_APPROVAL_QUESTION)
+          : (props.approval.appName ?? props.approval.requestKind)}
       </Text>
-      {access ? (
-        <View className="gap-2">
-          {access.rows.map((row, index) => (
-            // oxlint-disable-next-line react/no-array-index-key -- rows never reorder and two may read alike
-            <View key={index} className="gap-0.5">
-              <Text className="font-sans text-xs text-foreground-muted">
-                {row.name ? `${row.label}  ${row.name}` : row.label}
-              </Text>
-              <ApprovalValue value={row.code} scroll={approvalDetailNeedsExpansion(row.code)} />
-            </View>
-          ))}
-          <Text className="font-sans text-xs leading-normal text-foreground-muted">
-            {access.note}
-          </Text>
-        </View>
-      ) : pushHooks ? (
+      {pushHooks ? (
         <View className="gap-1.5">
           {pushHooksApprovalRows(pushHooks, m).map((row, index) => (
             // oxlint-disable-next-line react/no-array-index-key -- rows never reorder and two hooks may read alike

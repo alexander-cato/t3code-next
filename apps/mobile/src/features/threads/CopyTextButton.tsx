@@ -1,7 +1,7 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useGT } from "gt-react-native";
-import { memo, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Pressable, type ColorValue } from "react-native";
 
 import { useDeadlinePassed } from "../../lib/clock";
@@ -26,6 +26,13 @@ export const CopyTextButton = memo(function CopyTextButton(props: {
 }) {
   const gt = useGT();
   const [copiedAtMs, setCopiedAtMs] = useState<number | null>(null);
+  const latestCopy = useRef(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a late clipboard failure must not open an alert after leaving the sheet
+  useEffect(() => {
+    return () => {
+      latestCopy.current++;
+    };
+  }, []);
   const feedbackEnded = useDeadlinePassed(
     copiedAtMs === null ? null : copiedAtMs + COPY_FEEDBACK_DURATION_MS,
   );
@@ -43,18 +50,23 @@ export const CopyTextButton = memo(function CopyTextButton(props: {
           props.onLongPress();
           return;
         }
+        const attempt = ++latestCopy.current;
+        setCopiedAtMs(null);
         props.onBeforeCopy?.();
+        let success: boolean;
         try {
-          if (props.onCopy) await props.onCopy();
-          else if (!(await tryCopyTextWithHaptic(props.text))) {
-            Dialog.alert(gt`Could not copy`, gt`Try again.`);
-            return;
+          if (props.onCopy) {
+            await props.onCopy();
+            success = true;
+          } else {
+            success = await tryCopyTextWithHaptic(props.text);
           }
         } catch {
-          Dialog.alert(gt`Could not copy`, gt`Try again.`);
-          return;
+          success = false;
         }
-        setCopiedAtMs(Date.now());
+        if (attempt !== latestCopy.current) return;
+        if (success) setCopiedAtMs(Date.now());
+        else Dialog.alert(gt`Could not copy`, gt`Try again.`);
       }}
       style={({ pressed }) => ({
         width: props.buttonSize ?? 30,
