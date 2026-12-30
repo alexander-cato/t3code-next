@@ -2655,6 +2655,25 @@ it.effect(
             .create({ ...create, source: { ...target("reusable"), kind: "template" } })
             .pipe(Effect.flip),
         ).toMatchObject({ reason: "protected" });
+
+        // A template saved by an older version, whose device number no longer matches.
+        const outdated = { name: "reusable", identity: "f".repeat(64) };
+        yield* fs.writeFileString(
+          host.path.join(host.root, "userdata", "virtual-machines", "inventory-policy.json"),
+          json([{ ...outdated, policy: "template" }]),
+        );
+        const restarted = (yield* host.restart).vms;
+        const reusable = Effect.map(restarted.list, (next) =>
+          next.inventory!.find((entry) => entry.name === "reusable"),
+        );
+        expect(yield* reusable).toMatchObject({ canSchedule: false, canDelete: false });
+        for (const attempt of [
+          restarted.setPolicy({ ...target("reusable"), policy: "temporary" }),
+          restarted.removeExternal(target("reusable")),
+        ])
+          expect(yield* attempt.pipe(Effect.flip)).toMatchObject({ reason: "protected" });
+        yield* restarted.setPolicy({ ...outdated, policy: "keep" });
+        expect(yield* reusable).toMatchObject({ canSchedule: true, canDelete: true });
       }),
     ),
 );

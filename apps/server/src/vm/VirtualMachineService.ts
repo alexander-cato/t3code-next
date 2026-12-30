@@ -521,6 +521,14 @@ const make = Effect.gen(function* () {
   const requirePolicyRegistry = Option.isSome(savedPolicies)
     ? Effect.void
     : Effect.fail(new VirtualMachineError({ operation: "inventory-policy", reason: "storage" }));
+  /** Whether an older template record that no longer matches could still mean a disk of this name. */
+  const hasOutdatedTemplate = (name: string) =>
+    policies.some(
+      (entry) =>
+        entry.policy === "template" &&
+        !entry.stableIdentity &&
+        machineKey(entry.name) === machineKey(name),
+    );
   const writePolicies = Effect.fn("VirtualMachineService.writePolicies")(function* (
     next: ReadonlyArray<SavedPolicy>,
   ) {
@@ -548,6 +556,7 @@ const make = Effect.gen(function* () {
               const canSchedule =
                 entry.canCopy &&
                 !template &&
+                !hasOutdatedTemplate(entry.name) &&
                 !isRegisteredInPlace(entry.name) &&
                 value.external?.some((machine) => machine.name === entry.name) === true;
               return {
@@ -1425,7 +1434,11 @@ const make = Effect.gen(function* () {
           const canCopy = trustworthy && cold && idle && !temporaryPolicy(host.name);
           const registeredInPlace = isRegisteredInPlace(host.name);
           const canSchedule =
-            canCopy && external && !registeredInPlace && policy?.policy !== "template";
+            canCopy &&
+            external &&
+            !registeredInPlace &&
+            policy?.policy !== "template" &&
+            !hasOutdatedTemplate(host.name);
           return {
             name: host.name,
             location: host.locationName!,
@@ -1863,7 +1876,10 @@ const make = Effect.gen(function* () {
       !verified.cold ||
       !verified.idle ||
       (input.policy === "temporary" &&
-        (verified.managedVm || verified.adopted || verified.policy?.policy === "template"))
+        (verified.managedVm ||
+          verified.adopted ||
+          verified.policy?.policy === "template" ||
+          hasOutdatedTemplate(input.name)))
     )
       return yield* new VirtualMachineError({ operation: "set-policy", reason: "protected" });
     const next = policies.filter(
@@ -1908,13 +1924,7 @@ const make = Effect.gen(function* () {
       !verified.idle ||
       verified.adopted ||
       verified.policy?.policy === "template" ||
-      // An older template record that no longer matches could still mean this disk.
-      policies.some(
-        (entry) =>
-          entry.policy === "template" &&
-          !entry.stableIdentity &&
-          machineKey(entry.name) === machineKey(target.name),
-      )
+      hasOutdatedTemplate(target.name)
     ) {
       idleSince.delete(target.identity);
       return yield* new VirtualMachineError({ operation: "delete", reason: "protected" });
