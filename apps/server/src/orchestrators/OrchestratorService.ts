@@ -177,6 +177,11 @@ interface News {
   readonly sourceQuestion?: NonNullable<OrchestrationV2Notification["sourceQuestion"]>;
   readonly dueAt: number;
   readonly recovery?: boolean;
+  /**
+   * A final notice stays in this conversation instead of answering another one's request. After a
+   * "gap", that request still counts the worker's result as missing.
+   */
+  readonly local?: "told" | "gap";
   readonly handoff?: { readonly key: string; readonly retry: boolean };
 }
 
@@ -282,6 +287,26 @@ function canReceiveReports(lead: OrchestrationV2ThreadShell, now: number) {
     )
   );
 }
+
+const describeOutcome = (task: OrchestratorTask) =>
+  `${task.outcome}${task.target ? ` on ${task.target}` : ""}`;
+
+/** When the task's work last moved: its run ended or a pull request merged. */
+const workEndedAt = (
+  shell: OrchestrationV2ThreadShell,
+  task: OrchestratorTask,
+  undatedMerge: (syncedAt: string) => number,
+) =>
+  Math.max(
+    shell.latestRunCompletedAt ? DateTime.toEpochMillis(shell.latestRunCompletedAt) : 0,
+    ...taskPullRequests(shell, task).map(({ snapshot }) =>
+      snapshot?.state !== "merged"
+        ? 0
+        : snapshot.mergedAt
+          ? Date.parse(snapshot.mergedAt)
+          : undatedMerge(snapshot.syncedAt),
+    ),
+  );
 
 const quote = (text: string) =>
   text
@@ -920,6 +945,7 @@ export const make = Effect.fnUntraced(function* ({
               if (
                 !news.handoff &&
                 !news.recovery &&
+                news.local !== "gap" &&
                 news.outcome !== "updated" &&
                 row.handoffKey &&
                 row.awaitingNotice &&
@@ -968,6 +994,46 @@ export const make = Effect.fnUntraced(function* ({
     if (!sent) return;
     refusals.delete(orchestrator.id);
     return true;
+  });
+
+  const threadName = Effect.fnUntraced(function* (id: ThreadId) {
+    const shell = yield* threads.getThreadShell(id);
+    return shell === null
+      ? `the removed chat ${id}`
+      : formatThreadLink({ environmentId: null, threadId: id }, shell.title);
+  });
+
+  /** A task that nothing will continue by itself: what to say about it, and when. */
+  const finalNotice = Effect.fnUntraced(function* (
+    shell: OrchestrationV2ThreadShell,
+    task: OrchestratorTask,
+    status: ReturnType<typeof taskStatus>,
+  ) {
+    if (status.state !== "blocked") return null;
+    const changedAt = Date.parse(task.updatedAt);
+    if (status.reason === "recovery")
+      return {
+        kind: "recovery",
+        text: `did not reach the requested outcome (${describeOutcome(task)}) after ${ORCHESTRATOR_RECOVERY_LIMIT} recovery checks. No more will be sent. Tell the user what is missing.`,
+        // The last check gets the same time to work as the ones before it.
+        dueAt: changedAt + RETRY_AFTER,
+      };
+    if (status.reason === "provider") {
+      const resetAt = shell.limitRecovery?.resetAt;
+      return {
+        kind: `limit:${resetAt ?? ""}`,
+        text: `reached its provider's usage limit${resetAt ? `, which resets at ${resetAt}` : ""}. No automatic resume is scheduled. Tell the user it needs one or another provider.`,
+        // A resume can be scheduled shortly after the failure.
+        dueAt: DateTime.toEpochMillis(shell.latestRunCompletedAt ?? shell.updatedAt) + SETTLE_DELAY,
+      };
+    }
+    if (status.reason === "dependency-missing" && task.missingDependency)
+      return {
+        kind: "dependency",
+        text: `cannot continue because its prerequisite ${yield* threadName(task.missingDependency)} can no longer finish by itself. Give it another prerequisite, or tell the user what is missing.`,
+        dueAt: changedAt + SETTLE_DELAY,
+      };
+    return null;
   });
 
   const resolveDependencies = Effect.fnUntraced(function* (task: OrchestratorTask, now: number) {
@@ -1131,17 +1197,33 @@ export const make = Effect.fnUntraced(function* ({
       let news: News | null = yield* newsOf(shell, now);
       if (row.task && !busy) {
         const task = row.task;
-        const status = taskStatus(shell, task);
+        // Closing a chat ends its work, not the duty to say how it ended.
+        const closed = shell.settledOverride === "settled";
+        const status = taskStatus(closed ? { ...shell, settledOverride: null } : shell, task);
         if (status.state !== "needs-you") waitingForVisit.delete(shell.id);
-        const key = progressKey(shell, task, row.assignmentId, !!status.recover);
+        const final = yield* finalNotice(shell, task, status);
+        const key = progressKey(shell, task, row.assignmentId, !!status.recover || final !== null);
         const event = news?.key ?? `idle:${shell.id}`;
+        const toldOfRun = row.reported?.endsWith(event) === true;
+        const unconfirmed = news?.key.startsWith("unconfirmed:") === true;
+        // Work that ended before these notices existed must not flood a conversation on update.
+        const recent =
+          Math.max(
+            workEndedAt(shell, task, () => 0),
+            closed
+              ? shell.settledAt
+                ? DateTime.toEpochMillis(shell.settledAt)
+                : 0
+              : Date.parse(task.updatedAt),
+          ) > store.handoffReports.returnsSince;
+        const failure = news?.outcome === "failed" ? news.text?.replace(/\.$/, "") : undefined;
         const differentAccess =
           exceededDispatchModeLimit(orchestrator, shell) !== undefined ||
           exceededDispatchModeLimit(shell, orchestrator) !== undefined;
         if (
-          shell.settledOverride === "settled" ||
           status.state === "stopped" ||
           status.state === "needs-you" ||
+          (closed && !recent) ||
           (differentAccess &&
             !(
               shell.latestRunCompletedAt &&
@@ -1159,19 +1241,48 @@ export const make = Effect.fnUntraced(function* ({
               text: `${news.outcome === "failed" ? "stopped before it finished." : "finished its turn."} Its access differs from this chat's, so link to it instead of acting on its result.`,
             };
           }
+        } else if (closed && status.state !== "complete" && !unconfirmed) {
+          if (toldOfRun || !news?.text || !(status.recover || final)) continue;
+          news = {
+            ...news,
+            key: `recover:${key}:closed:${event}`,
+            text: `${failure === undefined ? "finished its turn" : failure}. Its chat was closed before it reached the requested outcome (${describeOutcome(task)}). Tell the user, and resume it only if they ask.`,
+            outcome: failure === undefined ? "updated" : "failed",
+          };
+        } else if (final) {
+          const told = `recover:${key}:final:${final.kind}:`;
+          if (!recent || row.reported?.startsWith(told)) continue;
+          news = {
+            ...news,
+            key: `${told}${event}`,
+            text: failure === undefined ? final.text : `${failure}. It ${final.text}`,
+            outcome: "failed",
+            dueAt: Math.max(news?.dueAt ?? 0, final.dueAt),
+            local: final.kind === "recovery" ? "gap" : "told",
+          };
         } else if (status.recover) {
           news = {
             ...news,
             key: `recover:${key}:${recoveryActionKey(shell, task)}${event}`,
-            text: `has not reached the requested outcome (${task.outcome}${task.target ? ` on ${task.target}` : ""}). Recovery check ${task.attempts + 1} of ${ORCHESTRATOR_RECOVERY_LIMIT}. Verify the latest state and the user's authorization. Resume the same agent only within that scope. Next action: ${status.nextAction}`,
+            text: `${failure === undefined ? "" : `${failure}. It `}has not reached the requested outcome (${describeOutcome(task)}). Recovery check ${task.attempts + 1} of ${ORCHESTRATOR_RECOVERY_LIMIT}. Verify the latest state and the user's authorization. Resume the same agent only within that scope. Next action: ${status.nextAction}`,
             dueAt: Math.max(
               news?.dueAt ?? 0,
               task.attempts === 0 ? 0 : Date.parse(task.updatedAt) + RETRY_AFTER,
             ),
-            outcome: "updated",
+            outcome: failure === undefined ? "updated" : "failed",
             recovery: true,
           };
-        } else if (status.state === "complete" && !news?.key.startsWith("unconfirmed:")) {
+        } else if (status.state === "complete" && !unconfirmed) {
+          // The orchestrator had this run's result, recorded the rest itself and closed the chat.
+          if (
+            closed &&
+            toldOfRun &&
+            task.evidence.some(
+              ({ at }) =>
+                Date.parse(at) >= workEndedAt(shell, task, (syncedAt) => Date.parse(syncedAt)),
+            )
+          )
+            continue;
           news = {
             ...news,
             key: `delivered:${key}:${event}`,
@@ -1179,7 +1290,7 @@ export const make = Effect.fnUntraced(function* ({
             outcome: "completed",
             dueAt: news?.dueAt ?? 0,
           };
-        } else if (!news?.key.startsWith("unconfirmed:")) {
+        } else if (!unconfirmed) {
           // Provider recovery and PR watches already own their wakes. Passive waits run no turns.
           continue;
         }
@@ -1189,6 +1300,7 @@ export const make = Effect.fnUntraced(function* ({
         news &&
         news.text !== null &&
         !news.recovery &&
+        !news.local &&
         (news.outcome === "completed" || news.outcome === "failed") &&
         now >= news.dueAt
       ) {
@@ -1284,14 +1396,15 @@ export const make = Effect.fnUntraced(function* ({
     const recipient = yield* store.global;
     const host = recipient && (yield* liveShell(recipient.threadId));
     if (!host) return;
-    const returned = yield* store.handoffReports.unannounced();
-    const [first] = returned;
-    if (!first) return;
+    const { returned, recheckAt } = yield* store.handoffReports.unannounced();
     const now = yield* Clock.currentTimeMillis;
     const retry = (when: number) => {
       returnsDue = true;
       queueWakeAt = Math.min(queueWakeAt, when);
     };
+    if (recheckAt !== null) retry(recheckAt);
+    const [first] = returned;
+    if (!first) return;
     if (host.snoozedUntil && isSnoozed(host, now))
       return retry(DateTime.toEpochMillis(host.snoozedUntil));
     const refused = refusals.get(host.id);
@@ -1302,7 +1415,11 @@ export const make = Effect.fnUntraced(function* ({
     if (!current || !canReceiveReports(current, now) || (yield* hasPendingInput(host.id))) return;
     if ((yield* resuming(current)) || !(yield* providerReady(current)))
       return retry(now + RETRY_AFTER);
-    const lines = returned.map(({ key, runId }) => `${key} ${runId}`).toSorted();
+    const line = ({ key, runId, failure }: (typeof returned)[number]) =>
+      `${key} ${runId}${failure === undefined ? "" : `: ${failure}`}`;
+    const results = returned.filter(({ failure }) => failure === undefined);
+    const failures = returned.filter(({ failure }) => failure !== undefined);
+    const lines = returned.map(line).toSorted();
     const id = `orchestrator-result:${OrchestratorContext.digest(
       `${host.id} ${lines.join(" ")}${refused ? ` ${refused.count}` : ""}`,
     )}`;
@@ -1313,15 +1430,29 @@ export const make = Effect.fnUntraced(function* ({
           commandId: CommandId.make(id),
           threadId: host.id,
           messageId: MessageId.make(`message:${id}`),
-          text: `Project leads returned results for these handoffs. For each key, use read_report, then ack_report.\n${lines.join("\n")}`,
+          text: [
+            ...(results.length
+              ? [
+                  `Project leads returned results for these handoffs. For each key, use read_report, then ack_report.\n${results.map(line).toSorted().join("\n")}`,
+                ]
+              : []),
+            ...(failures.length
+              ? [
+                  `These handoffs ended without a usable result. Tell the user which and why. Send the work again only if they ask.\n${failures.map(line).toSorted().join("\n")}`,
+                ]
+              : []),
+          ].join("\n\n"),
           notification: {
             source: {
               kind: "subagent",
               ...(returned.length === 1 ? { childThreadId: first.threadId } : {}),
             },
-            outcome: "completed",
-            summary:
-              returned.length === 1
+            outcome: failures.length ? "failed" : "completed",
+            summary: failures.length
+              ? returned.length === 1
+                ? "A project did not return a result"
+                : `${failures.length} of ${returned.length} project handoffs failed`
+              : returned.length === 1
                 ? "A project returned a result"
                 : `${returned.length} project results are ready`,
           },
@@ -1335,8 +1466,8 @@ export const make = Effect.fnUntraced(function* ({
           sources: new Map(),
           validate: store.handoffReports.unannounced().pipe(
             Effect.map((latest) => {
-              const open = new Set(latest.map(({ key, runId }) => `${key} ${runId}`));
-              return lines.every((line) => open.has(line));
+              const open = new Set(latest.returned.map(line));
+              return lines.every((entry) => open.has(entry));
             }),
             Effect.orElseSucceed(() => false),
           ),
@@ -1958,18 +2089,23 @@ export const make = Effect.fnUntraced(function* ({
 
   const reportQueued = Effect.fn("OrchestratorService.reportQueued")(function* (
     row: QueueRow,
-    kind: "unstarted" | "waiting",
+    kind: "unstarted" | "waiting" | "blocked",
     reason: string,
+    cause?: string,
   ) {
-    const id = `orchestrator-${kind}:${row.threadId}:${row.id}`;
-    const failed = kind === "unstarted";
+    const id = `orchestrator-${kind}:${row.threadId}:${row.id}${cause === undefined ? "" : `:${cause}`}`;
+    const failed = kind !== "waiting";
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(id),
       threadId: row.orchestratorThreadId,
       messageId: MessageId.make(`message:${id}`),
       text: failed
-        ? `Queued agent "${row.title}" could not start: ${reason.slice(0, 300)} Launch it again once that is fixed.`
+        ? `Queued agent "${row.title}" could not start: ${reason.slice(0, 300)} ${
+            kind === "blocked"
+              ? "It stays queued. Give it another prerequisite or cancel it, and tell the user what is missing."
+              : "Launch it again once that is fixed."
+          }`
         : `Queued agent "${row.title}" is still waiting: ${reason.slice(0, 300)} It stays queued and tries again by itself.`,
       notification: {
         source: { kind: "subagent" },
@@ -1983,6 +2119,27 @@ export const make = Effect.fnUntraced(function* ({
     });
   });
 
+  // The command id already keeps a notice from repeating. This only spares the repeat dispatch.
+  const blockedReported = new Set<string>();
+  /** Tells the owner once that a queued launch waits for something that will not happen. */
+  const reportBlocked = Effect.fnUntraced(function* (row: QueueRow, task: OrchestratorTask) {
+    const missing = task.missingDependency;
+    if (!missing || Date.parse(task.updatedAt) <= store.handoffReports.returnsSince) return;
+    const once = `${row.id} ${missing}`;
+    if (blockedReported.has(once)) return;
+    const dueAt = Date.parse(task.updatedAt) + SETTLE_DELAY;
+    if ((yield* Clock.currentTimeMillis) < dueAt) {
+      queueWakeAt = Math.min(queueWakeAt, dueAt);
+      return;
+    }
+    yield* reportQueued(
+      row,
+      "blocked",
+      `its prerequisite ${yield* threadName(missing)} can no longer finish by itself.`,
+      missing,
+    );
+    blockedReported.add(once);
+  });
   /** Queued launches that could not start yet through no fault of their own, by row id. */
   const retryAt = new Map<number, number>();
   const retryLater = Effect.fnUntraced(function* (row: QueueRow) {
@@ -2040,7 +2197,17 @@ export const make = Effect.fnUntraced(function* ({
       const resolved = yield* resolveDependencies(assignment, yield* Clock.currentTimeMillis);
       if (resolved !== assignment) yield* store.saveQueuedTask(row.id, resolved);
       assignment = resolved;
-      if (assignment.dependsOn?.length) return "next" as const;
+      if (assignment.dependsOn?.length) {
+        yield* reportBlocked(row, assignment).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not report a blocked launch", {
+              threadId: row.threadId,
+              cause,
+            }),
+          ),
+        );
+        return "next" as const;
+      }
     }
     return { assignment, reviewOf: currentRow.reviewOf };
   });

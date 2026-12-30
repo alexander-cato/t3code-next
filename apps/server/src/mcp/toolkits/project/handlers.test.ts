@@ -963,6 +963,76 @@ it.effect("an automatically grouped orchestrator launch starts without queueing"
   }).pipe(Effect.scoped),
 );
 
+it.effect(
+  "Global starts a task only in a named project, once per key, on that project's model",
+  () =>
+    Effect.gen(function* () {
+      const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+      const joined: Array<{
+        readonly threadId: ThreadId;
+        readonly orchestratorThreadId: ThreadId;
+      }> = [];
+      const orchestratorThreadId = ThreadId.make("orchestrator:global:launching");
+      const own = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus" };
+      const projectModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "auto",
+        launched,
+        joined,
+        overrideModel: projectModel,
+        providers: [own, projectModel].map(({ instanceId, model }) => ({
+          instanceId,
+          driver: ProviderDriverKind.make(instanceId),
+          enabled: true,
+          installed: true,
+          status: "ready",
+          version: null,
+          auth: { status: "authenticated" },
+          checkedAt: "2026-01-01T00:00:00Z",
+          models: [{ slug: model, name: model, isCustom: false, capabilities: null }],
+          slashCommands: [],
+          skills: [],
+        })),
+        callerThread: {
+          ...liveThreadShell(orchestratorThreadId),
+          projectId: ProjectId.make("project:host"),
+          modelSelection: own,
+          providerInstanceId: own.instanceId,
+        },
+      });
+      const task = {
+        title: "Fix login",
+        message: "Check the login flow.",
+        workspaceStrategy: { type: "root" },
+        projectId,
+        clientRequestId: "login",
+        plan: { outcome: "verified", nextAction: "Check the login flow" },
+      } as const;
+      const { projectId: _project, ...unplaced } = task;
+      const { clientRequestId: _key, ...unkeyed } = task;
+      const { plan: _plan, ...unplanned } = task;
+      for (const refused of [unplaced, unkeyed, unplanned, { ...unplaced, scratch: true }])
+        expect((yield* call("t3_thread_launch", refused)).at(-1)?.result).toMatchObject({
+          code: "invalid_request",
+          message: expect.stringContaining("projectId, clientRequestId and plan"),
+        });
+      expect(launched).toEqual([]);
+
+      yield* call("t3_thread_launch", task);
+      yield* call("t3_thread_launch", task);
+      yield* call("t3_thread_launch", { ...task, clientRequestId: "other", modelSelection: own });
+      expect(launched).toMatchObject([
+        { projectId, modelSelection: projectModel },
+        { threadId: launched[0]?.threadId, commandId: launched[0]?.commandId },
+        { projectId, modelSelection: own },
+      ]);
+      expect(launched[2]?.threadId).not.toBe(launched[0]?.threadId);
+      expect(joined).toMatchObject(
+        launched.map(({ threadId }) => ({ threadId, orchestratorThreadId })),
+      );
+    }).pipe(Effect.scoped),
+);
+
 it.effect("a launch binds only an existing checkout that is one of the project's worktrees", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

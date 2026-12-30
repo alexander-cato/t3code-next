@@ -297,8 +297,8 @@ export const make = Effect.fnUntraced(function* (
       receipt.run_id AS runId,receipt.after_ordinal AS afterOrdinal,
       receipt.incomplete,receipt.read_complete AS readComplete,receipt.read_item_id AS readItemId,receipt.read_through AS readThrough,receipt.receipt_token AS receiptToken,receipt.read_version AS readVersion,receipt.read_revision AS readRevision,
       ${
-        input.inbox
-          ? sql`coalesce(result.completed_at, '')`
+        input.inbox || input.unannounced
+          ? sql`coalesce(result.completed_at, r.completed_at, '')`
           : input.outstanding
             ? sql`CASE WHEN receipt.run_id IS NULL OR result.status IN ('failed','cancelled') THEN '1' ELSE '0' END`
             : sql`''`
@@ -329,10 +329,12 @@ export const make = Effect.fnUntraced(function* (
       ${input.inbox ? sql`AND receipt.read_complete<>1 AND result.status='completed'` : sql``}
       ${
         input.unannounced
-          ? sql`AND receipt.read_complete=0 AND result.completed_at > ${since}
+          ? sql`AND coalesce(receipt.read_complete,0)=0
+              AND coalesce(result.completed_at, r.completed_at) > ${since}
+              AND (result.status='completed' OR coalesce(result.status, r.status) IN ('failed','cancelled'))
               AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_messages told
               WHERE told.thread_id=${host} AND told.message_id GLOB 'message:orchestrator-result:*'
-              AND instr(told.payload_json, m.message_id || ' ' || receipt.run_id))`
+              AND instr(told.payload_json, m.message_id || ' ' || coalesce(receipt.run_id, m.run_id)))`
           : sql``
       }
       ${input.cursor ? sql`AND cursor < ${input.cursor}` : sql``}
@@ -503,7 +505,7 @@ export const make = Effect.fnUntraced(function* (
         (!origin || shell.latestRunId !== origin.id || (link.run && link.run !== origin.id))
       )
         continue;
-      // No notice follows an answered last check, so waiting would hold siblings forever.
+      // An answered last check leaves a gap. Its final notice is local, so siblings need not wait.
       if (!link.notice && origin?.status !== "binding" && link.task) {
         const task = Option.getOrUndefined(decodeTask(link.task));
         if (
@@ -867,25 +869,93 @@ export const make = Effect.fnUntraced(function* (
     publicError,
   );
 
-  /** Accepted answers Global has neither read nor been told about. Its own notices are the record. */
+  /** Why a handoff will get no answer by itself, or when to look again. Null while one can come. */
+  const failedReturn = Effect.fnUntraced(function* (
+    host: OrchestrationV2ThreadShell,
+    lead: OrchestrationV2ThreadShell,
+    row: Row,
+    status: Report["status"] | undefined,
+    now: number,
+  ) {
+    if (
+      lead.deletedAt !== null ||
+      lead.archivedAt !== null ||
+      lead.latestRunStopRequested ||
+      lead.settledOverride === "settled"
+    )
+      return null;
+    const attempt = yield* trace(lead.id, row.runId ?? row.requestRunId);
+    // A turn the user stopped stays quiet. One that is running or about to can still answer.
+    if (!attempt || !["ended", "completed"].includes(attempt.status)) return null;
+    // An answer Global may not read right now is not a failed one.
+    if (attempt.status !== "ended" && status !== "failed") return null;
+    const settledAt =
+      attempt.status === "ended" ? Math.max(attempt.endedAt, startedAt) + CONTINUATION_GRACE : 0;
+    if (now < settledAt) return { recheckAt: settledAt };
+    if (lead.activeRunId || lead.limitRecovery?.autoResume) return null;
+    const [retry] = yield* sql`
+      SELECT 1 FROM orchestrator_report_workers
+      WHERE handoff_id=${row.key} AND recipient_id=${host.id} AND lead_id=${lead.id}
+        AND withdrawn=0 AND retry_at>${NO_RETURN}
+    `;
+    if (retry || (yield* linkedWorkers(host.id, lead, row.key, now)).pending)
+      return { recheckAt: now + CONTINUATION_GRACE };
+    // The lead's own words stay within Global's access.
+    const error =
+      attempt.id === lead.latestRunId &&
+      lead.status === "failed" &&
+      lead.lastError &&
+      !exceededDispatchModeLimit(host, lead)
+        ? ` ${lead.lastError.replace(/\s+/g, " ").slice(0, 300)}`
+        : "";
+    const failure =
+      attempt.status === "ended"
+        ? `the lead's turn ended before it finished.${error}`
+        : attempt.id === row.runId
+          ? "the lead's answer was blank or cut off."
+          : "the lead's answer was lost when its turn was interrupted.";
+    return { failure };
+  });
+
+  /** Outcomes Global has neither read nor been told about. Its own notices are the record. */
   const unannounced = Effect.fn("OrchestratorReports.unannounced")(
     function* () {
+      const returned: Array<{ key: string; runId: RunId; threadId: ThreadId; failure?: string }> =
+        [];
+      let recheckAt: number | null = null;
       const recipient = yield* global;
       const host = recipient && (yield* projections.getThreadShell(recipient.threadId));
-      if (!host) return [];
+      if (!host) return { returned, recheckAt };
       const now = yield* Clock.currentTimeMillis;
       const leads = yield* orchestrators;
-      const found: Array<{ key: string; runId: RunId; threadId: ThreadId }> = [];
-      for (const row of yield* rows(host.id, undefined, { inbox: true, unannounced: true })) {
-        if (found.length === 10) break;
+      for (const row of yield* rows(host.id, undefined, { unannounced: true })) {
+        if (returned.length === 10) break;
+        const outcome = {
+          key: row.key,
+          runId: row.runId ?? row.requestRunId,
+          threadId: row.threadId,
+        };
         const result: Report | undefined = yield* describe(
           { host, self: host, runId: row.requestRunId, leads, now },
           row,
         );
-        if (result?.status === "accepted" && !result.read && result.runId)
-          found.push({ key: row.key, runId: result.runId, threadId: row.threadId });
+        if (result?.status === "accepted") {
+          if (!result.read) returned.push(outcome);
+          continue;
+        }
+        if (
+          !leads.some(
+            (entry) => entry.threadId === row.threadId && entry.projectId === row.projectId,
+          )
+        )
+          continue;
+        const lead = yield* projections.getThreadShell(row.threadId);
+        const failed = lead && (yield* failedReturn(host, lead, row, result?.status, now));
+        if (!failed) continue;
+        if ("failure" in failed) returned.push({ ...outcome, failure: failed.failure });
+        else recheckAt = Math.min(recheckAt ?? Infinity, failed.recheckAt);
       }
-      return found;
+      return { returned, recheckAt };
     },
     sql.withTransaction,
     NodeSqliteClient.readOnly,
