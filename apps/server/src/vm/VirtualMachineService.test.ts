@@ -2556,17 +2556,36 @@ const lumeRefusal: ProcessRunner.ProcessRunOutput = {
 it.effect("reports a Lume 401 before changing anything, until Lume accepts Cua again", () =>
   provide(
     Effect.gen(function* () {
-      let info = lumeRefusal;
-      const { vms, calls } = yield* fixture({ info: () => info, resume: lumeRefusal });
-      const changes = () =>
-        calls.filter((call) => ["create", "fork", "clone"].some((arg) => call.args.includes(arg)));
-      expect((yield* vms.list).lumeRefused).toBe(true);
+      let info = output("{}");
+      const { vms, calls } = yield* fixture({
+        info: () => info,
+        resume: lumeRefusal,
+        power: lumeRefusal,
+        lume: output(
+          json([
+            {
+              name: "outside",
+              status: "stopped",
+              os: "macOS",
+              cpuCount: 4,
+              memorySize: 8 * 1024 ** 3,
+            },
+          ]),
+        ),
+      });
+      const ran = (...args: ReadonlyArray<string>) =>
+        calls.some((call) => args.some((arg) => call.args.includes(arg)));
+      yield* vms.list;
+      // Healthy listings do not pay for the check.
+      expect(ran("info")).toBe(false);
 
+      info = lumeRefusal;
       const created = yield* vms.create({ name: "new-mac", cpu: 4, memoryGb: 8 }).pipe(Effect.flip);
       const opened = yield* vms.open({ name: "native-tile", threadId }).pipe(Effect.flip);
-      expect(changes()).toEqual([]);
+      const adopted = yield* vms.adopt("outside").pipe(Effect.flip);
+      expect(ran("create", "fork", "clone")).toBe(false);
       expect((yield* vms.state).operations).toEqual([]);
-      for (const error of [created, opened]) {
+      for (const error of [created, opened, adopted]) {
         // Clients without `lumeRefused` still need a `failure` they can decode.
         expect(decodeVmError(encodeVmError(error))).toMatchObject({
           failure: "local-service",
@@ -2574,16 +2593,55 @@ it.effect("reports a Lume 401 before changing anything, until Lume accepts Cua a
         });
         expect(error.message).toContain("Ask the user to update Cua Spaces");
       }
+      const removed = yield* vms.remove("native-tile").pipe(Effect.flip);
+      expect(removed.lumeRefused).toBeUndefined();
+      expect(removed.message).toContain("cua sandbox rm (exit 1). Cua reported a command failure.");
 
-      info = { ...output("", 1), stderr: "Error: lume API 500: internal error" };
-      expect((yield* vms.list).lumeRefused).toBeUndefined();
-
-      info = lumeRefusal;
+      expect((yield* vms.list).lumeRefused).toBe(true);
+      info = { ...output("", 1), timedOut: true };
       expect((yield* vms.list).lumeRefused).toBe(true);
       info = output("{}");
       yield* vms.sweepExpired;
+      // Nobody is looking, so nothing was checked.
+      expect((yield* vms.state).lumeRefused).toBe(true);
+      yield* vms.subscribe;
+      yield* vms.sweepExpired;
       expect((yield* vms.state).lumeRefused).toBeUndefined();
-      yield* vms.create({ name: "new-mac", cpu: 4, memoryGb: 8 });
+    }),
+  ),
+);
+
+it.effect("reports a Lume 401 on the first VM once it exists, and clears the failure with it", () =>
+  provide(
+    Effect.gen(function* () {
+      let info = lumeRefusal;
+      let machines = "[]";
+      const { vms } = yield* fixture({
+        info: () => info,
+        list: () => output(machines),
+        create: Effect.sync(() => {
+          machines = json([
+            { name: "first-mac", status: "stopped", location: "local", runtime: "lume" },
+          ]);
+          return output("{}");
+        }),
+      });
+      const subscription = yield* vms.subscribe;
+      yield* vms.create({ name: "first-mac", cpu: 4, memoryGb: 8 });
+      const failed = yield* Stream.fromSubscription(subscription).pipe(
+        Stream.filter((state) => state.operations.some((entry) => entry.status === "failed")),
+        Stream.runHead,
+      );
+      expect(Option.getOrThrow(failed)).toMatchObject({
+        lumeRefused: true,
+        machines: [{ name: "first-mac" }],
+        operations: [{ name: "first-mac", lumeRefused: true }],
+      });
+      info = output("{}");
+      const cleared = yield* vms.list;
+      expect(cleared.lumeRefused).toBeUndefined();
+      expect(cleared.operations).toEqual([]);
+      expect(cleared.machines).toHaveLength(1);
     }),
   ),
 );

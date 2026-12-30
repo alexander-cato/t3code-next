@@ -149,12 +149,17 @@ that changes them breaks this path at `device_open` and nothing else.
 
 Newer Lume versions answer a request without a sign-in token with a 401, and
 older Cua versions send none. `cua sandbox ls` hides this: it exits 0 and repeats
-each VM's last known status. So a full listing also runs `cua sandbox info` for one
-VM, and only its 401 counts as a refusal. Any other failure proves nothing. The same
-check runs before a create, an adoption, or a start that would discard a release,
-because Cua would fail only after CCode had changed something. With no VM in
-Cua's list there is nothing to ask about, so the first create reports the refusal
-itself. CCode never reads Lume's token or passes one on.
+each VM's last known status. So CCode runs `cua sandbox info` for one VM, and only a
+401 counts as a refusal. It runs before a create, an adoption, or a start that would
+discard a release, because Cua would fail only after CCode had changed something.
+Ordinary listings skip it. They ask again only while a refusal is showing, to
+notice when it ends. No answer keeps the refusal.
+
+With no VM in Cua's list there is nothing to ask about beforehand. A copy of a
+Lume VM needs no Cua command, so it would finish and look usable. CCode therefore
+asks about the new VM itself, keeps it, and reports the creation as failed. A first
+adoption registers the VM, and its start reports the refusal. CCode never reads
+Lume's token or passes one on.
 
 Cua's own VMs sit behind its network gateway, which forwards guest ports to
 127.0.0.1. A clone made this way stays on Lume's NAT, and Cua reaches its guest

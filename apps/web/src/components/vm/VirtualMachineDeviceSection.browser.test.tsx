@@ -479,7 +479,6 @@ it("says what to do while Lume refuses Cua, and clears once it is accepted", asy
   await vi.waitFor(() => expect(vm.create).toHaveBeenCalled());
   await expect.element(page.getByText(/Ask the user/)).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Cancel" }).click();
-  await screen.getByRole("button", { name: "Dismiss virtual machine error" }).click();
   await expect.element(message).toBeVisible();
   await vm.publish({ lumeRefused: false });
   await expect.element(message).not.toBeInTheDocument();

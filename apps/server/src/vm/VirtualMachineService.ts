@@ -187,7 +187,6 @@ const isLumeRefusal = (output: string) =>
 
 const commandFailure = (output: string): NonNullable<VirtualMachineError["failure"]> => {
   const text = NodeUtil.stripVTControlCharacters(output.slice(-64_000));
-  if (isLumeRefusal(text)) return "local-service";
   if (/cua-netgw.{0,150}(?:not available|not found|missing)/i.test(text)) return "network-gateway";
   if (
     /no space left on device|not enough (?:free )?(?:disk |storage )?space|insufficient (?:disk |free )?space|ENOSPC/i.test(
@@ -704,6 +703,8 @@ const make = Effect.gen(function* () {
   const guests = new Map<string, VirtualMachineGuest>();
   const sessionLeases = new WeakMap<VirtualMachineOpenInput, string>();
 
+  /** Clients following the state. */
+  let watchers = 0;
   const publish = Effect.fn("VirtualMachineService.publish")(function* (
     update: (value: VirtualMachineState) => VirtualMachineState,
   ) {
@@ -717,8 +718,10 @@ const make = Effect.gen(function* () {
   });
   const withLumeRefusal = (value: VirtualMachineState, refused: boolean): VirtualMachineState => {
     if ((value.lumeRefused ?? false) === refused) return value;
+    if (refused) return { ...value, lumeRefused: true };
     const { lumeRefused: _previous, ...rest } = value;
-    return refused ? { ...rest, lumeRefused: true } : rest;
+    // Creations that failed only because of the refusal would keep telling people to update Cua.
+    return { ...rest, operations: rest.operations.filter((operation) => !operation.lumeRefused) };
   };
   const setLumeRefused = (refused: boolean) => publish((value) => withLumeRefusal(value, refused));
 
@@ -743,20 +746,24 @@ const make = Effect.gen(function* () {
     cause: ProcessRunner.ProcessRunError | ProcessRunner.ProcessRunOutput,
   ) {
     const result = "stdout" in cause ? cause : undefined;
-    const text = result
-      ? `${result.stderr.slice(-32_000)}\n${result.stdout.slice(-32_000)}`
-      : undefined;
-    const failure = result
-      ? result.timedOut
-        ? "timeout"
-        : commandFailure(text ?? "")
-      : isProcessTimeoutError(cause)
-        ? "timeout"
-        : isProcessSpawnError(cause)
-          ? "spawn"
-          : isProcessOutputLimitError(cause)
-            ? "output-limit"
-            : "read";
+    const text = result ? `${result.stderr.slice(-32_000)}\n${result.stdout.slice(-32_000)}` : "";
+    const refused = isLumeRefusal(text);
+    if (refused) yield* setLumeRefused(true);
+    // The message says VMs can't be opened or created, so other commands keep their own error.
+    const lumeRefused = refused && (operation === "start" || operation === "create");
+    const failure = lumeRefused
+      ? "local-service"
+      : result
+        ? result.timedOut
+          ? "timeout"
+          : commandFailure(text)
+        : isProcessTimeoutError(cause)
+          ? "timeout"
+          : isProcessSpawnError(cause)
+            ? "spawn"
+            : isProcessOutputLimitError(cause)
+              ? "output-limit"
+              : "read";
     const command =
       args[0] === "sandbox" &&
       [
@@ -779,8 +786,6 @@ const make = Effect.gen(function* () {
             : args[0] === "delete"
               ? "lume delete"
               : "cua";
-    const lumeRefused = text !== undefined && isLumeRefusal(text);
-    if (lumeRefused) yield* setLumeRefused(true);
     const diagnosticId = `vm-${(yield* random.uuidV4().pipe(Effect.orDie)).replaceAll("-", "").slice(0, 12)}`;
     const details = {
       operation,
@@ -978,26 +983,29 @@ const make = Effect.gen(function* () {
   });
   /**
    * Whether Lume turns Cua away. `cua sandbox ls` hides that and repeats each VM's last known
-   * status, so this asks about one VM. Any other failure proves nothing and counts as no.
+   * status, so this asks about one VM. Undefined when Cua gave no answer.
    */
   const lumeRefuses = (name: string) =>
     run("check", ["sandbox", "info", `local:${name}`], {
       allowFailure: true,
       timeout: "15 seconds",
     }).pipe(
-      Effect.map(
-        (result) => result.code !== 0 && isLumeRefusal(`${result.stderr}\n${result.stdout}`),
+      Effect.map((result) =>
+        isLumeRefusal(`${result.stderr}\n${result.stdout}`) && result.code !== 0
+          ? true
+          : result.timedOut
+            ? undefined
+            : false,
       ),
-      Effect.orElseSucceed(() => false),
+      Effect.orElseSucceed(() => undefined),
     );
-  /** Fails before anything changes: a copy made now could not be opened. */
   const requireLumeAccess = Effect.fn("VirtualMachineService.requireLumeAccess")(function* (
     operation: string,
     name: string | undefined,
   ) {
     if (name === undefined) return;
     const refused = yield* lumeRefuses(name);
-    yield* setLumeRefused(refused);
+    if (refused !== undefined) yield* setLumeRefused(refused);
     if (refused)
       return yield* new VirtualMachineError({
         operation,
@@ -1033,12 +1041,11 @@ const make = Effect.gen(function* () {
     const [{ machines, refused }, snapshot] = yield* Effect.all(
       [
         managedMachines().pipe(
-          // Without a listing nothing is known, so an earlier refusal no longer stands.
-          Effect.tapError((error) => (error.lumeRefused ? Effect.void : setLumeRefused(false))),
+          // Only a refusal that is showing is checked again, so healthy listings stay fast.
           Effect.flatMap((machines) =>
-            withExternal && machines[0]
+            withExternal && before.lumeRefused && machines[0]
               ? Effect.map(lumeRefuses(machines[0].name), (refused) => ({ machines, refused }))
-              : Effect.succeed({ machines, refused: false }),
+              : Effect.succeed({ machines, refused: undefined }),
           ),
         ),
         // A failed Lume refresh must not hide CCode's own VMs or offer stale external actions.
@@ -1109,7 +1116,7 @@ const make = Effect.gen(function* () {
         ) {
           next = { ...value, external, inventory: details, policies: saved };
         }
-        next = withLumeRefusal(next, refused);
+        if (refused !== undefined) next = withLumeRefusal(next, refused);
       }
       if (request < publishedInventoryRequest) return next;
       publishedInventoryRequest = request;
@@ -2232,7 +2239,9 @@ const make = Effect.gen(function* () {
       hosts?.some((entry) => machineKey(entry.name) === key)
     )
       return yield* new VirtualMachineError({ operation: "create", reason: "already-exists" });
-    yield* requireLumeAccess("create", current.machines[0]?.name);
+    const known = current.machines[0]?.name;
+    // Checked before anything changes: a copy made now could not be opened.
+    yield* requireLumeAccess("create", known);
     const startedAt = yield* Clock.currentTimeMillis;
     // A VM adopted under this name was deleted outside CCode; the new one is CCode's to delete.
     if (adopted.delete(input.name))
@@ -2295,6 +2304,8 @@ const make = Effect.gen(function* () {
           ),
         ),
       ),
+      // With no earlier VM to ask about, only the new one can show a refusal. It is kept.
+      Effect.andThen(known === undefined ? requireLumeAccess("create", input.name) : Effect.void),
       Effect.andThen(
         publish((value) => ({
           ...value,
@@ -2685,11 +2696,11 @@ const make = Effect.gen(function* () {
       idleSince.clear();
       return;
     }
-    // Only a full listing updates saved identities or notices that Lume accepts Cua again, so do
-    // not wait for a client to ask for one.
+    // Saved identities are updated by a full listing, so do not wait for a client to ask for one.
+    // A client that shows Lume's refusal must also see it end.
     if (
       (policies.length > 0 && publishedExternalRequest === 0) ||
-      (yield* Ref.get(state)).lumeRefused
+      (watchers > 0 && (yield* Ref.get(state)).lumeRefused)
     )
       yield* list(true).pipe(Effect.ignore);
     const now = yield* Clock.currentTimeMillis;
@@ -2764,7 +2775,14 @@ const make = Effect.gen(function* () {
       );
     }),
     sweepExpired: sweepExpired(),
-    subscribe: PubSub.subscribe(changes),
+    subscribe: PubSub.subscribe(changes).pipe(
+      Effect.tap(() =>
+        Effect.acquireRelease(
+          Effect.sync(() => watchers++),
+          () => Effect.sync(() => watchers--),
+        ),
+      ),
+    ),
     list: list(true),
     // Lock wrappers keep the named operation spans without adding another span.
     configure: Effect.fnUntraced(function* (enabled) {

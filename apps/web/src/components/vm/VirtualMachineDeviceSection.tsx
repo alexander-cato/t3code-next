@@ -379,9 +379,11 @@ export function VirtualMachineDeviceSection(props: {
   const [inventoryAction, setInventoryAction] = useState<InventoryAction | null>(null);
   const [deleteName, setDeleteName] = useState<string | null>(null);
   const [adoptName, setAdoptName] = useState<string | null>(null);
-  const failure = error ?? props.discoveryError;
   if (!supported || !state) return null;
   const lumeRefusedMessage = m(LUME_REFUSED_MESSAGE);
+  // A refusal ends when Lume accepts Cua again, not when its error is dismissed.
+  const currentError = error === lumeRefusedMessage && !state.lumeRefused ? null : error;
+  const failure = currentError ?? props.discoveryError;
 
   const nameError =
     name.length > 0 && !isValidName(name)
@@ -640,7 +642,7 @@ export function VirtualMachineDeviceSection(props: {
         <div role="alert" className="flex items-start gap-2 text-xs text-destructive">
           <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
           <p className="min-w-0 flex-1 whitespace-pre-wrap break-words">{failure}</p>
-          {error && (
+          {currentError && (
             <Button
               size="icon-xs"
               variant="ghost"
@@ -1249,9 +1251,9 @@ export function VirtualMachineDeviceSection(props: {
                     </T>
                   </p>
                 )}
-                {error && (
+                {currentError && (
                   <p role="alert" className="text-xs text-destructive">
-                    {error}
+                    {currentError}
                   </p>
                 )}
               </div>
