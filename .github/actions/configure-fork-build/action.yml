@@ -1,0 +1,32 @@
+name: Configure the fork build
+description: Set the release version and CCloud settings that every platform of a fork nightly shares.
+inputs:
+  version:
+    description: Version to build
+    required: true
+  variables:
+    description: The caller's `toJSON(vars)`, which composite actions cannot read themselves
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        VARIABLES: ${{ inputs.variables }}
+      run: |
+        set -euo pipefail
+        node scripts/update-release-package-versions.ts "$VERSION"
+        node --input-type=module <<'NODE'
+        import fs from 'node:fs';
+        import { parseEnv } from 'node:util';
+        import { resolveForkConnectBuildEnv } from './scripts/lib/public-config.ts';
+
+        const overrides = Object.fromEntries(
+          Object.entries(JSON.parse(process.env.VARIABLES)).map(([name, value]) => [`T3CODE_${name}`, value]),
+        );
+        const legacy = parseEnv(fs.readFileSync('.env.example', 'utf8'));
+        for (const [name, value] of Object.entries(resolveForkConnectBuildEnv(overrides, legacy))) {
+          fs.appendFileSync(process.env.GITHUB_ENV, `${name}=${value}\n`);
+        }
+        NODE

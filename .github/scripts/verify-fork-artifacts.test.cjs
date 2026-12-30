@@ -22,6 +22,7 @@ const { generateForkReleaseNotes } = require("./fork-release-notes.cjs");
 
 const version = "0.1.10-nightly.20261114.392";
 const tag = `v${version}`;
+const linuxArchive = `t3-${version}-linux-x64.tar.gz`;
 const source = "a".repeat(40);
 const run = { runId: "10", runAttempt: "2" };
 const build = { source, version, ...run, previousRef: null, previousTag: null };
@@ -42,17 +43,21 @@ function fixture(t) {
   const manifest = `version: ${version}\nfiles:\n${entries.map((entry) => `  - url: ${entry.name}\n    sha512: ${entry.hash}\n    size: ${entry.size}`).join("\n")}\npath: ${entries[1].name}\nsha512: ${entries[1].hash}\nreleaseDate: '2026-11-14T00:00:00.000Z'\n`;
   writeFileSync(join(dir, "nightly-mac.yml"), manifest);
   writeFileSync(join(dir, "release-notes.md"), notes);
+  writeFileSync(join(dir, linuxArchive), "fixture archive");
   return { dir, manifest, entries };
 }
 
 test("checks updater payloads and creates read-only verifiable receipts bound to build and notes", async (t) => {
   const { dir } = fixture(t);
   const files = await prepareCandidate(dir, build);
-  assert.equal(files.length, 6);
+  assert.equal(files.length, 8);
   const checked = await checkCandidate(dir, run);
   assert.equal(checked.receipt.source, source);
   assert.equal(checked.notes, notes);
-  assert.equal(readFileSync(join(dir, "SHA256SUMS.txt"), "utf8").trim().split("\n").length, 3);
+  const checksums = readFileSync(join(dir, "SHA256SUMS"), "utf8");
+  assert.equal(checksums.trim().split("\n").length, 4);
+  // scripts/install.sh reads its hash from a line of this shape.
+  assert.match(checksums, new RegExp(`^[a-f0-9]{64}  ${linuxArchive}$`, "m"));
   await assert.rejects(checkCandidate(dir, { ...run, runAttempt: "1" }), /different workflow/);
   writeFileSync(join(dir, "release-notes.md"), `${notes}Edited after the build.\n`);
   await assert.rejects(checkCandidate(dir, run), /attested notes/);
@@ -143,7 +148,7 @@ test("accepts grouped generator notes for the range the Dec 13 nightly rejected"
     previousTag: "v0.1.10-nightly.20261113.391",
     previousRef: failingBaseline,
   });
-  assert.equal(files.length, 6);
+  assert.equal(files.length, 8);
 });
 
 test("rejects tampered assets, misplaced source links, and unsafe or ambiguous updater manifests", async (t) => {
@@ -174,6 +179,21 @@ test("revalidates checksums and the exact candidate inventory without rewriting 
   await prepareCandidate(dir, build);
   writeFileSync(join(dir, "extra.exe"), "extra");
   await assert.rejects(checkCandidate(dir, run), /attested inventory/);
+});
+
+test("a build without the Linux archive promotes and never lists one, but losing it later is rejected", async (t) => {
+  const { dir } = fixture(t);
+  rmSync(join(dir, linuxArchive));
+  const files = await prepareCandidate(dir, build);
+  assert.equal(files.length, 6);
+  assert.equal(files.includes("SHA256SUMS"), false);
+  assert.doesNotMatch(readFileSync(join(dir, "SHA256SUMS.txt"), "utf8"), /linux/);
+  await checkCandidate(dir, run);
+
+  const complete = fixture(t).dir;
+  await prepareCandidate(complete, build);
+  rmSync(join(complete, linuxArchive));
+  await assert.rejects(checkCandidate(complete, run), /checksum list/);
 });
 
 test("uses only the successful trusted attempt's single, unexpired, soaked artifact", async () => {
@@ -777,7 +797,7 @@ test("checks public Atom, manifest bytes and download ranges after propagation",
   }));
   const oldTag = "v0.1.10-nightly.20261114.391";
   let atomReads = 0;
-  let breakDownload = false;
+  let breakDownload = "";
   let pointerTag;
   const input = {
     tag,
@@ -797,17 +817,21 @@ test("checks public Atom, manifest bytes and download ranges after propagation",
           : new Response(null, { status: 404 });
       if (url.endsWith("nightly-mac.yml")) return new Response(manifest);
       assert.equal(options.headers.Range, "bytes=0-0");
-      const entry = entries.find(({ name }) => url.endsWith(name));
+      const entry = apiAssets.find(({ name }) => url.endsWith(`/${name}`));
       return new Response(null, {
         status: 206,
-        headers: { "content-range": `bytes 0-0/${entry.size + Number(breakDownload)}` },
+        headers: {
+          "content-range": `bytes 0-0/${entry.size + Number(entry.name === breakDownload)}`,
+        },
       });
     },
   };
   await verifyPublicFeed(input);
   assert.equal(atomReads, 2);
-  breakDownload = true;
-  await assert.rejects(verifyPublicFeed(input), /expected size/);
+  for (const name of [entries[0].name, linuxArchive]) {
+    breakDownload = name;
+    await assert.rejects(verifyPublicFeed(input), /expected size/);
+  }
   pointerTag = "v0.1.10-nightly.20261114.393";
   await assert.rejects(verifyPublicFeed(input), /pointer overrides/);
 });
