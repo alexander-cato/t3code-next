@@ -201,6 +201,28 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
           return previous && arrayElementsEqual(previous, signal) ? previous : signal;
         }),
     }),
+    /** Global Work. Absent on older servers, where the query fails and callers show live rows. */
+    workOverview: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestrators:work-overview",
+      tag: WS_METHODS.orchestratorsWorkOverview,
+      staleTimeMs: 0,
+      refreshTrigger: ({ environmentId }) =>
+        Atom.make((get) => {
+          const leads = get(arrangementAtom).orchestrators.filter(
+            (entry) => entry.environmentId === environmentId,
+          );
+          const members = get(visibleThreads).filter(
+            (chat) => chat.environmentId === environmentId,
+          );
+          const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
+          const snoozed = members.filter(
+            ({ snoozedUntil }) => snoozedUntil && Date.parse(snoozedUntil) > now,
+          ).length;
+          const signal = [snoozed, ...leads, ...members];
+          const previous = Option.getOrNull(get.self<typeof signal>());
+          return previous && arrayElementsEqual(previous, signal) ? previous : signal;
+        }),
+    }),
     history: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestrators:history",
       tag: WS_METHODS.orchestratorsHistory,

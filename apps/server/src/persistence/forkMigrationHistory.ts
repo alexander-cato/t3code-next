@@ -14,6 +14,7 @@ import Todos from "./ForkMigrations/133_Todos.ts";
 import OrchestratorReports from "./ForkMigrations/134_OrchestratorReports.ts";
 import WorktreeLaunchClaims from "./ForkMigrations/135_WorktreeLaunchClaims.ts";
 import ScheduledRunAlerts from "./ForkMigrations/136_ScheduledRunAlerts.ts";
+import OrchestratorReviews from "./ForkMigrations/137_OrchestratorReviews.ts";
 
 export const forkLedger = "t3_fork_migrations";
 export const forkEntries = [
@@ -31,6 +32,7 @@ export const forkEntries = [
   [134, "OrchestratorReports", OrchestratorReports],
   [135, "WorktreeLaunchClaims", WorktreeLaunchClaims],
   [136, "ScheduledRunAlerts", ScheduledRunAlerts],
+  [137, "OrchestratorReviews", OrchestratorReviews],
 ] as const;
 
 export const forkManifest = forkEntries.map(([id, name]) => [id, name] as const);

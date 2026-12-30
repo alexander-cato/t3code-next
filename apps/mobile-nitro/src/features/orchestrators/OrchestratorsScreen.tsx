@@ -32,6 +32,7 @@ import { AuthOrchestrationReadScope, AuthSourceControlWriteScope } from "@t3tool
 import { type EnvironmentId, type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isGlobalOrchestratorThreadId,
+  ORCHESTRATOR_MAX_AGENT_LIMIT,
   type OrchestratorHistoryItem,
 } from "@t3tools/contracts/orchestrators";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -59,10 +60,11 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
 } from "../../state/threads.ts";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -79,7 +81,9 @@ import {
   useUnarchiveTask,
   WorkDependencies,
 } from "./WorkDetails.tsx";
+import { GlobalWork } from "./GlobalWork.tsx";
 import { ProjectWork } from "./ProjectWork.tsx";
+import { useWorkBack } from "./useWorkBack.ts";
 
 export function OrchestratorsScreen() {
   const ref = useRoute().params as DetailRoutes["Orchestrators"];
@@ -93,6 +97,7 @@ export function OrchestratorsScreen() {
 
 function Directory() {
   const m = useMessages();
+  const bottomPadding = useListBottomPadding(24);
   const ids = useAtomValue(orchestratorEnvironmentIdsAtom);
   const environments = useAtomValue(environmentPresentations.presentationsAtom);
   const { globalByEnvironmentId, orchestrators: leads } = useAtomValue(
@@ -109,7 +114,7 @@ function Directory() {
         )),
   );
   return (
-    <ScrollPage paddingTop={16} paddingHorizontal={16} paddingBottom={24} gap={20}>
+    <ScrollPage paddingTop={16} paddingHorizontal={16} paddingBottom={bottomPadding} gap={20}>
       {projects.length === 0 ? <Note text={m(msg("No projects"))} /> : null}
       {ids.map((id) => {
         const environment = environments.get(id);
@@ -329,10 +334,18 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ScopedThreadRe
   const read = useEnvironmentScope(thread.environmentId, AuthOrchestrationReadScope);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(thread));
   const projectId = useTasksProjectId(thread, shell?.projectId ?? null);
-  if (!read) return <Note text={m(msg("Not available on this environment"))} />;
+  if (!read)
+    return (
+      <ScrollPage paddingTop={12}>
+        <Note text={m(msg("Not available on this environment"))} />
+      </ScrollPage>
+    );
   if (!projectId) return <ThreadAgentFamily inspector={props?.inspector} />;
   return (
-    <ProjectWork projectRef={{ environmentId: thread.environmentId, projectId }}>
+    <ProjectWork
+      projectRef={{ environmentId: thread.environmentId, projectId }}
+      column={props?.inspector !== undefined}
+    >
       <ThreadAgentFamily key={threadKey(thread)} inspector={props?.inspector} embedded />
     </ProjectWork>
   );
@@ -340,6 +353,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ScopedThreadRe
 
 function Work({ thread }: { readonly thread: ScopedThreadRef }) {
   const m = useMessages();
+  const bottomPadding = useListBottomPadding(24);
   const [showActivity, setShowActivity] = useAtom(
     environmentThreadDetails.showOrchestratorActivityAtom(thread),
   );
@@ -360,24 +374,29 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
       .filter((project) => project.environmentId === environmentId)
       .map((project) => [project.id, project.title]),
   );
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const openThread = useOpenWorkThread();
   const queue = orchestratorQueue(thread, arrangement, work);
-  const projectWork = !global && arrangement.globalByEnvironmentId.has(environmentId);
+  const supported = arrangement.globalByEnvironmentId.has(environmentId);
   const [section, setSection] = useState<OrchestratorWorkItem["section"]>(() =>
-    projectWork
+    supported
       ? "progress"
       : (ORCHESTRATOR_WORK_SECTIONS.find(
           (key) =>
             work.some((item) => item.section === key) || (key === "progress" && queue.length > 0),
         ) ?? "inbox"),
   );
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const canSetLimit = useAtomValue(orchestrators.setAgentLimit.permissionAtom(environmentId));
   const [search, setSearch] = useState("");
   const query = section === "history" ? search.trim().slice(0, 256) : "";
   const connected = useAtomValue(
     environmentPresentations.presentationsAtom,
     (all) => all.get(environmentId)?.connection.phase === "connected",
   );
+  useWorkBack(supported && section === "history", () => {
+    setSearch("");
+    setSection("progress");
+  });
   const matches = work.filter(
     (item) =>
       item.section === section &&
@@ -392,40 +411,90 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
     connected && section === "history" && arrangement.globalByEnvironmentId.has(environmentId);
   if (!canRead || !lead || lead.threadId !== threadId)
     return (
-      <Note text={m(msg("This orchestrator is not available. It may be archived or offline."))} />
+      <ScrollPage paddingTop={12}>
+        <Note text={m(msg("This orchestrator is not available. It may be archived or offline."))} />
+      </ScrollPage>
     );
-  const tabs = (
-    <>
-      <SegmentedControl
-        options={ORCHESTRATOR_WORK_SECTIONS.filter(
-          (key) => !projectWork || key === "history" || key === "progress",
-        ).map((key) => ({
-          value: key,
-          label:
-            projectWork && key === "progress" ? m(msg("Work")) : m(ORCHESTRATOR_WORK_LABELS[key]),
-        }))}
-        selected={section}
-        onSelect={(value) => {
-          setSearch("");
-          setSection(value);
-        }}
-        compact
-      />
-      <Button
-        tone="text"
-        label={
-          showActivity ? m(msg("Hide background activity")) : m(msg("Show background activity"))
-        }
-        onPress={() => {
-          setShowActivity(!showActivity);
-          navigation.goBack();
-        }}
-      />
-    </>
+  const show = (next: OrchestratorWorkItem["section"]) => {
+    setSearch("");
+    setSection(next);
+  };
+  const agentLimit = global ? undefined : lead.agentLimit;
+  const changeLimit = async (next: number) => {
+    const result = await runAtomCommand(appAtomRegistry, orchestrators.setAgentLimit, {
+      environmentId,
+      input: { orchestratorThreadId: threadId, agentLimit: next },
+    });
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    void showAlert(
+      m(msg("Could not change how many agents work at once")),
+      errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("Try again.")),
+    );
+  };
+  const activity: MenuItem = {
+    id: "activity",
+    title: m(msg("Show background activity")),
+    icon: "eye",
+    selected: showActivity,
+    onPress: () => setShowActivity(!showActivity),
+  };
+  const menu: ReadonlyArray<MenuItem> = [
+    section === "history"
+      ? { id: "work", title: m(msg("Work")), icon: "chevron.left", onPress: () => show("progress") }
+      : {
+          id: "history",
+          title: m(msg("Finished work and history")),
+          icon: "clock",
+          onPress: () => show("history"),
+        },
+    {
+      id: "files",
+      title: m(msg({ context: "files an orchestrator shares with its agents" })`Shared files`),
+      icon: "folder",
+      onPress: () => navigation.push("SharedFiles", thread),
+    },
+    ...(agentLimit === undefined
+      ? []
+      : [
+          {
+            id: "more",
+            title: m(msg("More agents at once")),
+            subtitle: m(msg`Agents at once: ${{ count: agentLimit }}`),
+            icon: "plus",
+            disabled: !connected || !canSetLimit || agentLimit >= ORCHESTRATOR_MAX_AGENT_LIMIT,
+            onPress: () => void changeLimit(agentLimit + 1),
+          },
+          {
+            id: "fewer",
+            title: m(msg("Fewer agents at once")),
+            icon: "minus",
+            disabled: !connected || !canSetLimit || agentLimit <= 1,
+            onPress: () => void changeLimit(agentLimit - 1),
+          },
+        ]),
+    activity,
+  ];
+  // An older server has no project tasks, so its work stays in the sections it reports.
+  const tabs = supported ? (
+    <GroupedRow title={m(msg("Work"))} icon="chevron.left" onPress={() => show("progress")} />
+  ) : (
+    <SegmentedControl
+      options={ORCHESTRATOR_WORK_SECTIONS.map((key) => ({
+        value: key,
+        label: m(ORCHESTRATOR_WORK_LABELS[key]),
+      }))}
+      selected={section}
+      onSelect={show}
+      compact
+    />
   );
-  if (projectWork && section !== "history")
-    return (
-      <ProjectWork projectRef={lead} header={tabs}>
+  if (supported && section !== "history")
+    return global ? (
+      <GlobalWork environmentId={environmentId} menu={menu}>
+        <ThreadAgentFamily inspector={thread} embedded />
+      </GlobalWork>
+    ) : (
+      <ProjectWork projectRef={lead} menu={menu}>
         <ThreadAgentFamily inspector={thread} embedded />
       </ProjectWork>
     );
@@ -445,6 +514,7 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
               },
             }
           : {})}
+        menu={{ title: m(msg("Work options")), items: supported ? menu : [activity] }}
       />
       {remote ? (
         <History
@@ -457,7 +527,13 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
           tabs={tabs}
         />
       ) : (
-        <ScrollPage lazy paddingTop={12} paddingHorizontal={16} paddingBottom={24} gap={12}>
+        <ScrollPage
+          lazy
+          paddingTop={12}
+          paddingHorizontal={16}
+          paddingBottom={bottomPadding}
+          gap={12}
+        >
           {tabs}
           {section === "progress" && <ThreadAgentFamily inspector={thread} embedded />}
           {!connected ? <Note text={m(msg("Environment offline"))} /> : null}
@@ -658,6 +734,7 @@ function History(props: {
   readonly tabs: ReactNode;
 }) {
   const { environmentId, threadId: orchestratorThreadId } = props.thread;
+  const bottomPadding = useListBottomPadding(24);
   const [offset, setOffset] = useState(0);
   const [previous, setPrevious] = useState<readonly OrchestratorHistoryItem[]>([]);
   const history = orchestrators.history({
@@ -674,7 +751,7 @@ function History(props: {
   );
   const m = useMessages();
   return (
-    <ScrollPage paddingTop={12} paddingHorizontal={16} paddingBottom={24} gap={12}>
+    <ScrollPage paddingTop={12} paddingHorizontal={16} paddingBottom={bottomPadding} gap={12}>
       {props.tabs}
       {ordered.map((row) =>
         "chat" in row ? (

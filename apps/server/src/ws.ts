@@ -4155,6 +4155,11 @@ const layerWsRpc = (
               input,
               currentSession.scopes.includes(AuthSourceControlWriteScope),
             ),
+          [WS_METHODS.orchestratorsWorkOverview]: (input) =>
+            orchestrators.workOverview(
+              input,
+              currentSession.scopes.includes(AuthSourceControlWriteScope),
+            ),
           [WS_METHODS.orchestratorsOpen]: ({ projectId, global }) =>
             orchestrators.open(projectId, global).pipe(Effect.map((threadId) => ({ threadId }))),
           [WS_METHODS.orchestratorsBrief]: ({ projectId }) => orchestratorBriefs.watch(projectId),

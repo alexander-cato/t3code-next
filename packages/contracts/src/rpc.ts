@@ -547,6 +547,8 @@ import {
   OrchestratorHistoryInput,
   ProjectTaskPage,
   ProjectTasksInput,
+  WorkOverview,
+  WorkOverviewInput,
   OrchestratorOpenInput,
   OrchestratorOpenResult,
   OrchestratorReadFileInput,
@@ -885,6 +887,7 @@ export const WS_METHODS = {
   orchestratorsOpen: "orchestrators.open",
   orchestratorsHistory: "orchestrators.history",
   orchestratorsProjectTasks: "orchestrators.projectTasks",
+  orchestratorsWorkOverview: "orchestrators.workOverview",
   orchestratorsBrief: "orchestrators.brief",
   orchestratorsSetAgent: "orchestrators.setAgent",
   orchestratorsSetAgentLimit: "orchestrators.setAgentLimit",
@@ -3098,6 +3101,11 @@ const WsOrchestratorsProjectTasksRpc = Rpc.make(WS_METHODS.orchestratorsProjectT
   success: ProjectTaskPage,
   error: OrchestratorRpcError,
 });
+const WsOrchestratorsWorkOverviewRpc = Rpc.make(WS_METHODS.orchestratorsWorkOverview, {
+  payload: WorkOverviewInput,
+  success: WorkOverview,
+  error: OrchestratorRpcError,
+});
 const WsOrchestratorsHistoryRpc = Rpc.make(WS_METHODS.orchestratorsHistory, {
   payload: OrchestratorHistoryInput,
   success: OrchestratorHistory,
@@ -3488,6 +3496,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestratorsOpenRpc,
   WsOrchestratorsHistoryRpc,
   WsOrchestratorsProjectTasksRpc,
+  WsOrchestratorsWorkOverviewRpc,
   WsOrchestratorsBriefRpc,
   WsOrchestratorsSetAgentRpc,
   WsOrchestratorsSetAgentLimitRpc,

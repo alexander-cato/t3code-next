@@ -77,6 +77,11 @@ export type DetailRoutes = AddProjectRoutes & {
   NewChatEnvironment: undefined;
   Orchestrators: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId } | undefined;
   ProjectTasks: ScopedProjectRef;
+  SharedFiles: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly path?: string;
+  };
   Thread: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
