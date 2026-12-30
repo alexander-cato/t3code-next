@@ -2,13 +2,17 @@ import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { hasManagedProgram, providerProgram } from "@t3tools/client-runtime/provider-install";
 import { providerVersionRow } from "@t3tools/client-runtime/provider-page-text";
-import { providerVersionState } from "@t3tools/client-runtime/provider-update";
+import {
+  providerUpdateCheckFailed,
+  providerVersionState,
+} from "@t3tools/client-runtime/provider-update";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -19,12 +23,13 @@ import { type ReactNode, useRef, useState } from "react";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { confirm } from "../../ui/uikit.ts";
 import { ActionRow, StatusRow } from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 import { ProblemRow, showReason } from "./ProblemRow.tsx";
+import { ProviderReleaseNotesRows } from "./ProviderReleaseNotes.tsx";
 import { InstallProgress } from "./ProvidersScreen.tsx";
 
 type Environment = Pick<SettingsTarget, "environmentId" | "label">;
@@ -82,6 +87,7 @@ export function ProviderVersionSection({
     m(msg("The provider update command could not be started.")),
   );
   const [copied, setCopied] = useState<string | null>(null);
+  const canRead = useEnvironmentScope(environment.environmentId, AuthOrchestrationReadScope);
   const row = providerVersionRow(
     provider,
     { enabled, locked, dispatching: pending, error, environment: environment.label },
@@ -89,6 +95,14 @@ export function ProviderVersionSection({
   );
   if (row === null) return null;
   const { does, failure } = row;
+  const { versionAdvisory, compatibilityAdvisory } = provider;
+  const hasReleaseNotes =
+    canRead &&
+    versionAdvisory?.status === "behind_latest" &&
+    versionAdvisory.latestVersion != null &&
+    !providerUpdateCheckFailed(versionAdvisory, compatibilityAdvisory) &&
+    compatibilityAdvisory?.latestVersionStatus !== "broken" &&
+    compatibilityAdvisory?.latestVersionStatus !== "unsupported";
   const update = (targetVersion: string | undefined) =>
     void run(() =>
       runAtomCommand(appAtomRegistry, serverEnvironment.updateProvider, {
@@ -123,6 +137,9 @@ export function ProviderVersionSection({
         problem={failure === null || does.kind !== "update" ? undefined : m(msg("Update failed"))}
         onPress={press}
       />
+      {hasReleaseNotes ? (
+        <ProviderReleaseNotesRows environmentId={environment.environmentId} provider={provider} />
+      ) : null}
     </GroupedSection>
   );
 }

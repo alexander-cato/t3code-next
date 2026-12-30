@@ -73,6 +73,7 @@ import {
 } from "../diffPanelStore";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { ChatMarkdownAssetImage } from "./chat/ChatMarkdownMedia";
@@ -123,6 +124,7 @@ import {
   ComboboxItem,
   ComboboxList,
   ComboboxPopup,
+  ComboboxStatus,
   ComboboxTrigger,
 } from "./ui/combobox";
 import {
@@ -930,6 +932,7 @@ export default function DiffPanel({
     visible && baseRefPickerOpen && canSelectBranchBase && activeThread && branchRefsCwd
       ? { environmentId: activeThread.environmentId, cwd: branchRefsCwd }
       : null;
+  const baseRefSearch = sanitizeNewRefName(baseRefQuery);
   const localBranchRefs = useEnvironmentQuery(
     branchRefsTarget
       ? vcsEnvironment.listRefs({
@@ -938,7 +941,7 @@ export default function DiffPanel({
             cwd: branchRefsTarget.cwd,
             includeMatchingRemoteRefs: true,
             refKind: "local",
-            ...(baseRefQuery.trim().length > 0 ? { query: baseRefQuery.trim() } : {}),
+            ...(baseRefSearch.length > 0 ? { query: baseRefSearch } : {}),
             limit: 100,
           },
         })
@@ -952,12 +955,16 @@ export default function DiffPanel({
             cwd: branchRefsTarget.cwd,
             includeMatchingRemoteRefs: true,
             refKind: "remote",
-            ...(baseRefQuery.trim().length > 0 ? { query: baseRefQuery.trim() } : {}),
+            ...(baseRefSearch.length > 0 ? { query: baseRefSearch } : {}),
             limit: 100,
           },
         })
       : null,
   );
+  const isLoadingBaseRefs = [localBranchRefs, remoteBranchRefs].some(
+    (refs) => refs.isPending && refs.data === null,
+  );
+  const baseRefsError = localBranchRefs.error ?? remoteBranchRefs.error;
   const baseRefChoices = buildBaseRefChoices(
     localBranchRefs.data?.refs.filter((ref) => ref.name !== comparisonHeadRef) ?? [],
     remoteBranchRefs.data?.refs ?? [],
@@ -1152,7 +1159,7 @@ export default function DiffPanel({
   );
   const stepDiffFile = (direction: "next" | "previous") => {
     codeViewScroll.discard();
-    codeViewReveal.cancel();
+    cancelCodeViewReveal();
     fileNavigation.step(direction);
   };
   const pendingFiles = renderableFiles.filter(
@@ -1163,7 +1170,7 @@ export default function DiffPanel({
   const fileTreeEntries = fileTreeOpen
     ? diffFileTreeEntries(shownFileEntries.map((entry) => entry.fileDiff))
     : EMPTY_FILE_TREE_ENTRIES;
-  const codeViewReveal = useCodeViewFileReveal();
+  const codeViewReveal = useCodeViewFileReveal(codeViewMountKey);
   const loadPlaceholderFile = useStableCallback((fileKey: string) => {
     const file = renderableFileEntries.find((entry) => entry.fileKey === fileKey);
     if (!file?.fileDiff.cacheKey?.endsWith(":pending")) return false;
@@ -1209,7 +1216,7 @@ export default function DiffPanel({
         ? (selectedGitSource.mergeBase ?? selectedGitSource.baseRef ?? null)
         : (selectedGitSource?.baseRef ?? null),
   };
-  const revealDiffFile = (filePath: string) => {
+  const revealDiffFile = (filePath: string, onPositioned?: () => void) => {
     const index = renderableFileEntries.findIndex(
       (candidate) => resolveFileDiffPath(candidate.fileDiff) === filePath,
     );
@@ -1231,25 +1238,63 @@ export default function DiffPanel({
       return next;
     });
     if (lazySource) requestFile(filePath);
-    codeViewReveal.request(file.fileKey);
+    codeViewReveal.request(file.fileKey, undefined, onPositioned);
     return true;
   };
 
-  // A file another view asked to reveal (a chat diff link): retried as the diff loads until it
-  // holds the file, then not again until a new request, so it does not undo what the user did since.
-  const externalRevealRef = useRef<string | null>(null);
+  // A file another view asked to reveal (a chat diff link): retried as the diff loads until the
+  // viewer positions it, then not again until a new request, so it does not undo what the user did since.
+  const externalRevealKey =
+    collapseScopeKey === null || !selectedFilePath
+      ? null
+      : JSON.stringify([selectedFilePath, selectedFileRevealRequestId]);
+  const scopedExternalRevealKey =
+    externalRevealKey === null ? null : JSON.stringify([collapseScopeKey, externalRevealKey]);
+  const queuedExternalRevealRef = useRef<string | null>(null);
+  const rememberExternalReveal = () => {
+    if (collapseScopeKey === null || externalRevealKey === null) return;
+    useDiffPanelSessionStore.getState().rememberRevealedFile(collapseScopeKey, externalRevealKey);
+  };
+  const cancelCodeViewReveal = () => {
+    codeViewReveal.cancel();
+    if (
+      scopedExternalRevealKey !== null &&
+      queuedExternalRevealRef.current === scopedExternalRevealKey
+    ) {
+      queuedExternalRevealRef.current = null;
+      rememberExternalReveal();
+    }
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals an externally requested file in the diff viewer, retrying as the diff DOM loads
   useEffect(() => {
-    if (!selectedFilePath) {
-      externalRevealRef.current = null;
+    if (
+      queuedExternalRevealRef.current !== null &&
+      queuedExternalRevealRef.current !== scopedExternalRevealKey
+    ) {
+      queuedExternalRevealRef.current = null;
+      codeViewReveal.cancel();
+    }
+    if (
+      !selectedFilePath ||
+      collapseScopeKey === null ||
+      queuedExternalRevealRef.current === scopedExternalRevealKey ||
+      useDiffPanelSessionStore.getState().revealedFileRequestByScopeKey[collapseScopeKey] ===
+        externalRevealKey
+    ) {
       return;
     }
-    const key = JSON.stringify([collapseScopeKey, selectedFilePath, selectedFileRevealRequestId]);
-    if (externalRevealRef.current === key) return;
-    if (revealDiffFile(selectedFilePath)) {
-      externalRevealRef.current = key;
+    if (revealDiffFile(selectedFilePath, rememberExternalReveal)) {
+      queuedExternalRevealRef.current = scopedExternalRevealKey;
     }
-  }, [collapseScopeKey, selectedFilePath, selectedFileRevealRequestId, revealDiffFile]);
+  }, [
+    codeViewReveal,
+    collapseScopeKey,
+    externalRevealKey,
+    rememberExternalReveal,
+    revealDiffFile,
+    scopedExternalRevealKey,
+    selectedFilePath,
+  ]);
 
   // A tracked repository's file is named from the thread's folder; on disk it belongs to the
   // repository's own folder, which may sit outside the thread's.
@@ -1439,8 +1484,9 @@ export default function DiffPanel({
   };
   const selectGitRepository = (value: string) => {
     const nextPath = value === THREAD_FOLDER ? null : value;
-    if (nextPath === (gitRepository?.repositoryPath ?? null)) return;
+    // Saved even when already shown: an unsaved default moves to the repository changed last.
     if (panelThreadRef) useDiffPanelStore.getState().selectGitRepository(panelThreadRef, nextPath);
+    if (nextPath === (gitRepository?.repositoryPath ?? null)) return;
     // A commit of the repository being left means nothing in the next one; each repository keeps
     // its own compare target.
     if (selectedCommitSha !== null) selectGitScope("branch");
@@ -1861,6 +1907,7 @@ export default function DiffPanel({
               >
                 <ComboboxSearchInput
                   dir="ltr"
+                  pending={isLoadingBaseRefs}
                   placeholder={gt`Search refs or enter a commit...`}
                   value={baseRefQuery}
                   onChange={(event) => setBaseRefQuery(event.target.value)}
@@ -1877,7 +1924,9 @@ export default function DiffPanel({
                   </div>
                 </div>
                 <ComboboxEmpty>
-                  <T>No matching refs.</T>
+                  {isLoadingBaseRefs
+                    ? gt`Loading refs...`
+                    : baseRefsError === null && <T>No matching refs.</T>}
                 </ComboboxEmpty>
                 <ComboboxList className="min-w-0 overflow-x-hidden" scrollAreaClassName="max-h-64">
                   {(item: string) => {
@@ -1975,6 +2024,7 @@ export default function DiffPanel({
                     );
                   }}
                 </ComboboxList>
+                {baseRefsError ? <ComboboxStatus>{baseRefsError}</ComboboxStatus> : null}
               </ComboboxPopup>
             </Combobox>
           </div>
@@ -2287,10 +2337,10 @@ export default function DiffPanel({
                   <div
                     className="relative min-h-0 min-w-0 flex-1"
                     aria-keyshortcuts="Space Shift+Space"
-                    onWheelCapture={codeViewReveal.cancel}
-                    onTouchStartCapture={codeViewReveal.cancel}
-                    onPointerDownCapture={codeViewReveal.cancel}
-                    onKeyDownCapture={codeViewReveal.cancel}
+                    onWheelCapture={cancelCodeViewReveal}
+                    onTouchStartCapture={cancelCodeViewReveal}
+                    onPointerDownCapture={cancelCodeViewReveal}
+                    onKeyDownCapture={cancelCodeViewReveal}
                     onPointerLeave={() => blameLines.hover(null)}
                     onClickCapture={(event) => {
                       const action = getDiffHeaderClickAction(event.nativeEvent);
@@ -2454,10 +2504,13 @@ export default function DiffPanel({
                       <DiffFileTree
                         ariaLabel={gt`${{ section: reviewSectionTitle }} files`}
                         entries={fileTreeEntries}
+                        // Per thread, not per scope, so changing scope keeps folders collapsed.
                         expansionKey={panelThreadRef ? scopedThreadKey(panelThreadRef) : undefined}
                         selectedPath={selectedFilePath}
                         revealRequestId={selectedFileRevealRequestId}
-                        onSelectFile={revealDiffFile}
+                        onSelectFile={(filePath) => {
+                          revealDiffFile(filePath, rememberExternalReveal);
+                        }}
                       />
                     </FileExplorerPane>
                   ) : null}

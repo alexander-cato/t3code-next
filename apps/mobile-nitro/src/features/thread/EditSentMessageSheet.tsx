@@ -69,6 +69,7 @@ export function openEditSentMessageSheet(
     sheet,
     mNow(msg("Edit message")),
     "",
+    true,
     () => {},
     () => {
       if (isOpen(target.session)) appAtomRegistry.set(sheetTargetAtom, null);

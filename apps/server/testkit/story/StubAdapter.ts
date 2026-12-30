@@ -40,6 +40,7 @@ export interface StoryProviderConfig {
   readonly verifyRestartPrompt?: ProviderAdapter.ProviderAdapterSessionRuntime["verifyRestartPrompt"];
   readonly supportsResumeTurn?: boolean;
   readonly reportsSteerAcceptance?: boolean;
+  readonly reportsLaunchNoticeReads?: boolean;
   readonly prefersMessageReferences?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
   readonly rollbackKeepsBackgroundWork?: true;
@@ -194,6 +195,7 @@ export const make = (input: {
         prefersMessageReferences: input.config.prefersMessageReferences === true,
         supportsRestartSteerReceipts: () => driver === "codex",
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
+        reportsLaunchNoticeReads: input.config.reportsLaunchNoticeReads === true,
         ...(input.config.backgroundTasksEndWithProcess === true
           ? { backgroundTasksEndWithProcess: true as const }
           : {}),

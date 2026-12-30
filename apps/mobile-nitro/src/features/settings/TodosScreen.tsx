@@ -378,7 +378,7 @@ function TodoEditor({ opened }: { readonly opened: OpenedTodo | null }) {
             selected?.title ??
             (project === NO_PROJECT ? m(msg("No project")) : m(msg("Unknown project")))
           }
-          chevron="down"
+          chevron="menu"
           disabled={!canWrite}
           menu={
             <MenuOverlay
@@ -396,7 +396,7 @@ function TodoEditor({ opened }: { readonly opened: OpenedTodo | null }) {
         <ValueRow
           label={m(msg("Priority"))}
           value={m(TODO_PRIORITY_LABELS[priority])}
-          chevron="down"
+          chevron="menu"
           disabled={!canWrite}
           menu={
             <MenuOverlay
@@ -416,7 +416,7 @@ function TodoEditor({ opened }: { readonly opened: OpenedTodo | null }) {
         <ValueRow
           label={m(msg({ context: "kanban column a to-do sits in" })`Column`)}
           value={m(TODO_STATUS_LABELS[status])}
-          chevron="down"
+          chevron="menu"
           disabled={!canWrite}
           menu={
             <MenuOverlay

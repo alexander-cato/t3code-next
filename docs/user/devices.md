@@ -40,6 +40,8 @@ An interrupted creation or removal can leave an assignment without a usable simu
 
 Enable **Settings → Devices → Agents can use devices** so agents can drive devices through `agent-device` (restart existing agent sessions after enabling). First iOS tap builds a small test runner once per server (~2 minutes).
 
+If macOS says **AgentDeviceRunnerUITests-Runner quit unexpectedly**, that test runner crashed. Once macOS saves the crash report, CCode stops agents from starting it again on that simulator and tells them why. A beta iOS simulator runtime older than your Xcode can cause this, so check **Xcode → Settings → Components** for an update. The report can take a minute to appear, so you may see another alert first. The simulator works again after its iOS runtime or CCode's device tool is updated. Changing Xcode alone does not clear the block. To allow another try without an update, move the `AgentDeviceRunnerUITests-Runner` files in `~/Library/Logs/DiagnosticReports` to the Trash. This protection covers simulators on the environment's own Mac, not on SSH hosts.
+
 When an agent opens a device, it floats over chat by default (set **Settings → Browser → Open agent previews in** to **Right panel** to open it there instead). On mobile, tap the device button above the composer to watch and interact.
 
 ## macOS virtual machines
@@ -153,7 +155,7 @@ Device video streams through the environment server (works over LAN, Tailscale, 
 Use simulators/emulators on another macOS or Linux machine (e.g., a Mac build host from Linux/Windows):
 
 1. Open **Settings → Devices → Add source → Machine over SSH** and enter an SSH alias or `user@host` (uses the environment server's SSH config/keys; no password prompts).
-2. Run **Test connection** to verify SSH, Node.js 22.12+, npm, and SDK tools (Android on SSH hosts requires full SDK tools + `ffmpeg` for emulators).
+2. Run **Test connection** to verify SSH, Node.js 24+, npm, and SDK tools (Android on SSH hosts requires full SDK tools + `ffmpeg` for emulators).
 3. First listing installs pinned device helpers on the SSH host.
 
 > Note: Remote simulators cannot reach `localhost` dev servers (like Metro) on your main host without port forwarding or a reachable network address.
