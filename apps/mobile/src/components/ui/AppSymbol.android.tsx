@@ -31,6 +31,7 @@ import IconArrowsLeftRight from "@tabler/icons-react-native/IconArrowsLeftRight"
 import IconArrowsDiagonal2 from "@tabler/icons-react-native/IconArrowsDiagonal2";
 import IconArrowsMinimize from "@tabler/icons-react-native/IconArrowsMinimize";
 import IconBan from "@tabler/icons-react-native/IconBan";
+import IconBell from "@tabler/icons-react-native/IconBell";
 import IconBellRinging from "@tabler/icons-react-native/IconBellRinging";
 import IconBolt from "@tabler/icons-react-native/IconBolt";
 import IconBox from "@tabler/icons-react-native/IconBox";
@@ -89,6 +90,7 @@ import IconGitBranch from "@tabler/icons-react-native/IconGitBranch";
 import IconGitMerge from "@tabler/icons-react-native/IconGitMerge";
 import IconGitPullRequest from "@tabler/icons-react-native/IconGitPullRequest";
 import IconHammer from "@tabler/icons-react-native/IconHammer";
+import IconHistory from "@tabler/icons-react-native/IconHistory";
 import IconHome from "@tabler/icons-react-native/IconHome";
 import IconInfoCircle from "@tabler/icons-react-native/IconInfoCircle";
 import IconKey from "@tabler/icons-react-native/IconKey";
@@ -117,6 +119,7 @@ import IconPencil from "@tabler/icons-react-native/IconPencil";
 import IconPlug from "@tabler/icons-react-native/IconPlug";
 import IconPhoto from "@tabler/icons-react-native/IconPhoto";
 import IconPin from "@tabler/icons-react-native/IconPin";
+import IconPower from "@tabler/icons-react-native/IconPower";
 import IconPinnedOff from "@tabler/icons-react-native/IconPinnedOff";
 import IconPlayerPause from "@tabler/icons-react-native/IconPlayerPause";
 import IconPlayerPauseFilled from "@tabler/icons-react-native/IconPlayerPauseFilled";
@@ -197,6 +200,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "arrow.uturn.forward": IconArrowForwardUp,
   archivebox: IconArchive,
   "archivebox.fill": IconArchive,
+  bell: IconBell,
   "bell.badge": IconBellRinging,
   "bolt.circle": IconBolt,
   "bolt.horizontal.circle": IconBolt,
@@ -218,6 +222,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   alarm: IconAlarm,
   "alarm.fill": IconAlarmFilled,
   clock: IconClock,
+  "clock.arrow.circlepath": IconHistory,
   timer: IconClock,
   "face.smiling": IconMoodPlus,
   tag: IconTag,
@@ -286,6 +291,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   photo: IconPhoto,
   pin: IconPin,
   "pin.slash": IconPinnedOff,
+  power: IconPower,
   play: IconPlayerPlay,
   "play.fill": IconPlayerPlayFilled,
   pause: IconPlayerPause,

@@ -25,6 +25,8 @@ function toneColors(theme: Theme, tone: ButtonTone) {
 /** apps/mobile's Button: a 44 pt capsule in one of its tones, muted while disabled. */
 export function Button(props: {
   readonly label: string;
+  /** What a screen reader says where several buttons share a label. */
+  readonly accessibilityTitle?: string | undefined;
   readonly onPress: () => void;
   readonly tone?: ButtonTone;
   readonly icon?: string;
@@ -43,6 +45,7 @@ export function Button(props: {
     <Pressable
       onPress={props.onPress}
       disabled={disabled}
+      {...(props.accessibilityTitle ? { accessibilityTitle: props.accessibilityTitle } : {})}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -71,6 +74,34 @@ export function Button(props: {
         textAlign="center"
         numberOfLines={2}
         layout={{ flexShrink: 1 }}
+      >
+        {props.label}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** The action at the end of a row: plain text, so the row stays the thing you read. */
+export function RowButton(props: {
+  readonly label: string;
+  /** The one thing to do next, such as Sign in; the rest stays quiet. */
+  readonly primary?: boolean;
+  readonly disabled?: boolean;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  const disabled = props.disabled === true;
+  return (
+    <Pressable
+      onPress={props.onPress}
+      disabled={disabled}
+      layout={{ minHeight: 44, justifyContent: "center", paddingLeft: 12 }}
+      style={{ opacity: disabled ? 0.45 : 1 }}
+    >
+      <Text
+        fontSize={15}
+        color={props.primary === true ? theme.primaryText : theme.secondary}
+        numberOfLines={1}
       >
         {props.label}
       </Text>

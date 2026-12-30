@@ -97,9 +97,13 @@ export function T3ConnectProfilePage() {
     const result = await deregisterEnvironment({
       accountId,
       environmentId: environment.environmentId,
+      linkedAt: environment.linkedAt,
     });
     mutationPendingRef.current = false;
     setDeregisteringEnvironmentId(null);
+    // Also after a failure: the relay may have removed it first, or another device did.
+    environmentsState.refresh();
+    void refreshRelayEnvironments();
 
     if (result._tag === "Success") {
       setRemovedEnvironments((current) => {
@@ -107,8 +111,6 @@ export function T3ConnectProfilePage() {
         linkedAtById.set(environment.environmentId, environment.linkedAt);
         return { accountId, linkedAtById };
       });
-      environmentsState.refresh();
-      void refreshRelayEnvironments();
       return;
     }
     if (isAtomCommandInterrupted(result)) return;

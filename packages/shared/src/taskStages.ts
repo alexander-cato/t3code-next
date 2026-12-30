@@ -113,6 +113,7 @@ export function taskPullRequests(
   const previous = task?.priorDelivery && new Set(task.priorDelivery.links);
   return visibleThreadPullRequests(chat.pullRequests ?? []).filter(
     (link) =>
+      !link.reviewTarget &&
       !previous?.has(assignmentPullRequestId(link)) &&
       (link.source === "created" ||
         link.source === "manual" ||

@@ -32,7 +32,7 @@ import {
 } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
-import { useBarOverlap } from "../../components/ui/useBarInset";
+import { useBarOverlap, useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -143,6 +143,7 @@ function InteractiveHtmlRenderWebView(props: HtmlRenderWebViewProps) {
   const locale = useFormattingLocale();
   const [selected, setSelected] = useState("");
   const barOverlap = useBarOverlap();
+  const bottomInset = useUnadjustedBottomInset();
   const [citeTop, setCiteTop] = useState(8);
   const container = useRef<ViewInstance>(null);
   const theme = useHtmlRenderTheme();
@@ -186,6 +187,7 @@ function InteractiveHtmlRenderWebView(props: HtmlRenderWebViewProps) {
           : {
               flex: 1,
               paddingHorizontal: FULL_SCREEN_GUTTER,
+              paddingBottom: bottomInset,
               backgroundColor: theme.variables["--background"],
             }
       }

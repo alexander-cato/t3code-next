@@ -13,6 +13,7 @@ import {
   use,
   useEffect,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -23,6 +24,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import {
   captureAssistantTextSelection,
+  withCiteClick,
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
 import { isEditableFocused } from "~/lib/editableFocus";
@@ -55,7 +57,11 @@ type SelectionToolbarProps = {
   viewport: HTMLElement | null;
   isWorking: boolean;
   threadRef: ScopedThreadRef;
-  onCite?: (citation: AssistantCitation, sourceAnchor?: AssistantCitationSourceAnchor) => boolean;
+  /** A null anchor means the comment was already written here. */
+  onCite?: (
+    citation: AssistantCitation,
+    sourceAnchor?: AssistantCitationSourceAnchor | null,
+  ) => boolean;
   getShortcutContext?: ((target?: EventTarget | null) => ShortcutMatchContext) | undefined;
   /** Starts a side chat whose unsent draft cites the selection; false keeps the selection. */
   onAskInSideChat?: (citation: AssistantCitation) => boolean;
@@ -97,11 +103,12 @@ function VisibleAssistantSelectionToolbar({
       Parameters<typeof resolveSelectionToolbarPosition>[0],
       "bounds" | "selection" | "anchorLeft" | "release"
     >;
-    sourceAnchor: AssistantCitationSourceAnchor;
+    sourceAnchor: AssistantCitationSourceAnchor & { range: Range };
   } | null>(null);
   const [sourceUnavailable, setSourceUnavailable] = useState(false);
   const [mode, setMode] = useState<CitationMode>("1");
   const [comment, setComment] = useState("");
+  const anchorName = `--citation-${useId()}`;
   const toolbarRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const draftLayout = useRef<{ above?: boolean; previousEnd: number }>({ previousEnd: 0 });
@@ -174,6 +181,7 @@ function VisibleAssistantSelectionToolbar({
     inputRef.current?.focus({ preventScroll: true });
     const stopObserving = observeAssistantCitationCommentSource({
       anchor: editedSelection.sourceAnchor,
+      anchorName,
       citation: editedSelection.citation,
       onUnavailable: () => {
         // Virtualization can remove the message while its captured quote is still being edited.
@@ -187,7 +195,7 @@ function VisibleAssistantSelectionToolbar({
       stopObserving();
       clipboardPayload.current = null;
     };
-  }, [dismiss, editedSelection]);
+  }, [anchorName, dismiss, editedSelection]);
 
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const toolbar = toolbarRef.current;
@@ -532,20 +540,11 @@ function VisibleAssistantSelectionToolbar({
   ) => {
     if (!destination.action || tooLong) return;
     const citation = withAssistantCitationComment(selection.citation, comment);
-    let sourceAnchor = editing ? undefined : selection.sourceAnchor;
-    // Keyboard activation reports detail 0. Keep the editor clear of a tapping finger.
-    if (
-      sourceAnchor &&
-      event &&
-      event.detail > 0 &&
-      !("pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch")
-    ) {
-      const source = sourceAnchor.source.getBoundingClientRect();
-      sourceAnchor = {
-        ...sourceAnchor,
-        clickedAt: { x: event.clientX - source.left, y: event.clientY - source.top },
-      };
-    }
+    const sourceAnchor = editing
+      ? null
+      : event
+        ? withCiteClick(selection.sourceAnchor, event)
+        : selection.sourceAnchor;
     if (destination.action(citation, sourceAnchor) === false) return;
     clearNativeSelection();
     dismiss();

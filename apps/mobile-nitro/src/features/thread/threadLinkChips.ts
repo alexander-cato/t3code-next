@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { createThreadLinksAtom } from "@t3tools/client-runtime/state/thread-links";
 import { hasThreadLinks, threadLinkRefs } from "@t3tools/shared/threadLinks";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -143,18 +144,22 @@ export function useThreadLinkChips(
   const theme = useTheme();
   const typography = useAppearanceTypography();
   const m = useMessages();
+  const parsed = useAtomValue(useMemo(() => createThreadLinksAtom(text), [text]));
   const key = useMemo(
     () =>
-      JSON.stringify([environmentId, ...threadLinkRefs(text, environmentId).map(threadLinkKey)]),
-    [text, environmentId],
+      JSON.stringify([
+        environmentId,
+        ...(parsed ? threadLinkRefs(parsed, environmentId).map(threadLinkKey) : []),
+      ]),
+    [parsed, environmentId],
   );
   const titles = useAtomValue(threadLinkTitlesAtom(key));
   const shellKey = useMemo(
     () =>
-      liveTaskLinks && hasThreadLinks(text)
-        ? JSON.stringify([environmentId, ...taskThreadLinkUrls(text)])
+      liveTaskLinks && parsed
+        ? JSON.stringify([environmentId, ...taskThreadLinkUrls(parsed)])
         : null,
-    [text, environmentId, liveTaskLinks],
+    [parsed, environmentId, liveTaskLinks],
   );
   const shells = useAtomValue(
     shellKey === null ? emptyThreadLinkShellsAtom : threadLinkShellsAtom(shellKey),
@@ -174,7 +179,7 @@ export function useThreadLinkChips(
         label: stageLabel ? `${label} · ${stageLabel}` : label,
       });
     }
-    const live = liveThreadLinkMarkdown(text, environmentId, titles, m, statuses);
+    const live = parsed ? liveThreadLinkMarkdown(parsed, environmentId, titles, m, statuses) : text;
     const textColor = messageTextColor(theme, variant);
     const entries = threadLinkEntries(live, {
       color: messageChipColor(theme, THREAD_CHIP_ACCENT, textColor),
@@ -183,5 +188,5 @@ export function useThreadLinkChips(
       toneColor: (accent) => messageChipColor(theme, accent, textColor),
     });
     return { text: live, linksJson: entries.length === 0 ? "" : JSON.stringify(entries) };
-  }, [text, environmentId, titles, shells, m, theme, variant, regular, medium]);
+  }, [parsed, text, environmentId, titles, shells, m, theme, variant, regular, medium]);
 }

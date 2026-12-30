@@ -484,22 +484,6 @@ export class OidcProvider {
     return constantTimeStringEqual(cookieCsrf, formCsrf);
   }
 
-  private issueCsrfResponse(response: Response): {
-    readonly csrfToken: string;
-    readonly response: Response;
-  } {
-    const token = randomOpaqueToken(24);
-    const headers = new Headers(response.headers);
-    headers.append(
-      "set-cookie",
-      formatCookie(CSRF_COOKIE_NAME, token, { maxAgeSec: 900, secure: this.isHttpsPublic }),
-    );
-    return {
-      csrfToken: token,
-      response: new Response(response.body, { status: response.status, headers }),
-    };
-  }
-
   private renderLoginForm(options: {
     readonly error?: string;
     readonly email?: string;

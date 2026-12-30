@@ -540,7 +540,9 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     return (
       <SheetPane surface="screen">
         <AppBar title={gt`Work`} subtitle={subtitle} />
-        <ScreenContent insetHorizontal>{content}</ScreenContent>
+        <ScreenContent insetHorizontal avoidsKeyboard>
+          {content}
+        </ScreenContent>
       </SheetPane>
     );
   }
@@ -548,7 +550,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader title={gt`Work`} subtitle={subtitle} onClose={() => navigation.goBack()} />
-      <ScreenContent>{content}</ScreenContent>
+      <ScreenContent avoidsKeyboard>{content}</ScreenContent>
     </View>
   );
 }

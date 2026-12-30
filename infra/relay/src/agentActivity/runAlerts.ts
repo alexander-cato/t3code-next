@@ -37,11 +37,9 @@ export const linkAllowsRunAlert = Effect.fn("relay.run_alerts.link_allows")(func
   links: EnvironmentLinks.EnvironmentLinks["Service"],
   input: { readonly userId: string; readonly environmentId: string },
 ) {
-  const link = yield* links.getForUser(input);
-  if (!link) return false;
-  const users = yield* links.listDeliveryUsersForEnvironment({
-    environmentId: input.environmentId,
-    environmentPublicKey: link.environmentPublicKey,
+  const preferences = yield* links.listDeliveryPreferences({
+    userId: input.userId,
+    environmentIds: [input.environmentId],
   });
-  return users.some((user) => user.userId === input.userId && user.notificationsEnabled);
+  return preferences.get(input.environmentId)?.notificationsEnabled === true;
 });

@@ -78,3 +78,23 @@ db6180544eba07c1310f190a6684511005a812ae:packages/source-control-gitlab/src/shar
 033208fda1df3fb645655aebd13b3d846dd91891:apps/server/testkit/fixtures/claude_auto_mode_blocked/claude_transcript.ndjson:generic-api-key:104
 033208fda1df3fb645655aebd13b3d846dd91891:apps/server/testkit/fixtures/claude_auto_mode_blocked/claude_transcript.ndjson:generic-api-key:105
 033208fda1df3fb645655aebd13b3d846dd91891:apps/server/testkit/fixtures/claude_auto_mode_blocked/claude_transcript.ndjson:generic-api-key:106
+
+# generic-api-key: the 16-hex catalog key that follows a label such as "Paste API key", "Enter the
+# management key." or "Credential rejected". It is the key of the next label ("GitHub token", "The
+# saved token...", "Connected as"), the same in every language file, not a credential.
+1c1779d85e0deafb636d053b6f95e1cbe5173b0c:apps/mobile/src/i18n/translations/en.json:generic-api-key:7447
+1c1779d85e0deafb636d053b6f95e1cbe5173b0c:apps/mobile/src/i18n/translations/en.json:generic-api-key:7619
+1c1779d85e0deafb636d053b6f95e1cbe5173b0c:apps/mobile/src/i18n/translations/es.json:generic-api-key:8111
+1c1779d85e0deafb636d053b6f95e1cbe5173b0c:apps/mobile/src/i18n/translations/fr.json:generic-api-key:8131
+1c1779d85e0deafb636d053b6f95e1cbe5173b0c:apps/mobile/src/i18n/translations/pl.json:generic-api-key:8736
+1c1779d85e0deafb636d053b6f95e1cbe5173b0c:apps/mobile/src/i18n/translations/pt-BR.json:generic-api-key:8075
+1c1779d85e0deafb636d053b6f95e1cbe5173b0c:apps/mobile/src/i18n/translations/sv.json:generic-api-key:7871
+1c1779d85e0deafb636d053b6f95e1cbe5173b0c:apps/web/src/i18n/translations/en.json:generic-api-key:12302
+1c1779d85e0deafb636d053b6f95e1cbe5173b0c:apps/web/src/i18n/translations/en.json:generic-api-key:12397
+1c1779d85e0deafb636d053b6f95e1cbe5173b0c:apps/web/src/i18n/translations/es.json:generic-api-key:12836
+1c1779d85e0deafb636d053b6f95e1cbe5173b0c:apps/web/src/i18n/translations/fr.json:generic-api-key:12895
+1c1779d85e0deafb636d053b6f95e1cbe5173b0c:apps/web/src/i18n/translations/pl.json:generic-api-key:13683
+1c1779d85e0deafb636d053b6f95e1cbe5173b0c:apps/web/src/i18n/translations/pt-BR.json:generic-api-key:12796
+1c1779d85e0deafb636d053b6f95e1cbe5173b0c:apps/web/src/i18n/translations/sv.json:generic-api-key:12576
+6925883324ebe91ee05340027e7370416c42494b:apps/mobile/src/i18n/translations/en.json:generic-api-key:7912
+6925883324ebe91ee05340027e7370416c42494b:apps/web/src/i18n/translations/en.json:generic-api-key:12660

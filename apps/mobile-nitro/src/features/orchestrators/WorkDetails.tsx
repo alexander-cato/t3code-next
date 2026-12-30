@@ -1,6 +1,9 @@
 import { useThreadInspectorPreviewOpener } from "../thread/threadInspectorContext.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import type { workTaskAction } from "@t3tools/client-runtime/project-work";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import {
   selectWorkDependencies,
   workBranches,
@@ -147,6 +150,46 @@ export function useUnarchiveTask(environmentId: EnvironmentId) {
   };
 }
 
+/** Finishes, reopens or wakes a task's chat. Undefined where this connection can't. */
+export function useSettleTask(environmentId: EnvironmentId) {
+  const m = useMessages();
+  const connected = useAtomValue(
+    environmentPresentations.presentationsAtom,
+    (all) => all.get(environmentId)?.connection.phase === "connected",
+  );
+  const allowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  if (!allowed || !connected) return undefined;
+  return async (threadId: ThreadId, action: NonNullable<ReturnType<typeof workTaskAction>>) => {
+    const key = threadKey({ environmentId, threadId });
+    if (action === "reopen") ThreadUndo.invalidate("settle", key);
+    if (action === "wake") ThreadUndo.invalidate("snooze", key);
+    const options = { reportFailure: false };
+    const result =
+      action === "finish"
+        ? await runAtomCommand(
+            appAtomRegistry,
+            threadEnvironment.settle,
+            { environmentId, input: { threadId } },
+            options,
+          )
+        : await runAtomCommand(
+            appAtomRegistry,
+            action === "reopen" ? threadEnvironment.unsettle : threadEnvironment.unsnooze,
+            { environmentId, input: { threadId, reason: "user" } },
+            options,
+          );
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    void showAlert(
+      action === "finish"
+        ? m(msg("Could not finish thread"))
+        : action === "reopen"
+          ? m(msg("Could not reopen thread"))
+          : m(msg("Could not wake thread")),
+      errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("Try again.")),
+    );
+  };
+}
+
 export function useOpenWorkThread() {
   const preview = useThreadInspectorPreviewOpener();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -252,7 +295,7 @@ export function WorkDependencies(root: WorkWait) {
                 </View>
                 {target && (
                   <MenuOverlay
-                    accessibilityTitle={`${title}, ${status}`}
+                    accessibilityTitle={`${m(msg`Open prerequisite ${{ title }}`)}, ${status}`}
                     items={[]}
                     onSelect={() => {}}
                     onPress={() => openThread({ ...target, title, subtitle: status })}
