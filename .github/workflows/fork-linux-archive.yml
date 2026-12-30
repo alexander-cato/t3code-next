@@ -1,0 +1,127 @@
+name: Fork Linux archive
+
+# The nightly calls this for the archive it publishes, and goes out without one if this fails.
+# Pull requests that change how the archive is built also run it, without uploading.
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      ref:
+        required: true
+        type: string
+    outputs:
+      artifact_id:
+        description: The uploaded archive, or empty when this attempt did not produce one
+        value: ${{ jobs.linux.outputs.artifact_id }}
+  pull_request:
+    paths:
+      - .github/actions/configure-fork-build/**
+      - .github/actions/setup-ci-deps/**
+      - .github/workflows/fork-linux-archive.yml
+      - apps/server/package.json
+      - apps/server/scripts/cli.ts
+      - apps/server/vite.config.ts
+      - native/resource-monitor/**
+      - scripts/apply-web-brand-assets.ts
+      - scripts/build-cli-archive.ts
+      - scripts/build-desktop-artifact.ts
+      - scripts/lib/**
+      - scripts/smoke-cli-archive.ts
+      - scripts/update-release-package-versions.ts
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-linux-archive-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    if: github.repository == 'alexander-cato/t3code-next'
+    runs-on: ubuntu-24.04
+    # Holds the CCloud variables. Only main can use it, so a pull request builds with the defaults.
+    environment: ${{ inputs.version && 'fork-release' || '' }}
+    # A job that times out counts as cancelled, which continue-on-error does not cover and which
+    # would withhold the Mac release. Every step has its own limit so this one is never reached.
+    timeout-minutes: 45
+    # The job still shows as failed. Promotion and early builds need the nightly's run to succeed.
+    continue-on-error: ${{ inputs.version != '' }}
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    env:
+      T3CODE_DESKTOP_FORK: "true"
+      T3CODE_TELEMETRY_CHANNEL: dev
+      VERSION: ${{ inputs.version || '0.0.1-nightly.20260101.1' }}
+      SOURCE_SHA: ${{ inputs.ref || github.sha }}
+    steps:
+      - name: Check out pinned public source without credentials
+        timeout-minutes: 3
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git -c credential.helper= clone --filter=blob:none --no-checkout --depth=1 https://github.com/alexander-cato/t3code-next.git .
+          git config --local credential.helper ""
+          git fetch --no-tags --filter=blob:none --depth=1 origin "$SOURCE_SHA"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c submodule.recurse=false checkout --detach "$SOURCE_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+      - uses: ./.github/actions/setup-ci-deps
+        timeout-minutes: 5
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        timeout-minutes: 3
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-gnu
+      - uses: ./.github/actions/configure-fork-build
+        timeout-minutes: 1
+        with:
+          version: ${{ env.VERSION }}
+          variables: ${{ toJSON(vars) }}
+      - name: Build the server and web client
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          vp run --filter t3 build
+          node scripts/apply-web-brand-assets.ts nightly apps/server/dist/client
+      - name: Build the t3 executable
+        timeout-minutes: 3
+        run: node apps/server/scripts/cli.ts build-exe --verbose
+      - name: Build the resource monitor
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          target=x86_64-unknown-linux-gnu
+          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "$target"
+          install -D "native/resource-monitor/target/$target/release/t3-resource-monitor" \
+            "$RUNNER_TEMP/cli-resource-monitor/linux-x64/t3-resource-monitor"
+      - name: Build the archive
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
+          node scripts/build-cli-archive.ts --platform linux --arch x64 --version "$VERSION" \
+            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" --output-dir release-cli
+      - name: Run the archive's server
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          archive="release-cli/t3-$VERSION-linux-x64.tar.gz"
+          node scripts/smoke-cli-archive.ts --archive "$archive" --expect-version "$VERSION"
+          ls -l "$archive"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        id: upload
+        timeout-minutes: 3
+        if: inputs.version
+        with:
+          name: fork-linux-x64-payload
+          path: release-cli/*
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+          compression-level: 0

@@ -1,6 +1,7 @@
 const { createHash } = require("node:crypto");
 const {
   createReadStream,
+  existsSync,
   lstatSync,
   readFileSync,
   readdirSync,
@@ -14,6 +15,14 @@ const APP_ID = "com.alexandercato.t3code.fork";
 const SHA = /^[a-f0-9]{40}$/;
 const VERSION = /^\d+\.\d+\.\d+-nightly\.\d{8}\.\d+$/;
 const NOTES = "release-notes.md";
+
+/** The name scripts/build-cli-archive.ts writes and the installers request. */
+const linuxArchiveName = (version) => `t3-${version}-linux-x64.tar.gz`;
+// Installers read SHA256SUMS, so a build without the archive does not offer one.
+const checksumFiles = (payload, version) =>
+  Object.hasOwn(payload, linuxArchiveName(version))
+    ? ["SHA256SUMS", "SHA256SUMS.txt"]
+    : ["SHA256SUMS.txt"];
 
 async function digest(path, algorithm = "sha256", encoding = "hex") {
   const hash = createHash(algorithm);
@@ -84,8 +93,10 @@ async function verifyPayload(directory, version) {
       throw new Error(`Updater hash or size mismatch: ${name}.`);
     }
   }
+  const linuxArchive = linuxArchiveName(version);
   return [
     "nightly-mac.yml",
+    ...(existsSync(join(directory, linuxArchive)) ? [linuxArchive] : []),
     ...entries.map(({ name }) => name),
     ...readdirSync(directory).filter((name) =>
       entries.some((entry) => name === `${entry.name}.blockmap`),
@@ -167,11 +178,12 @@ async function prepareCandidate(directory, build) {
   verifyNotes(readSmallFile(directory, NOTES), receipt);
   const files = await verifyPayload(directory, receipt.version);
   const assets = await hashAssets(directory, files);
-  writeFileSync(join(directory, "SHA256SUMS.txt"), renderChecksums(assets));
-  receipt.assets = { ...assets, ...(await hashAssets(directory, ["SHA256SUMS.txt"])) };
+  const checksums = checksumFiles(assets, receipt.version);
+  for (const name of checksums) writeFileSync(join(directory, name), renderChecksums(assets));
+  receipt.assets = { ...assets, ...(await hashAssets(directory, checksums)) };
   receipt.notes = await digest(join(directory, NOTES));
   writeFileSync(join(directory, "source.json"), `${JSON.stringify(receipt, null, 2)}\n`);
-  return [...files, "SHA256SUMS.txt", "source.json", NOTES];
+  return [...files, ...checksums, "source.json", NOTES];
 }
 
 async function checkCandidate(directory, { runId, runAttempt }) {
@@ -182,12 +194,13 @@ async function checkCandidate(directory, { runId, runAttempt }) {
   }
   const files = await verifyPayload(directory, receipt.version);
   const payload = await hashAssets(directory, files);
-  if (readSmallFile(directory, "SHA256SUMS.txt") !== renderChecksums(payload)) {
+  const checksums = checksumFiles(payload, receipt.version);
+  if (checksums.some((name) => readSmallFile(directory, name) !== renderChecksums(payload))) {
     throw new Error("Release checksum list mismatch.");
   }
   const assets = {
     ...payload,
-    ...(await hashAssets(directory, ["SHA256SUMS.txt", "source.json"])),
+    ...(await hashAssets(directory, [...checksums, "source.json"])),
   };
   const { "source.json": _provenance, ...attestedAssets } = assets;
   if (
@@ -228,6 +241,7 @@ module.exports = {
   REPOSITORY,
   WORKFLOW,
   VERSION,
+  linuxArchiveName,
   verifyNotes,
   readManifest,
   prepareCandidate,
