@@ -424,7 +424,7 @@ export function deriveThreadQueueWorkflowState(
     const sendNotice = !sentToStartingTurn
       ? undefined
       : run.queueHeld === true
-        ? msg("Still paused. Choose Send now when this turn is running.")
+        ? msg("Still paused.")
         : worktreeSetupBlocksSend
           ? msg("Sends when this turn starts.")
           : msg("Sends when this turn starts. If it's stuck, stop the turn, then choose Send now.");

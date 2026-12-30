@@ -377,7 +377,7 @@ describe("thread workflows", () => {
       name: "the server kept the message on hold",
       queueHeld: true,
       waits: false,
-      notice: "Still paused. Choose Send now when this turn is running.",
+      notice: "Still paused.",
     },
     { name: "Stop was requested", stopped: true, waits: false },
     {
