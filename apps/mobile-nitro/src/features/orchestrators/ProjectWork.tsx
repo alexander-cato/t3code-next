@@ -263,6 +263,7 @@ function TaskPages({
   const wide = useTwoPanes() && !column;
   const bottomPadding = useListBottomPadding(24);
   const { filter, query } = place.browse;
+  useWorkBack(filter !== "all", () => onFilter("all"));
   const [selected, setSelected] = useState<ThreadId | null>(null);
   const canWrite = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const prompts = useAtomValue(projectPromptsAtom(projectRef, canWrite));
@@ -500,7 +501,6 @@ export function Standing({
   const m = useMessages();
   const theme = useTheme();
   const size = useTextRoles();
-  useWorkBack(filter !== "all", () => onFilter("all"));
   if (filter !== "all")
     return (
       <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>

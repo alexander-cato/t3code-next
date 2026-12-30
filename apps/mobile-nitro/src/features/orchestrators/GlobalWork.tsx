@@ -48,6 +48,7 @@ import {
 } from "./ProjectWork.tsx";
 import { WorkCard, WorkRow, type WorkRowContext } from "./ProjectWorkRows.tsx";
 import { description, Note, useOpenWorkThread } from "./WorkDetails.tsx";
+import { useWorkBack } from "./useWorkBack.ts";
 
 const NO_OVERVIEW = Atom.make(AsyncResult.initial<never>());
 
@@ -118,6 +119,7 @@ export function GlobalWork({
     setSelected(null);
     field.setText("");
   };
+  useWorkBack(browse.filter !== "all", () => show("all"));
   const nodes = globalWorkNodes(work, expanded);
   const shown = wide
     ? (nodes.find((node) => node.row.threadId === selected) ?? nodes[0] ?? null)

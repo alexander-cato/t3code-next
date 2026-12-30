@@ -407,7 +407,8 @@ export function WorkRow({
                 <span
                   dir="auto"
                   className={cn(
-                    "min-w-0 truncate tabular-nums",
+                    "min-w-0 tabular-nums",
+                    open ? "wrap-break-word" : "truncate",
                     fact.bad && "text-destructive-foreground",
                   )}
                 >
