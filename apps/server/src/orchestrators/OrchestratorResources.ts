@@ -26,6 +26,7 @@ import {
   type OrchestratorResourceResult,
 } from "@t3tools/contracts/orchestratorResources";
 import { type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isVirtualMachineMissing } from "@t3tools/contracts/virtualMachine";
 
 type Resource = Pick<OrchestratorResourceLease, "kind" | "hostId" | "target">;
 type Owner = Pick<
@@ -135,6 +136,7 @@ const candidates = Effect.fn("OrchestratorResources.candidates")(function* (
     if (
       !targets.includes(name) ||
       state.inventory?.some((vm) => vm.name === name && vm.template) ||
+      isVirtualMachineMissing(state, name) ||
       state.operations.some((op) => op.name === name && op.status === "creating")
     )
       return [];
