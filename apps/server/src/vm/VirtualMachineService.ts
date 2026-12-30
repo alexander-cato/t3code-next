@@ -1883,13 +1883,12 @@ const make = Effect.gen(function* () {
       if (!kept) return;
       const managed = temporaryPolicy(input.name);
       const missing = yield* verifyMissingFiles(kept);
-      if (input.filesMissing && !missing) {
-        yield* list(true).pipe(Effect.ignore);
+      // No refresh here: it can rewrite saved records, and a refusal must change nothing.
+      if (input.filesMissing && !missing)
         return yield* new VirtualMachineError({
           operation: "remove-record",
           reason: (yield* Ref.get(state)).enabled ? "inventory-changed" : "disabled",
         });
-      }
       yield* clearRecord(kept, missing !== undefined);
       if (managed || missing) yield* list(true).pipe(Effect.ignore);
       return;

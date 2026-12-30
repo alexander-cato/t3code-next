@@ -2666,7 +2666,11 @@ it.effect(
             .identity!,
         };
         yield* vms.setPolicy({ ...replacement, policy: "temporary" });
-        expect((yield* vms.state).policies).toContainEqual({ ...pinned, policy: "template" });
+        expect((yield* vms.state).policies).toContainEqual({
+          ...pinned,
+          policy: "template",
+          issue: "unverified",
+        });
         yield* fs.rename(disk, `${disk}.replacement`);
         yield* fs.rename(`${disk}.template`, disk);
         expect(yield* vms.removeExternal(pinned).pipe(Effect.flip)).toMatchObject({
@@ -2878,6 +2882,12 @@ it.effect(
         );
         yield* TestClock.setTime(scheduled.cleanupAfter!);
         const { vms } = yield* host.restart;
+        const saved = yield* host.fs.readFileString(registry);
+        const removal = { name: "older", identity, policy: "keep", filesMissing: true } as const;
+        expect(yield* vms.setPolicy(removal).pipe(Effect.flip)).toMatchObject({
+          reason: "inventory-changed",
+        });
+        expect(yield* host.fs.readFileString(registry)).toBe(saved);
         yield* vms.open({ name: "in-use", threadId });
         hosts = hosts.map((entry) =>
           entry.name === "active-ci" ? { ...entry, status: "running" } : entry,
