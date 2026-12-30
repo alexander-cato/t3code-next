@@ -258,17 +258,26 @@ jobs:
           digest-mismatch: error
           path: release
       # By ID, because re-running only some jobs keeps artifacts from the attempt before.
+      # The archive may also have expired by then, which must not withhold the Mac release.
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        id: linux_archive
         if: needs.linux.outputs.artifact_id != ''
+        continue-on-error: true
+        timeout-minutes: 3
         with:
           artifact-ids: ${{ needs.linux.outputs.artifact_id }}
           digest-mismatch: error
-          path: release
-      - name: Report a missing Linux archive
+          path: linux
+      - name: Add the Linux archive or report it missing
+        env:
+          DOWNLOAD: ${{ steps.linux_archive.outcome }}
         run: |
-          if [[ ! -f "release/t3-$VERSION-linux-x64.tar.gz" ]]; then
-            echo "::warning::The Linux build failed. $VERSION has no Linux archive and no SHA256SUMS."
-            echo "**No Linux archive:** the Linux build failed, so this candidate is Mac only." >> "$GITHUB_STEP_SUMMARY"
+          archive="t3-$VERSION-linux-x64.tar.gz"
+          if [[ "$DOWNLOAD" == success && -f "linux/$archive" ]]; then
+            mv "linux/$archive" release/
+          else
+            echo "::warning::$VERSION has no Linux archive and no SHA256SUMS: its build or download failed."
+            echo "**No Linux archive:** its build or download failed, so this candidate is Mac only." >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Verify the updater hashes and record build provenance
         run: |
