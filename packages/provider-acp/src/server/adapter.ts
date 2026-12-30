@@ -14205,6 +14205,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           reportsLaunchNoticeReads: steersWithPrompt && flavor.steerWasRead !== undefined,
           steerTurn: Effect.fn("AcpAdapter.steerTurn")(
             function* (turnInput) {
+              // ACP can move a refused steer into the next session/prompt. Only ordinary sends allow that.
+              if (turnInput.exactProviderTurn) {
+                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                  driver,
+                  providerThreadId: turnInput.providerThread.id,
+                  providerTurnId: turnInput.providerTurnId,
+                });
+              }
               yield* awaitOpeningPrompt(turnInput.providerTurnId);
               if (steersWithPrompt) return yield* steerWithPrompt(turnInput);
               const steering = flavor.steering;

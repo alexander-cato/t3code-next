@@ -7,6 +7,7 @@ import {
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { recoveredHostFile } from "./attachmentCache.ts";
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -36,6 +37,7 @@ import {
   readComposerDraft,
   setComposerDraftText,
   setNewChatTarget,
+  waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 
 const {
@@ -158,6 +160,34 @@ it("uploads a picked attachment once, after its environment has reconnected", ()
   atoms.set(phase, "connected");
   atoms.set(config, serverConfig);
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
+});
+
+it("reuses a recovered host file only on its original environment without uploading a local placeholder", async () => {
+  const { environmentId } = environment("host-file", "connected", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const file = {
+    type: "file" as const,
+    id: ChatAttachmentId.make("host-file-id"),
+    name: "sample.tsv",
+    mimeType: "text/plain",
+    sizeBytes: 3,
+  };
+  const saved = recoveredHostFile(environmentId, file);
+  const uploads = runAttachmentUploadCycle.mock.calls.length;
+  restoreDraftAttachments("host-draft", environmentId, [saved]);
+  const release = takeDraftAttachments("host-draft", environmentId, [saved]);
+  expect(await uploadAttachmentsForSend(environmentId, [saved])).toEqual({
+    _tag: "Ready",
+    references: [file],
+  });
+  release();
+  expect(
+    await uploadAttachmentsForSend(environmentId, [
+      { ...saved, hostFile: { ...saved.hostFile, environmentId: EnvironmentId.make("other") } },
+    ]),
+  ).toMatchObject({ _tag: "Failed" });
+  expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(uploads);
 });
 
 it("sends a folded paste as pasted text, and a picked file without a source", async () => {
@@ -461,6 +491,7 @@ const runId = RunId.make("queued");
 let saved: EditQueuedRunInput | undefined;
 
 it("saves without the queued file and mention whose chips were deleted", async () => {
+  await waitForComposerDraftsLoaded();
   const { beginQueuedRunEdit, composerDraftKey, saveQueuedRunEdit } =
     await import("./threadRun.ts");
   const { environmentId } = environment("backspace", "connected", {
@@ -504,3 +535,69 @@ it("saves without the queued file and mention whose chips were deleted", async (
   expect(saved?.edit?.attachments).toEqual([]);
   expect(saved?.edit?.context?.records).toEqual([]);
 });
+
+it.each([false, true])(
+  "sends the screenshot binding of a queued annotation only while retained (%s)",
+  async (removed) => {
+    await waitForComposerDraftsLoaded();
+    const {
+      beginQueuedRunEdit,
+      composerDraftKey,
+      removeQueuedRunEditAttachment,
+      saveQueuedRunEdit,
+    } = await import("./threadRun.ts");
+    const { environmentId } = environment("annotated-" + String(removed), "connected", {
+      environment: { capabilities: {} },
+    });
+    const ref = { environmentId, threadId: ThreadId.make("board") };
+    const shot = {
+      type: "image" as const,
+      id: ChatAttachmentId.make("server-shot"),
+      name: "screenshot.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+    };
+    const image = {
+      version: 1,
+      kind: "image",
+      contextId: ComposerContextId.make("image_card"),
+      label: shot.name,
+      attachmentId: shot.id,
+      name: shot.name,
+      mimeType: shot.mimeType,
+      sizeBytes: shot.sizeBytes,
+    } as const;
+    const annotation = {
+      version: 1,
+      kind: "preview-annotation",
+      contextId: ComposerContextId.make("preview-annotation_card"),
+      label: "Move the filter",
+      annotationId: "card",
+      pageUrl: "http://localhost/board",
+      pageTitle: "Board",
+      comment: "Move the filter",
+      targetSummary: "1 selected element",
+      styleChanges: [],
+      screenshotContextId: image.contextId,
+    } as const;
+    const text = formatComposerContextReference(annotation);
+    const expectedUpdatedAt = "2026-12-16T14:00:00.000Z";
+    beginQueuedRunEdit(ref, {
+      runId,
+      expectedUpdatedAt,
+      messageId: MessageId.make("annotated"),
+      originalText: text,
+      existingAttachments: [shot],
+      context: { version: 1, records: [image, annotation] },
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
+      followsThreadSelection: true,
+    });
+    if (removed) removeQueuedRunEditAttachment(ref, shot.id);
+    const key = composerDraftKey(ref);
+    expect(await saveQueuedRunEdit(ref, text, [], composerDraftContext(key, text))).toBeNull();
+    const { screenshotContextId: _removed, ...withoutShot } = annotation;
+    expect(saved?.expectedUpdatedAt).toBe(expectedUpdatedAt);
+    expect(saved?.edit?.attachments).toEqual(removed ? [] : [shot]);
+    expect(saved?.edit?.context?.records).toEqual(removed ? [withoutShot] : [image, annotation]);
+  },
+);

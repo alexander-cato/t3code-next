@@ -221,6 +221,7 @@ import {
   replaceComposerDraftAttachments,
   resetComposerDraftsLoadState,
   restoreCloudComposerDrafts,
+  restoreEditDraft,
   retargetNewTaskDraft,
   setComposerDraftText,
   cutComposerDraftImageIds,
@@ -1548,6 +1549,44 @@ describe("mobile composer drafts", () => {
       startFromOrigin: true,
     });
   });
+
+  it.each(["delayed", "unreadable"])(
+    "protects ordinary draft content on a %s cold restore",
+    async (read) => {
+      const key = "environment-1:occupied";
+      const file = {
+        type: "file",
+        id: "retained",
+        name: "notes.tsv",
+        mimeType: "text/plain",
+        fileUri: "file:///notes.tsv",
+        sizeBytes: 3,
+      };
+      const text = "* [notes.tsv](t3-context://v1/file/retained) ";
+      composerDraftFileMocks.setDocument({
+        schemaVersion: 1,
+        drafts: { [key]: { text, attachments: [file] } },
+      });
+      composerDraftFileMocks.blockRead();
+      if (read === "unreadable") composerDraftFileMocks.setReadError(new Error("Read failed"));
+      const loading = waitForComposerDraftsLoaded();
+      expect(restoreEditDraft(key, DRAFT)).toBe(false);
+      composerDraftFileMocks.releaseRead();
+      if (read === "unreadable") {
+        await expect(loading).rejects.toMatchObject({ operation: "read" });
+        expect(restoreEditDraft(key, DRAFT)).toBe(false);
+        composerDraftFileMocks.setReadError(null);
+        await waitForComposerDraftsLoaded();
+      } else await loading;
+      expect(restoreEditDraft(key, DRAFT)).toBe(false);
+      expect(getComposerDraftSnapshot(key)).toMatchObject({
+        text,
+        attachments: [file],
+        context: { records: [{ attachmentId: file.id }] },
+      });
+      expect(restoreEditDraft("environment-1:empty", DRAFT)).toBe(true);
+    },
+  );
 
   it("flush waits for pending hydration instead of clobbering disk", async () => {
     vi.useFakeTimers();

@@ -1,3 +1,4 @@
+import { SavedEditNotice } from "./EditSentMessageSheet.tsx";
 import { ThreadAgentsScreen } from "../orchestrators/OrchestratorsScreen.tsx";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
@@ -94,13 +95,7 @@ import {
   isOrchestratorThreadId,
 } from "@t3tools/contracts/orchestrators";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
-import {
-  type EnvironmentId,
-  type MessageId,
-  type RunId,
-  type TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type MessageId, type RunId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { type ThreadGuestMessage } from "@t3tools/contracts/guestShare";
 import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
@@ -639,22 +634,6 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
   return checkingIn && shown;
 }
 
-/** Whether the thread's environment is connected and can safely rewind its provider's conversation. */
-function useCanEditMessages(
-  environmentId: EnvironmentId,
-  instanceId: ProviderInstanceId | undefined,
-): boolean {
-  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const phase = useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId));
-  const provider = config?.providers.find((candidate) => candidate.instanceId === instanceId);
-  return (
-    phase === "connected" &&
-    config?.environment.capabilities.guardedRewind === true &&
-    provider !== undefined &&
-    provider.supportsConversationRollback !== false
-  );
-}
-
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
   const theme = useTheme();
   const m = useMessages();
@@ -958,13 +937,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const pendingSideChats = sideChats.filter(resolveThreadRequest);
   const backgroundTasks = shell?.pendingBackgroundTasks ?? [];
   const hasComposer = !isProviderSubagent && !handoffClosesComposer;
-  const canEditMessages =
-    useCanEditMessages(environmentId, shell?.modelSelection.instanceId) &&
-    hasComposer &&
-    canOperate &&
-    missingWorkspace === null &&
-    approval === null &&
-    userInput === null;
+  const canEditMessages = hasComposer && canOperate && missingWorkspace === null;
   // Work waiting on the user always shows its own line; the toggle is for the rest.
   const canShowBackground =
     hasComposer && backgroundTasks.some((task) => task.needsUserAction !== true);
@@ -1541,6 +1514,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     () => (
       <>
         {unreadJump === null ? null : <UnreadJumpButton unread={unreadJump} />}
+        {canOperate ? <SavedEditNotice threadRef={threadRef} /> : null}
         {shell && missingWorkspace ? (
           <MissingWorkspaceCard thread={shell} workspace={missingWorkspace} />
         ) : null}

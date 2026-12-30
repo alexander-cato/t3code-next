@@ -14,6 +14,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import { collectModelMentionsOutsideCodeBlocks } from "@t3tools/client-runtime/composer-model-mentions";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { isHeldCorrection } from "@t3tools/shared/sentMessageEdit";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
@@ -24,6 +25,7 @@ import type { ChatAttachment as ContractChatAttachment } from "@t3tools/contract
 import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
 import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
 import {
+  isEditableQueuedMessage,
   resolveUserMessagePresentation,
   messageActivityLabel,
 } from "@t3tools/client-runtime/user-message";
@@ -69,6 +71,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import * as DateTime from "effect/DateTime";
 
 export interface EditQueuedRunRequest {
+  readonly reviewCorrection?: boolean;
   readonly runId: RunId;
   readonly messageId: MessageId;
   readonly text: string;
@@ -114,6 +117,7 @@ export function QueuedRunsControl({
   /** Set while something else holds the composer, such as an open question. */
   readonly workspaceMissing?: boolean;
   readonly editBlockedReason: string | null;
+  readonly separateEditor?: boolean;
   readonly onEditQueuedRun: (request: EditQueuedRunRequest) => void;
   readonly onCancelEdit: () => void;
   readonly timestampFormat: TimestampFormat;
@@ -185,11 +189,8 @@ export function QueuedRunsControl({
       stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
       serverIndex,
       text,
-      // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
       editable:
-        message !== undefined &&
-        context?.guest === undefined &&
-        message.context?.guest === undefined,
+        message !== undefined && context?.guest === undefined && isEditableQueuedMessage(message),
       hideBootstrap:
         context?.guest === undefined &&
         message?.context?.guest === undefined &&
@@ -283,7 +284,7 @@ export function QueuedRunsControl({
         !mayMutate() ||
         !latest?.message ||
         latest.context?.guest !== undefined ||
-        latest.message.context?.guest !== undefined ||
+        !isEditableQueuedMessage(latest.message) ||
         props.editingRunId !== null ||
         props.isSavingEdit === true ||
         props.editBlockedReason !== null ||
@@ -294,6 +295,7 @@ export function QueuedRunsControl({
       if (!repeat) {
         setShowAll(true);
         props.onEditQueuedRun({
+          ...(isHeldCorrection(latest.run, latest.message) ? { reviewCorrection: true } : {}),
           runId: latest.run.id,
           messageId: latest.run.userMessageId,
           text: latest.text,
@@ -366,6 +368,11 @@ export function QueuedRunsControl({
           },
         )}`}
       </span>
+      {workflow?.correctionReview ? (
+        <p role="status" className="px-2 text-xs text-muted-foreground">
+          {workflow.correctionReview}
+        </p>
+      ) : null}
       {retry && canRetry && activeRun ? (
         <div className="flex flex-wrap items-center justify-end gap-2">
           <p className="min-w-0 flex-1 basis-56 text-xs text-muted-foreground">
@@ -422,6 +429,10 @@ export function QueuedRunsControl({
               ? () => {
                   if (!mayMutate() || item.runId === null || item.messageId === null) return;
                   props.onEditQueuedRun({
+                    ...(item.serverIndex !== null &&
+                    isHeldCorrection(queued[item.serverIndex]!.run, item.message)
+                      ? { reviewCorrection: true }
+                      : {}),
                     runId: item.runId,
                     messageId: item.messageId,
                     text: item.text,
@@ -571,9 +582,11 @@ export function QueuedRunsControl({
                       render={<span className="flex shrink-0" />}
                       label={
                         props.editBlockedReason ??
-                        (item.serverIndex === queued.length - 1 && props.editShortcutLabel
-                          ? gt`Edit in the composer (${{ shortcut: props.editShortcutLabel }})`
-                          : gt`Edit in the composer`)
+                        (props.separateEditor
+                          ? gt`Edit queued message`
+                          : item.serverIndex === queued.length - 1 && props.editShortcutLabel
+                            ? gt`Edit in the composer (${{ shortcut: props.editShortcutLabel }})`
+                            : gt`Edit in the composer`)
                       }
                     >
                       <Button

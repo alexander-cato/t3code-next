@@ -163,7 +163,7 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
-import { EditableThreadContext } from "./EditSentMessageSheet";
+import { EditableThreadContext, SavedEditNotice } from "./EditSentMessageSheet";
 import { scheduleOnUI } from "react-native-worklets";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import {
@@ -1316,19 +1316,12 @@ function ThreadDetailBody(
     props.queuedRunEdit === null &&
     props.activePendingApproval === null &&
     props.activePendingUserInput === null;
-  const editingProvider = props.serverConfig?.providers.find(
-    (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
-  );
   const editableThread =
-    canRunThreadCommand &&
+    !props.draftMode &&
+    props.canOperateThread &&
     !isProviderSubagent &&
-    !props.activeThreadBusy &&
-    !props.missingWorkspace &&
-    props.queuedMessages.length === 0 &&
-    props.connectionStateLabel === "connected" &&
-    props.serverConfig?.environment.capabilities.guardedRewind === true &&
-    editingProvider !== undefined &&
-    editingProvider.supportsConversationRollback !== false
+    !threadHandoffClosesComposer(props.selectedThread.handoff) &&
+    !props.missingWorkspace
       ? props.selectedThreadDetailRef
       : null;
   const { fork, busy: forking } = useForkFromRun(props.environmentId, props.selectedThread.title);
@@ -2295,12 +2288,10 @@ function ThreadDetailBody(
                     queuedCount={queuedCount}
                     queueEdit={
                       queuedCount === 1 &&
-                      props.selectedThreadDetailRef &&
-                      canRunThreadCommand &&
-                      !pendingMessageEditBlocked &&
-                      !isProviderSubagent &&
+                      editableThread &&
+                      props.queuedRunEdit === null &&
                       !props.isSavingQueuedEdit ? (
-                        <QueueEditButton target={props.selectedThreadDetailRef} />
+                        <QueueEditButton target={editableThread} />
                       ) : null
                     }
                     onOpenQueue={() => {
@@ -2319,6 +2310,7 @@ function ThreadDetailBody(
                     keyboardShouldPersistTaps="handled"
                     nestedScrollEnabled
                   >
+                    {editableThread ? <SavedEditNotice threadRef={editableThread} /> : null}
                     {props.queuedRunEdit !== null ? (
                       <Animated.View
                         className="shrink-0"

@@ -56,9 +56,14 @@ import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
-import { discardAttachmentFiles } from "./attachmentCache.ts";
+import { discardAttachmentFiles, type SavedDraftAttachment } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
-import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
+import {
+  draftFilesAtom as draftsAtom,
+  readComposerDraft,
+  setLiveDraftFiles,
+  setNewChatTarget,
+} from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -71,6 +76,7 @@ import {
 
 /** A picked photo, video or file waiting in a composer, copied into the app's cache. */
 export type DraftAttachment = PickedAttachment & {
+  readonly hostFile?: NonNullable<(typeof SavedDraftAttachment.Type)["hostFile"]>;
   readonly id: string;
   readonly kind: "image" | "video" | "file";
   readonly source?: PastedTextAttachmentSource;
@@ -86,7 +92,6 @@ type UploadRequest = {
 };
 
 const EMPTY: ReadonlyArray<DraftAttachment> = [];
-const draftsAtom = Atom.make<Readonly<Record<string, Draft>>>({}).pipe(Atom.keepAlive);
 /** The outbox's unsent chats. Their uploads are held like a draft's, so a retry joins them. */
 export const unsentAttachmentsAtom = Atom.make<ReadonlyArray<Draft>>([]).pipe(Atom.keepAlive);
 export const draftAttachmentKeysAtom = Atom.map(draftsAtom, Object.keys);
@@ -400,7 +405,7 @@ const uploadRequestsAtom = Atom.make((get) => {
       Option.isSome(get(environmentSession.preparedConnectionValueAtom(environmentId)));
     if (!connected) disconnected.add(environmentId);
     return attachments
-      .filter((attachment) => !connected || canUpload(attachment, config))
+      .filter((attachment) => !attachment.hostFile && (!connected || canUpload(attachment, config)))
       .map((attachment) => ({ environmentId, attachment }));
   });
   return { requests, disconnected };
@@ -443,11 +448,7 @@ function setLiveDraft(
   attachments: ReadonlyArray<DraftAttachment>,
 ) {
   uploads();
-  const { [key]: _previous, ...rest } = appAtomRegistry.get(draftsAtom);
-  appAtomRegistry.set(
-    draftsAtom,
-    attachments.length === 0 ? rest : { ...rest, [key]: { environmentId, attachments } },
-  );
+  setLiveDraftFiles(key, { environmentId, attachments });
 }
 
 function setDraft(
@@ -494,7 +495,11 @@ export function moveDraftAttachments(from: string, to: string, environmentId: En
   moveDraftImports(from, to, environmentId);
   const attachments = readDraftAttachments(from);
   if (attachments.length === 0) return;
-  setDraft(to, environmentId, [...readDraftAttachments(to), ...attachments]);
+  const combined = [...readDraftAttachments(to), ...attachments];
+  if (appAtomRegistry.get(draftsAtom)[from]?.fromEdit && !readComposerDraft(to).newChat) {
+    uploads();
+    setLiveDraftFiles(to, { environmentId, attachments: combined, fromEdit: true });
+  } else setDraft(to, environmentId, combined);
   setDraft(from, environmentId, EMPTY);
 }
 
@@ -533,7 +538,7 @@ export function takeDraftAttachments(
   const current = readDraftAttachments(key);
   try {
     for (const attachment of attachments) {
-      releases.push(uploads().hold({ environmentId, attachment }));
+      if (!attachment.hostFile) releases.push(uploads().hold({ environmentId, attachment }));
     }
     const ids = new Set(attachments.map((attachment) => attachment.id));
     // Keep the saved files until the outbox write succeeds and resetNewChat retires the draft.
@@ -624,10 +629,38 @@ export async function uploadAttachmentsForSend(
   return Effect.runPromise(
     Effect.forEach(
       attachments,
-      (attachment) =>
-        uploadForSend({ environmentId, attachment }).pipe(
+      (attachment) => {
+        const host = attachment.hostFile;
+        if (host) {
+          if (host.environmentId !== environmentId || host.attachment.id !== attachment.id)
+            return Effect.fail(
+              attachmentUploadError(
+                new Error(mNow(msg("This file belongs to another environment."))),
+              ),
+            );
+          return verifyPersistedAttachmentUpload({
+            registry: appAtomRegistry,
+            createAssetUrl: assetEnvironment.createUrl,
+            environmentId,
+            attachmentId: host.attachment.id,
+          }).pipe(
+            Effect.flatMap((result) =>
+              result.status === "verified"
+                ? Effect.succeed(host.attachment)
+                : Effect.fail(
+                    attachmentUploadError(
+                      result.status === "failed"
+                        ? result.error
+                        : new Error(mNow(msg("Attachment unavailable"))),
+                    ),
+                  ),
+            ),
+          );
+        }
+        return uploadForSend({ environmentId, attachment }).pipe(
           Effect.map((id) => attachmentReference(attachment, id)),
-        ),
+        );
+      },
       // Joined all at once, so none is let go and starts over while the send waits for another.
       { concurrency: "unbounded" },
     ).pipe(

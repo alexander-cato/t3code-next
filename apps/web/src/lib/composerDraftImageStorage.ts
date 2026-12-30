@@ -69,8 +69,10 @@ export function createComposerDraftImageStorage(storage: StateStorage) {
       return { state: { ...state, draftsByThreadKey }, images };
     },
     /** Saves the drafts text and the pictures it names, or throws and leaves storage as it was. */
-    write: (name: string, text: string, images: ImagesByKey): void => {
+    write: (name: string, text: string, images: ImagesByKey, expected?: string | null): void => {
       const previousText = storage.getItem(name);
+      if (expected !== undefined && previousText !== expected)
+        throw new Error("Draft changed during restore");
       // What shrinks goes first: moving pictures out of an old, nearly full value must fit.
       const changes: Array<readonly [key: string, previous: string | null, next: string | null]> = [
         ...[...saved].flatMap(([key, dataUrl]) =>

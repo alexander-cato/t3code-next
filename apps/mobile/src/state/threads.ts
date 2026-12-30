@@ -1,3 +1,5 @@
+import { sentEditRecovery } from "./sentEditRecovery";
+import { createSentMessageEditor } from "@t3tools/client-runtime/state/sent-message-edit";
 import { createOrchestratorRequestRowsAtom } from "@t3tools/client-runtime/orchestrator-presentation";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomMount } from "@effect/atom-react";
@@ -28,6 +30,7 @@ import {
   selectThreadCreationDetail,
 } from "./pending-thread-creation";
 import { serverEnvironment } from "./server";
+import { environmentSession } from "./session";
 import { environmentShell } from "./shell";
 import { environmentPresentations } from "./presentation";
 import { threadOutboxManager } from "./thread-outbox";
@@ -58,6 +61,14 @@ export const appReturningAtom = createAppReturningAtom(appOpenedAtAtom);
 export const shownConnectionPhaseAtom = createShownConnectionPhaseAtom({
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
   appReturningAtom,
+});
+export const sentMessageEditor = createSentMessageEditor({
+  recovery: sentEditRecovery,
+  registry: appAtomRegistry,
+  details: environmentThreadDetails,
+  sessionStateAtom: environmentSession.sessionStateAtom,
+  configValueAtom: serverEnvironment.configValueAtom,
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
 });
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,

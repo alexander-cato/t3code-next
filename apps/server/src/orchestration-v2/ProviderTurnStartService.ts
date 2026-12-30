@@ -40,6 +40,8 @@ import {
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { makeEditCheck } from "./sentMessageEdit.ts";
+import { canAmendOpeningPrompt, EDIT_CHANGED_MESSAGE } from "@t3tools/shared/sentMessageEdit";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
@@ -134,6 +136,7 @@ import {
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
   cancelledBeforeStart,
@@ -618,6 +621,7 @@ export const layer: Layer.Layer<
   | ProviderSessionManager.ProviderSessionManagerV2
   | RunExecutionService.RunExecutionServiceV2
   | RuntimePolicy.RuntimePolicyV2
+  | ThreadCommandExecutor.ThreadCommandExecutor
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | TaskFolders.TaskFolders
   | ThreadWorktreeRestore
@@ -648,6 +652,8 @@ export const layer: Layer.Layer<
       worktreeRestore.markSetupPending,
     );
     const findRemovedWorktree = yield* makeFindRemovedWorktree();
+    const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const checkEdit = yield* makeEditCheck;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -1990,7 +1996,7 @@ export const layer: Layer.Layer<
         resumeSource !== undefined
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
-      const providerMessage = unsentResumeMessage ?? message;
+      let providerMessage = unsentResumeMessage ?? message;
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -2501,6 +2507,53 @@ export const layer: Layer.Layer<
       }
       const session = sessionResult.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+      // Opening a session can take much longer than sending the prompt. Take the final version
+      // under the same lock as Edit before building any provider input from it.
+      if (canAmendOpeningPrompt(run, attempt, message)) {
+        const claimed = yield* threadCommands.withLock(
+          threadId,
+          Effect.gen(function* () {
+            const latest = (yield* projectionStore.getMessagesById(threadId, [message.id])).get(
+              message.id,
+            );
+            if (!latest || latest.runId !== run.id) return;
+            const written = yield* writeForStart({
+              threadId,
+              runId,
+              activeAttemptId: attempt.id,
+              expectedStatus: "starting",
+              events: [
+                {
+                  type: "run-attempt.updated",
+                  threadId,
+                  runId,
+                  id: yield* idAllocator.allocate.event({ threadId }),
+                  providerInstanceId: run.providerInstanceId,
+                  occurredAt: yield* DateTime.now,
+                  payload: { ...attempt, promptLocked: true },
+                },
+              ],
+            });
+            return written.committed ? latest : undefined;
+          }),
+        );
+        if (!claimed) return;
+        providerMessage = claimed;
+        projection = {
+          ...projection,
+          messages: projection.messages.map((row) => (row.id === claimed.id ? claimed : row)),
+          turnItems: projection.turnItems.map((row) =>
+            row.type === "user_message" && row.messageId === claimed.id
+              ? {
+                  ...row,
+                  text: claimed.text,
+                  attachments: claimed.attachments,
+                  context: claimed.context,
+                }
+              : row,
+          ),
+        };
+      }
       const previousNativeId = providerThread.nativeThreadRef?.nativeId;
       if (input.recoveryAttemptId !== undefined && previousNativeId && session.awaitQueryLoss) {
         // This wait precedes both the running write and any handoff or native offer.
@@ -4612,6 +4665,38 @@ export const layer: Layer.Layer<
         deliveredItemIds,
         retryHandoff,
       };
+      const edit = providerMessage.sentMessageEdit;
+      const startTurn: typeof session.startTurn =
+        edit === undefined
+          ? session.startTurn
+          : (turnInput) => {
+              const refused = (cause: unknown) =>
+                new ProviderAdapter.ProviderAdapterTurnStartError({
+                  driver: session.driver,
+                  threadId,
+                  providerThreadId: turnInput.providerThread.id,
+                  runId,
+                  refusedBeforePrompt: true,
+                  cause,
+                });
+              return threadCommands
+                .withLock(
+                  threadId,
+                  checkEdit(threadId, edit, {
+                    kind: "start",
+                    runId,
+                    attemptId: attempt.id,
+                  }),
+                )
+                .pipe(
+                  Effect.mapError(refused),
+                  Effect.flatMap((current) =>
+                    current
+                      ? session.startTurn(turnInput)
+                      : Effect.fail(refused(EDIT_CHANGED_MESSAGE)),
+                  ),
+                );
+            };
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const { providerThread: targetThread, retryHandoff } = deliveryTarget;
@@ -4666,7 +4751,7 @@ export const layer: Layer.Layer<
           ) {
             return;
           }
-          const start = compact ? session.compactThread! : session.startTurn;
+          const start = compact ? session.compactThread! : startTurn;
           const activeSideChatHandoff = sideChatHandoffForThread(targetThread);
           const pendingSideChatHandoff =
             activeSideChatHandoff === undefined
@@ -4988,10 +5073,13 @@ export const layer: Layer.Layer<
       );
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
-        : session;
+        : edit
+          ? { ...session, startTurn }
+          : session;
       // Read last, so a steer edited or cancelled during startup is not sent as it was.
       const alone = { steers: [], promptText: userText, attachments: promptAttachments };
       const prompt =
+        !edit &&
         attempt.reason === "initial" &&
         !manualResume &&
         run.outputSchema === undefined &&

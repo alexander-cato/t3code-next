@@ -43,3 +43,23 @@ export function mergeSavedDraftAttachments<Attachment extends { readonly id: str
   const ids = new Set(current.map((attachment) => attachment.id));
   return [...current, ...saved.filter((attachment) => !ids.has(attachment.id))];
 }
+
+/**
+ * Decodes a saved file, or sets damaged contents aside so the next save cannot destroy them and
+ * starts empty. A failed read must throw before this: it can succeed later. `setAside` replaces its
+ * earlier copy, so an empty file, which holds nothing to keep, does not call it.
+ */
+export async function decodeSavedFile<A>(
+  raw: string | undefined,
+  decode: (raw: string) => A,
+  setAside: (raw: string) => Promise<void>,
+): Promise<A | undefined> {
+  if (raw === undefined) return undefined;
+  try {
+    return decode(raw);
+  } catch {
+    // Outside the catch, so a failed copy reads as a storage failure and keeps the file.
+  }
+  if (raw.trim()) await setAside(raw);
+  return undefined;
+}
