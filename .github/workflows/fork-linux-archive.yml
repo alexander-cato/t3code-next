@@ -11,6 +11,10 @@ on:
       ref:
         required: true
         type: string
+    outputs:
+      artifact_id:
+        description: The uploaded archive, or empty when this attempt did not produce one
+        value: ${{ jobs.linux.outputs.artifact_id }}
   pull_request:
     paths:
       - .github/actions/configure-fork-build/**
@@ -45,6 +49,8 @@ jobs:
     timeout-minutes: 45
     # The job still shows as failed. Promotion and early builds need the nightly's run to succeed.
     continue-on-error: ${{ inputs.version != '' }}
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
     env:
       T3CODE_DESKTOP_FORK: "true"
       T3CODE_TELEMETRY_CHANNEL: dev
@@ -109,13 +115,13 @@ jobs:
           node scripts/smoke-cli-archive.ts --archive "$archive" --expect-version "$VERSION"
           ls -l "$archive"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        id: upload
         timeout-minutes: 3
         if: inputs.version
         with:
           name: fork-linux-x64-payload
           path: release-cli/*
           if-no-files-found: error
-          # Re-running a failed candidate job reuses this under the same name.
           overwrite: true
           retention-days: 1
           compression-level: 0
