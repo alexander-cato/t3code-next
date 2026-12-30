@@ -358,6 +358,8 @@ export class OrchestratorStore extends Context.Service<
     readonly listedAgents: Effect.Effect<ReadonlyArray<ListedAgent>>;
     readonly agents: Effect.Effect<ReadonlyArray<AgentRow>>;
     readonly ownerOf: (threadId: ThreadId) => Effect.Effect<ThreadId | null>;
+    /** When the user last asked this orchestrator for something by then, themselves or through Global. */
+    readonly userAskedAt: (orchestrator: ThreadId, by: DateTime.Utc) => Effect.Effect<number>;
     /** A fresh orchestrator takes over the agents its project's archived or deleted ones left. */
     readonly adopt: (orchestratorThreadId: ThreadId, projectId: ProjectId) => Effect.Effect<void>;
     /** A project's chats, most recently active first, without its orchestrators and subagents. */
@@ -924,6 +926,30 @@ export const make = Effect.fnUntraced(function* (
       Effect.map((rows) => rows.map(({ task, ...row }) => ({ ...row, ...taskOf(task) }))),
     ),
     ownerOf,
+    userAskedAt: Effect.fn("OrchestratorStore.userAskedAt")(function* (orchestrator, by) {
+      const until = DateTime.formatIso(by);
+      const byUser = sql`m.role='user' AND json_extract(m.payload_json,'$.createdBy')='user'
+        AND json_extract(m.payload_json,'$.scheduledTaskId') IS NULL`;
+      const [asked] = yield* sql<{ at: string | null }>`
+        WITH relayed AS (
+          SELECT json_extract(m.payload_json,'$.senderThreadId') AS sender, m.created_at AS at
+          FROM orchestration_v2_projection_messages m
+          WHERE m.thread_id=${orchestrator} AND m.created_at<=${until} AND m.role='user'
+            AND json_extract(m.payload_json,'$.senderThreadId') GLOB 'orchestrator:global:*'
+          ORDER BY m.created_at DESC LIMIT 1
+        )
+        SELECT max(at) AS at FROM (
+          SELECT max(m.created_at) AS at FROM orchestration_v2_projection_messages m
+          WHERE m.thread_id=${orchestrator} AND m.created_at<=${until} AND ${byUser}
+          UNION ALL
+          SELECT max(m.created_at) FROM relayed
+          JOIN orchestration_v2_projection_messages m
+            ON m.thread_id=relayed.sender AND m.created_at<=relayed.at
+          WHERE ${byUser}
+        )
+      `.pipe(NodeSqliteClient.readOnly, Effect.orDie);
+      return asked?.at ? Date.parse(asked.at) : 0;
+    }),
     adopt: Effect.fnUntraced(function* (id, projectId) {
       // Global sits in some project's folder, but its tasks never pass to that project's lead.
       const replaced = isGlobalOrchestratorThreadId(id)

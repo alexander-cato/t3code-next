@@ -750,13 +750,14 @@ const launchesThread = McpToolAccess.startsThreads(
       // project's effective defaults, as the composer does. Its mode stays
       // within the ceiling it was approved with.
       const projectDefaults = caller === undefined ? projectSettings : undefined;
-      // Global coordinates many projects, so its own model must not become each project's.
-      const modelDefaults =
+      // Global coordinates many projects, so its own model and access must not become each
+      // project's. Its mode stays the ceiling.
+      const startDefaults =
         orchestratorThreadId !== undefined && isGlobalOrchestratorThreadId(orchestratorThreadId)
           ? projectSettings
           : projectDefaults;
-      const models = modelDefaults && {
-        settings: modelDefaults,
+      const models = startDefaults && {
+        settings: startDefaults,
         providers: yield* ProviderRegistry.ProviderRegistry.pipe(
           Effect.flatMap((registry) => registry.getProviders),
         ),
@@ -764,7 +765,7 @@ const launchesThread = McpToolAccess.startsThreads(
       const resolvedSelection =
         launchedModel ??
         validatedModelSelection ??
-        (projectDefaults === modelDefaults ? caller?.modelSelection : undefined) ??
+        (projectDefaults === startDefaults ? caller?.modelSelection : undefined) ??
         (models
           ? resolveNewThreadModelSelection({
               defaultSelection: replaceHiddenModel(
@@ -793,7 +794,7 @@ const launchesThread = McpToolAccess.startsThreads(
       const modelSelection =
         !replaying &&
         OrchestrationMcp.isAgentCaller(scope) &&
-        (validatedModelSelection !== undefined || modelDefaults !== undefined)
+        (validatedModelSelection !== undefined || startDefaults !== undefined)
           ? OrchestrationMcp.agentStartedSelection(
               resolvedSelection,
               yield* (yield* ProviderRegistry.ProviderRegistry).getProviders,
@@ -801,8 +802,8 @@ const launchesThread = McpToolAccess.startsThreads(
             )
           : resolvedSelection;
       let startedRuntimeMode =
-        projectDefaults !== undefined && input.runtimeMode === undefined
-          ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(
+        startDefaults !== undefined && input.runtimeMode === undefined
+          ? yield* resolveRuntimeMode(runtimeMode, startDefaults.defaultRuntimeMode).pipe(
               Effect.orElseSucceed(() => runtimeMode),
             )
           : runtimeMode;

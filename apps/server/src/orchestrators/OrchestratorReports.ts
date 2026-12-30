@@ -54,6 +54,13 @@ interface Row extends Request {
   readRevision: string | null;
 }
 
+/** What a handoff without a readable answer comes to. */
+interface Outlook {
+  readonly failure?: string;
+  readonly waiting?: boolean;
+  readonly recheckAt?: number;
+}
+
 type Evidence = { threadId: ThreadId; runId?: RunId };
 type WorkerReferences = {
   workerThreadId?: ThreadId;
@@ -99,17 +106,34 @@ const publicError = Effect.mapError((error: unknown) =>
   isOrchestratorError(error) ? error : unavailable(),
 );
 
-const available = (shell: OrchestrationV2ThreadShell | null, now: number) =>
-  shell !== null &&
+const snoozeEnd = (shell: OrchestrationV2ThreadShell, now: number) => {
+  const end = shell.snoozedUntil ? DateTime.toEpochMillis(shell.snoozedUntil) : 0;
+  return end > now ? end : null;
+};
+
+/** Why a chat stays asleep, so an answer it already gave has to wait. */
+const heldBy = (shell: OrchestrationV2ThreadShell, now: number) => {
+  if (shell.latestRunStopRequested) return "the lead was stopped.";
+  if (shell.settledOverride === "settled") return "the lead's chat is closed.";
+  if (shell.status === "failed" && shell.lastErrorClass === "usage_limit") {
+    const resetAt = shell.limitRecovery?.resetAt;
+    return `the lead reached its provider's usage limit${resetAt ? `, which resets at ${resetAt}` : ""}.`;
+  }
+  const end = snoozeEnd(shell, now);
+  return end === null
+    ? null
+    : `the lead is snoozed until ${DateTime.formatIso(DateTime.makeUnsafe(end))}.`;
+};
+
+const reachable = (shell: OrchestrationV2ThreadShell) =>
   shell.archivedAt === null &&
   shell.deletedAt === null &&
   shell.linkOrigin === undefined &&
-  !(shell.status === "failed" && shell.lastErrorClass === "usage_limit") &&
   shell.interactionMode === "default" &&
-  !shell.latestRunStopRequested &&
-  shell.settledOverride !== "settled" &&
-  (!shell.snoozedUntil || DateTime.toEpochMillis(shell.snoozedUntil) <= now) &&
   (shell.pendingRuntimeRequest === null || shell.pendingRuntimeRequest.blocking === false);
+
+const available = (shell: OrchestrationV2ThreadShell | null, now: number) =>
+  shell !== null && reachable(shell) && heldBy(shell, now) === null;
 
 export const make = Effect.fnUntraced(function* (
   projections: Pick<
@@ -331,7 +355,10 @@ export const make = Effect.fnUntraced(function* (
         input.unannounced
           ? sql`AND coalesce(receipt.read_complete,0)=0
               AND coalesce(result.completed_at, r.completed_at) > ${since}
-              AND (result.status='completed' OR coalesce(result.status, r.status) IN ('failed','cancelled'))
+              AND coalesce(result.status, r.status) IN ('completed','failed','cancelled')
+              AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items stop
+              WHERE stop.run_id=coalesce(receipt.run_id, m.run_id)
+              AND stop.type='run_interrupt_request' AND stop.status<>'cancelled')
               AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_messages told
               WHERE told.thread_id=${host} AND told.message_id GLOB 'message:orchestrator-result:*'
               AND instr(told.payload_json, m.message_id || ' ' || coalesce(receipt.run_id, m.run_id)))`
@@ -564,6 +591,7 @@ export const make = Effect.fnUntraced(function* (
     context: Effect.Success<ReturnType<typeof parties>>,
     row: Row,
     workerCursor?: string,
+    evenIfHeld = false,
   ) {
     const { host, self, now, leads } = context;
     const { key, threadId, projectId, requestItemId, requestRunId, runId, afterOrdinal } = row;
@@ -573,7 +601,7 @@ export const make = Effect.fnUntraced(function* (
     if (
       !lead ||
       lead.projectId !== projectId ||
-      !available(lead, now) ||
+      !(evenIfHeld ? reachable(lead) : available(lead, now)) ||
       exceededDispatchModeLimit(host, lead)
     )
       return;
@@ -869,13 +897,58 @@ export const make = Effect.fnUntraced(function* (
     publicError,
   );
 
-  /** Why a handoff will get no answer by itself, or when to look again. Null while one can come. */
+  /** Whether a lead without an answer still waits for the user, a launch or an agent it asked. */
+  const leadStillWaits = Effect.fnUntraced(function* (
+    lead: OrchestrationV2ThreadShell,
+    requestRunId: RunId,
+  ) {
+    // A turn that merely ended at some stage has nothing left to wait for.
+    const own = taskStatus(lead);
+    if (
+      ["needs-you", "queued", "working", "waiting"].includes(own.state) &&
+      own.reason !== "turn-ended"
+    )
+      return true;
+    const queued = yield* sql`
+      SELECT 1 FROM orchestrator_queue WHERE orchestrator_thread_id=${lead.id} LIMIT 1
+    `;
+    if (queued.length) return true;
+    const agents = yield* sql<{ id: ThreadId; task: string | null; requestedAt: string }>`
+      SELECT a.thread_id AS id,a.task,r.requested_at AS requestedAt
+      FROM orchestrator_agents a JOIN orchestration_v2_projection_runs r ON r.run_id=${requestRunId}
+      WHERE a.orchestrator_thread_id=${lead.id}
+    `;
+    for (const agent of agents) {
+      const shell = yield* projections.getThreadShell(agent.id);
+      if (!shell || shell.deletedAt !== null) continue;
+      const { state, reason } = taskStatus(
+        shell,
+        agent.task ? Option.getOrUndefined(decodeTask(agent.task)) : undefined,
+      );
+      if (state === "working" || state === "queued") return true;
+      // Unfinished work from before this request says nothing about it.
+      if (
+        ["waiting", "ready", "needs-you"].includes(state) &&
+        reason !== "turn-ended" &&
+        shell.latestRunRequestedAt &&
+        DateTime.toEpochMillis(shell.latestRunRequestedAt) >= Date.parse(agent.requestedAt)
+      )
+        return true;
+    }
+    return false;
+  });
+
+  /**
+   * Why a handoff will get no answer by itself, or what to look at first: a known time, or the
+   * lead's agents. Null while an answer can come, which the lead's own events announce.
+   */
   const failedReturn = Effect.fnUntraced(function* (
     host: OrchestrationV2ThreadShell,
     lead: OrchestrationV2ThreadShell,
     row: Row,
     status: Report["status"] | undefined,
     now: number,
+    agentsBusy: boolean,
   ) {
     if (
       lead.deletedAt !== null ||
@@ -886,11 +959,27 @@ export const make = Effect.fnUntraced(function* (
       return null;
     const attempt = yield* trace(lead.id, row.runId ?? row.requestRunId);
     // A turn the user stopped stays quiet. One that is running or about to can still answer.
-    if (!attempt || !["ended", "completed"].includes(attempt.status)) return null;
+    if (!attempt) return null;
+    // A declined continuation settles without an event.
+    if (attempt.status === "binding" && !lead.activeRunId && lead.status !== "queued")
+      return { recheckAt: now + CONTINUATION_GRACE };
+    if (attempt.status !== "ended" && attempt.status !== "completed") return null;
+    // The lead ended its turn without submitting anything.
+    const unanswered = attempt.status === "completed" && status === "open";
     // An answer Global may not read right now is not a failed one.
-    if (attempt.status !== "ended" && status !== "failed") return null;
-    const settledAt =
-      attempt.status === "ended" ? Math.max(attempt.endedAt, startedAt) + CONTINUATION_GRACE : 0;
+    if (attempt.status !== "ended" && status !== "failed" && !unanswered) return null;
+    const snoozedUntil = snoozeEnd(lead, now);
+    if (unanswered && snoozedUntil !== null) return { recheckAt: snoozedUntil };
+    const idleAt =
+      Math.max(
+        lead.latestRunCompletedAt ? DateTime.toEpochMillis(lead.latestRunCompletedAt) : 0,
+        startedAt,
+      ) + CONTINUATION_GRACE;
+    const settledAt = unanswered
+      ? idleAt
+      : attempt.status === "ended"
+        ? Math.max(attempt.endedAt, startedAt) + CONTINUATION_GRACE
+        : 0;
     if (now < settledAt) return { recheckAt: settledAt };
     if (lead.activeRunId || lead.limitRecovery?.autoResume) return null;
     const [retry] = yield* sql`
@@ -898,8 +987,13 @@ export const make = Effect.fnUntraced(function* (
       WHERE handoff_id=${row.key} AND recipient_id=${host.id} AND lead_id=${lead.id}
         AND withdrawn=0 AND retry_at>${NO_RETURN}
     `;
-    if (retry || (yield* linkedWorkers(host.id, lead, row.key, now)).pending)
-      return { recheckAt: now + CONTINUATION_GRACE };
+    // A linked worker that stopped for good still counts as pending there, so look for signs of life.
+    if (
+      retry ||
+      ((agentsBusy || (yield* leadStillWaits(lead, row.requestRunId))) &&
+        (unanswered || (yield* linkedWorkers(host.id, lead, row.key, now)).pending))
+    )
+      return { waiting: true, ...(now < idleAt ? { recheckAt: idleAt } : {}) };
     // The lead's own words stay within Global's access.
     const error =
       attempt.id === lead.latestRunId &&
@@ -911,21 +1005,36 @@ export const make = Effect.fnUntraced(function* (
     const failure =
       attempt.status === "ended"
         ? `the lead's turn ended before it finished.${error}`
-        : attempt.id === row.runId
-          ? "the lead's answer was blank or cut off."
-          : "the lead's answer was lost when its turn was interrupted.";
+        : unanswered
+          ? "the lead ended its turn without returning an answer. Its chat may say more."
+          : attempt.id === row.runId
+            ? "the lead's answer was blank or cut off."
+            : "the lead's answer was lost when its turn was interrupted.";
     return { failure };
   });
 
-  /** Outcomes Global has neither read nor been told about. Its own notices are the record. */
+  /**
+   * Outcomes Global has neither read nor been told about. Its own notices are the record.
+   * `busy` names the leads whose agents still work or have news on the way.
+   */
   const unannounced = Effect.fn("OrchestratorReports.unannounced")(
-    function* () {
-      const returned: Array<{ key: string; runId: RunId; threadId: ThreadId; failure?: string }> =
-        [];
-      let recheckAt: number | null = null;
+    function* (busy: ReadonlySet<ThreadId>) {
+      const returned: Array<{
+        key: string;
+        runId: RunId;
+        threadId: ThreadId;
+        failure?: string;
+        held?: string;
+      }> = [];
+      let recheckAt = null as number | null;
+      const recheck = (at: number) => {
+        recheckAt = Math.min(recheckAt ?? Infinity, at);
+      };
+      /** Leads whose agents have to finish before a missing answer counts as missing. */
+      const waiting = new Set<ThreadId>();
       const recipient = yield* global;
       const host = recipient && (yield* projections.getThreadShell(recipient.threadId));
-      if (!host) return { returned, recheckAt };
+      if (!host) return { returned, recheckAt, waiting };
       const now = yield* Clock.currentTimeMillis;
       const leads = yield* orchestrators;
       for (const row of yield* rows(host.id, undefined, { unannounced: true })) {
@@ -938,9 +1047,26 @@ export const make = Effect.fnUntraced(function* (
         const result: Report | undefined = yield* describe(
           { host, self: host, runId: row.requestRunId, leads, now },
           row,
+          undefined,
+          true,
         );
+        const lead = yield* projections.getThreadShell(row.threadId);
         if (result?.status === "accepted") {
-          if (!result.read) returned.push(outcome);
+          if (result.read || !lead) continue;
+          const held = heldBy(lead, now);
+          if (held === null) {
+            returned.push(outcome);
+            continue;
+          }
+          const end = snoozeEnd(lead, now);
+          if (end !== null) recheck(end);
+          // Recorded apart from the answer itself, which is still announced once it can be read.
+          const [told] = yield* sql`
+            SELECT 1 FROM orchestration_v2_projection_messages
+            WHERE thread_id=${host.id} AND message_id GLOB 'message:orchestrator-result:*'
+              AND instr(payload_json, ${`${row.key} held ${outcome.runId}`})
+          `;
+          if (!told) returned.push({ ...outcome, held });
           continue;
         }
         if (
@@ -949,13 +1075,15 @@ export const make = Effect.fnUntraced(function* (
           )
         )
           continue;
-        const lead = yield* projections.getThreadShell(row.threadId);
-        const failed = lead && (yield* failedReturn(host, lead, row, result?.status, now));
+        const failed: Outlook | null =
+          lead &&
+          (yield* failedReturn(host, lead, row, result?.status, now, busy.has(row.threadId)));
         if (!failed) continue;
-        if ("failure" in failed) returned.push({ ...outcome, failure: failed.failure });
-        else recheckAt = Math.min(recheckAt ?? Infinity, failed.recheckAt);
+        if (failed.failure !== undefined) returned.push({ ...outcome, failure: failed.failure });
+        if (failed.waiting) waiting.add(row.threadId);
+        if (failed.recheckAt !== undefined) recheck(failed.recheckAt);
       }
-      return { returned, recheckAt };
+      return { returned, recheckAt, waiting };
     },
     sql.withTransaction,
     NodeSqliteClient.readOnly,
