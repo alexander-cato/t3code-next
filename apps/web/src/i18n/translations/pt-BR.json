@@ -14697,5 +14697,6 @@
   "aa151eecad58577e": "Turno encerrado",
   "52867e9b23ef5fc4": "Este servidor mostra apenas o trabalho disponível neste dispositivo. Atualize o servidor para ver todo o trabalho.",
   "b993df744621f519": ["Nada em andamento em ", ["projects"]],
-  "1063d9792060851b": [["count"], " aguardando: ", ["reasons"]]
+  "1063d9792060851b": [["count"], " aguardando: ", ["reasons"]],
+  "22db975cdbc134e0": "Será enviada quando este turno começar. Se ele travar, pare o turno e escolha “Enviar agora”."
 }

@@ -242,6 +242,40 @@ it("keeps the send shortcut without sending while editing the first queued messa
   await expect.element(moveDown).not.toBeInTheDocument();
 });
 
+it("explains a message waiting for a stalled turn instead of offering Send now", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:sent"), userMessageId: "message:sent" },
+        text: "Already sent",
+        attachments: [],
+        waitsForTurnStart: true,
+      },
+      {
+        run: { id: RunId.make("run:queued"), userMessageId: "message:queued" },
+        text: "Still queued",
+        attachments: [],
+        waitsForTurnStart: false,
+      },
+    ],
+  };
+  const ref = createRef<QueuedRunsControlHandle>();
+  await using _screen = await renderQueue({ ref });
+
+  const [sent, queued] = [1, 2].map((position) =>
+    page.getByRole("listitem", { name: `Queued message ${position} of 2, not sent` }),
+  );
+  await expect.element(sent!.getByText(/^Sends when this turn starts\./)).toBeVisible();
+  await expect.element(sent!.getByRole("button", { name: "Send now" })).not.toBeInTheDocument();
+  await expect.element(queued!.getByRole("button", { name: "Send now" })).toBeVisible();
+  // The shortcut stays claimed so it can't submit the draft.
+  expect(ref.current?.steerNext(false)).toBe(true);
+  expect(state.commandCalls).toBe(0);
+});
+
 it("rechecks operate scope for shortcuts and clicks from a previously editable row", async () => {
   setup();
   const text = "Keep this prompt";

@@ -18,6 +18,7 @@ import {
 } from "./EditSentMessageSheet.tsx";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import {
+  QUEUED_WAITS_FOR_TURN_START,
   queuedRunMoves,
   type QueuedThreadRun,
   type ThreadQueueWorkflowState,
@@ -223,6 +224,7 @@ function canSendEntry(
     (workflow?.canSendNow === true ||
       (workflow?.canPromoteToSteer === true &&
         !entry.stopBlocksPromotion &&
+        !entry.waitsForTurnStart &&
         (!entry.startsOwnTurn || workflow.promoteSkipsCompaction === true)))
   );
 }
@@ -249,7 +251,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   );
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
-  const offersSend = workflow?.canPromoteToSteer === true || workflow?.canSendNow === true;
+  const queueOffersSend = workflow?.canPromoteToSteer === true || workflow?.canSendNow === true;
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
   const openedEditor = useRef(false);
@@ -376,6 +378,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       ) : null}
       {queuedRuns.map((entry, index) => {
         const { run, text, attachments, context, message } = entry;
+        const offersSend = queueOffersSend && !entry.waitsForTurnStart;
         const isEditing = editing?.runId === run.id;
         const busy = resuming || busyRunId !== null;
         const canSend = !busy && !workspaceMissing && canSendEntry(workflow, entry, editing?.runId);
@@ -534,6 +537,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 </Pressable>
               ) : null}
             </View>
+            {entry.waitsForTurnStart && !isEditing ? (
+              <Text fontSize={12} color={theme.muted} layout={{ paddingBottom: 10 }}>
+                {m(QUEUED_WAITS_FOR_TURN_START)}
+              </Text>
+            ) : null}
             <View layout={{ height: 1 }} style={{ background: theme.border }} />
           </View>
         );

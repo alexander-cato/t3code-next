@@ -176,7 +176,7 @@ Dictate into the composer with the microphone button or `mod+shift+d` (web and d
 
 Queued messages appear at the end of the thread (web/desktop) or above the composer (mobile). From a queued message you can:
 
-- **Send now**: Injects it immediately into a running turn (or moves a slash command to the front of the queue).
+- **Send now**: Injects it immediately into a running turn (or moves a slash command to the front of the queue). If the turn is still starting, the message sends once it starts. If the turn is stuck, stop it, then choose **Send now** again.
 - **Edit** opens the message and its attachments without losing your existing draft. While a question is open, you can edit the queued message in a separate editor without answering the question. On web and desktop, you can also click queued text to edit it in place. Press Escape to cancel.
 - **Remove**: Cancels the queued message.
 

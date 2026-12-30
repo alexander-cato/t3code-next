@@ -348,6 +348,40 @@ describe("thread workflows", () => {
     ).toEqual([["queued", blocked]]);
   });
 
+  it.each([
+    ["the turn has not started", "starting", undefined, false, true],
+    ["the turn is running but its provider turn is pending", "running", "pending", false, true],
+    ["the message is held", "starting", undefined, true, false],
+    ["the provider turn started", "running", "running", false, false],
+    ["the turn ended", "cancelled", undefined, false, false],
+  ] as const)("knows if Send now waits when %s", (_, status, turnStatus, queueHeld, waits) => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: null },
+      turnItems: [],
+      runs: [
+        { id: "active", status, activeAttemptId: "attempt", ordinal: 1 },
+        {
+          id: "sent",
+          status: "queued",
+          userMessageId: "a",
+          ordinal: 2,
+          queueHeld,
+          steerWhenReadyRunId: "active",
+        },
+        { id: "queued", status: "queued", userMessageId: "b", ordinal: 3 },
+      ],
+      messages: [
+        { id: "a", text: "A" },
+        { id: "b", text: "B" },
+      ],
+      providerThreads: [],
+      providerTurns: turnStatus ? [{ runAttemptId: "attempt", status: turnStatus }] : [],
+      providerSessions: [],
+    } as never);
+
+    expect(state.queuedRuns.map((queued) => queued.waitsForTurnStart)).toEqual([waits, false]);
+  });
+
   it("marks queued runs that must start their own turn", () => {
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: null },

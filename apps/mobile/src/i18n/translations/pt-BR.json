@@ -9160,5 +9160,6 @@
   "31c607186d32634e": "Outros resultados",
   "e622ef8b278a3af0": "Buscar em todo o trabalho concluído",
   "aa151eecad58577e": "Turno encerrado",
-  "1c57740a33049061": "Trabalho concluído e histórico"
+  "1c57740a33049061": "Trabalho concluído e histórico",
+  "22db975cdbc134e0": "Será enviada quando este turno começar. Se ele travar, pare o turno e escolha “Enviar agora”."
 }

@@ -22,7 +22,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  QUEUED_WAITS_FOR_TURN_START,
+  queuedRunMoves,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import {
   isEditableQueuedMessage,
   resolveUserMessagePresentation,
@@ -356,6 +359,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           current.canSendNow ||
           (current.canPromoteToSteer &&
             !entry.stopBlocksPromotion &&
+            !entry.waitsForTurnStart &&
             (!entry.startsOwnTurn || current.promoteSkipsCompaction))
         ))
     )
@@ -463,13 +467,16 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           <T>No messages waiting in this queue.</T>
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
+      {queuedRuns.map(({ run, text, attachments, context, message, waitsForTurnStart }, index) => {
+        const offersSend =
+          !waitsForTurnStart && (workflow?.canPromoteToSteer || workflow?.canSendNow);
         const controls = resolveThreadQueueRowControls({
           busy: !canOperate || busyRunId !== null,
           canPromoteToSteer:
             !workspaceMissing &&
             (workflow?.canPromoteToSteer ?? false) &&
             !queuedRuns[index]!.stopBlocksPromotion &&
+            !waitsForTurnStart &&
             (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
           canSendNow: !workspaceMissing && workflow?.canSendNow === true,
           attachmentCount: attachments.length,
@@ -484,6 +491,8 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             controls.displayText,
             (source) => mentionedModels.find((model) => model.source === source)?.label,
           ) || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
+        const waitingNotice =
+          waitsForTurnStart && !controls.isEditing ? m(QUEUED_WAITS_FOR_TURN_START) : null;
         return (
           <View key={run.id} className="flex-row items-center bg-sheet">
             <QueueRowSwipeable
@@ -506,7 +515,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       shouldOpenOnLongPress
                       style={{ flex: 1 }}
                       actions={[
-                        ...(workflow?.canPromoteToSteer || workflow?.canSendNow
+                        ...(offersSend
                           ? [
                               {
                                 id: "steer",
@@ -542,7 +551,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     >
                       <Pressable
                         accessibilityRole="button"
-                        accessibilityLabel={accessibleLabel}
+                        accessibilityLabel={
+                          waitingNotice ? `${accessibleLabel}. ${waitingNotice}` : accessibleLabel
+                        }
                         accessibilityHint={controls.canEdit ? gt`Edit queued message` : undefined}
                         disabled={!controls.canEdit}
                         onPress={() => void act(run.id, "edit")}
@@ -570,6 +581,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                             )}
                             {title}
                           </Text>
+                          {waitingNotice ? (
+                            <Text className="text-xs text-foreground-muted">{waitingNotice}</Text>
+                          ) : null}
                         </View>
                         {controls.canEdit ? (
                           <SymbolView
@@ -589,7 +603,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     </Menu>
                   )}
                 </QueuedRunSender>
-                {workflow?.canPromoteToSteer || workflow?.canSendNow ? (
+                {offersSend ? (
                   // Outside the edit row and full row height, so a near miss never opens the editor.
                   <Pressable
                     accessibilityRole="button"

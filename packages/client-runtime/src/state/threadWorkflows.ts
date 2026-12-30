@@ -43,6 +43,10 @@ const FORKABLE_RUN_STATUSES = new Set<Run["status"]>([
   "cancelled",
 ]);
 
+export const QUEUED_WAITS_FOR_TURN_START = msg(
+  "Sends when this turn starts. If it's stuck, stop the turn, then choose Send now.",
+);
+
 export interface QueuedThreadRun {
   readonly run: Run;
   readonly text: string;
@@ -53,6 +57,8 @@ export interface QueuedThreadRun {
   readonly stopBlocksPromotion: boolean;
   /** A fresh session or a requested result needs its own turn: it may skip compaction, not steer. */
   readonly startsOwnTurn: boolean;
+  /** Send now already reached the server, which delivers this once the active turn starts. */
+  readonly waitsForTurnStart: boolean;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
 }
@@ -389,6 +395,17 @@ export function deriveThreadQueueWorkflowState(
       (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
     );
   const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
+  const claim = activeRun?.cancelledStartClaim;
+  const attemptId = claim?.attemptId ?? activeRun?.cancelledStartAttemptId;
+  const turnIsStarting =
+    activeRun !== null &&
+    activeRun.status !== "waiting" &&
+    attemptId === undefined &&
+    !promoteSkipsCompaction &&
+    !stopRequested &&
+    !projection.providerTurns.some(
+      (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status !== "pending",
+    );
   const queuedRuns = copySorted(
     getUserQueuedThreadRuns(projection),
     (left, right) =>
@@ -406,6 +423,9 @@ export function deriveThreadQueueWorkflowState(
         message?.sentMessageEdit !== undefined ||
         (stopRequested && !(message !== undefined && isSlashCommand(message))),
       startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
+      // The server skips a held message when it delivers.
+      waitsForTurnStart:
+        turnIsStarting && run.queueHeld !== true && run.steerWhenReadyRunId === activeRun.id,
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };
@@ -414,8 +434,6 @@ export function deriveThreadQueueWorkflowState(
   const isHeld = projection.runs.some((run) => run.status === "queued" && run.queueHeld === true);
   const needsReview =
     isHeld && queuedRuns.some(({ run, message }) => isHeldCorrection(run, message));
-  const claim = activeRun?.cancelledStartClaim;
-  const attemptId = claim?.attemptId ?? activeRun?.cancelledStartAttemptId;
   const retry =
     attemptId !== undefined &&
     activeRun !== null &&
