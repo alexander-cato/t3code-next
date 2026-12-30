@@ -285,6 +285,8 @@ import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { QueueEditButton, useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSharedWindowBar } from "./ThreadSharedWindowBar";
+import type { SandboxJob } from "@t3tools/contracts/sandboxJobs";
+import { ThreadSandboxJobsRow } from "./ThreadSandboxJobsRow";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import { useOrchestratorsSupported } from "../../state/orchestrators";
@@ -319,6 +321,8 @@ export interface ThreadDetailScreenProps {
   readonly selectedThreadDetailRef: ScopedThreadRef | null;
   readonly sideChats?: ReadonlyArray<EnvironmentThreadShell>;
   readonly onCloseSideChats?: (() => void) | undefined;
+  readonly sandboxJobs?: ReadonlyArray<SandboxJob>;
+  readonly onCloseSandboxJobs?: (() => void) | undefined;
   readonly onCloseBackground?: (() => void) | undefined;
   readonly onOpenAgentsInspector?: () => void;
   readonly contentPresentation: ThreadContentPresentation;
@@ -2358,6 +2362,13 @@ function ThreadDetailBody(
                       <ThreadSideChatsRow
                         sideChats={props.sideChats}
                         onClose={props.onCloseSideChats}
+                      />
+                    ) : null}
+                    {props.sandboxJobs?.length && props.selectedThreadDetailRef ? (
+                      <ThreadSandboxJobsRow
+                        threadRef={props.selectedThreadDetailRef}
+                        jobs={props.sandboxJobs}
+                        onClose={props.onCloseSandboxJobs}
                       />
                     ) : null}
                     {props.onCloseBackground && backgroundLine ? (

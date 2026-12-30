@@ -1,3 +1,4 @@
+import type { SandboxJobId } from "@t3tools/contracts/sandboxJobs";
 import type { TextGeneratorSelection } from "@t3tools/client-runtime/text-generators";
 import type { GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
@@ -271,6 +272,12 @@ export type DetailRoutes = AddProjectRoutes & {
   ThreadAgents: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadBackgroundWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadPullRequests: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  /** One command the thread ran in a CCloud sandbox. */
+  SandboxJob: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly jobId: SandboxJobId;
+  };
   ThreadGuestShare: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadHandoff: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadWorkspace: {

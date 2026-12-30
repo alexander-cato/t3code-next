@@ -79,6 +79,7 @@ import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
 import { ThreadWorkspaceSheet } from "./features/threads/ThreadWorkspaceSheet";
 import { ThreadHandoffSheet } from "./features/threads/ThreadHandoffSheet";
+import { SandboxJobSheet } from "./features/threads/SandboxJobSheet";
 import { ThreadBackgroundWorkSheet } from "./features/threads/ThreadBackgroundWorkSheet";
 import { OrchestratorFileSheet } from "./features/orchestrators/OrchestratorFileSheet";
 import { ThreadOrchestratorSheet } from "./features/orchestrators/ThreadOrchestratorSheet";
@@ -1000,6 +1001,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     ThreadBackgroundWork: createNativeStackScreen({
       screen: ThreadBackgroundWorkSheet,
+      options: sheetRoute({ detent: 0.82, androidMaxDetent: 0.95 }),
+    }),
+    SandboxJob: createNativeStackScreen({
+      screen: SandboxJobSheet,
       options: sheetRoute({ detent: 0.82, androidMaxDetent: 0.95 }),
     }),
     EditSentMessage: createNativeStackScreen({

@@ -240,6 +240,9 @@ import {
   type ThreadLifecycle,
   useThreadLifecycle,
 } from "./ThreadLifecycleRow.tsx";
+import { isActiveSandboxJob } from "@t3tools/client-runtime/state/sandbox-jobs";
+import { useThreadSandboxJobs } from "../../state/sandboxJobs.ts";
+import { ThreadSandboxJobsRow } from "./ThreadSandboxJobsRow.tsx";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
@@ -942,10 +945,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canShowBackground =
     hasComposer && backgroundTasks.some((task) => task.needsUserAction !== true);
   const canShowSideChats = hasComposer && sideChats.length > pendingSideChats.length;
-  const [accessory, setAccessory] = useState<"side-chats" | "background" | null>(null);
+  const sandboxJobs = useThreadSandboxJobs(threadRef);
+  const activeSandboxJobs = sandboxJobs.filter(isActiveSandboxJob);
+  const canShowSandboxJobs = hasComposer && sandboxJobs.length > activeSandboxJobs.length;
+  const [accessory, setAccessory] = useState<"side-chats" | "background" | "sandbox-jobs" | null>(
+    null,
+  );
   if (
     (accessory === "side-chats" && !canShowSideChats) ||
-    (accessory === "background" && !canShowBackground)
+    (accessory === "background" && !canShowBackground) ||
+    (accessory === "sandbox-jobs" && !canShowSandboxJobs)
   ) {
     setAccessory(null);
   }
@@ -967,6 +976,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             icon: "bubble.left.and.bubble.right",
             selected: accessory === "side-chats",
             onPress: () => setAccessory(accessory === "side-chats" ? null : "side-chats"),
+          },
+        ]
+      : []),
+    ...(canShowSandboxJobs
+      ? [
+          {
+            id: "thread-sandbox-jobs",
+            title: m(msg("CCloud jobs")),
+            icon: "cloud",
+            selected: accessory === "sandbox-jobs",
+            onPress: () => setAccessory(accessory === "sandbox-jobs" ? null : "sandbox-jobs"),
           },
         ]
       : []),
@@ -1460,6 +1480,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         )
       : { title, subtitle };
 
+  const sandboxJobsShown = accessory === "sandbox-jobs" ? sandboxJobs : activeSandboxJobs;
   const sideChatsShown = accessory === "side-chats" ? sideChats : pendingSideChats;
   const openThreadReview = useCallback(
     () =>
@@ -1546,6 +1567,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             onClose={accessory === "side-chats" ? hideAccessory : null}
           />
         ) : null}
+        {sandboxJobsShown.length > 0 ? (
+          <ThreadSandboxJobsRow
+            threadRef={threadRef}
+            jobs={sandboxJobsShown}
+            onClose={accessory === "sandbox-jobs" ? hideAccessory : null}
+          />
+        ) : null}
         {backgroundTasks.length > 0 ? (
           <BackgroundWorkLines
             threadRef={threadRef}
@@ -1603,6 +1631,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       runControls.busy,
       runControls.queuedCount,
       shell,
+      sandboxJobsShown,
       sideChatsShown,
       threadRef,
       openAgents,

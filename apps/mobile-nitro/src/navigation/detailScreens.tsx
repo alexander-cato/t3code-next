@@ -53,6 +53,7 @@ import { AccessRequestScreen } from "../features/thread/AccessRequestCard.tsx";
 import { LinkedThreadScreen } from "../features/thread/LinkedThreadScreen.tsx";
 import { McpAppScreen } from "../features/thread/McpApp.tsx";
 
+import { SandboxJobScreen } from "../features/thread/SandboxJobScreen.tsx";
 import { ThreadBackgroundWorkScreen } from "../features/thread/ThreadBackgroundWorkScreen.tsx";
 import { NativeChildWorkSheet } from "../features/thread/NativeChildWorkSheet.tsx";
 import { ThreadGuestShareScreen } from "../features/thread/ThreadGuestShareScreen.tsx";
@@ -311,6 +312,11 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadBackgroundWork"
         component={ThreadBackgroundWorkScreen}
         options={{ title: m(msg("Background work")) }}
+      />
+      <DetailStack.Screen
+        name="SandboxJob"
+        component={SandboxJobScreen}
+        options={{ title: m(msg("CCloud job")) }}
       />
       <DetailStack.Screen
         name="Workflows"
