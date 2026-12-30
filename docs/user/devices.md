@@ -110,10 +110,10 @@ review the copies in Devices. **Keep VM** removes a copy from the limit
 without deleting any files.
 
 VMs that CCode can no longer match to their files appear under **Needs
-attention** in the Device panel. If a VM was deleted outside CCode, choose
-**Remove record** to stop listing it. If the VM is still there, CCode won't
-delete it automatically. Choose **Keep VM** to go on using it. Neither action
-deletes files.
+attention** in the Device panel. If a VM was deleted or renamed outside CCode,
+choose **Remove record** to stop listing it. If the VM is still there, CCode
+won't delete it automatically. Choose **Keep VM** to go on using it. Neither
+action deletes files.
 
 The panel distinguishes VMs managed by this environment, VMs you adopted from
 Lume, and VMs discovered in Lume. For discoveries, Lume can report the storage

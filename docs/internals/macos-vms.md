@@ -81,9 +81,9 @@ another disk by then. A disk counts as gone only when the standard store is
 verified, Lume's whole listing parses, neither it nor the store has that name,
 and no remaining disk has the saved identity, which would mean a rename. Any
 error means unknown and keeps the record. Cua's list is no evidence either way,
-since it repeats registrations. A record saved with an outdated device number
-cannot rule out a rename, so only the user can clear it. Agents can see these
-records and cannot clear them.
+since it repeats registrations. Only the user can clear the record of a renamed
+VM, or one saved with an outdated device number, which cannot rule out a rename.
+Agents can see these records and cannot clear them.
 
 Lume has no atomic compare-and-delete operation or
 outside workflow ownership, so keep a copy before using it outside CCode.

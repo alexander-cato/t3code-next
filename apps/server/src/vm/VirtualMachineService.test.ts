@@ -3269,7 +3269,7 @@ it.effect(
 
         expect((yield* vms.list).policies!.map((entry) => entry.files)).toEqual([
           "gone",
-          undefined,
+          "not-found",
           undefined,
           undefined,
           undefined,
@@ -3281,6 +3281,10 @@ it.effect(
         expect(yield* saved).toEqual(everyRecord.slice(1));
         expect(yield* fs.exists(host.registration("deleted"))).toBe(false);
         expect(yield* fs.exists(host.registration("renamed"))).toBe(true);
+        const renamed = (yield* vms.state).policies!.find((entry) => entry.name === "renamed")!;
+        yield* vms.setPolicy({ name: "renamed", identity: renamed.identity, policy: "keep" });
+        expect(yield* saved).toEqual(["third", "fourth", "over"]);
+        expect(yield* fs.exists(host.registration("renamed"))).toBe(false);
         expect(yield* fs.exists(path.join(store, "elsewhere", "disk.img"))).toBe(true);
         expect(host.removals()).toEqual([]);
         expect(host.calls.some((call) => call.args[0] === "delete")).toBe(false);

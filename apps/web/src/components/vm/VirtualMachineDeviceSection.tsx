@@ -417,7 +417,7 @@ export function VirtualMachineDeviceSection(props: {
     if (await run(machineName, () => adopt({ environmentId, input: { name: machineName } })))
       openMachine(machineName);
   };
-  const discovered = state.external ?? [];
+  const external = state.external ?? [];
   const inventory = new Map((state.inventory ?? []).map((entry) => [entry.name, entry]));
   const unverified = unverifiedVirtualMachinePolicies(state);
   const runningNames = new Set(
@@ -425,19 +425,12 @@ export function VirtualMachineDeviceSection(props: {
   );
   // A running VM stays in its usual row, where it can be opened and suspended.
   const attention = unverified.filter((policy) => policy.files || !runningNames.has(policy.name));
-  // Without permission to resolve a record, hiding the usual row would leave no way to the VM.
-  const attentionNames = new Set(
+  // These can't be opened until their record is resolved. Unverified templates and discovered VMs
+  // can, so they keep their usual row too.
+  const blockedNames = new Set(
     attention
-      .filter((policy) => policy.files || canSetPolicy)
+      .filter((policy) => policy.files || (canSetPolicy && policy.policy === "temporary"))
       .map((policy) => policy.name.toLowerCase()),
-  );
-  // An ambiguous name stands for several VMs, so it keeps its own row.
-  const external = discovered.filter(
-    (machine) =>
-      !attentionNames.has(machine.name.toLowerCase()) ||
-      machine.status === "ambiguous" ||
-      discovered.filter((entry) => entry.name.toLowerCase() === machine.name.toLowerCase()).length >
-        1,
   );
   const templateNames = new Set(
     (state.policies ?? [])
@@ -534,7 +527,7 @@ export function VirtualMachineDeviceSection(props: {
     .filter(
       (machine) =>
         !state.operations.some((operation) => operation.name === machine.name) &&
-        !attentionNames.has(machine.name.toLowerCase()),
+        !blockedNames.has(machine.name.toLowerCase()),
     )
     .toSorted(
       (a, b) =>
@@ -774,9 +767,9 @@ export function VirtualMachineDeviceSection(props: {
           {machines.map((machine) => {
             const running = isRunningVirtualMachine(machine);
             const details = inventory.get(machine.name);
-            const unverifiedPolicy = attentionNames.has(machine.name.toLowerCase())
-              ? undefined
-              : unverified.find((policy) => policy.name === machine.name);
+            const unverifiedPolicy = unverified.find(
+              (policy) => policy.name === machine.name && !attention.includes(policy),
+            );
             const releaseIdentity =
               running &&
               details?.cleanupAfter !== undefined &&

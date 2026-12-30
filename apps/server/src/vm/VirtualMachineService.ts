@@ -1259,8 +1259,9 @@ const make = Effect.gen(function* () {
       (entry) => machineKey(entry.name) === machineKey(name) && entry.status === "creating",
     );
   /**
-   * Whether the VM behind a saved record is missing from Lume. Every refused, partial or
-   * unexpected answer returns undefined, which means unknown and never "gone".
+   * Whether the VM behind a saved record is missing from Lume. A disk found under another name
+   * is "not-found", never "gone". Every refused, partial or unexpected answer returns undefined,
+   * which means unknown.
    */
   const findMissingFiles = Effect.fn("VirtualMachineService.findMissingFiles")(
     function* (
@@ -1302,7 +1303,7 @@ const make = Effect.gen(function* () {
           policy.identity === (yield* diskIdentity(saved, ...file)) ||
           policy.identity === (yield* diskIdentity(saved, String(dev), ...file))
         )
-          return;
+          return "not-found" as const;
       }
       return policy.stableIdentity ? ("gone" as const) : ("not-found" as const);
     },

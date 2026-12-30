@@ -31,8 +31,8 @@ export type VirtualMachineSavedPolicy = typeof VirtualMachineSavedPolicy.Type;
 
 const VirtualMachinePolicyState = Schema.Struct({
   ...VirtualMachineSavedPolicy.fields,
-  // Set only when no VM with this name is left in Lume. "not-found" means a rename could not be
-  // ruled out. An absent value says nothing about the files.
+  // Set only when no VM with this name is left in Lume. "not-found" means it was renamed, or a
+  // rename could not be ruled out. An absent value says nothing about the files.
   files: Schema.optionalKey(Schema.Literals(["gone", "not-found"])),
 });
 

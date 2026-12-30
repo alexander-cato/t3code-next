@@ -411,20 +411,28 @@ it("cancels a saved cleanup even when the inventory target is ambiguous", async 
   );
 });
 
-it("lists leftover and unverified VMs once, with the action that resolves each", async () => {
+it("offers what resolves a leftover or unverified VM, and Start only where it works", async () => {
   const gone = { name: "deleted-mac", identity: "c".repeat(64) };
   const unverified = { name: "moved-mac", identity: "d".repeat(64) };
+  const template = { name: "base-mac", identity: "e".repeat(64) };
   await using vm = await setup({
     hostName: "fixture-mac",
-    machines: [gone, unverified].map(({ name }) => ({ name, status: "stopped" })),
+    machines: [gone, unverified, template].map(({ name }) => ({ name, status: "stopped" })),
     inventory: [{ ...ordinary, name: unverified.name }],
     policies: [
       { ...gone, policy: "temporary", cleanupAfter: 1, files: "gone" },
       { ...unverified, policy: "temporary", cleanupAfter: 1 },
+      { ...template, policy: "template" },
     ],
   });
   await using screen = await render(vm.section);
   await expect.element(screen.getByText("Needs attention")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Remove template designation" }))
+    .toBeEnabled();
+  await expect
+    .element(screen.getByRole("button", { name: `Start ${template.name}` }))
+    .toBeEnabled();
   await expect.element(screen.getByRole("button", { name: "Keep VM" })).toBeEnabled();
   for (const { name } of [gone, unverified]) {
     await expect.element(screen.getByText(name, { exact: true })).toBeVisible();
@@ -434,7 +442,8 @@ it("lists leftover and unverified VMs once, with the action that resolves each",
   }
   await screen.getByRole("button", { name: "Remove record" }).click();
   const confirmation = page.getByRole("alertdialog");
-  await expect.element(confirmation).toHaveTextContent("This deletes no files.");
+  await expect.element(confirmation).toBeVisible();
+  expect(confirmation.element().textContent).toContain("This deletes no files.");
   await confirmation.getByRole("button", { name: "Remove record" }).click();
   await vi.waitFor(() => expect(vm.setPolicy).toHaveBeenCalledWith({ ...gone, policy: "keep" }));
 });
