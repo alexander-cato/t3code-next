@@ -588,7 +588,9 @@ export const make = Effect.fnUntraced(function* ({
   const changedLeads = new Set<ThreadId>();
   /** Answers from project leads to look for on the next sweep. True at the start, as after a crash. */
   let returnsDue = true;
-  /** Leads that owe Global an answer while their agents still work. Their last one ends the wait. */
+  /** When to look for them again without an event. */
+  let returnsAt = Infinity;
+  /** Leads that owe Global an answer while their agents still work. An agent that ends may end the wait. */
   const awaitedLeads = new Set<ThreadId>();
   let queueWakeAt = Infinity;
   const notice = (id: ThreadId) =>
@@ -1438,6 +1440,7 @@ export const make = Effect.fnUntraced(function* ({
   const announceReturns = Effect.fn("OrchestratorService.announceReturns")(function* (
     busy: ReadonlySet<ThreadId>,
   ) {
+    returnsAt = Infinity;
     const recipient = yield* store.global;
     const host = recipient && (yield* liveShell(recipient.threadId));
     if (!host) return;
@@ -1446,7 +1449,7 @@ export const make = Effect.fnUntraced(function* ({
     for (const id of waiting) awaitedLeads.add(id);
     const now = yield* Clock.currentTimeMillis;
     const retry = (when: number) => {
-      returnsDue = true;
+      returnsAt = Math.min(returnsAt, when);
       queueWakeAt = Math.min(queueWakeAt, when);
     };
     if (recheckAt !== null) retry(recheckAt);
@@ -1553,7 +1556,8 @@ export const make = Effect.fnUntraced(function* ({
   });
 
   const sweep = Effect.gen(function* () {
-    queueWakeAt = Infinity;
+    queueWakeAt = returnsAt;
+    if ((yield* Clock.currentTimeMillis) >= returnsAt) returnsDue = true;
     if (!watched.size && !changedLeads.size && !returnsDue) return;
     const byOrchestrator = new Map<ThreadId, AgentRow[]>();
     const rows = yield* store.agents;
@@ -1596,13 +1600,13 @@ export const make = Effect.fnUntraced(function* ({
           return Effect.logWarning("Could not check an orchestrator's agents", { id, cause });
         }),
       );
-      if (awaitedLeads.has(id) && !group.some((row) => watched.has(row.threadId)))
+      if (awaitedLeads.has(id) && group.some((row) => !watched.has(row.threadId)))
         returnsDue = true;
     }
     if (returnsDue || leadsChanged) {
       returnsDue = false;
       const busy = new Set(
-        rows.filter((row) => watched.has(row.threadId)).map((row) => row.orchestratorThreadId),
+        rows.filter((row) => watched.has(row.threadId)).map((row) => row.threadId),
       );
       yield* announceReturns(busy).pipe(
         Effect.catchCause((cause) =>

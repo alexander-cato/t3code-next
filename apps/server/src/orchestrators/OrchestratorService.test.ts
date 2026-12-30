@@ -133,12 +133,17 @@ const insertThread = Effect.fnUntraced(function* (
   })}`;
 });
 
-const insertMessage = Effect.fnUntraced(function* (id: string, threadId: string, payload: object) {
+const insertMessage = Effect.fnUntraced(function* (
+  id: string,
+  threadId: string,
+  payload: object,
+  run: string | null = null,
+) {
   const sql = yield* SqlClient.SqlClient;
   const now = DateTime.formatIso(yield* DateTime.now);
   yield* sql`INSERT INTO orchestration_v2_projection_messages
-    (message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
-    VALUES (${id},${threadId},'user',0,${now},${now},${JSON.stringify(payload)})`;
+    (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+    VALUES (${id},${threadId},${run},'user',0,${now},${now},${JSON.stringify(payload)})`;
 });
 
 const setup = Effect.gen(function* () {
@@ -1210,6 +1215,31 @@ it.effect("recovers unfinished work a bounded number of times and respects expli
         expect((yield* store.task(ann))?.attempts).toBe(2);
         expect(yield* Queue.size(reports)).toBe(0);
       }
+      // Two requests queued together, here or in Global, each count from the turn that handles them.
+      const sql = yield* SqlClient.SqlClient;
+      for (const chat of [lead, global]) {
+        const queued = [`run:first:${chat}`, `run:second:${chat}`];
+        for (const [ordinal, run] of queued.entries()) {
+          yield* sql`INSERT INTO orchestration_v2_projection_runs
+            (run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+            VALUES (${run},${chat},${ordinal},'codex','queued','1970-01-01T00:00:00.000Z','{}')`;
+          yield* insertMessage(`ask:${run}`, chat, { createdBy: "user" }, run);
+        }
+        for (const run of queued) {
+          yield* TestClock.adjust("1 minute");
+          yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed',
+            payload_json=${JSON.stringify({ startedAt: DateTime.formatIso(yield* DateTime.now) })}
+            WHERE run_id=${run}`;
+          if (chat === global)
+            yield* insertMessage(`relay:${run}`, lead, {
+              createdBy: "agent",
+              senderThreadId: global,
+            });
+          replies.set(`${run}:tweak`, `Result of ${run}.`);
+          yield* asksAgain(`${run}:tweak`);
+          expect((yield* Queue.take(reports)).text).toContain(`Result of ${run}`);
+        }
+      }
       yield* change(
         ann,
         finished("run:stop", { latestRunStopRequested: true, status: "interrupted" }),
@@ -1435,6 +1465,32 @@ it.effect("names a prerequisite that can no longer finish, for running and queue
       expect((yield* Queue.clear(reports)).map(({ commandId }) => commandId)).toEqual([
         queued?.commandId,
       ]);
+
+      // One that used its recovery checks still gets its last check's five minutes.
+      const service = yield* Orchestrators.OrchestratorService;
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      const [dan, eve] = [ThreadId.make("thread:dan"), ThreadId.make("thread:eve")];
+      const plan = { outcome: "verified", nextAction: "Check the build" } as const;
+      for (const id of [dan, eve]) {
+        yield* insertThread(id, { projectId: liveThreadShell(lead).projectId });
+        put(id, working(`run:${id}`));
+        yield* launched(id);
+        yield* service.updateTask(lead, id, {
+          plan: id === eve ? { ...plan, dependsOn: [dan] } : plan,
+        });
+      }
+      yield* store.saveTask(dan, {
+        ...(yield* store.task(dan))!,
+        attempts: 2,
+        updatedAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      yield* change(eve, finished(`run:${eve}`));
+      yield* change(dan, finished(`run:${dan}`));
+      yield* sweepThrough("4 minutes");
+      expect(yield* Queue.size(reports)).toBe(0);
+      yield* sweepThrough("2 minutes");
+      const spent = (yield* Queue.clear(reports)).map(({ text }) => text).join();
+      expect(spent).toContain("can no longer finish by itself");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(layerPlatform)),
 );
@@ -3440,15 +3496,20 @@ it.effect("tells Global once that a lead went idle without an answer, also after
     const { layer, put, change, reports } = fixture;
     const auto = { runtimeMode: "auto" } as const;
     const { global, key } = yield* Effect.gen(function* () {
-      const { global, assign } = yield* reportFixture(fixture);
+      const { sql, global, assign } = yield* reportFixture(fixture);
       const { key } = yield* assign("audit");
-      // First the lead waits for the user, then for an agent it already had.
+      // First the lead waits for the user, then for an agent it asked since.
       yield* change(lead, finished("audit", { ...auto, pendingDecisionCount: 1 }));
       yield* change(global, finished("ask"));
       yield* sweepThrough("6 minutes");
       expect(yield* Queue.size(reports)).toBe(0);
-      put(bob, working("run:bob", auto));
+      put(bob, working("run:bob", { ...auto, latestRunRequestedAt: at(6) }));
+      yield* sql`UPDATE orchestration_v2_projection_runs
+        SET requested_at=${DateTime.formatIso(at(1))} WHERE run_id='audit'`;
       yield* launched(bob);
+      // Older work that keeps running must not hide that the newer agent stopped.
+      put(ann, working("run:ann", { ...auto, latestRunRequestedAt: at(0) }));
+      yield* launched(ann);
       yield* change(lead, finished("audit", auto));
       yield* sweepThrough("6 minutes");
       expect(yield* Queue.size(reports)).toBe(0);
@@ -3464,6 +3525,7 @@ it.effect("tells Global once that a lead went idle without an answer, also after
       expect(notice.notification?.outcome).toBe("failed");
       expect(notice.text).toContain(`${key} audit: the lead ended its turn without returning`);
       yield* insertMessage(notice.messageId, global, { text: notice.text });
+      yield* change(ann, finished("run:ann", { ...auto, latestRunStopRequested: true }));
       yield* change(global, finished("read"));
       yield* sweepThrough("6 minutes");
       expect(yield* Queue.size(reports)).toBe(0);
@@ -3476,6 +3538,49 @@ it.effect("tells Global once that a lead went idle without an answer, also after
       expect((yield* Queue.take(reports)).text).toContain(`${key} late`);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect.each(["older work", "approval"] as const)(
+  "a lead's missing answer is not hidden for good by its other work (%s)",
+  (cause) =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { layer, put, change, reports } = fixture;
+      const auto = { runtimeMode: "auto" } as const;
+      yield* Effect.gen(function* () {
+        const { sql, service, global, assign } = yield* reportFixture(fixture);
+        const held = ThreadId.make("thread:held");
+        if (cause === "older work") {
+          put(bob, working("run:bob", { ...auto, latestRunRequestedAt: at(0) }));
+          yield* launched(bob);
+        }
+        const launchHeld = service.launchAgent(
+          { threadId: held, orchestratorThreadId: lead },
+          Effect.die("Started without approval"),
+          launchOf(held),
+          false,
+          { outcome: "verified", nextAction: "Check the export", waitFor: "approval" },
+        );
+        if (cause === "older work") yield* launchHeld;
+        yield* TestClock.adjust("1 minute");
+        const { key } = yield* assign("audit");
+        const now = DateTime.formatIso(yield* DateTime.now);
+        yield* sql`UPDATE orchestration_v2_projection_runs
+          SET requested_at=${now},completed_at=${now} WHERE run_id='audit'`;
+        if (cause === "approval") yield* launchHeld;
+        yield* change(lead, finished("audit", { ...auto, latestRunCompletedAt: at(1) }));
+        yield* change(global, finished("ask"));
+        if (cause === "approval") {
+          // Work held since the request explains the silence, but not forever.
+          yield* sweepThrough("20 minutes");
+          expect(yield* Queue.size(reports)).toBe(0);
+          yield* TestClock.adjust("6 hours");
+        } else yield* sweepThrough("6 minutes");
+        const notice = yield* Queue.take(reports);
+        expect(notice.threadId).toBe(global);
+        expect(notice.text).toContain(`${key} audit: the lead ended its turn without returning`);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
 );
 
 it.effect.each<{ readonly hold: string; readonly reason: string; readonly state: Shell }>([

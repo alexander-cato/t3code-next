@@ -358,7 +358,7 @@ export class OrchestratorStore extends Context.Service<
     readonly listedAgents: Effect.Effect<ReadonlyArray<ListedAgent>>;
     readonly agents: Effect.Effect<ReadonlyArray<AgentRow>>;
     readonly ownerOf: (threadId: ThreadId) => Effect.Effect<ThreadId | null>;
-    /** When the user last asked this orchestrator for something by then, themselves or through Global. */
+    /** When this orchestrator last took up a request from the user by then, sent here or to Global. */
     readonly userAskedAt: (orchestrator: ThreadId, by: DateTime.Utc) => Effect.Effect<number>;
     /** A fresh orchestrator takes over the agents its project's archived or deleted ones left. */
     readonly adopt: (orchestratorThreadId: ThreadId, projectId: ProjectId) => Effect.Effect<void>;
@@ -930,22 +930,31 @@ export const make = Effect.fnUntraced(function* (
       const until = DateTime.formatIso(by);
       const byUser = sql`m.role='user' AND json_extract(m.payload_json,'$.createdBy')='user'
         AND json_extract(m.payload_json,'$.scheduledTaskId') IS NULL`;
+      // Messages can queue together. Each counts from the turn that handles it, not from its sending.
+      const startedAt = sql`json_extract(r.payload_json,'$.startedAt')`;
+      const heardAt = sql`CASE WHEN ${startedAt}>m.created_at THEN ${startedAt}
+        WHEN ${startedAt} IS NULL AND r.status IN ('queued','preparing','starting') THEN NULL
+        ELSE m.created_at END`;
+      // Never earlier than the sending, so the queries also bound created_at, which has an index.
+      const messages = sql`orchestration_v2_projection_messages m
+        LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=m.run_id`;
       const [asked] = yield* sql<{ at: string | null }>`
         WITH relayed AS (
           SELECT json_extract(m.payload_json,'$.senderThreadId') AS sender, m.created_at AS at
-          FROM orchestration_v2_projection_messages m
-          WHERE m.thread_id=${orchestrator} AND m.created_at<=${until} AND m.role='user'
+          FROM ${messages}
+          WHERE m.thread_id=${orchestrator} AND m.created_at<=${until}
+            AND ${heardAt}<=${until} AND m.role='user'
             AND json_extract(m.payload_json,'$.senderThreadId') GLOB 'orchestrator:global:*'
-          ORDER BY m.created_at DESC LIMIT 1
+          ORDER BY ${heardAt} DESC LIMIT 1
         )
         SELECT max(at) AS at FROM (
-          SELECT max(m.created_at) AS at FROM orchestration_v2_projection_messages m
-          WHERE m.thread_id=${orchestrator} AND m.created_at<=${until} AND ${byUser}
+          SELECT max(${heardAt}) AS at FROM ${messages}
+          WHERE m.thread_id=${orchestrator} AND m.created_at<=${until}
+            AND ${heardAt}<=${until} AND ${byUser}
           UNION ALL
-          SELECT max(m.created_at) FROM relayed
-          JOIN orchestration_v2_projection_messages m
-            ON m.thread_id=relayed.sender AND m.created_at<=relayed.at
-          WHERE ${byUser}
+          SELECT max(${heardAt}) FROM relayed CROSS JOIN ${messages}
+          WHERE m.thread_id=relayed.sender AND m.created_at<=relayed.at
+            AND ${heardAt}<=relayed.at AND ${byUser}
         )
       `.pipe(NodeSqliteClient.readOnly, Effect.orDie);
       return asked?.at ? Date.parse(asked.at) : 0;
