@@ -141,6 +141,34 @@ export const T3ProjectFile = Schema.Struct({
       T3_PROJECT_FILE_PATH_MAX_LENGTH,
     ),
   ),
+  sandbox: Schema.optionalKey(
+    Schema.Struct({
+      template: Schema.optionalKey(
+        trimmedNonEmpty({ description: "The CCloud sandbox template this repository's jobs use." }),
+      ),
+      leaveOut: Schema.optionalKey(
+        Schema.Array(Schema.String).annotate({
+          description:
+            "Files or folders no job needs, as paths relative to the repository, such as vendor/reference. They are not sent, and each result names them.",
+        }),
+      ),
+      outputs: Schema.optionalKey(
+        Schema.Array(Schema.String).annotate({
+          description:
+            "Files to bring back from every job, as paths or patterns such as test-results/**. A job that makes none is not a failure.",
+        }),
+      ),
+      history: Schema.optionalKey(
+        Schema.Boolean.annotate({
+          description:
+            "Send the branch's commits since the main branch too. Needed by commands that compare with it.",
+        }),
+      ),
+    }).annotate({
+      description:
+        "Defaults for jobs agents run in CCloud sandboxes. It cannot raise a limit, open the network or allow a job without approval.",
+    }),
+  ),
   scripts: Schema.optionalKey(
     Schema.Array(T3ProjectFileScript)
       .annotate({

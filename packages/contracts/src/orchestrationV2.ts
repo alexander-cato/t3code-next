@@ -2027,6 +2027,8 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
     Schema.Struct({
       kind: Schema.Literal("system"),
       launchedThreadId: Schema.optional(ThreadId),
+      /** The CCloud sandbox job whose end this reports. */
+      sandboxJobId: Schema.optional(Schema.String),
     }),
   ],
   (kind) => Schema.Struct({ kind }),

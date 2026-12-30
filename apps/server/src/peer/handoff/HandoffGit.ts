@@ -166,6 +166,19 @@ export class HandoffGit extends Context.Service<
     /** Whether `cwd` is a git checkout with a commit, which `pack` needs. */
     readonly canPack: (cwd: string) => Effect.Effect<boolean>;
     /**
+     * Freezes `cwd`'s whole checkout as a Git tree, untracked files included, and leaves the
+     * user's index alone. The tree keeps its content whatever happens to the files afterwards.
+     */
+    readonly snapshot: (input: { readonly cwd: string; readonly id: string }) => Effect.Effect<
+      {
+        readonly topLevel: string;
+        readonly tip: string;
+        readonly tipTree: string;
+        readonly tree: string;
+      },
+      HandoffGitError
+    >;
+    /**
      * Packages `cwd`'s branch and working tree into a bundle in `outDir`. Refuses when a
      * separate repository among `trackedFolders` has uncommitted changes the bundle leaves behind.
      */
@@ -1458,6 +1471,24 @@ const make = Effect.gen(function* () {
   const canPack: HandoffGit["Service"]["canPack"] = (cwd) =>
     ok(cwd, ["rev-parse", "--verify", "HEAD"]).pipe(Effect.orElseSucceed(() => false));
 
+  const snapshot: HandoffGit["Service"]["snapshot"] = Effect.fn("HandoffGit.snapshot")(function* ({
+    cwd,
+    id,
+  }) {
+    if (!(yield* canPack(cwd))) return yield* new HandoffNotARepositoryError({ cwd });
+    const topLevel = yield* outPath(cwd, ["rev-parse", "--show-toplevel"]);
+    const tip = yield* out(topLevel, ["rev-parse", "HEAD"]);
+    const gitDir = yield* outPath(topLevel, ["rev-parse", "--path-format=absolute", "--git-dir"]);
+    const { tipTree, tree } = yield* snapshotWorkingTree({
+      topLevel,
+      tip,
+      indexPath: path.join(gitDir, `t3-snapshot-index-${id}`),
+      message: "CCode snapshot",
+      env: yield* noHooksEnvFor(topLevel),
+    });
+    return { topLevel, tip, tipTree, tree };
+  });
+
   const pack: HandoffGit["Service"]["pack"] = Effect.fn("HandoffGit.pack")(function* (input) {
     if (!(yield* canPack(input.cwd))) {
       return yield* new HandoffNotARepositoryError({ cwd: input.cwd });
@@ -2489,7 +2520,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return HandoffGit.of({ canPack, pack, apply });
+  return HandoffGit.of({ canPack, snapshot, pack, apply });
 });
 
 export const layer = Layer.effect(HandoffGit, make);

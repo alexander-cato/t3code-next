@@ -60,21 +60,23 @@ export function withMessageReferences<Message extends PromptMessage>(
   return text.length < message.text.length ? { ...message, text } : message;
 }
 
+/** The server owes these notices exactly once, so an unread or failed delivery is tried again. */
+const isOwedCompletion = (source: { launchedThreadId?: unknown; sandboxJobId?: unknown }) =>
+  source.launchedThreadId !== undefined || source.sandboxJobId !== undefined;
+
 export function isLaunchCompletion(
   message: Pick<OrchestrationV2ConversationMessage, "creationSource" | "notification">,
 ) {
   return (
     message.creationSource === "server" &&
     message.notification?.source.kind === "system" &&
-    message.notification.source.launchedThreadId !== undefined
+    isOwedCompletion(message.notification.source)
   );
 }
 
 export function isLaunchNoticeItem(item: OrchestrationV2TurnItem) {
   return (
-    item.type === "notification" &&
-    item.source.kind === "system" &&
-    item.source.launchedThreadId !== undefined
+    item.type === "notification" && item.source.kind === "system" && isOwedCompletion(item.source)
   );
 }
 

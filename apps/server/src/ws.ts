@@ -203,6 +203,7 @@ import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
+import * as SandboxJobs from "./sandbox/SandboxJobs.ts";
 import * as Todos from "./todos/Todos.ts";
 import * as Designs from "./design/Designs.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
@@ -3562,6 +3563,7 @@ const layerWsRpc = (
         const secretRequests = yield* SecretRequests.SecretRequests;
         const feedbackStore = yield* FeedbackStore.FeedbackStore;
         const threadNotes = yield* ThreadNotes.ThreadNotes;
+        const sandboxJobs = yield* SandboxJobs.SandboxJobs;
         const todos = yield* Todos.Todos;
         const designs = yield* Designs.Designs;
         const guestShares = yield* GuestShareService.GuestShareService;
@@ -4191,6 +4193,24 @@ const layerWsRpc = (
           [WS_METHODS.dailyRecapsSubscribe]: (_input) => threadNotes.subscribeRecaps(),
           [WS_METHODS.dailyRecapsSave]: (input) => threadNotes.saveRecap(input),
           [WS_METHODS.dailyRecapsDelete]: (input) => threadNotes.deleteRecap(input),
+          [WS_METHODS.sandboxJobsSubscribe]: ({ threadId }) => sandboxJobs.subscribe(threadId),
+          [WS_METHODS.sandboxJobsFollowLog]: (input) => sandboxJobs.followLog(input),
+          [WS_METHODS.sandboxJobsCancel]: (input) =>
+            Effect.annotateCurrentSpan({ "sandbox.job_id": input.id }).pipe(
+              Effect.andThen(sandboxJobs.cancel(input.id)),
+            ),
+          [WS_METHODS.sandboxJobsOpenFile]: (input) =>
+            Effect.annotateCurrentSpan({ "sandbox.job_id": input.id }).pipe(
+              Effect.andThen(sandboxJobs.openFile(input)),
+            ),
+          [WS_METHODS.sandboxJobsOpenPreview]: (input) =>
+            Effect.annotateCurrentSpan({ "sandbox.job_id": input.id }).pipe(
+              Effect.andThen(sandboxJobs.openPreview(input.id)),
+            ),
+          [WS_METHODS.sandboxJobsClosePreview]: (input) =>
+            Effect.annotateCurrentSpan({ "sandbox.job_id": input.id }).pipe(
+              Effect.andThen(sandboxJobs.closePreview(input.id)),
+            ),
           [WS_METHODS.todosSubscribe]: (input) => todos.subscribe(input),
           [WS_METHODS.todosGet]: (input) => todos.get(input),
           [WS_METHODS.todosStartChat]: (input) =>

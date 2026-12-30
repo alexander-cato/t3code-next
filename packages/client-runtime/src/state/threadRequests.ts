@@ -395,6 +395,7 @@ const ACCESS_REQUEST_QUESTIONS: Readonly<Record<string, string>> = {
   "project-update": msg("Change project settings?"),
   "project-delete": msg("Delete this project?"),
   "project-clone": msg("Clone a repository?"),
+  "sandbox-run": msg("Run a job in a CCloud sandbox?"),
   "preferences-update": msg("Change this environment's preferences?"),
   "theme-set": msg("Change the app theme?"),
   "scheduled-task-run": msg("Run this scheduled task now?"),

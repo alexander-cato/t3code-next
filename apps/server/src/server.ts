@@ -285,6 +285,11 @@ import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementSer
 import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
 import * as SideChatExpiryService from "./orchestration-v2/SideChatExpiryService.ts";
 import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
+import * as SandboxApiHttp from "./sandbox/SandboxApiHttp.ts";
+import * as SandboxConnections from "./sandbox/SandboxConnections.ts";
+import * as SandboxJobs from "./sandbox/SandboxJobs.ts";
+import * as SandboxPreviews from "./sandbox/SandboxPreviews.ts";
+import * as SandboxSource from "./sandbox/SandboxSource.ts";
 import * as Todos from "./todos/Todos.ts";
 import * as Designs from "./design/Designs.ts";
 import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
@@ -777,6 +782,19 @@ const layerTodos = Todos.layerCleanup.pipe(
   Layer.provide(ProjectStore.layer),
 );
 
+const layerSandboxJobs = SandboxJobs.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      SandboxApiHttp.layer,
+      SandboxConnections.layer,
+      SandboxPreviews.layer,
+      SandboxSource.layer.pipe(Layer.provide(Layer.merge(HandoffGit.layer, VcsProcess.layer))),
+      T3ProjectFileLoader.layer,
+      ProjectStore.layer,
+    ),
+  ),
+);
+
 const layerSideChatExpiryWorker = SideChatExpiryService.layer.pipe(
   Layer.provide(ProjectionStoreV2.layer),
 );
@@ -1163,8 +1181,9 @@ const layerMakeRoutes = Layer.mergeAll(
       HostComputerUse.layer,
     ).pipe(Layer.provide(ProjectionStoreV2.layer)),
   ),
-  // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
-  Layer.provide(PeerLinkRequests.layer),
+  // From agents (/mcp) and clients (WebSocket): jobs in CCloud sandboxes, and links agents ask for,
+  // which a thread shows until they are answered.
+  Layer.provide(Layer.merge(layerSandboxJobs, PeerLinkRequests.layer)),
   // Moving a thread to a linked environment, from Settings, menus and agents,
   // and applying one moved here (t3_thread_import).
   Layer.provide(

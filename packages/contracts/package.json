@@ -96,6 +96,7 @@
     "./threadSearch": "./src/threadSearch.ts",
     "./threadTags": "./src/threadTags.ts",
     "./threadTitle": "./src/threadTitle.ts",
+    "./sandboxJobs": "./src/sandboxJobs.ts",
     "./todos": "./src/todos.ts",
     "./usage": "./src/usage.ts",
     "./usageLimitSourceId": "./src/usageLimitSourceId.ts",
