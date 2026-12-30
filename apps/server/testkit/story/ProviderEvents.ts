@@ -64,6 +64,7 @@ const providerTurn = (
   status: OrchestrationV2ProviderTurn["status"],
   completedAt: DateTime.Utc | null,
   usedTokens?: number,
+  restartPromptDigest?: string,
 ): Extract<ProviderAdapter.ProviderAdapterEvent, { readonly type: "provider_turn.updated" }> => ({
   type: "provider_turn.updated",
   driver: turn.driver,
@@ -81,6 +82,7 @@ const providerTurn = (
     status,
     startedAt: turn.startedAt,
     completedAt,
+    ...(restartPromptDigest === undefined ? {} : { restartPromptDigest }),
     ...(turn.contextDeferred === true ? { contextDeferred: true } : {}),
     ...(usedTokens === undefined
       ? {}
@@ -182,10 +184,10 @@ const childSubagentId = (child: ThreadId) => NodeId.make(`node:native:${child}`)
 
 /** Native provider events for `Story.emit`, aimed at the latest turn of a thread. */
 export const ProviderEvents = {
-  turnRunning: (threadId: ThreadId, usedTokens?: number) =>
+  turnRunning: (threadId: ThreadId, usedTokens?: number, restartPromptDigest?: string) =>
     builder(threadId, "turn running", (turn) =>
       Effect.succeed({
-        events: [providerTurn(turn, "running", null, usedTokens)],
+        events: [providerTurn(turn, "running", null, usedTokens, restartPromptDigest)],
         ingested: providerTurnIs(turn, "running"),
       }),
     ),
@@ -446,7 +448,14 @@ export const ProviderEvents = {
 
   userInputRequest: (
     threadId: ThreadId,
-    input: { readonly id: string; readonly responseMode?: "live" | "message" },
+    input: {
+      readonly id: string;
+      readonly responseMode?: "live" | "message";
+      readonly questions?: Extract<
+        OrchestrationV2TurnItem,
+        { type: "user_input_request" }
+      >["questions"];
+    },
   ) =>
     builder(
       threadId,
@@ -482,7 +491,7 @@ export const ProviderEvents = {
                 status: "waiting",
                 title: null,
                 requestId,
-                questions: [],
+                questions: input.questions ?? [],
                 responseMode: "message",
                 startedAt: now,
                 completedAt: null,

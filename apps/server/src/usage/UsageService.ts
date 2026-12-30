@@ -136,6 +136,10 @@ const scanReaders = [
   ).values(),
 ].map((entries) => ({ drivers: entries.map(({ driver }) => driver), reader: entries[0]!.reader }));
 
+const readersByDriver = new Map<string, (typeof transcriptReaders)[number]["reader"]>(
+  transcriptReaders.map(({ driver, reader }) => [driver.driverKind, reader]),
+);
+
 const providerRateModels = new Map(
   BUILT_IN_USAGE_DRIVERS.flatMap(({ usage }) =>
     usage?.rateModel === undefined ? [] : [[usage.provider, usage.rateModel] as const],
@@ -398,30 +402,43 @@ export const make = Effect.gen(function* () {
 
   // Without them usage still adds up, only not how much of it T3 Code ran. An imported session ran
   // elsewhere until T3 Code resumes it, and then a run attempt names it.
-  const readT3Sessions = sql<{ readonly sessionId: string }>`
-    SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId') AS "sessionId"
+  const readT3Sessions = sql<{ readonly sessionId: string; readonly driver: string | null }>`
+    SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId') AS "sessionId", driver
     FROM orchestration_v2_projection_provider_threads
     WHERE json_extract(payload_json, '$.nativeThreadRef.nativeId') IS NOT NULL
       AND COALESCE(thread_id, '') NOT LIKE 'import:%'
       AND COALESCE(thread_id, '') NOT LIKE 'thread:import:%'
     UNION
-    SELECT json_extract(payload_json, '$.nativeConversationHeadRef.nativeId')
+    SELECT json_extract(payload_json, '$.nativeConversationHeadRef.nativeId'), driver
     FROM orchestration_v2_projection_provider_threads
     WHERE json_extract(payload_json, '$.nativeConversationHeadRef.nativeId') IS NOT NULL
       AND COALESCE(thread_id, '') NOT LIKE 'import:%'
       AND COALESCE(thread_id, '') NOT LIKE 'thread:import:%'
     UNION
     -- A thread that moved on to a new session only names the last one. Its attempts keep the rest.
-    SELECT json_extract(payload_json, '$.nativeThreadId')
-    FROM orchestration_v2_projection_run_attempts
-    WHERE json_extract(payload_json, '$.nativeThreadId') IS NOT NULL
+    SELECT json_extract(attempt.payload_json, '$.nativeThreadId'), provider_thread.driver
+    FROM orchestration_v2_projection_run_attempts AS attempt
+    LEFT JOIN orchestration_v2_projection_provider_threads AS provider_thread
+      ON provider_thread.provider_thread_id = attempt.provider_thread_id
+    WHERE json_extract(attempt.payload_json, '$.nativeThreadId') IS NOT NULL
   `.pipe(
     readOnly,
-    Effect.map((rows): ReadonlySet<string> => new Set(rows.map(({ sessionId }) => sessionId))),
+    Effect.map((rows) => {
+      const t3Sessions = new Set<string>();
+      const t3ProviderSessions = new Map<UsageProviderKind, Set<string>>();
+      for (const { sessionId, driver } of rows) {
+        t3Sessions.add(sessionId);
+        const reader = driver === null ? undefined : readersByDriver.get(driver);
+        const recordedId = reader?.sessionIdOf?.(sessionId);
+        if (reader === undefined || recordedId === undefined) continue;
+        const ids = t3ProviderSessions.get(reader.provider);
+        if (ids === undefined) t3ProviderSessions.set(reader.provider, new Set([recordedId]));
+        else ids.add(recordedId);
+      }
+      return { t3Sessions, t3ProviderSessions };
+    }),
     Effect.catchCause((cause) =>
-      Effect.logWarning("Could not read which sessions T3 Code ran", cause).pipe(
-        Effect.as<ReadonlySet<string>>(new Set()),
-      ),
+      Effect.logWarning("Could not read which sessions CCode ran", cause).pipe(Effect.as({})),
     ),
     Effect.withSpan("UsageService.readT3Sessions"),
   );
@@ -2316,7 +2333,7 @@ export const make = Effect.gen(function* () {
     const rateModelResolver = (provider: UsageProviderKind, model: string) =>
       providerRateModels.get(provider)?.(model);
 
-    const t3Sessions = yield* readT3Sessions;
+    const t3SessionOptions = yield* readT3Sessions;
     const aggregator = new UsageAggregator({
       timeZone: input.timeZone,
       sinceDay: input.sinceDay,
@@ -2328,7 +2345,7 @@ export const make = Effect.gen(function* () {
       modelAliases,
       rateModel: rateModelResolver,
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
-      t3Sessions,
+      ...t3SessionOptions,
     });
 
     let resolvedAny = false;
@@ -2859,10 +2876,12 @@ export const make = Effect.gen(function* () {
             + coalesce(json_extract(r.payload_json, '$.turnTokenUsage.cacheCreationTokens'), 0)
             AS reported_uncached,
           -- Claude's input total leaves out a cache count it did not report.
-          json_extract(r.payload_json, '$.turnTokenUsage.uncachedInputTokens') IS NOT NULL AND (
-            json_extract(r.payload_json, '$.turnTokenUsage.cachedInputTokens') IS NULL
-            OR json_extract(r.payload_json, '$.turnTokenUsage.cacheCreationTokens') IS NULL
-          ) AS misses_cache,
+          json_extract(r.payload_json, '$.turnTokenUsage.uncachedInputTokens') IS NOT NULL
+            AND json_extract(r.payload_json, '$.turnTokenUsage.cachedInputTokens') IS NULL
+            AS misses_reads,
+          json_extract(r.payload_json, '$.turnTokenUsage.uncachedInputTokens') IS NOT NULL
+            AND json_extract(r.payload_json, '$.turnTokenUsage.cacheCreationTokens') IS NULL
+            AS misses_writes,
           json_extract(r.payload_json, '$.turnTokenUsage.outputTokens') AS output,
           json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.inputTokens') AS other_input,
           json_extract(r.payload_json, '$.turnTokenUsage.otherUsage.outputTokens') AS other_output,
@@ -2920,13 +2939,13 @@ export const make = Effect.gen(function* () {
           CASE WHEN coverage <> 'unavailable' THEN cached END AS cached,
           CASE WHEN coverage <> 'unavailable' THEN reported_uncached END AS reported_uncached,
           CASE WHEN coverage <> 'unavailable' THEN output END AS output,
-          coverage <> 'complete' OR misses_other AS short, misses_cache
+          coverage <> 'complete' OR misses_other AS short, misses_reads, misses_writes
         FROM recent WHERE NOT local_command OR other_input IS NULL
         UNION ALL
         -- Work beyond the main agent has no reported model or cache split.
         SELECT turn_id, owner_id, thread, project_id, project, completed_at, status, NULL, role,
           attempt_id, attempt, coverage, other_input, NULL, NULL, other_output,
-          coverage <> 'complete', 0
+          coverage <> 'complete', 0, 0
         FROM recent WHERE other_input + other_output > 0
       ), split AS (
         SELECT *, CASE WHEN input >= cached THEN input - cached ELSE reported_uncached END AS uncached
@@ -2940,9 +2959,9 @@ export const make = Effect.gen(function* () {
         count(DISTINCT CASE WHEN status <> 'completed' THEN turn_id END) AS "unfinished",
         count(DISTINCT CASE WHEN attempt = 'retry' THEN attempt_id END) AS "retries",
         sum(input) AS "input",
-        count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR misses_cache OR input IS NULL THEN turn_id END) AS "inputTurns",
+        count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR misses_reads OR misses_writes OR input IS NULL THEN turn_id END) AS "inputTurns",
         sum(uncached) AS "uncached",
-        count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR misses_cache OR cached IS NULL OR uncached IS NULL THEN turn_id END) AS "uncachedTurns",
+        count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR misses_writes OR uncached IS NULL THEN turn_id END) AS "uncachedTurns",
         sum(cached) AS "cached",
         count(DISTINCT turn_id) - count(DISTINCT CASE WHEN short OR cached IS NULL THEN turn_id END) AS "cachedTurns",
         sum(output) AS "output",

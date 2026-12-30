@@ -382,7 +382,7 @@ function HostPressureProcessRow(props: {
     }
   };
   return (
-    <View className="flex-row items-center gap-3">
+    <View className="flex-row flex-wrap items-center justify-end gap-x-3">
       <Pressable
         accessibilityRole={threadId === null ? undefined : "link"}
         disabled={threadId === null}
@@ -391,7 +391,7 @@ function HostPressureProcessRow(props: {
             ? undefined
             : props.onOpenThread({ environmentId: props.environmentId, threadId })
         }
-        className="min-h-[44px] min-w-0 flex-1 justify-center active:opacity-70"
+        className="min-h-[44px] min-w-16 flex-1 justify-center active:opacity-70"
       >
         <AppText textRole="footnote" numberOfLines={1} className="text-foreground">
           {name}

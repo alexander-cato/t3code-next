@@ -9,6 +9,7 @@ import {
   replaceThreadLinks,
   threadLinkCandidates,
   threadLinkLabelText,
+  type ParsedThreadLinks,
   type ThreadLink,
 } from "./threadLinks.ts";
 
@@ -28,7 +29,7 @@ export function unknownThreadLinkLabel(
  * plain text, except a labeled v1 link, which may open elsewhere.
  */
 export function relabelThreadLinks(
-  markdown: string,
+  markdown: string | ParsedThreadLinks,
   messageEnvironmentId: EnvironmentId,
   title: (
     ref: ScopedThreadRef,

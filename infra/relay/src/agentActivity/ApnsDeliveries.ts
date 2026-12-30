@@ -101,8 +101,7 @@ export type ApnsDeliveryError =
   | DeliveryAttempts.DeliveryAttemptRecordPersistenceError
   | LiveActivities.LiveActivityTargetListPersistenceError
   | LiveActivities.LiveActivityDeliveryMarkPersistenceError
-  | EnvironmentLinks.EnvironmentLinkLookupPersistenceError
-  | EnvironmentLinks.EnvironmentLinkUserListPersistenceError;
+  | EnvironmentLinks.EnvironmentLinkListPersistenceError;
 
 export class ApnsDeliveryJobClaimInFlight extends Schema.TaggedError<ApnsDeliveryJobClaimInFlight>()(
   "ApnsDeliveryJobClaimInFlight",
@@ -677,15 +676,20 @@ const make = Effect.gen(function* () {
         },
         cause,
       );
-    const claim = yield* attempts.claimSourceJob({
-      userId: input.target.user_id,
-      environmentId: null,
-      threadId: null,
-      deviceId: input.target.device_id,
-      kind: input.kind,
-      sourceJobId: input.sourceJobId,
-      token: input.token,
-    });
+    // Repeating an update without an alert silently redraws the same card, so it is not worth
+    // claiming: these are most jobs, and a row for each outgrew what the prune could delete.
+    const claim =
+      input.kind === "live_activity_end" || alert !== null || input.runAlert || input.stateAlert
+        ? yield* attempts.claimSourceJob({
+            userId: input.target.user_id,
+            environmentId: null,
+            threadId: null,
+            deviceId: input.target.device_id,
+            kind: input.kind,
+            sourceJobId: input.sourceJobId,
+            token: input.token,
+          })
+        : "unclaimed";
     if (claim === "completed" && (!input.stateAlert || !alert)) {
       return duplicateJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
@@ -693,7 +697,7 @@ const make = Effect.gen(function* () {
       return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
     }
     const skip = (apnsReason: string) =>
-      claim === "completed"
+      claim === "completed" || claim === "unclaimed"
         ? Effect.void
         : attempts.completeSourceJob({
             attemptId: claim.attemptId,
@@ -862,7 +866,7 @@ const make = Effect.gen(function* () {
         invalidatedAt: iso,
       });
     }
-    if (claim !== "completed") {
+    if (claim !== "completed" && claim !== "unclaimed") {
       yield* attempts.completeSourceJob({
         attemptId: claim.attemptId,
         sourceJobId: input.sourceJobId,

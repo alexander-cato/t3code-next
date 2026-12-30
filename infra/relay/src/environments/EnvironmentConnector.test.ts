@@ -94,13 +94,14 @@ const allocation: ManagedEndpointAllocations.ManagedEndpointAllocation = {
 };
 function makeLinks(environmentPublicKey: string): EnvironmentLinks.EnvironmentLinks["Service"] {
   return {
-    upsert: () => Effect.void,
-    listDeliveryUsersForEnvironment: () => Effect.succeed([]),
+    upsert: () => Effect.succeed(true),
+    listDeliveryPreferences: () => Effect.succeed(new Map()),
     listForUser: () => Effect.succeed([]),
     getForUser: () => Effect.die("unused"),
     getWithAllocationForUser: () =>
       Effect.succeed({
         allocation,
+        proofSpent: false,
         link: {
           environmentId: "env-connector-test" as never,
           label: "Connector Test Environment",
@@ -189,6 +190,11 @@ it.live("checks a local host through the relay status API and live signed host r
       Layer.provide(layerDpopClientApi),
       Layer.provide(connector),
       Layer.provide(DpopProofs.layer.pipe(Layer.provide(database.layer))),
+      Layer.provide(
+        Layer.succeed(EnvironmentConnector.ConnectProofRateLimiter, {
+          allow: () => Effect.succeed(true),
+        }),
+      ),
       Layer.provide(
         Layer.succeed(RelayDpopClientAuth, {
           relayDpop: (effect) =>

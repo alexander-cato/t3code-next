@@ -8,6 +8,7 @@ import {
 } from "../errors/translatable.ts";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   type ServerConfig,
@@ -311,6 +312,49 @@ export type ServerUpdateState =
 export interface ServerUpdateTarget {
   readonly environmentId: EnvironmentId;
   readonly input: EnvironmentRpcInput<typeof WS_METHODS.serverUpdateServer>;
+}
+
+export const UPDATE_RESTART_NOTICE = msg(
+  "Running threads may be interrupted. When enabled, CCode will try to resume eligible threads automatically. Check paused threads for pending requests or unconfirmed work.",
+);
+
+export const RESTART_CONTINUATION_DESCRIPTION = msg(
+  "Automatically resume eligible threads after an update, crash, or restart. Threads that need your input or provider confirmation stay paused.",
+);
+export const RESTART_CONTINUATION_UNAVAILABLE = msg(
+  "All selected connected environments must support restart continuation.",
+);
+
+export function supportsRestartContinuation(
+  config: Pick<ServerConfig, "environment"> | null | undefined,
+) {
+  return config?.environment.capabilities.threadRestartContinuation === true;
+}
+
+/** The shell tells us which settings apply. Only the restarting server can verify delivery. */
+export function countUpdateThreads(
+  threads: ReadonlyArray<
+    Pick<OrchestrationV2ThreadShell, "projectId" | "status" | "activityRunStatus">
+  >,
+  config: Pick<ServerConfig, "environment" | "settings"> | null,
+) {
+  let running = 0;
+  let automatic = 0;
+  for (const thread of threads) {
+    const status =
+      thread.activityRunStatus === undefined ? thread.status : thread.activityRunStatus;
+    if (status !== "preparing" && status !== "starting" && status !== "running") continue;
+    running++;
+    if (!config || !supportsRestartContinuation(config)) continue;
+    const settings = config.settings;
+    if (
+      settings.projectSettingsOverrides[thread.projectId]?.continueThreadsAfterServerUpdate ??
+      settings.continueThreadsAfterServerUpdate
+    ) {
+      automatic++;
+    }
+  }
+  return { running, automatic };
 }
 
 const IDLE_SERVER_UPDATE_STATE: ServerUpdateState = { status: "idle" };
@@ -1312,6 +1356,17 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:providers:${environmentId}`),
     ),
   );
+  // A server picks an instance's installer when it is watched. Only Codex on a ChatGPT connection,
+  // which runs a download of T3 Code's own, reports its folders.
+  const providerInstallerAtom = Atom.family((key: string) => {
+    const [environmentId, instanceId] = JSON.parse(key) as [EnvironmentId, string];
+    return Atom.make((get) => {
+      const provider = get(providersValueAtom(environmentId))?.find(
+        (candidate) => candidate.instanceId === instanceId,
+      );
+      return provider && provider.runtimePaths !== undefined;
+    });
+  });
   // Changes only when what `tools.list` reads does: MCP/skill settings or providers' skill scans.
   const toolsListInputs = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
@@ -1738,6 +1793,8 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:provider:install-state",
       tag: WS_METHODS.providerInstallSubscribe,
       idleTtlMs: 0,
+      restartTrigger: ({ environmentId, input }) =>
+        providerInstallerAtom(JSON.stringify([environmentId, input.instanceId])),
     }),
     startProviderInstall: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:provider:install-start",
@@ -1948,6 +2005,7 @@ export function createServerEnvironmentAtoms<R, E>(
         Option.isSome(saved) &&
         saved.value.fromThreads !== 1 &&
         saved.value.namesRetired === 1 &&
+        saved.value.countsPaths === 1 &&
         saved.value.spend?.byDay !== undefined &&
         saved.value.spend.items.every(({ d }) => d !== undefined)
           ? Effect.succeed(saved.value)

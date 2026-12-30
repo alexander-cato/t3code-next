@@ -28,14 +28,11 @@ import {
   useOpenTodo,
   useTodoEnvironmentIds,
 } from "~/state/todos";
+import { composerDraftPreview } from "~/lib/terminalContext";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { RelativeTime } from "../RelativeTime";
-import {
-  draftPromptPreview,
-  useDraftTerminalLabels,
-  useSidebarDrafts,
-} from "../sidebar/SidebarDraftBlock";
+import { useDraftTerminalLabels, useSidebarDrafts } from "../sidebar/SidebarDraftBlock";
 import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -417,7 +414,7 @@ function useBoardDrafts(): readonly BoardDraft[] {
         threadId: session.threadId,
         environmentId: session.environmentId,
         projectId: session.projectId,
-        preview: composer ? draftPromptPreview(composer, resolve) : "",
+        preview: composer ? composerDraftPreview(composer, resolve) : "",
         createdAt: session.createdAt,
       },
     ];

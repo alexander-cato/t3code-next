@@ -288,6 +288,9 @@ export const layerExecutor: Layer.Layer<
               ...(effect.request.processLossCount === undefined
                 ? {}
                 : { processLossCount: effect.request.processLossCount }),
+              ...(effect.request.unheldQueuedRunIds === undefined
+                ? {}
+                : { unheldQueuedRunIds: effect.request.unheldQueuedRunIds }),
               ...(effect.request.cause === undefined ? {} : { cause: effect.request.cause }),
               ...(effect.request.monitorSource
                 ? { monitorSource: effect.request.monitorSource }

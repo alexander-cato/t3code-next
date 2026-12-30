@@ -9,7 +9,7 @@ On a machine that is always on (up about 22 hours a day for two of the last thre
 Click the **Update** button at the bottom of the sidebar (web or desktop) to update outdated providers, behind servers, and the desktop app in one step.
 
 - Hover to preview what will update; click while running to view per-machine progress or retry failures.
-- Confirmation dialogs show which machines are skipped (offline, manual-only, or already refused by the server's own check) and how many active threads will pause/resume.
+- The confirmation shows which machines will restart, how many running threads they host, and whether automatic resume is enabled for those threads. It also lists skipped machines.
 - Choose **Later** on the desktop restart countdown to restart when ready.
 
 ## Switch between Stable and Nightly
@@ -21,9 +21,12 @@ In the desktop app, change **Settings → About → Update track** to switch con
 
 ## Continue threads after restarts
 
-**Settings → Maintenance → Continue threads after restarts** is enabled by default. After an update, crash, or reboot (once CCode starts again), supported active threads automatically resume—and threads waiting on subagents or monitors are woken and notified that background work stopped. The same setting also resumes a thread when its agent stops unexpectedly mid-turn while CCode keeps running.
+**Settings → Maintenance → Continue threads after restarts** is enabled by default. On mobile, look for **Continue after restart**. You can change it for a machine or a project. After an update, crash, or reboot, the server automatically resumes eligible work when it starts again. You don't need to open each chat. The same setting applies when an agent stops unexpectedly mid-turn while CCode keeps running.
 
-- Threads waiting for your approval/answer/secret—or archived, snoozed, or finished—are not auto-resumed.
+- The update dialog shows which settings apply. The server checks each turn again after restart. A request to resume can still pause if the provider can't confirm what happened. Check the previous turn and any actions it started before continuing.
+- Stopped, archived, snoozed, and finished threads stay put. A thread waiting for an approval, answer, or secret may still need your input. An approval tied to the old session can expire.
+- CCode tells threads waiting on subagents or monitors when the restart stopped their background work.
+- [Messages you queued](./composer.md#queued-messages) wait for review. Sending a new message can release them too. Check for actions that may already have run before you choose **Resume**, **Retry queue**, or send another message.
 - After 3 consecutive crash recoveries of an unfinished turn, the thread waits for your next message.
 - Updating from V1? Read [Threads from older CCode versions](./thread-migration.md).
 
@@ -46,7 +49,7 @@ Turn on **Automatically update provider CLIs** (**Automatic updates** on mobile)
 
 ## Mobile updates
 
-- Update connected environments and providers from **Settings → Environments** on mobile. A provider's own page in **Settings → Providers** can also install a recommended version and copy the update command, and **Update all** at the top of **Providers** updates every provider that is behind on the environments you have selected. It leaves out environments you can only view and installations CCode can't update itself, and it is hidden while a project is selected.
+- On mobile, **Settings → Environments** says when connected environments are behind and updates them together with **Update all**; open one to update only that one. A provider's own page in **Settings → Providers** can install a recommended version and copy the update command, and **Update all** at the top of **Providers** updates every provider that is behind on the environments you have selected. It leaves out environments you can only view and installations CCode can't update itself, and it is hidden while a project is selected.
 - Update the mobile app via the App Store or Google Play (background over-the-air updates apply on next app switch and preserve drafts/queued messages).
 - When a newer store release has been out for about half a day and your device has not installed it, the thread list shows **Update available**. Dismissing it hides that release; **Settings → About** keeps the link.
 

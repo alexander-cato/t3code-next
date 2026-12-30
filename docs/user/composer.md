@@ -176,6 +176,8 @@ If you stop the agent, the server restarts, or you use **Edit from here** on a t
 
 If automatic recovery was cancelled before a turn started, choose **Retry queue** to send your waiting messages in order. This won’t restart the cancelled turn. If the connection dropped and **Retry queue** is missing, reopen the thread after reconnecting.
 
+If a restart interrupts `/compact` and [**Continue threads after restarts**](./updating.md#continue-threads-after-restarts) is on, CCode retries the compaction. Once it succeeds, messages that were waiting for it send in order. Messages you had already paused stay paused.
+
 ## Commands and skills
 
 Type `/` for commands or `$` for skills from the selected environment and provider.
@@ -263,9 +265,9 @@ When a preview asks for a file password, enter it and select **Unlock**. CCode u
 
 Select an image or video attachment or link to preview it.
 
-- **Web and desktop**: Right-click media to save it or copy its path/URL.
+- **Web and desktop**: Right-click media to save it or copy its path/URL. To copy a still image, pause the video on the frame you want, right-click it, and choose **Copy video frame**. Some video hosts block frame copying.
 - **Desktop**: Right-click media or any file link and choose **Copy file** to paste the file itself into Finder, Explorer, or another app. A file on a remote environment is downloaded first. On Linux with Wayland, return to CCode if you switched away during the download; the copy finishes then.
-- **Mobile**: Long-press a thumbnail and choose **Save or share**.
+- **Mobile**: Long-press a thumbnail and choose **Save or share**. To copy a still image, pause the inline video and choose **Copy video frame** from the **…** menu below it, or use **File actions** in the file viewer. On iOS, exit the full-screen player first.
 
 File links point to the file on the environment's machine, so moving or deleting the original breaks the preview—save a copy if you need to keep it.
 

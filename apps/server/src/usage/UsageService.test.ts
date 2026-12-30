@@ -811,7 +811,7 @@ describe("UsageService", () => {
           compact: [1, 700, 1, null, 0, null, 0, 30, 1],
           "compact-unknown": [1, null, 0, null, 0, null, 0, null, 0],
           "claude-unknown": [1, 84, 0, 34, 0, 50, 0, 9, 0],
-          "no-cache-split": [1, 7, 0, 7, 0, null, 0, 9, 1],
+          "no-cache-split": [1, 7, 0, 7, 1, null, 0, 9, 1],
           "no-cache-writes": [1, 7, 0, 5, 0, 2, 1, 9, 1],
           "lost-earlier": [3, 252, 2, 102, 2, 150, 2, 27, 2],
           "saved-late": [2, 168, 1, 68, 1, 100, 1, 18, 1],
@@ -819,7 +819,7 @@ describe("UsageService", () => {
           silent: [1, 84, 0, 34, 0, 50, 0, 9, 0],
         });
         assert.deepStrictEqual(yield* read("model"), {
-          one: [18, 1_274, 10, 522, 10, 752, 11, 153, 12],
+          one: [18, 1_274, 10, 522, 11, 752, 11, 153, 12],
           null: [7, 2_078, 4, 68, 2, 100, 2, 55, 4],
         });
         assert.deepStrictEqual(
@@ -4655,5 +4655,82 @@ describe("UsageService", () => {
           Effect.provide(layerService({ prefix: "usage-service-revision-test", home, settings })),
         );
       }),
+  );
+
+  it.effect("counts a Pi session as T3 Code's by its stored file, for Pi's records only", () =>
+    Effect.gen(function* () {
+      const { home, settings, transcript } = yield* setup;
+      const dir = NodePath.join(home, "pi", "sessions", "project");
+      const file = (id: string) => NodePath.join(dir, `2026-08-01T09-00-00-000Z_${id}.jsonl`);
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(dir, { recursive: true });
+        await NodeFSP.writeFile(transcript, claudeLine(1, 5, "claude-fable-5", "ran-by-t3"));
+        for (const id of ["ran-by-t3", "left-by-t3", "ran-in-terminal"]) {
+          await NodeFSP.writeFile(
+            file(id),
+            [
+              { type: "session", id },
+              {
+                type: "message",
+                id: `entry-${id}`,
+                timestamp: "2026-08-01T10:00:00Z",
+                message: {
+                  role: "assistant",
+                  provider: "openai",
+                  model: "gpt-test",
+                  usage: { input: 100, output: 20, cost: { total: 1.5 } },
+                },
+              },
+            ]
+              .map((entry) => `${encodeUnknownJsonString(entry)}\n`)
+              .join(""),
+          );
+        }
+      });
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const thread = (id: string) =>
+          encodeUnknownJsonString({ nativeThreadRef: { nativeId: file(id) } });
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_provider_threads
+            (provider_thread_id, thread_id, provider, driver, status, updated_at, payload_json)
+          VALUES
+            ('pi-thread', 'thread', 'my-pi', 'pi', 'idle', '2026-08-01T10:00:00Z', ${thread("ran-by-t3")}),
+            ('claude-thread', 'thread', 'claudeAgent', 'claudeAgent', 'idle', '2026-08-01T10:00:00Z', ${thread("ran-in-terminal")})
+        `;
+        yield* sql`INSERT INTO orchestration_v2_projection_run_attempts ${sql.insert({
+          attempt_id: "attempt",
+          thread_id: "thread",
+          run_id: "run",
+          attempt_ordinal: 1,
+          root_node_id: "node",
+          provider: "my-pi",
+          provider_thread_id: "pi-thread",
+          status: "completed",
+          payload_json: encodeUnknownJsonString({ nativeThreadId: file("left-by-t3") }),
+        })}`;
+        const service = yield* UsageService.make;
+        const { buckets } = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(
+          buckets.map(({ provider, costUsd, t3CostUsd }) => ({ provider, costUsd, t3CostUsd })),
+          [
+            { provider: "claude", costUsd: 5, t3CostUsd: undefined },
+            { provider: "pi", costUsd: 4.5, t3CostUsd: 3 },
+          ],
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-pi-t3-sessions-test",
+            home,
+            settings: withDefaultInstances(settings, "pi"),
+            ratesDocument: {
+              "claude-fable-5": { input_cost_per_token: 0, output_cost_per_token: 1 },
+            },
+          }),
+        ),
+      );
+    }),
   );
 });

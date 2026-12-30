@@ -15,6 +15,7 @@ import {
   hostedThreadLink,
   parseThreadLinkHref,
   replaceThreadLinks,
+  type ParsedThreadLinks,
   type ThreadLink,
 } from "@t3tools/shared/threadLinks";
 import { relabelThreadLinks } from "@t3tools/shared/threadLinksCopy";
@@ -59,7 +60,7 @@ export function taskThreadLinkHref(link: ThreadLink) {
     : formatThreadLink(link).slice(1, -1);
 }
 
-export function taskThreadLinkUrls(markdown: string) {
+export function taskThreadLinkUrls(markdown: string | ParsedThreadLinks) {
   const urls = new Set<string>();
   replaceThreadLinks(markdown, (link) => {
     urls.add(taskThreadLinkHref(link));
@@ -136,7 +137,7 @@ export const threadLinkKey = (ref: ScopedThreadRef) =>
  * title, and a link to a thread nobody can name as plain text.
  */
 export function liveThreadLinkMarkdown(
-  markdown: string,
+  markdown: string | ParsedThreadLinks,
   environmentId: EnvironmentId,
   titles: ReadonlyMap<string, ThreadLinkTitle>,
   resolve: MessageResolver,

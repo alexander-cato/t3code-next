@@ -1,4 +1,6 @@
+import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 
@@ -156,8 +158,14 @@ async function applyShareToTarget(
 ): Promise<ShareOutcome> {
   // The user did not include this share when they pressed Send. Keep it with the transcript for review.
   globalVoiceSession.cancelPendingSend(`${target.environmentId}:${target.threadId}`);
-  const warnings = await receiveComposerShare(target, share, destinationCurrent);
-  if (warnings === null) return "retry";
+  const imported = await receiveComposerShare(target, share, destinationCurrent);
+  if (imported === null) return "retry";
+  const warnings = [
+    ...share.oversizedNames.map((name) =>
+      fileAttachmentTooLargeMessage(name, PROVIDER_SEND_TURN_MAX_FILE_BYTES, m),
+    ),
+    ...imported,
+  ];
   if (warnings.length > 0) {
     // A presentation failure must not replay content already accepted by the composer.
     void Promise.resolve()
