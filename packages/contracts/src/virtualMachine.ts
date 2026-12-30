@@ -19,6 +19,8 @@ export type VirtualMachineInventoryTarget = typeof VirtualMachineInventoryTarget
 export const VirtualMachinePolicyInput = Schema.Struct({
   ...VirtualMachineInventoryTarget.fields,
   policy: Schema.Literals(["keep", "template", "temporary"]),
+  // With "keep": clear the leftover record only if the server confirms that the files are missing.
+  filesMissing: Schema.optionalKey(Schema.Boolean),
 });
 export type VirtualMachinePolicyInput = typeof VirtualMachinePolicyInput.Type;
 
@@ -28,6 +30,14 @@ export const VirtualMachineSavedPolicy = Schema.Struct({
   cleanupAfter: Schema.optionalKey(Schema.Number),
 });
 export type VirtualMachineSavedPolicy = typeof VirtualMachineSavedPolicy.Type;
+
+const VirtualMachinePolicyState = Schema.Struct({
+  ...VirtualMachineSavedPolicy.fields,
+  // Set only when a complete listing proved it. "gone" and "not-found" mean that no VM with this
+  // name is left in Lume; with "not-found" it was renamed, or a rename could not be ruled out.
+  // "unverified" means that the VM has another disk than the saved one. Absent means no known issue.
+  issue: Schema.optionalKey(Schema.Literals(["gone", "not-found", "unverified"])),
+});
 
 export const VIRTUAL_MACHINE_RETENTION_DAYS = 7;
 export const TEMPORARY_VM_HOURS = 24;
@@ -118,7 +128,7 @@ export const VirtualMachineState = Schema.Struct({
   ),
   hostName: Schema.optionalKey(Schema.String),
   inventory: Schema.optionalKey(Schema.Array(VirtualMachineInventoryEntry)),
-  policies: Schema.optionalKey(Schema.Array(VirtualMachineSavedPolicy)),
+  policies: Schema.optionalKey(Schema.Array(VirtualMachinePolicyState)),
   sessions: Schema.Array(VirtualMachineSession),
   // Explicit closes must remain distinguishable from sessions lost on server restart.
   closedSessions: Schema.optionalKey(
@@ -134,6 +144,22 @@ export const VirtualMachineState = Schema.Struct({
   ),
 });
 export type VirtualMachineState = typeof VirtualMachineState.Type;
+
+export type VirtualMachinePolicyState = typeof VirtualMachinePolicyState.Type;
+
+/** Whether Lume has no VM left for this record. */
+export const isVirtualMachineRecordLeftover = ({ issue }: VirtualMachinePolicyState) =>
+  issue === "gone" || issue === "not-found";
+
+/** Cua keeps listing a VM after Lume deletes it, so a listed VM can have nothing to open. */
+export const isVirtualMachineMissing = (
+  state: Pick<VirtualMachineState, "policies">,
+  name: string,
+) =>
+  state.policies?.some(
+    (policy) =>
+      isVirtualMachineRecordLeftover(policy) && policy.name.toLowerCase() === name.toLowerCase(),
+  ) === true;
 
 export const VirtualMachineViewer = Schema.Struct({
   name: VirtualMachineName,
@@ -316,6 +342,10 @@ export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>
     runningMachines: Schema.optional(
       Schema.Array(Schema.String.check(Schema.isMaxLength(128))).check(Schema.isMaxLength(8)),
     ),
+    // Temporary VMs that count toward the limit when a create reached it.
+    temporaryMachines: Schema.optional(
+      Schema.Array(Schema.String.check(Schema.isMaxLength(64))).check(Schema.isMaxLength(8)),
+    ),
     // Threads other than the caller's that hold the VM open.
     otherThreads: Schema.optional(Schema.Int),
     // Why a session this thread once held is gone.
@@ -326,6 +356,8 @@ export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>
   override get message(): string {
     switch (this.reason) {
       case "disabled":
+        if (this.operation === "remove-record")
+          return "Nothing was removed. CCode can't check whether this VM's files are gone while virtual machines are off. Turn them on and try again.";
         return "Enable virtual machines in the Virtual machine panel first.";
       case "unavailable":
         return "Virtual machines require an Apple silicon Mac with Lume and Cua installed.";
@@ -358,7 +390,7 @@ export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>
       case "reuse-available":
         return `No VM was created. This thread can reuse ${this.reusable?.name} with its previous files and settings. If safe, call device_open with virtualMachine "${this.reusable?.name}" and reuseIdentity "${this.reusable?.reuseIdentity}". For isolation or first-run tests, retry vm_create with mode "clean".`;
       case "temporary-limit":
-        return `This environment already has ${TEMPORARY_VM_LIMIT} temporary VMs. Reuse a compatible copy or choose Release for cleanup in Devices. Use Keep VM to clear a stale schedule or retain a guest.`;
+        return `This environment already has ${TEMPORARY_VM_LIMIT} temporary VMs${this.temporaryMachines?.length ? `: ${this.temporaryMachines.join(", ")}` : ""}. Reuse a compatible copy or choose Release for cleanup in Devices. Use Keep VM to clear a stale schedule or retain a guest.`;
       case "source-running":
         if (this.operation === "clone-saved-state")
           return "This Lume VM has saved memory. A fork can lose access to the guest network. Choose a fully shut down base without saved memory.";
@@ -366,6 +398,8 @@ export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>
           return "Shut this VM down in Lume first. CCode gives the guest its access token when it starts the VM.";
         return "Suspend the source VM before cloning it. A clone copies the source's disk, which must not change during the copy.";
       case "inventory-changed":
+        if (this.operation === "remove-record")
+          return "Nothing was removed. CCode couldn't confirm that this VM's files are gone. Refresh the VM list and try again.";
         return "Lume could not verify the same unique VM. Refresh the VM list and select it again.";
       case "protected":
         if (this.operation === "release-unverified")

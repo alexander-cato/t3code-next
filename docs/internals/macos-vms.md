@@ -48,7 +48,16 @@ does not reserve extra storage. CCode holds that source against concurrent CCode
 starts, removal and adoption until cloning finishes.
 
 Lume VM names and guest machine identifiers can be reused. Template references
-and retention policy bind to the backing disk's filesystem identity. CCode offers
+and retention policy bind to the backing disk's path, inode and creation time.
+The device number is not part of that identity because macOS can renumber the
+volume on restart, which would make every saved record unverifiable. APFS does
+not reuse inode numbers, so a VM deleted and recreated under the same name gets a
+new identity. Clones inherit their source's creation time, so it cannot tell
+them apart on its own. Records saved with a device number are rewritten while
+that number still matches. A copy loses its release state and a discovered VM
+loses its cleanup schedule, because Devices may have promised to keep a VM whose
+number did not match until then. One that no longer matches stays unverified until
+the user resolves it. CCode offers
 template, clone and cleanup actions when it can verify the disk in the standard
 `~/.lume` directory. Lume prints its storage paths without escaping, so CCode
 requires the standard home to be the only configured store. It uses Lume's
@@ -66,7 +75,23 @@ the stopped guest's file metadata after suspension. Opening invalidates that
 snapshot before resume. Background job IDs are recorded before dispatch and
 cleared only on a confirmed exit. A lost reply or job therefore blocks cleanup
 even across restarts. Keep cancels the schedule. The idle grace period also
-starts again on restart. Lume has no atomic compare-and-delete operation or
+starts again on restart.
+
+A VM deleted outside CCode leaves its policy and its Cua registration behind.
+Clearing them must never run a delete command, because the name could belong to
+another disk by then. A disk counts as gone only when the standard store is
+verified, Lume's whole listing parses, neither it nor the store has that name,
+and no remaining disk has the saved identity, which would mean a rename. Any
+error means unknown and keeps the record. Cua's list is no evidence either way,
+since it repeats registrations. Only the user can clear the record of a renamed
+VM, or one saved with an outdated device number, which cannot rule out a rename.
+Agents can see these records and cannot clear them. The user's removal repeats the
+check and changes nothing when the answer is unknown. Clients must show only the
+problems the server publishes, never infer one from a missing inventory entry,
+because a failed listing leaves the inventory empty. A `~/.lume` whose volume is
+not mounted looks like an empty store. That can clear records, never a VM.
+
+Lume has no atomic compare-and-delete operation or
 outside workflow ownership, so keep a copy before using it outside CCode.
 
 ### macOS 27 guests

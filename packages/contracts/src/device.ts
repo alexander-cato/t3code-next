@@ -720,6 +720,10 @@ export const DeviceToolListResult = Schema.Struct({
       host: Schema.optional(VirtualMachineHostInventory),
       /** VM name to the number of other threads holding it open. */
       openInOtherThreads: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
+      /** VMs whose saved record matches no verified disk. Only the user can resolve them. */
+      needsAttention: Schema.optional(
+        Schema.Array(Schema.Struct({ name: VirtualMachineName, reason: Schema.String })),
+      ),
     }),
   ),
 });
