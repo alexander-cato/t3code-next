@@ -6,7 +6,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   deriveThreadQueueWorkflowState,
-  QUEUED_WAITS_FOR_TURN_START,
   queuedRunMoves,
   type QueuedThreadRun,
 } from "@t3tools/client-runtime/state/thread-workflows";
@@ -195,6 +194,7 @@ export function QueuedRunsControl({
       startsOwnTurn: queued[serverIndex]!.startsOwnTurn,
       stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
       waitsForTurnStart: queued[serverIndex]!.waitsForTurnStart,
+      sendNotice: queued[serverIndex]!.sendNotice,
       serverIndex,
       text,
       editable:
@@ -222,6 +222,7 @@ export function QueuedRunsControl({
       startsOwnTurn: false,
       stopBlocksPromotion: false,
       waitsForTurnStart: false,
+      sendNotice: undefined,
       serverIndex: null,
       text: message.text,
       editable: true,
@@ -628,9 +629,9 @@ export function QueuedRunsControl({
                   </>
                 )}
               </QueuedMessage>
-              {item.waitsForTurnStart && !isEditing ? (
+              {item.sendNotice && !isEditing ? (
                 <p role="status" className="px-2 text-xs text-muted-foreground">
-                  {messages(QUEUED_WAITS_FOR_TURN_START)}
+                  {messages(item.sendNotice)}
                 </p>
               ) : null}
             </li>

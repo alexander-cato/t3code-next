@@ -14787,5 +14787,7 @@
   "52867e9b23ef5fc4": "Ce serveur n’affiche que le travail disponible sur cet appareil. Mettez le serveur à jour pour voir tout le travail.",
   "b993df744621f519": ["Rien en cours dans ", ["projects"]],
   "1063d9792060851b": [["count"], " en attente : ", ["reasons"]],
-  "22db975cdbc134e0": "Sera envoyé au démarrage de ce tour. S’il est bloqué, arrêtez le tour, puis choisissez « Envoyer maintenant »."
+  "22db975cdbc134e0": "Sera envoyé au démarrage de ce tour. S’il est bloqué, arrêtez le tour, puis choisissez « Envoyer maintenant ».",
+  "1c2d1169591cd2f7": "Sera envoyé au démarrage de ce tour.",
+  "2d146e5772450f6b": "Toujours en pause. Choisissez « Envoyer maintenant » lorsque ce tour sera en cours."
 }

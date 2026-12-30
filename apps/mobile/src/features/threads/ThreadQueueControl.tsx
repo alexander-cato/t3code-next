@@ -22,10 +22,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  QUEUED_WAITS_FOR_TURN_START,
-  queuedRunMoves,
-} from "@t3tools/client-runtime/state/thread-workflows";
+import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   isEditableQueuedMessage,
   resolveUserMessagePresentation,
@@ -467,7 +464,8 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           <T>No messages waiting in this queue.</T>
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message, waitsForTurnStart }, index) => {
+      {queuedRuns.map((entry, index) => {
+        const { run, text, attachments, context, message, waitsForTurnStart, sendNotice } = entry;
         const offersSend =
           !waitsForTurnStart && (workflow?.canPromoteToSteer || workflow?.canSendNow);
         const controls = resolveThreadQueueRowControls({
@@ -491,8 +489,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             controls.displayText,
             (source) => mentionedModels.find((model) => model.source === source)?.label,
           ) || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
-        const waitingNotice =
-          waitsForTurnStart && !controls.isEditing ? m(QUEUED_WAITS_FOR_TURN_START) : null;
+        const visibleNotice = sendNotice && !controls.isEditing ? m(sendNotice) : null;
         return (
           <View key={run.id} className="flex-row items-center bg-sheet">
             <QueueRowSwipeable
@@ -552,7 +549,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={
-                          waitingNotice ? `${accessibleLabel}. ${waitingNotice}` : accessibleLabel
+                          visibleNotice ? `${accessibleLabel}. ${visibleNotice}` : accessibleLabel
                         }
                         accessibilityHint={controls.canEdit ? gt`Edit queued message` : undefined}
                         disabled={!controls.canEdit}
@@ -581,8 +578,8 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                             )}
                             {title}
                           </Text>
-                          {waitingNotice ? (
-                            <Text className="text-xs text-foreground-muted">{waitingNotice}</Text>
+                          {visibleNotice ? (
+                            <Text className="text-xs text-foreground-muted">{visibleNotice}</Text>
                           ) : null}
                         </View>
                         {controls.canEdit ? (

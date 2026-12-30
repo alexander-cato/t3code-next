@@ -9161,5 +9161,7 @@
   "e622ef8b278a3af0": "Buscar em todo o trabalho concluído",
   "aa151eecad58577e": "Turno encerrado",
   "1c57740a33049061": "Trabalho concluído e histórico",
-  "22db975cdbc134e0": "Será enviada quando este turno começar. Se ele travar, pare o turno e escolha “Enviar agora”."
+  "22db975cdbc134e0": "Será enviada quando este turno começar. Se ele travar, pare o turno e escolha “Enviar agora”.",
+  "1c2d1169591cd2f7": "Será enviada quando este turno começar.",
+  "2d146e5772450f6b": "Ainda em pausa. Escolha “Enviar agora” quando este turno estiver em andamento."
 }

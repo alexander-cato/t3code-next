@@ -9367,5 +9367,7 @@
   "e622ef8b278a3af0": "Alle abgeschlossenen Arbeiten durchsuchen",
   "aa151eecad58577e": "Runde beendet",
   "1c57740a33049061": "Abgeschlossene Arbeit und Verlauf",
-  "22db975cdbc134e0": "Wird gesendet, sobald diese Runde startet. Falls sie hängt, stoppe die Runde und wähle dann „Jetzt senden“."
+  "22db975cdbc134e0": "Wird gesendet, sobald diese Runde startet. Falls sie hängt, stoppe die Runde und wähle dann „Jetzt senden“.",
+  "1c2d1169591cd2f7": "Wird gesendet, sobald diese Runde startet.",
+  "2d146e5772450f6b": "Noch pausiert. Wähle „Jetzt senden“, sobald diese Runde läuft."
 }

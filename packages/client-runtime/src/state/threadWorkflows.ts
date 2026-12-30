@@ -43,10 +43,6 @@ const FORKABLE_RUN_STATUSES = new Set<Run["status"]>([
   "cancelled",
 ]);
 
-export const QUEUED_WAITS_FOR_TURN_START = msg(
-  "Sends when this turn starts. If it's stuck, stop the turn, then choose Send now.",
-);
-
 export interface QueuedThreadRun {
   readonly run: Run;
   readonly text: string;
@@ -59,6 +55,8 @@ export interface QueuedThreadRun {
   readonly startsOwnTurn: boolean;
   /** Send now already reached the server, which delivers this once the active turn starts. */
   readonly waitsForTurnStart: boolean;
+  /** Source text for what Send now is waiting on. Resolve it where it renders. */
+  readonly sendNotice?: string;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
 }
@@ -406,6 +404,15 @@ export function deriveThreadQueueWorkflowState(
     !projection.providerTurns.some(
       (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status !== "pending",
     );
+  // Stopping before the worktree exists leaves the queue blocked on its setup, so Send now fails.
+  const worktreeSetupBlocksSend =
+    projection.thread.worktreePath === null &&
+    projection.runs.some(
+      (run) =>
+        run.startedAt === null &&
+        run.workspacePreparation?.type === "worktree" &&
+        (run === activeRun || run.status === "failed" || run.status === "interrupted"),
+    );
   const queuedRuns = copySorted(
     getUserQueuedThreadRuns(projection),
     (left, right) =>
@@ -413,6 +420,14 @@ export function deriveThreadQueueWorkflowState(
       left.ordinal - right.ordinal,
   ).map((run) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    const sentToStartingTurn = turnIsStarting && run.steerWhenReadyRunId === activeRun.id;
+    const sendNotice = !sentToStartingTurn
+      ? undefined
+      : run.queueHeld === true
+        ? msg("Still paused. Choose Send now when this turn is running.")
+        : worktreeSetupBlocksSend
+          ? msg("Sends when this turn starts.")
+          : msg("Sends when this turn starts. If it's stuck, stop the turn, then choose Send now.");
     return {
       run,
       // A queued guest message shows the guest's words; the agent still gets the attributed text.
@@ -424,8 +439,8 @@ export function deriveThreadQueueWorkflowState(
         (stopRequested && !(message !== undefined && isSlashCommand(message))),
       startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
       // The server skips a held message when it delivers.
-      waitsForTurnStart:
-        turnIsStarting && run.queueHeld !== true && run.steerWhenReadyRunId === activeRun.id,
+      waitsForTurnStart: sentToStartingTurn && run.queueHeld !== true,
+      ...(sendNotice ? { sendNotice } : {}),
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };

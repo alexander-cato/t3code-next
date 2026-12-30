@@ -18,7 +18,6 @@ import {
 } from "./EditSentMessageSheet.tsx";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import {
-  QUEUED_WAITS_FOR_TURN_START,
   queuedRunMoves,
   type QueuedThreadRun,
   type ThreadQueueWorkflowState,
@@ -537,9 +536,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 </Pressable>
               ) : null}
             </View>
-            {entry.waitsForTurnStart && !isEditing ? (
+            {entry.sendNotice && !isEditing ? (
               <Text fontSize={12} color={theme.muted} layout={{ paddingBottom: 10 }}>
-                {m(QUEUED_WAITS_FOR_TURN_START)}
+                {m(entry.sendNotice)}
               </Text>
             ) : null}
             <View layout={{ height: 1 }} style={{ background: theme.border }} />

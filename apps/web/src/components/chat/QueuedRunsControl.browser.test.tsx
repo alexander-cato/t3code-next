@@ -202,11 +202,11 @@ it("does not re-render while assistant text streams into the thread", async () =
   expect(renders).toBeGreaterThan(settled);
 });
 
-it("keeps the send shortcut without sending while editing the first queued message", async () => {
+it("keeps the send shortcut without sending while the first queued message is edited or waiting", async () => {
   setup();
   const firstRunId = RunId.make("run:first");
   const secondRunId = RunId.make("run:second");
-  state.workflow = {
+  const workflow = {
     activeRun: { id: "run:active" },
     canPromoteToSteer: true,
     queuedRuns: [
@@ -224,6 +224,7 @@ it("keeps the send shortcut without sending while editing the first queued messa
       },
     ],
   };
+  state.workflow = workflow;
   const ref = createRef<QueuedRunsControlHandle>();
   await using screen = await renderQueue({ ref, editingRunId: firstRunId });
 
@@ -231,6 +232,15 @@ it("keeps the send shortcut without sending while editing the first queued messa
   expect(ref.current?.steerNext(false)).toBe(true);
   expect(state.commandCalls).toBe(0);
 
+  const [first, second] = workflow.queuedRuns;
+  state.workflow = { ...workflow, queuedRuns: [{ ...first, waitsForTurnStart: true }, second] };
+  await screen.rerender(<QueuedRunsControl {...baseProps} ref={ref} />);
+  await act(async () => {
+    expect(ref.current?.steerNext(false)).toBe(true);
+  });
+  expect(state.commandCalls).toBe(0);
+
+  state.workflow = workflow;
   await screen.rerender(<QueuedRunsControl {...baseProps} ref={ref} editingRunId={secondRunId} />);
   await act(async () => {
     expect(ref.current?.steerNext(false)).toBe(true);
@@ -240,40 +250,6 @@ it("keeps the send shortcut without sending while editing the first queued messa
   await expect.element(moveDown).toBeEnabled();
   await screen.rerender(<QueuedRunsControl {...baseProps} canOperateThread={false} />);
   await expect.element(moveDown).not.toBeInTheDocument();
-});
-
-it("explains a message waiting for a stalled turn instead of offering Send now", async () => {
-  setup();
-  state.workflow = {
-    activeRun: { id: "run:active" },
-    canPromoteToSteer: true,
-    queuedRuns: [
-      {
-        run: { id: RunId.make("run:sent"), userMessageId: "message:sent" },
-        text: "Already sent",
-        attachments: [],
-        waitsForTurnStart: true,
-      },
-      {
-        run: { id: RunId.make("run:queued"), userMessageId: "message:queued" },
-        text: "Still queued",
-        attachments: [],
-        waitsForTurnStart: false,
-      },
-    ],
-  };
-  const ref = createRef<QueuedRunsControlHandle>();
-  await using _screen = await renderQueue({ ref });
-
-  const [sent, queued] = [1, 2].map((position) =>
-    page.getByRole("listitem", { name: `Queued message ${position} of 2, not sent` }),
-  );
-  await expect.element(sent!.getByText(/^Sends when this turn starts\./)).toBeVisible();
-  await expect.element(sent!.getByRole("button", { name: "Send now" })).not.toBeInTheDocument();
-  await expect.element(queued!.getByRole("button", { name: "Send now" })).toBeVisible();
-  // The shortcut stays claimed so it can't submit the draft.
-  expect(ref.current?.steerNext(false)).toBe(true);
-  expect(state.commandCalls).toBe(0);
 });
 
 it("rechecks operate scope for shortcuts and clicks from a previously editable row", async () => {
