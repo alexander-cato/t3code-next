@@ -983,20 +983,19 @@ const make = Effect.gen(function* () {
   });
   /**
    * Whether Lume turns Cua away. `cua sandbox ls` hides that and repeats each VM's last known
-   * status, so this asks about one VM. Undefined when Cua gave no answer.
+   * status, so this asks about one VM. Undefined when Lume gave no answer.
    */
   const lumeRefuses = (name: string) =>
     run("check", ["sandbox", "info", `local:${name}`], {
       allowFailure: true,
       timeout: "15 seconds",
     }).pipe(
-      Effect.map((result) =>
-        isLumeRefusal(`${result.stderr}\n${result.stdout}`) && result.code !== 0
-          ? true
-          : result.timedOut
-            ? undefined
-            : false,
-      ),
+      Effect.map((result) => {
+        if (result.code === 0) return false;
+        const text = `${result.stderr}\n${result.stdout}`;
+        if (isLumeRefusal(text)) return true;
+        return commandFailure(text) === "local-service" ? undefined : false;
+      }),
       Effect.orElseSucceed(() => undefined),
     );
   const requireLumeAccess = Effect.fn("VirtualMachineService.requireLumeAccess")(function* (

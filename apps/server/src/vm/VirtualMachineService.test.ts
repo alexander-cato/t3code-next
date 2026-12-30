@@ -2598,7 +2598,8 @@ it.effect("reports a Lume 401 before changing anything, until Lume accepts Cua a
       expect(removed.message).toContain("cua sandbox rm (exit 1). Cua reported a command failure.");
 
       expect((yield* vms.list).lumeRefused).toBe(true);
-      info = { ...output("", 1), timedOut: true };
+      // A stopped Lume has not accepted Cua.
+      info = { ...output("", 1), stderr: "Error: failed to connect to lume: connection refused" };
       expect((yield* vms.list).lumeRefused).toBe(true);
       info = output("{}");
       yield* vms.sweepExpired;
