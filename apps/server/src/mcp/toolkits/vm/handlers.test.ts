@@ -406,6 +406,7 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
         open: ["native-tile"],
         guests: { "native-tile": guest },
         openInOtherThreads: { "native-tile": 2 },
+        needsAttention: [{ name: "deleted-copy", reason: expect.stringContaining("Lume") }],
         host: hostInventory,
       },
     });
@@ -501,6 +502,14 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
             ...vmState.sessions,
             { name: "native-tile", threadId: ThreadId.make("parent") },
             { name: "native-tile", threadId: ThreadId.make("sibling") },
+          ],
+          policies: [
+            {
+              name: "deleted-copy",
+              identity: "c".repeat(64),
+              policy: "temporary",
+              issue: "gone",
+            },
           ],
         }),
         knownGuests: Effect.succeed({ "native-tile": guest }),
