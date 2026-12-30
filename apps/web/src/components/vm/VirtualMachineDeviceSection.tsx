@@ -5,6 +5,7 @@ import {
   TEMPORARY_VM_HOURS,
   VirtualMachineError,
   VirtualMachineName,
+  unverifiedVirtualMachinePolicies,
   type VirtualMachineProvisionInput,
   type VirtualMachineInventoryEntry,
   type VirtualMachineInventoryTarget,
@@ -87,6 +88,8 @@ type InventoryAction = VirtualMachineInventoryTarget & {
   readonly action: "delete" | VirtualMachinePolicyInput["policy"];
   readonly host: string;
   readonly location?: string;
+  // Lume has no files under this name, so "keep" only removes the leftover record.
+  readonly filesMissing?: boolean;
 };
 
 function VmDetails(props: {
@@ -414,13 +417,27 @@ export function VirtualMachineDeviceSection(props: {
     if (await run(machineName, () => adopt({ environmentId, input: { name: machineName } })))
       openMachine(machineName);
   };
-  const external = state.external ?? [];
+  const discovered = state.external ?? [];
   const inventory = new Map((state.inventory ?? []).map((entry) => [entry.name, entry]));
-  const unverifiedPolicies = (state.policies ?? []).filter(
-    (policy) =>
-      !state.enabled ||
-      !state.available ||
-      inventory.get(policy.name)?.identity !== policy.identity,
+  const unverified = unverifiedVirtualMachinePolicies(state);
+  const runningNames = new Set(
+    state.machines.filter(isRunningVirtualMachine).map((machine) => machine.name),
+  );
+  // A running VM stays in its usual row, where it can be opened and suspended.
+  const attention = unverified.filter((policy) => policy.files || !runningNames.has(policy.name));
+  // Without permission to resolve a record, hiding the usual row would leave no way to the VM.
+  const attentionNames = new Set(
+    attention
+      .filter((policy) => policy.files || canSetPolicy)
+      .map((policy) => policy.name.toLowerCase()),
+  );
+  // An ambiguous name stands for several VMs, so it keeps its own row.
+  const external = discovered.filter(
+    (machine) =>
+      !attentionNames.has(machine.name.toLowerCase()) ||
+      machine.status === "ambiguous" ||
+      discovered.filter((entry) => entry.name.toLowerCase() === machine.name.toLowerCase()).length >
+        1,
   );
   const templateNames = new Set(
     (state.policies ?? [])
@@ -480,11 +497,14 @@ export function VirtualMachineDeviceSection(props: {
     target: VirtualMachineInventoryTarget,
     action: InventoryAction["action"],
     location?: string,
+    filesMissing = false,
   ) => {
     if (state.hostName)
       setInventoryAction({
-        ...target,
+        name: target.name,
+        identity: target.identity,
         action,
+        filesMissing,
         host: state.hostName,
         ...(location ? { location } : {}),
       });
@@ -511,7 +531,11 @@ export function VirtualMachineDeviceSection(props: {
   const deleteAdopted =
     state.machines.find((machine) => machine.name === deleteName)?.adopted === true;
   const machines = state.machines
-    .filter((machine) => !state.operations.some((operation) => operation.name === machine.name))
+    .filter(
+      (machine) =>
+        !state.operations.some((operation) => operation.name === machine.name) &&
+        !attentionNames.has(machine.name.toLowerCase()),
+    )
     .toSorted(
       (a, b) =>
         Number(isRunningVirtualMachine(b)) - Number(isRunningVirtualMachine(a)) ||
@@ -557,6 +581,52 @@ export function VirtualMachineDeviceSection(props: {
           )}
         </div>
       )}
+      {attention.length > 0 && (
+        <div className="space-y-2">
+          {state.enabled && state.available && (
+            <p className="text-xs text-muted-foreground">
+              <T>Needs attention</T>
+            </p>
+          )}
+          <DiscoveryList>
+            {attention.map((policy) => (
+              <div key={policy.identity} className="flex items-center gap-3 px-3 py-3">
+                <span className="grid size-8 shrink-0 place-items-center rounded-md border border-border/60">
+                  <CircleAlert className="size-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="break-words text-sm font-medium text-foreground">{policy.name}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {policy.files === "gone"
+                      ? gt`Files are gone. This is a leftover record.`
+                      : policy.files === "not-found"
+                        ? gt`No VM with this name is left in Lume. It was deleted or renamed.`
+                        : policy.policy === "temporary"
+                          ? gt`CCode can't confirm this is the same VM, so it won't delete it automatically.`
+                          : gt`CCode can't confirm this is the VM you marked as a template.`}
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!inventoryActions.canMaintain}
+                  onClick={() =>
+                    selectAction(policy, "keep", undefined, policy.files !== undefined)
+                  }
+                >
+                  {policy.files ? (
+                    <T>Remove record</T>
+                  ) : policy.policy === "temporary" ? (
+                    <T>Keep VM</T>
+                  ) : (
+                    <T>Remove template designation</T>
+                  )}
+                </Button>
+              </div>
+            ))}
+          </DiscoveryList>
+        </div>
+      )}
       {!state.enabled ? (
         <DiscoveryList>
           <div className="flex items-center gap-3 px-3 py-3">
@@ -590,8 +660,9 @@ export function VirtualMachineDeviceSection(props: {
         </DiscoveryList>
       ) : !state.available ? (
         state.unavailableReason && <LumeSetupGuide reason={state.unavailableReason} />
-      ) : state.machines.length === 0 && state.operations.length === 0 ? (
-        external.length === 0 && (
+      ) : machines.length === 0 && state.operations.length === 0 ? (
+        external.length === 0 &&
+        attention.length === 0 && (
           <p className="text-xs text-muted-foreground">
             <T>No macOS virtual machines yet.</T>
           </p>
@@ -703,6 +774,9 @@ export function VirtualMachineDeviceSection(props: {
           {machines.map((machine) => {
             const running = isRunningVirtualMachine(machine);
             const details = inventory.get(machine.name);
+            const unverifiedPolicy = attentionNames.has(machine.name.toLowerCase())
+              ? undefined
+              : unverified.find((policy) => policy.name === machine.name);
             const releaseIdentity =
               running &&
               details?.cleanupAfter !== undefined &&
@@ -808,6 +882,22 @@ export function VirtualMachineDeviceSection(props: {
                       </MenuItem>
                     )}
                     <VmInventoryActions details={details} {...inventoryActions} />
+                    {unverifiedPolicy && (
+                      <MenuItem
+                        disabled={!inventoryActions.canMaintain}
+                        onClick={() => selectAction(unverifiedPolicy, "keep")}
+                      >
+                        {unverifiedPolicy.policy === "temporary" ? (
+                          <>
+                            <Pin /> <T>Keep VM</T>
+                          </>
+                        ) : (
+                          <>
+                            <Unlink /> <T>Remove template designation</T>
+                          </>
+                        )}
+                      </MenuItem>
+                    )}
                     <MenuItem
                       disabled={
                         !canOperate ||
@@ -908,34 +998,6 @@ export function VirtualMachineDeviceSection(props: {
               })}
           </DiscoveryList>
         </div>
-      )}
-      {unverifiedPolicies.length > 0 && (
-        <DiscoveryList>
-          {unverifiedPolicies.map((policy) => (
-            <div key={policy.identity} className="flex items-center gap-3 px-3 py-3">
-              <div className="min-w-0 flex-1">
-                <p className="break-words text-sm font-medium">{policy.name}</p>
-                <p className="text-xs text-muted-foreground">
-                  {policy.policy === "temporary"
-                    ? gt`Cleanup scheduled · VM unverified`
-                    : gt`Template source unverified`}
-                </p>
-              </div>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!inventoryActions.canMaintain}
-                onClick={() => selectAction(policy, "keep")}
-              >
-                {policy.policy === "temporary" ? (
-                  <T>Keep VM</T>
-                ) : (
-                  <T>Remove template designation</T>
-                )}
-              </Button>
-            </div>
-          ))}
-        </DiscoveryList>
       )}
       <AlertDialog
         open={adoptName !== null}
@@ -1200,7 +1262,9 @@ export function VirtualMachineDeviceSection(props: {
                     ? gt`Schedule cleanup for ${{ name: inventoryAction.name }}?`
                     : inventoryAction.action === "template"
                       ? gt`Mark ${{ name: inventoryAction.name }} as a template?`
-                      : gt`Keep ${{ name: inventoryAction.name }} as an ordinary VM?`}
+                      : inventoryAction.filesMissing
+                        ? gt`Remove the record of ${{ name: inventoryAction.name }}?`
+                        : gt`Keep ${{ name: inventoryAction.name }} as an ordinary VM?`}
               </AlertDialogTitle>
               <AlertDialogDescription>
                 {inventoryAction.location ? (
@@ -1220,7 +1284,9 @@ export function VirtualMachineDeviceSection(props: {
                     ? gt`CCode will permanently delete this VM and its files after ${{ days: VIRTUAL_MACHINE_RETENTION_DAYS }} days, once it is shut down and idle. Use Keep VM before then to cancel. Choose this only for a VM you no longer need in other tools or workflows.`
                     : inventoryAction.action === "template"
                       ? gt`Future VMs can copy this source from the template picker. This keeps the existing VM and cancels any scheduled cleanup.`
-                      : gt`This clears the template designation or scheduled cleanup and keeps the VM and its files.`}
+                      : inventoryAction.filesMissing
+                        ? gt`CCode forgets this VM and stops listing it. This deletes no files.`
+                        : gt`This clears the template designation or scheduled cleanup and keeps the VM and its files.`}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -1241,7 +1307,9 @@ export function VirtualMachineDeviceSection(props: {
                     ? gt`Schedule cleanup`
                     : inventoryAction.action === "template"
                       ? gt`Mark as template`
-                      : gt`Keep VM`}
+                      : inventoryAction.filesMissing
+                        ? gt`Remove record`
+                        : gt`Keep VM`}
               </Button>
             </AlertDialogFooter>
           </AlertDialogPopup>

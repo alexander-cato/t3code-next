@@ -106,8 +106,14 @@ cleanup** from the open VM's actions menu. This suspends the VM and makes it
 eligible for deletion after 24 hours. An unused copy can expire 24 hours after
 creation. Closing a tab or choosing **Suspend** alone keeps your work. At most four
 temporary copies can be pending per environment. To make room, reuse one or
-review the copies in Devices. **Keep VM** removes a copy from the limit and
-clears a stale cleanup entry without deleting any files.
+review the copies in Devices. **Keep VM** removes a copy from the limit
+without deleting any files.
+
+VMs that CCode can no longer match to their files appear under **Needs
+attention** in the Device panel. If a VM was deleted outside CCode, choose
+**Remove record** to stop listing it. If the VM is still there, CCode won't
+delete it automatically. Choose **Keep VM** to go on using it. Neither action
+deletes files.
 
 The panel distinguishes VMs managed by this environment, VMs you adopted from
 Lume, and VMs discovered in Lume. For discoveries, Lume can report the storage

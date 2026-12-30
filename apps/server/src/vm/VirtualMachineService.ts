@@ -101,6 +101,9 @@ const Registration = Schema.fromJsonString(
 );
 const SavedPolicy = Schema.Struct({
   ...VirtualMachineSavedPolicy.fields,
+  // Identities saved before this flag include the disk's device number, which macOS can change
+  // on restart. One that no longer matches cannot tell a deleted disk from a renamed one.
+  stableIdentity: Schema.optionalKey(Schema.Boolean),
   provisioned: Schema.optionalKey(
     Schema.Struct({
       threadId: ThreadId,
@@ -125,15 +128,25 @@ type SavedPolicy = typeof SavedPolicy.Type;
 type Provisioned = NonNullable<SavedPolicy["provisioned"]>;
 const cleanupDeadline = (policy?: SavedPolicy) =>
   policy?.provisioned?.cleanupAfter ?? policy?.cleanupAfter;
-const publicPolicies = (entries: ReadonlyArray<SavedPolicy>) =>
-  entries.map(({ provisioned, ...entry }) =>
-    provisioned ? { ...entry, cleanupAfter: provisioned.cleanupAfter } : entry,
-  );
+type MissingFiles = NonNullable<NonNullable<VirtualMachineState["policies"]>[number]["files"]>;
+const publicPolicies = (
+  entries: ReadonlyArray<SavedPolicy>,
+  missing: ReadonlyMap<string, MissingFiles>,
+) =>
+  entries.map(({ provisioned, stableIdentity: _stable, ...entry }) => {
+    const files = missing.get(entry.identity);
+    return {
+      ...entry,
+      ...(provisioned ? { cleanupAfter: provisioned.cleanupAfter } : {}),
+      ...(files ? { files } : {}),
+    };
+  });
 const PolicyRegistry = Schema.fromJsonString(Schema.Array(SavedPolicy));
 const encodePolicyRegistry = Schema.encodeEffect(PolicyRegistry);
 const MINUTE_MS = 60_000;
 const TEMPORARY_MS = TEMPORARY_VM_HOURS * 60 * MINUTE_MS;
 const CLEANUP_IDLE_MS = 30 * MINUTE_MS;
+const SWEEP_MS = 5 * MINUTE_MS;
 const RETENTION_MS = VIRTUAL_MACHINE_RETENTION_DAYS * 24 * 60 * MINUTE_MS;
 const machineKey = (name: string) => name.toLowerCase();
 const lumePower = (machine: LumeMachine) =>
@@ -503,6 +516,8 @@ const make = Effect.gen(function* () {
     Effect.option,
   );
   let policies = Option.getOrElse(savedPolicies, (): ReadonlyArray<SavedPolicy> => []);
+  // Display only. Anything that acts on missing files checks again under the configuration lock.
+  let missingFiles: ReadonlyMap<string, MissingFiles> = new Map();
   const requirePolicyRegistry = Option.isSome(savedPolicies)
     ? Effect.void
     : Effect.fail(new VirtualMachineError({ operation: "inventory-policy", reason: "storage" }));
@@ -520,7 +535,7 @@ const make = Effect.gen(function* () {
     inventoryRevision++;
     yield* publish((value) => ({
       ...value,
-      policies: publicPolicies(policies),
+      policies: publicPolicies(policies, missingFiles),
       ...(value.inventory
         ? {
             inventory: value.inventory.map(({ cleanupAfter: _previous, ...entry }) => {
@@ -549,6 +564,8 @@ const make = Effect.gen(function* () {
   });
   let cloningSource: string | undefined;
   const idleSince = new Map<string, number>();
+  const goneSince = new Map<string, number>();
+  const keptReasons = new Map<string, string>();
   // Reservations live only in this server process. A renewal protects the same copy
   // until expiry even before the thread has opened a viewer.
   const reservedUntil = new WeakMap<Provisioned, number>();
@@ -585,7 +602,7 @@ const make = Effect.gen(function* () {
     available: false,
     unavailableReason: null,
     hostName,
-    policies: publicPolicies(policies),
+    policies: publicPolicies(policies, missingFiles),
     machines: [],
     sessions: [],
     closedSessions: [],
@@ -935,7 +952,7 @@ const make = Effect.gen(function* () {
   });
   const list = Effect.fn("VirtualMachineService.list")(function* (withExternal = false) {
     const request = ++inventoryRequest;
-    const revision = inventoryRevision;
+    let revision = inventoryRevision;
     const available =
       platform === "darwin" &&
       arch === "arm64" &&
@@ -964,9 +981,20 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: 2 },
     );
-    const details = Option.isSome(snapshot)
+    let described = Option.isSome(snapshot)
       ? yield* describeInventory(snapshot.value, machines)
-      : [];
+      : undefined;
+    if (Option.isSome(snapshot) && described && (yield* updateIdentities(described.disks))) {
+      revision++;
+      described = yield* describeInventory(snapshot.value, machines);
+    }
+    const details = described?.entries ?? [];
+    const missing = new Map<string, MissingFiles>();
+    if (Option.isSome(snapshot))
+      for (const policy of policies) {
+        const files = yield* findMissingFiles(policy, snapshot.value.hosts, described?.storage);
+        if (files) missing.set(policy.identity, files);
+      }
     return yield* publish((value) => {
       if (revision !== inventoryRevision) return value;
       let next = value;
@@ -1001,11 +1029,14 @@ const make = Effect.gen(function* () {
               .toSorted((a, b) => a.name.localeCompare(b.name));
           },
         });
+        missingFiles = missing;
+        const saved = publicPolicies(policies, missing);
         if (
           !sameEntries(value.external ?? [], external) ||
-          !NodeUtil.isDeepStrictEqual(value.inventory ?? [], details)
+          !NodeUtil.isDeepStrictEqual(value.inventory ?? [], details) ||
+          !NodeUtil.isDeepStrictEqual(value.policies ?? [], saved)
         ) {
-          next = { ...value, external, inventory: details };
+          next = { ...value, external, inventory: details, policies: saved };
         }
       }
       if (request < publishedInventoryRequest) return next;
@@ -1188,6 +1219,14 @@ const make = Effect.gen(function* () {
     if (Option.getOrUndefined(actual) === expected) return expected;
   });
 
+  // Path, inode and creation time. The device number is left out because macOS can assign a new
+  // one on restart. APFS never reuses an inode number, so a disk recreated at the same path has
+  // another one. A clone inherits its source's creation time but not its inode or path.
+  const diskIdentity = (...parts: ReadonlyArray<string>) =>
+    digest.digestHex(
+      Digest.sha256,
+      new TextEncoder().encode(parts.map((part) => `${part.length}:${part}`).join("")),
+    );
   // A template follows the backing disk even when Lume changes the guest's configuration.
   // The home layout provides a path we can verify against the disk's filesystem identity.
   const inspectDisk = Effect.fn("VirtualMachineService.inspectDisk")(function* (
@@ -1206,13 +1245,12 @@ const make = Effect.gen(function* () {
     if (Option.isNone(stat) || stat.value.type !== "File") return;
     const { dev, ino, birthtime, mtime } = stat.value;
     if (Option.isNone(ino) || Option.isNone(birthtime) || Option.isNone(mtime)) return;
-    const fingerprint = [disk, String(dev), String(ino.value), String(+birthtime.value)]
-      .map((part) => `${part.length}:${part}`)
-      .join("");
-    const identity = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(fingerprint));
+    const file = [String(ino.value), String(+birthtime.value)];
+    const identity = yield* diskIdentity(disk, ...file);
+    const legacyIdentity = yield* diskIdentity(disk, String(dev), ...file);
     const directoryMtime = Option.flatMap(folder, (info) => info.mtime);
     if (Option.isNone(directoryMtime)) return;
-    return { identity, modifiedAt: Math.max(+mtime.value, +directoryMtime.value) };
+    return { identity, legacyIdentity, modifiedAt: Math.max(+mtime.value, +directoryMtime.value) };
   });
   const isIdle = (name: string, current: VirtualMachineState) =>
     machineKey(name) !== cloningSource &&
@@ -1220,15 +1258,144 @@ const make = Effect.gen(function* () {
     !current.operations.some(
       (entry) => machineKey(entry.name) === machineKey(name) && entry.status === "creating",
     );
+  /**
+   * Whether the VM behind a saved record is missing from Lume. Every refused, partial or
+   * unexpected answer returns undefined, which means unknown and never "gone".
+   */
+  const findMissingFiles = Effect.fn("VirtualMachineService.findMissingFiles")(
+    function* (
+      policy: SavedPolicy,
+      hosts: ReadonlyArray<LumeMachine>,
+      storage: string | undefined,
+    ) {
+      const key = machineKey(policy.name);
+      const now = yield* Clock.currentTimeMillis;
+      if (
+        !storage ||
+        hosts.some((host) => machineKey(host.name) === key) ||
+        !isIdle(policy.name, yield* Ref.get(state)) ||
+        (policy.provisioned && (reservedUntil.get(policy.provisioned) ?? 0) > now)
+      )
+        return;
+      const entries = yield* fs.readDirectory(storage);
+      if (entries.some((entry) => machineKey(entry) === key)) return;
+      const absent = (file: string) =>
+        fs.stat(file).pipe(
+          Effect.as(false),
+          Effect.catchIf(
+            (error) => error.reason._tag === "NotFound",
+            () => Effect.succeed(true),
+          ),
+        );
+      if (!(yield* absent(path.join(storage, policy.name)))) return;
+      // The record names no path of its own, so test every remaining disk under the saved name.
+      const saved = path.join(storage, policy.name, "disk.img");
+      for (const entry of entries) {
+        const directory = path.join(storage, entry);
+        if ((yield* fs.stat(directory)).type !== "Directory") continue;
+        const disk = path.join(directory, "disk.img");
+        if (yield* absent(disk)) continue;
+        const { dev, ino, birthtime } = yield* fs.stat(disk);
+        if (Option.isNone(ino) || Option.isNone(birthtime)) return;
+        const file = [String(ino.value), String(+birthtime.value)];
+        if (
+          policy.identity === (yield* diskIdentity(saved, ...file)) ||
+          policy.identity === (yield* diskIdentity(saved, String(dev), ...file))
+        )
+          return;
+      }
+      return policy.stableIdentity ? ("gone" as const) : ("not-found" as const);
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+  /** Runs the check above against a fresh Lume listing. The caller holds the configuration lock. */
+  const verifyMissingFiles = Effect.fn("VirtualMachineService.verifyMissingFiles")(
+    function* (policy: SavedPolicy) {
+      if (!(yield* Ref.get(state)).enabled) return;
+      // Most records have files, and this answers that without starting Lume.
+      if (yield* fs.exists(path.join(homeDirectory, ".lume", policy.name))) return;
+      const storage = yield* lumeHome();
+      if (!storage) return;
+      return yield* findMissingFiles(policy, yield* lumeMachines(), storage);
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+  /** Rewrites records saved with a device number while that number still matches their disk. */
+  const updateIdentities = Effect.fn("VirtualMachineService.updateIdentities")(function* (
+    disks: ReadonlyArray<{
+      readonly name: string;
+      readonly identity: string;
+      readonly legacyIdentity: string;
+    }>,
+  ) {
+    const update = (entry: SavedPolicy): SavedPolicy => {
+      const { provisioned } = entry;
+      const base = disks.find((disk) => provisioned?.source.startsWith(`${disk.legacyIdentity}:`));
+      const next =
+        provisioned && base
+          ? {
+              ...entry,
+              provisioned: {
+                ...provisioned,
+                source: provisioned.source.replace(base.legacyIdentity, base.identity),
+              },
+            }
+          : entry;
+      const disk = entry.stableIdentity
+        ? undefined
+        : disks.find(
+            (candidate) =>
+              candidate.name === entry.name &&
+              (candidate.legacyIdentity === entry.identity ||
+                candidate.identity === entry.identity),
+          );
+      if (
+        !disk ||
+        policies.some(
+          (other) =>
+            other !== entry && other.name === entry.name && other.identity === disk.identity,
+        )
+      )
+        return next;
+      if (disk.identity === entry.identity || !next.provisioned)
+        return { ...next, identity: disk.identity, stableIdentity: true };
+      // The saved release was hashed with the old identity. Without it this VM is only ever kept.
+      const { releasedState: _released, ...lease } = next.provisioned;
+      return { ...next, identity: disk.identity, stableIdentity: true, provisioned: lease };
+    };
+    if (Option.isNone(savedPolicies) || policies.every((entry) => update(entry) === entry))
+      return false;
+    return yield* TxReentrantLock.withReadLock(
+      configurationLock,
+      leaseWrites.withPermits(1)(
+        Effect.suspend(() => {
+          const next = policies.map(update);
+          if (next.every((entry, index) => entry === policies[index])) return Effect.succeed(false);
+          for (const [index, { provisioned }] of policies.entries()) {
+            const reserved = provisioned && reservedUntil.get(provisioned);
+            const lease = next[index]?.provisioned;
+            if (reserved !== undefined && lease) reservedUntil.set(lease, reserved);
+          }
+          return Effect.uninterruptible(writePolicies(next)).pipe(Effect.as(true));
+        }),
+      ),
+    ).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not update saved VM identities", error).pipe(Effect.as(false)),
+      ),
+    );
+  });
   const describeInventory = Effect.fn("VirtualMachineService.describeInventory")(function* (
     { hosts, owned }: LumeInventory,
     managed: ReadonlyArray<Entry>,
   ) {
     const current = yield* Ref.get(state);
-    const storage = hosts.some((host) => host.locationName === "home")
-      ? yield* lumeHome()
-      : undefined;
-    return yield* Effect.forEach(
+    const storage =
+      policies.length > 0 || hosts.some((host) => host.locationName === "home")
+        ? yield* lumeHome()
+        : undefined;
+    const disks: Array<{ name: string; identity: string; legacyIdentity: string }> = [];
+    const entries = yield* Effect.forEach(
       hosts.filter(
         (host) => isMacMachine(host) && isVirtualMachineName(host.name) && host.locationName,
       ),
@@ -1242,6 +1409,7 @@ const make = Effect.gen(function* () {
           const unique = hosts.filter((entry) => machineKey(entry.name) === key).length === 1;
           if (!unique) return;
           const disk = yield* inspectDisk(host, storage);
+          if (disk) disks.push({ name: host.name, ...disk });
           const policy = policies.find(
             (entry) => entry.name === host.name && entry.identity === disk?.identity,
           );
@@ -1273,7 +1441,8 @@ const make = Effect.gen(function* () {
           } satisfies VirtualMachineInventoryEntry;
         }),
       { concurrency: 4 },
-    ).pipe(Effect.map((entries) => entries.filter((entry) => entry !== undefined)));
+    ).pipe(Effect.map((found) => found.filter((entry) => entry !== undefined)));
+    return { entries, disks, storage };
   });
 
   const identifyLumeTarget = Effect.fn("VirtualMachineService.identifyLumeTarget")(function* (
@@ -1555,7 +1724,7 @@ const make = Effect.gen(function* () {
       return yield* new VirtualMachineError({ operation: "adopt", reason: "not-found" });
     if (temporary) {
       const disk = yield* inspectDisk(source, yield* lumeHome());
-      if (!disk || temporary.identity === disk.identity)
+      if (!disk || [disk.identity, disk.legacyIdentity].includes(temporary.identity))
         return yield* new VirtualMachineError({ operation: "adopt", reason: "protected" });
     }
     const vmm = cuaVmm(name);
@@ -1620,19 +1789,72 @@ const make = Effect.gen(function* () {
     }));
     yield* list(true).pipe(Effect.ignore);
   });
+  /** Forgets a saved record. This never runs a delete command and never touches a VM's disk. */
+  const clearRecord = Effect.fn("VirtualMachineService.clearRecord")(function* (
+    policy: SavedPolicy,
+    unregister: boolean,
+  ) {
+    // Cua lists a VM for as long as CCode's registration for it exists.
+    if (unregister) {
+      yield* fs.remove(path.join(stateDir, `${policy.name}.json`), { force: true }).pipe(
+        Effect.andThen(
+          Effect.suspend(() => (adopted.delete(policy.name) ? saveAdopted : Effect.void)),
+        ),
+        Effect.mapError(
+          (cause) =>
+            new VirtualMachineError({ operation: "inventory-policy", reason: "storage", cause }),
+        ),
+      );
+      guests.delete(policy.name);
+      guestSettings.delete(policy.name);
+    }
+    for (const tracked of [idleSince, goneSince, keptReasons]) tracked.delete(policy.identity);
+    yield* Effect.uninterruptible(
+      writePolicies(
+        policies.filter(
+          (entry) => entry.name !== policy.name || entry.identity !== policy.identity,
+        ),
+      ),
+    );
+  });
+  /** Clears a temporary VM's record once two sweeps in a row prove that its files are gone. */
+  const retireGone = Effect.fn("VirtualMachineService.retireGone")(function* (
+    target: VirtualMachineInventoryTarget,
+  ) {
+    const policy = policies.find(
+      (entry) => entry.name === target.name && entry.identity === target.identity,
+    );
+    if (policy?.policy !== "temporary" || (yield* verifyMissingFiles(policy)) !== "gone") {
+      goneSince.delete(target.identity);
+      return false;
+    }
+    const now = yield* Clock.currentTimeMillis;
+    const since = goneSince.get(policy.identity) ?? now;
+    goneSince.set(policy.identity, since);
+    if (now - since < SWEEP_MS) return true;
+    // Someone may have registered another VM under this name since.
+    const registeredAt = policy.provisioned?.registeredAt;
+    const ours = registeredAt !== undefined && (yield* registration(policy.name)) === registeredAt;
+    yield* clearRecord(policy, ours);
+    yield* Effect.logInfo("Cleared the record of a VM whose files are gone", {
+      name: policy.name,
+    });
+    yield* list(true).pipe(Effect.ignore);
+    return true;
+  });
   const setPolicy = Effect.fn("VirtualMachineService.setPolicy")(function* (
     input: VirtualMachinePolicyInput,
   ) {
     if (input.policy === "keep") {
       yield* requirePolicyRegistry;
-      const next = policies.filter(
-        (entry) => entry.name !== input.name || entry.identity !== input.identity,
+      const kept = policies.find(
+        (entry) => entry.name === input.name && entry.identity === input.identity,
       );
-      if (next.length === policies.length) return;
-      idleSince.delete(input.identity);
+      if (!kept) return;
       const managed = temporaryPolicy(input.name);
-      yield* Effect.uninterruptible(writePolicies(next));
-      if (managed) yield* list(true).pipe(Effect.ignore);
+      const missing = yield* verifyMissingFiles(kept);
+      yield* clearRecord(kept, missing !== undefined);
+      if (managed || missing) yield* list(true).pipe(Effect.ignore);
       return;
     }
     const verified = yield* verifyTarget(input, "set-policy");
@@ -1647,13 +1869,19 @@ const make = Effect.gen(function* () {
       (entry) => entry.name !== input.name || entry.identity !== input.identity,
     );
     if (input.policy === "template") {
-      next.push({ name: input.name, identity: input.identity, policy: "template" });
+      next.push({
+        name: input.name,
+        identity: input.identity,
+        policy: "template",
+        stableIdentity: true,
+      });
     } else {
       const now = yield* Clock.currentTimeMillis;
       next.push({
         name: input.name,
         identity: input.identity,
         policy: "temporary",
+        stableIdentity: true,
         cleanupAfter: now + RETENTION_MS,
       });
     }
@@ -1678,7 +1906,14 @@ const make = Effect.gen(function* () {
         : !verified.cold || verified.managedVm || verified.policy?.provisioned) ||
       !verified.idle ||
       verified.adopted ||
-      verified.policy?.policy === "template"
+      verified.policy?.policy === "template" ||
+      // An older template record that no longer matches could still mean this disk.
+      policies.some(
+        (entry) =>
+          entry.policy === "template" &&
+          !entry.stableIdentity &&
+          machineKey(entry.name) === machineKey(target.name),
+      )
     ) {
       idleSince.delete(target.identity);
       return yield* new VirtualMachineError({ operation: "delete", reason: "protected" });
@@ -1748,6 +1983,7 @@ const make = Effect.gen(function* () {
           name,
           identity: disk.identity,
           policy: "temporary",
+          stableIdentity: true,
           provisioned: {
             cleanupAfter: now + TEMPORARY_MS,
             threadId,
@@ -1850,7 +2086,7 @@ const make = Effect.gen(function* () {
           return yield* new VirtualMachineError({ operation: "create", reason: "source-running" });
       }
     }
-    if (owner && sourceKey && sourceStorage) {
+    if (owner && hosts && sourceKey && sourceStorage) {
       const copies = policies.filter((policy) => policy.provisioned);
       if (input.mode !== "clean") {
         for (const policy of copies) {
@@ -1868,8 +2104,18 @@ const make = Effect.gen(function* () {
           });
         }
       }
-      if (copies.length >= TEMPORARY_VM_LIMIT)
-        return yield* new VirtualMachineError({ operation: "create", reason: "temporary-limit" });
+      if (copies.length >= TEMPORARY_VM_LIMIT) {
+        const present: Array<string> = [];
+        for (const policy of copies)
+          if ((yield* findMissingFiles(policy, hosts, sourceStorage)) !== "gone")
+            present.push(policy.name);
+        if (present.length >= TEMPORARY_VM_LIMIT)
+          return yield* new VirtualMachineError({
+            operation: "create",
+            reason: "temporary-limit",
+            temporaryMachines: present.slice(0, 8),
+          });
+      }
       if (
         isRegisteredInPlace(input.name) ||
         policies.some((entry) => machineKey(entry.name) === key) ||
@@ -2335,32 +2581,53 @@ const make = Effect.gen(function* () {
       idleSince.clear();
       return;
     }
+    // Saved identities are updated by a full listing, so do not wait for a client to ask for one.
+    if (policies.length > 0 && publishedExternalRequest === 0)
+      yield* list(true).pipe(Effect.ignore);
     const now = yield* Clock.currentTimeMillis;
     for (const policy of policies) {
+      if (policy.policy !== "temporary") continue;
+      const files = yield* fs
+        .exists(path.join(homeDirectory, ".lume", policy.name))
+        .pipe(Effect.orElseSucceed(() => true));
+      if (files) goneSince.delete(policy.identity);
+      else {
+        const gone = yield* TxReentrantLock.withWriteLock(
+          configurationLock,
+          retireGone(policy),
+        ).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not clear a leftover VM record", error).pipe(Effect.as(true)),
+          ),
+        );
+        if (gone) continue;
+      }
       const deadline = cleanupDeadline(policy);
-      if (
-        policy.policy !== "temporary" ||
-        deadline === undefined ||
-        now < deadline - CLEANUP_IDLE_MS
-      )
-        continue;
+      if (deadline === undefined || now < deadline - CLEANUP_IDLE_MS) continue;
       yield* TxReentrantLock.withWriteLock(
         configurationLock,
         removeFromInventory(policy, true),
       ).pipe(
         Effect.catch((error) => {
           idleSince.delete(policy.identity);
-          return error.reason === "protected" || error.reason === "inventory-changed"
-            ? Effect.void
-            : Effect.logWarning("VM automatic cleanup paused", error);
+          if (error.reason !== "protected" && error.reason !== "inventory-changed")
+            return Effect.logWarning("VM automatic cleanup paused", error);
+          // The sweep repeats, so log a kept VM once for each reason.
+          if (keptReasons.get(policy.identity) === error.reason) return Effect.void;
+          keptReasons.set(policy.identity, error.reason);
+          return Effect.logInfo("VM automatic cleanup kept a VM", {
+            name: policy.name,
+            reason: error.reason,
+            detail: error.message,
+          });
         }),
       );
     }
   });
   if (platform === "darwin" && arch === "arm64")
     yield* sweepExpired().pipe(
-      Effect.repeat(Schedule.spaced("5 minutes")),
-      Effect.delay("5 minutes"),
+      Effect.repeat(Schedule.spaced(SWEEP_MS)),
+      Effect.delay(SWEEP_MS),
       Effect.forkIn(scope),
     );
 

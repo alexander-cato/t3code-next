@@ -1,6 +1,9 @@
 import type { DeviceServiceState } from "@t3tools/contracts/device";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { VirtualMachineState } from "@t3tools/contracts/virtualMachine";
+import {
+  isVirtualMachineMissing,
+  type VirtualMachineState,
+} from "@t3tools/contracts/virtualMachine";
 import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -50,6 +53,7 @@ export function threadDevicesMenuItems(
           .filter(
             (machine) =>
               !open.has(virtualMachinePreviewKey(machine.name)) &&
+              !isVirtualMachineMissing(virtualMachines, machine.name) &&
               !virtualMachines.operations.some(
                 (operation) => operation.name === machine.name && operation.status === "creating",
               ),

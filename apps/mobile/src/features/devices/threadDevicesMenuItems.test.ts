@@ -14,12 +14,14 @@ const virtualMachines: VirtualMachineState = {
     { name: "open-mac", status: "ready" },
     { name: "stopped-mac", status: "stopped" },
     { name: "new-mac", status: "running" },
+    { name: "deleted-mac", status: "stopped" },
   ],
+  policies: [{ name: "deleted-mac", identity: "a".repeat(64), policy: "temporary", files: "gone" }],
   sessions: [{ name: "open-mac", threadId }],
   operations: [{ name: "new-mac", status: "creating", error: null }],
 };
 
-it("lists the thread's open VM, then the VMs it can start, skipping ones still being created", () => {
+it("lists the thread's open VM, then the VMs it can start, skipping ones still being created or deleted from Lume", () => {
   const items = threadDevicesMenuItems({
     threadId,
     devices: null,

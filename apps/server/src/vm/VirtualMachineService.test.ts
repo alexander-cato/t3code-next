@@ -8,6 +8,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Scope from "effect/Scope";
 import * as Deferred from "effect/Deferred";
+import * as Digest from "effect/crypto/Digest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -82,6 +83,8 @@ const fixture = Effect.fn("vm.fixture")(function* (options?: {
     | Effect.Effect<ProcessRunner.ProcessRunOutput>
     | ((command: string) => ProcessRunner.ProcessRunOutput);
   readonly lumeStorage?: () => string;
+  /** The device number the service sees for every file, which macOS can change on restart. */
+  readonly device?: () => bigint;
   readonly homeDirectory?: (root: string) => string;
   readonly foundationHome?: (root: string) => string;
   readonly lume?:
@@ -282,6 +285,15 @@ const fixture = Effect.fn("vm.fixture")(function* (options?: {
     }),
   });
   const layer = VirtualMachineService.layer.pipe(
+    Layer.provide(
+      Layer.succeed(FileSystem.FileSystem, {
+        ...fs,
+        stat: (file) =>
+          fs
+            .stat(file)
+            .pipe(Effect.map((info) => ({ ...info, dev: options?.device?.() ?? info.dev }))),
+      }),
+    ),
     Layer.provide(ServerConfig.layerTest(root, root)),
     Layer.provide(Layer.succeed(FetchHttpClient.Fetch, guestFetch)),
     Layer.provide(Layer.succeed(ProcessRunner.ProcessRunner, runner)),
@@ -2833,9 +2845,11 @@ const temporaryHost = Effect.fn("vm.temporaryHost")(function* (
   yield* TestClock.setTime(Date.UTC(2100, 0, 1));
   const machines = new Map([["base", "stopped"]]);
   const job = { result: "T3JOB exited 0" };
+  const lume: { listing?: ProcessRunner.ProcessRunOutput; device: bigint } = { device: 1n };
   let createDisk: (name: string) => Effect.Effect<void> = () => Effect.void;
   const host = yield* fixture({
     ...(view ? { view } : {}),
+    device: () => lume.device,
     fork: (name) => createDisk(name),
     exec: (script) =>
       output(
@@ -2861,6 +2875,7 @@ const temporaryHost = Effect.fn("vm.temporaryHost")(function* (
         ),
       ),
     lume: () =>
+      lume.listing ??
       output(
         json(
           [...machines].map(([name, power]) =>
@@ -2916,6 +2931,7 @@ const temporaryHost = Effect.fn("vm.temporaryHost")(function* (
   return {
     ...host,
     machines,
+    lume,
     registration,
     provision,
     input,
@@ -3216,6 +3232,125 @@ it.effect(
         ).toBe(false);
       }),
     ),
+);
+
+it.effect(
+  "frees a deleted copy's slot and clears its record without running a delete command",
+  () =>
+    provide(
+      Effect.gen(function* () {
+        const host = yield* temporaryHost();
+        const { vms, provision, machines, fs, path, root } = host;
+        const names = ["deleted", "renamed", "third", "fourth"];
+        for (const name of names) yield* provision(name, threadId, true);
+        const over = { ...host.input, name: "over", mode: "clean" as const };
+        const full = yield* vms.create(over).pipe(Effect.flip);
+        expect(full).toMatchObject({ reason: "temporary-limit", temporaryMachines: names });
+        expect(full.message).toContain(names.join(", "));
+
+        const store = path.join(root, ".lume");
+        yield* fs.remove(path.join(store, "deleted"), { recursive: true });
+        yield* fs.rename(path.join(store, "renamed"), path.join(store, "elsewhere"));
+        for (const name of ["deleted", "renamed"]) machines.delete(name);
+        machines.set("elsewhere", "stopped");
+        yield* provision("over", threadId, true);
+        const saved = Effect.map(vms.state, (state) => state.policies!.map((entry) => entry.name));
+        const everyRecord = [...names, "over"];
+
+        // Refused, truncated and incomplete listings prove nothing.
+        for (const listing of [output("", 1), output('[{"name":'), output(json([{}]))]) {
+          host.lume.listing = listing;
+          yield* vms.sweepExpired;
+          yield* TestClock.adjust("5 minutes");
+          yield* vms.sweepExpired;
+          expect(yield* saved).toEqual(everyRecord);
+        }
+        delete host.lume.listing;
+
+        expect((yield* vms.list).policies!.map((entry) => entry.files)).toEqual([
+          "gone",
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+        ]);
+        yield* vms.sweepExpired;
+        expect(yield* saved).toEqual(everyRecord);
+        yield* TestClock.adjust("5 minutes");
+        yield* vms.sweepExpired;
+        expect(yield* saved).toEqual(everyRecord.slice(1));
+        expect(yield* fs.exists(host.registration("deleted"))).toBe(false);
+        expect(yield* fs.exists(host.registration("renamed"))).toBe(true);
+        expect(yield* fs.exists(path.join(store, "elsewhere", "disk.img"))).toBe(true);
+        expect(host.removals()).toEqual([]);
+        expect(host.calls.some((call) => call.args[0] === "delete")).toBe(false);
+      }),
+    ),
+);
+
+it.effect("recognizes a copy after its device number changes and never deletes on doubt", () =>
+  provide(
+    Effect.gen(function* () {
+      const host = yield* temporaryHost();
+      const { fs, path, root } = host;
+      const digest = yield* Digest.Digest;
+      const copy = yield* host.provision("copy");
+      yield* host.close;
+      host.lume.device = 2n;
+      const current = yield* host.restart;
+      expect(
+        yield* current.vms.create({ ...host.input, name: "again" }).pipe(Effect.flip),
+      ).toMatchObject({ reason: "reuse-available", reusable: { identity: copy.identity } });
+      yield* current.close;
+
+      const registry = path.join(root, "userdata", "virtual-machines", "inventory-policy.json");
+      const contents = yield* fs.readFileString(registry);
+      const disk = path.join(yield* fs.realPath(path.join(root, ".lume")), "copy", "disk.img");
+      const info = yield* fs.stat(disk);
+      const inode = String(Option.getOrThrow(info.ino));
+      const created = String(+Option.getOrThrow(info.birthtime));
+      /** Restarts from the record an older version saved while the disk had this device number. */
+      const restartFrom = Effect.fn("restartFrom")(function* (device: string) {
+        const parts = [disk, device, inode, created].map((part) => `${part.length}:${part}`);
+        const identity = yield* digest.digestHex(
+          Digest.sha256,
+          new TextEncoder().encode(parts.join("")),
+        );
+        yield* fs.writeFileString(
+          registry,
+          contents.replaceAll(copy.identity, identity).replace(/"stableIdentity":true,?/, ""),
+        );
+        return { identity, ...(yield* host.restart) };
+      });
+
+      const updated = yield* restartFrom("2");
+      expect((yield* updated.vms.list).policies).toMatchObject([
+        { name: "copy", identity: copy.identity },
+      ]);
+      // The release was saved under the old identity, so it no longer authorizes a deletion.
+      yield* TestClock.adjust("25 hours");
+      yield* updated.vms.sweepExpired;
+      yield* TestClock.adjust("30 minutes");
+      yield* updated.vms.sweepExpired;
+      expect(host.removals()).toEqual([]);
+      yield* updated.close;
+
+      const outdated = yield* restartFrom("1");
+      const { vms, identity } = outdated;
+      expect((yield* vms.list).policies).toMatchObject([{ name: "copy", identity }]);
+      yield* fs.remove(path.dirname(disk), { recursive: true });
+      host.machines.delete("copy");
+      expect((yield* vms.list).policies).toMatchObject([{ identity, files: "not-found" }]);
+      yield* vms.sweepExpired;
+      yield* TestClock.adjust("5 minutes");
+      yield* vms.sweepExpired;
+      expect((yield* vms.state).policies).toHaveLength(1);
+      yield* vms.setPolicy({ name: "copy", identity, policy: "keep" });
+      expect((yield* vms.state).policies).toEqual([]);
+      expect(yield* fs.exists(host.registration("copy"))).toBe(false);
+      expect(host.removals()).toEqual([]);
+    }),
+  ),
 );
 
 it.effect("protects a managed template name until its saved designation is cleared", () =>
