@@ -27,6 +27,7 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { environmentPromptsAtom, orchestrators } from "../../state/orchestrators.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { environmentProjects } from "../../state/threads.ts";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { GroupedRow } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -68,6 +69,7 @@ export function GlobalWork({
   const focused = useIsFocused();
   const foreground = useAppForeground();
   const wide = useTwoPanes();
+  const bottomPadding = useListBottomPadding(24);
   const connected = useAtomValue(
     environmentPresentations.presentationsAtom,
     (all) => all.get(environmentId)?.connection.phase === "connected",
@@ -138,7 +140,7 @@ export function GlobalWork({
   const filtered = browse.query !== "" || browse.filter !== "all";
   const quiet = work.quiet.flatMap((projectId) => title(projectId) || []).join(", ");
   const list = (
-    <ScrollPage lazy paddingTop={12} paddingHorizontal={16} paddingBottom={24} gap={12}>
+    <ScrollPage lazy paddingTop={12} paddingHorizontal={16} paddingBottom={bottomPadding} gap={12}>
       {!connected && <Note text={m(msg("Environment offline"))} />}
       {connected && !supported ? (
         <Note
@@ -283,6 +285,7 @@ function ProjectBlock({
           fontWeight="bold"
           color={theme.foreground}
           numberOfLines={1}
+          iosRenderer="core-text"
           layout={{ flex: 1 }}
         >
           {context.project}
@@ -319,6 +322,7 @@ function ProjectBlock({
             fontSize={size("footnote")}
             color={theme.muted}
             numberOfLines={1}
+            iosRenderer="core-text"
             layout={{ flexShrink: 1 }}
           >
             {waiting}

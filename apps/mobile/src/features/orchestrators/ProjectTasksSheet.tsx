@@ -57,6 +57,7 @@ import {
   projectPromptsAtom,
   useCanReadProjectTasks,
 } from "../../state/orchestrators";
+import { useHardwareBack } from "../../lib/backHandler";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
@@ -86,7 +87,7 @@ export function ProjectTasksSheet({ route }: StaticScreenProps<ScopedProjectRef>
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader title={gt`Work`} subtitle={project?.title} onClose={() => navigation.goBack()} />
-      <ScreenContent>
+      <ScreenContent avoidsKeyboard>
         <ProjectWork projectRef={route.params} />
       </ScreenContent>
     </View>
@@ -489,7 +490,7 @@ function TaskPages({
         ) : null}
         {loading && empty ? (
           <AppActivityIndicator />
-        ) : connected && empty && !failed && (filtered || !family) ? (
+        ) : connected && empty && !failed ? (
           filtered ? (
             <Text className="px-2 text-sm text-foreground-muted">{gt`No results found.`}</Text>
           ) : (
@@ -515,6 +516,12 @@ export function Standing({
 }) {
   const gt = useGT();
   const m = useMessages();
+  // Back closes a list that opened filtered, and undoes a filter picked here.
+  const [opened] = useState(filter);
+  useHardwareBack(filter !== "all" && filter !== opened, () => {
+    onFilter("all");
+    return true;
+  });
   if (filter !== "all")
     return (
       <View className="flex-row flex-wrap items-center gap-x-3 px-2">
@@ -550,7 +557,11 @@ export function Standing({
               ·
             </Text>
           ) : null}
-          <Pressable accessibilityRole="button" hitSlop={12} onPress={() => onFilter("shipped")}>
+          <Pressable
+            accessibilityRole="button"
+            className="min-h-11 justify-center active:opacity-60"
+            onPress={() => onFilter("shipped")}
+          >
             <Text textRole="footnote" className="text-primary-text">
               {standing.shipped}
             </Text>
@@ -607,6 +618,7 @@ export function WorkPane({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const insets = useSafeAreaInsets();
   const fieldAnchor = useFocusedFieldAnchor();
   if (!node) return <View className="flex-1" />;
   const { row } = node;
@@ -621,7 +633,8 @@ export function WorkPane({
       automaticallyAdjustKeyboardInsets
       className="flex-1 border-l border-border"
       keyboardShouldPersistTaps="handled"
-      contentContainerClassName="gap-3 p-6"
+      contentContainerClassName="gap-3 px-6 pt-6"
+      contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
       <View className="gap-1">
         <Text textRole="footnote" className={cn("font-t3-medium", WORK_TONE_CLASS[tone])}>

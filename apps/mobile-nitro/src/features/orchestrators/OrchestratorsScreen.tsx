@@ -60,6 +60,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
 } from "../../state/threads.ts";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -82,7 +83,7 @@ import {
 } from "./WorkDetails.tsx";
 import { GlobalWork } from "./GlobalWork.tsx";
 import { ProjectWork } from "./ProjectWork.tsx";
-import { SharedFiles } from "./SharedFiles.tsx";
+import { useWorkBack } from "./useWorkBack.ts";
 
 export function OrchestratorsScreen() {
   const ref = useRoute().params as DetailRoutes["Orchestrators"];
@@ -96,6 +97,7 @@ export function OrchestratorsScreen() {
 
 function Directory() {
   const m = useMessages();
+  const bottomPadding = useListBottomPadding(24);
   const ids = useAtomValue(orchestratorEnvironmentIdsAtom);
   const environments = useAtomValue(environmentPresentations.presentationsAtom);
   const { globalByEnvironmentId, orchestrators: leads } = useAtomValue(
@@ -112,7 +114,7 @@ function Directory() {
         )),
   );
   return (
-    <ScrollPage paddingTop={16} paddingHorizontal={16} paddingBottom={24} gap={20}>
+    <ScrollPage paddingTop={16} paddingHorizontal={16} paddingBottom={bottomPadding} gap={20}>
       {projects.length === 0 ? <Note text={m(msg("No projects"))} /> : null}
       {ids.map((id) => {
         const environment = environments.get(id);
@@ -332,7 +334,12 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ScopedThreadRe
   const read = useEnvironmentScope(thread.environmentId, AuthOrchestrationReadScope);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(thread));
   const projectId = useTasksProjectId(thread, shell?.projectId ?? null);
-  if (!read) return <Note text={m(msg("Not available on this environment"))} />;
+  if (!read)
+    return (
+      <ScrollPage paddingTop={12}>
+        <Note text={m(msg("Not available on this environment"))} />
+      </ScrollPage>
+    );
   if (!projectId) return <ThreadAgentFamily inspector={props?.inspector} />;
   return (
     <ProjectWork
@@ -346,6 +353,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ScopedThreadRe
 
 function Work({ thread }: { readonly thread: ScopedThreadRef }) {
   const m = useMessages();
+  const bottomPadding = useListBottomPadding(24);
   const [showActivity, setShowActivity] = useAtom(
     environmentThreadDetails.showOrchestratorActivityAtom(thread),
   );
@@ -377,7 +385,7 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
             work.some((item) => item.section === key) || (key === "progress" && queue.length > 0),
         ) ?? "inbox"),
   );
-  const [files, setFiles] = useState(false);
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const canSetLimit = useAtomValue(orchestrators.setAgentLimit.permissionAtom(environmentId));
   const [search, setSearch] = useState("");
   const query = section === "history" ? search.trim().slice(0, 256) : "";
@@ -385,6 +393,10 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
     environmentPresentations.presentationsAtom,
     (all) => all.get(environmentId)?.connection.phase === "connected",
   );
+  useWorkBack(supported && section === "history", () => {
+    setSearch("");
+    setSection("progress");
+  });
   const matches = work.filter(
     (item) =>
       item.section === section &&
@@ -399,13 +411,14 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
     connected && section === "history" && arrangement.globalByEnvironmentId.has(environmentId);
   if (!canRead || !lead || lead.threadId !== threadId)
     return (
-      <Note text={m(msg("This orchestrator is not available. It may be archived or offline."))} />
+      <ScrollPage paddingTop={12}>
+        <Note text={m(msg("This orchestrator is not available. It may be archived or offline."))} />
+      </ScrollPage>
     );
   const show = (next: OrchestratorWorkItem["section"]) => {
     setSearch("");
     setSection(next);
   };
-  if (files) return <SharedFiles thread={thread} onBack={() => setFiles(false)} />;
   const agentLimit = global ? undefined : lead.agentLimit;
   const changeLimit = async (next: number) => {
     const result = await runAtomCommand(appAtomRegistry, orchestrators.setAgentLimit, {
@@ -431,14 +444,14 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
       : {
           id: "history",
           title: m(msg("Finished work and history")),
-          icon: "clock.arrow.circlepath",
+          icon: "clock",
           onPress: () => show("history"),
         },
     {
       id: "files",
       title: m(msg({ context: "files an orchestrator shares with its agents" })`Shared files`),
       icon: "folder",
-      onPress: () => setFiles(true),
+      onPress: () => navigation.push("SharedFiles", thread),
     },
     ...(agentLimit === undefined
       ? []
@@ -514,7 +527,13 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
           tabs={tabs}
         />
       ) : (
-        <ScrollPage lazy paddingTop={12} paddingHorizontal={16} paddingBottom={24} gap={12}>
+        <ScrollPage
+          lazy
+          paddingTop={12}
+          paddingHorizontal={16}
+          paddingBottom={bottomPadding}
+          gap={12}
+        >
           {tabs}
           {section === "progress" && <ThreadAgentFamily inspector={thread} embedded />}
           {!connected ? <Note text={m(msg("Environment offline"))} /> : null}
@@ -715,6 +734,7 @@ function History(props: {
   readonly tabs: ReactNode;
 }) {
   const { environmentId, threadId: orchestratorThreadId } = props.thread;
+  const bottomPadding = useListBottomPadding(24);
   const [offset, setOffset] = useState(0);
   const [previous, setPrevious] = useState<readonly OrchestratorHistoryItem[]>([]);
   const history = orchestrators.history({
@@ -731,7 +751,7 @@ function History(props: {
   );
   const m = useMessages();
   return (
-    <ScrollPage paddingTop={12} paddingHorizontal={16} paddingBottom={24} gap={12}>
+    <ScrollPage paddingTop={12} paddingHorizontal={16} paddingBottom={bottomPadding} gap={12}>
       {props.tabs}
       {ordered.map((row) =>
         "chat" in row ? (

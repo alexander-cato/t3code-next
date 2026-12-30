@@ -240,9 +240,12 @@ it("words the standing line and the selected task's summary", () => {
     row("docs", after("build")),
     row("release", after("docs")),
   ];
-  expect(workSummary(workTree(rows)[0]!, context)).toBe(
+  expect(workSummary(workTree(rows)[0]!, context, false)).toBe(
     "Building for 12m. 1 task depends on this.",
   );
+  const [failed] = workTree([row("sync", { state: "blocked", reason: "failed" })]);
+  expect(workSummary(failed!, context, true)).toBe("Run failed.");
+  expect(workSummary(failed!, context, false)).toBe("");
 });
 
 it("lists Global work by project, with quiet projects apart", () => {

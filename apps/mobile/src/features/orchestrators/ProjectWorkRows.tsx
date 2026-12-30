@@ -30,7 +30,14 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveTaskStages } from "@t3tools/shared/taskStages";
 import { useGT, useMessages } from "gt-react-native";
 import { type ReactNode, useEffect, useState } from "react";
-import { Animated, Pressable, StyleSheet, useAnimatedValue, View } from "react-native";
+import {
+  Animated,
+  Pressable,
+  StyleSheet,
+  useAnimatedValue,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import Svg, { Circle, Path } from "react-native-svg";
 import { useResolveClassNames } from "uniwind";
 
@@ -327,7 +334,7 @@ export function WorkRow({
         )}
         onPress={() => (select ? select(row.threadId) : setOpened(!opened))}
       >
-        <View className="pt-0.5">
+        <View className="w-5 items-center pt-0.5">
           <StageMark
             mark={taskStageMark(row, stages)}
             tone={tone}
@@ -388,6 +395,7 @@ function StageTrack({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const { fontScale } = useWindowDimensions();
   const steps = workProgress(row, useTaskStages(environmentId, row), m);
   if (!steps.length) return null;
   return (
@@ -406,7 +414,8 @@ function StageTrack({
             accessible
             accessibilityLabel={label}
             accessibilityState={{ selected: current }}
-            className="min-w-14 flex-1 items-center gap-1"
+            className="flex-1 items-center gap-1"
+            style={{ minWidth: 56 * fontScale }}
           >
             <View className="h-3 w-full items-center justify-center">
               <View
@@ -428,8 +437,11 @@ function StageTrack({
             </View>
             <Text
               textRole="footnote"
-              numberOfLines={1}
-              className={current ? WORK_TONE_CLASS.working : "text-foreground-muted"}
+              numberOfLines={2}
+              className={cn(
+                "text-center",
+                current ? WORK_TONE_CLASS.working : "text-foreground-muted",
+              )}
             >
               {label}
             </Text>
@@ -465,7 +477,7 @@ export function WorkDetail({
   const settle = useSettleTask(environmentId, context.connected);
   const change = settle ? workTaskAction(node, shell) : null;
   const openPullRequest = useNavigateToPullRequest({ replace: false });
-  const summary = workSummary(node, useWorkFactContext(environmentId));
+  const summary = workSummary(node, useWorkFactContext(environmentId), pane);
   const agents = workAgents(node, m);
   const earlier = (row.agents ?? []).slice(1);
   const pr = workPullRequest(row, shell);
@@ -487,16 +499,18 @@ export function WorkDetail({
         <StageTrack environmentId={environmentId} row={row} />
         {agents.map((agent) =>
           agent.agent === undefined ? null : (
-            <View key={agent.key} className="flex-row flex-wrap items-center gap-x-2">
-              <AgentLogo
-                environmentId={environmentId}
-                instanceId={agent.agent}
-                brand={agent.active}
-                named
-              />
-              <Text textRole="footnote" className="min-w-0 flex-1 text-foreground-muted">
-                {agent.what}
-              </Text>
+            <View key={agent.key} className="flex-row items-center gap-x-2">
+              <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2">
+                <AgentLogo
+                  environmentId={environmentId}
+                  instanceId={agent.agent}
+                  brand={agent.active}
+                  named
+                />
+                <Text textRole="footnote" className="shrink text-foreground-muted">
+                  {agent.what}
+                </Text>
+              </View>
               {agent.key === row.threadId ? null : (
                 <TextLink
                   label={gt`Open chat`}
@@ -709,13 +723,15 @@ export function FoldGroup({
         className="min-h-12 flex-row items-center gap-3 px-4 active:opacity-60"
         onPress={() => onOpenChange(!open)}
       >
-        <SymbolView
-          name={finished ? "checkmark.circle.fill" : "pause"}
-          size={20}
-          tintColorClassName={
-            finished ? "accent-adaptive-emerald-600-400" : "accent-foreground-muted"
-          }
-        />
+        <View className="w-5 items-center">
+          <SymbolView
+            name={finished ? "checkmark.circle.fill" : "pause"}
+            size={20}
+            tintColorClassName={
+              finished ? "accent-adaptive-emerald-600-400" : "accent-foreground-muted"
+            }
+          />
+        </View>
         <Text className="shrink-0 font-t3-medium text-foreground-muted">{label}</Text>
         <Text className="text-foreground-muted">{count}</Text>
         <Text

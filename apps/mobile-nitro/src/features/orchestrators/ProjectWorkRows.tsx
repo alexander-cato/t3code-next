@@ -352,7 +352,7 @@ function StageTrack({
       <Text fontSize={size("footnote")} fontWeight="medium" color={theme.muted}>
         {m(msg("Progress"))}
       </Text>
-      <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+      <View layout={{ flexDirection: "row", flexWrap: "wrap", rowGap: 6 }}>
         {steps.map(({ key, label, reached, current }) => {
           const color = current ? theme.working : reached ? theme.muted : theme.separator;
           return (
@@ -360,15 +360,26 @@ function StageTrack({
               <View layout={{ height: 10, alignSelf: "stretch", justifyContent: "center" }}>
                 <View layout={{ height: 1 }} style={{ background: color }} />
                 <View
-                  layout={{ position: "absolute", width: 10, height: 10, alignSelf: "center" }}
-                  style={{ background: color, cornerRadius: 5 }}
+                  layout={{
+                    position: "absolute",
+                    width: 10,
+                    height: 10,
+                    borderWidth: 1,
+                    alignSelf: "center",
+                  }}
+                  style={{
+                    background: reached || current ? color : theme.groupedCard,
+                    borderColor: reached || current ? color : theme.muted,
+                    cornerRadius: 5,
+                  }}
                 />
               </View>
               <Text
                 fontSize={size("footnote")}
                 fontWeight={current ? "medium" : "regular"}
                 color={current ? theme.working : theme.muted}
-                numberOfLines={1}
+                textAlign="center"
+                numberOfLines={2}
               >
                 {label}
               </Text>
@@ -408,7 +419,7 @@ export function WorkDetail({
   const live = row.queuedLaunch || row.archived ? null : shell;
   const pr = workPullRequest(row, live);
   const change = settle ? workTaskAction(node, live) : null;
-  const summary = workSummary(node, useWorkFactContext(environmentId));
+  const summary = workSummary(node, useWorkFactContext(environmentId), pane);
   const agents = workAgents(node, m);
   const earlier = (row.agents ?? []).slice(1);
   const owner =
@@ -436,15 +447,20 @@ export function WorkDetail({
         {agents.map((agent) =>
           agent.agent === undefined ? null : (
             <View key={agent.key} layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Agent environmentId={environmentId} instanceId={agent.agent} named />
-              <Text
-                fontSize={size("footnote")}
-                color={theme.muted}
-                numberOfLines={0}
-                layout={{ flex: 1 }}
+              <View
+                layout={{
+                  flex: 1,
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  columnGap: 8,
+                }}
               >
-                {agent.what}
-              </Text>
+                <Agent environmentId={environmentId} instanceId={agent.agent} named />
+                <Text fontSize={size("footnote")} color={theme.muted} numberOfLines={0}>
+                  {agent.what}
+                </Text>
+              </View>
               {agent.key === row.threadId ? null : (
                 <Button
                   compact
@@ -738,6 +754,7 @@ export function FoldGroup({
           fontSize={size("footnote")}
           color={theme.muted}
           numberOfLines={1}
+          iosRenderer="core-text"
           layout={{ flex: 1 }}
         >
           {open ? "" : (digest ?? "")}

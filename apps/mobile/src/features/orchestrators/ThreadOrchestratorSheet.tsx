@@ -55,6 +55,7 @@ import { ListSection } from "../../components/ui/ListSection";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SearchField } from "../../components/ui/SearchField";
 import { SheetHeader } from "../../components/ui/SheetHeader";
+import { useHardwareBack } from "../../lib/backHandler";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { useNavigateToPullRequest, useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useProject, useProjects } from "../../state/entities";
@@ -115,6 +116,11 @@ export function ThreadOrchestratorSheet({
   const [tab, setTab] = useState<Tab>(
     supported && route.params.section === "history" ? "history" : (route.params.tab ?? "chats"),
   );
+  const [opened] = useState(tab);
+  useHardwareBack(tab !== "chats" && tab !== opened, () => {
+    setTab("chats");
+    return true;
+  });
   const [showActivity, setShowActivity] = useAtom(
     environmentThreadDetails.showOrchestratorActivityAtom(route.params),
   );
@@ -201,7 +207,7 @@ export function ThreadOrchestratorSheet({
         onClose={() => navigation.goBack()}
         {...(orchestrator ? { menus: [menu] } : {})}
       />
-      <ScreenContent>
+      <ScreenContent avoidsKeyboard>
         {supported && orchestrator && tab === "chats" ? (
           global ? (
             <GlobalWork

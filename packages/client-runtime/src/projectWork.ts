@@ -995,8 +995,11 @@ export function workAgents(node: WorkNode, m: M): ReadonlyArray<WorkAgent> {
   ];
 }
 
-/** State and remaining gates, independent of the row's place in a dependency chain. */
-export function workSummary(node: WorkNode, context: WorkFactContext) {
+/**
+ * State and remaining gates, independent of the row's place in a dependency chain. Under its own
+ * row it leaves out a fact the row already shows; a pane beside the list repeats it.
+ */
+export function workSummary(node: WorkNode, context: WorkFactContext, pane: boolean) {
   const { m, now } = context;
   const { row } = node;
   const parts: string[] = [];
@@ -1009,7 +1012,7 @@ export function workSummary(node: WorkNode, context: WorkFactContext) {
   } else {
     const { follows: _, ...detail } = node;
     const fact = workFact(detail, context);
-    if (fact) parts.push(`${fact.text}.`);
+    if (fact && (pane || fact.text !== workFact(node, context)?.text)) parts.push(`${fact.text}.`);
   }
   const wait = row.task?.waitFor;
   if (wait && row.reason !== wait && !isFinished(row)) parts.push(projectTaskReasonLabel(wait, m));

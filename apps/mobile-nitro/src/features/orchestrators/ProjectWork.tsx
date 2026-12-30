@@ -29,6 +29,7 @@ import { orchestrators } from "../../state/orchestrators.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { GroupedRow } from "../../ui/Grouped.tsx";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -69,6 +70,7 @@ import {
   WorkRow,
   type WorkRowContext,
 } from "./ProjectWorkRows.tsx";
+import { useWorkBack } from "./useWorkBack.ts";
 
 /** The list's width beside the selected task's pane. */
 const LIST_WIDTH = 412;
@@ -160,11 +162,15 @@ function ProjectList({ projectRef: ref, column = false, children, menu }: Projec
           {children}
         </TaskPages>
       ) : (
-        <GroupedRow
-          title={
-            connected ? m(msg("Not available on this environment")) : m(msg("Environment offline"))
-          }
-        />
+        <ScrollPage paddingTop={12}>
+          <Note
+            text={
+              connected
+                ? m(msg("Not available on this environment"))
+                : m(msg("Environment offline"))
+            }
+          />
+        </ScrollPage>
       )}
     </View>
   );
@@ -255,6 +261,7 @@ function TaskPages({
   const focused = useIsFocused();
   const foreground = useAppForeground();
   const wide = useTwoPanes() && !column;
+  const bottomPadding = useListBottomPadding(24);
   const { filter, query } = place.browse;
   const [selected, setSelected] = useState<ThreadId | null>(null);
   const canWrite = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
@@ -337,7 +344,7 @@ function TaskPages({
   const complete = connected && !filtered && !loading && !failed && !moreOpen;
 
   const list = (
-    <ScrollPage lazy paddingTop={12} paddingHorizontal={16} paddingBottom={24} gap={12}>
+    <ScrollPage lazy paddingTop={12} paddingHorizontal={16} paddingBottom={bottomPadding} gap={12}>
       {!connected && <Note text={m(msg("Environment offline"))} />}
       <Standing
         key="standing"
@@ -442,7 +449,7 @@ function TaskPages({
       ) : null}
       {loading && empty ? (
         <GroupedRow key="loading" title={m(msg("Loading…"))} />
-      ) : connected && empty && !failed && (filtered || !family) ? (
+      ) : connected && empty && !failed ? (
         filtered ? (
           <GroupedRow key="empty" title={m(msg("No results found."))} />
         ) : (
@@ -493,6 +500,7 @@ export function Standing({
   const m = useMessages();
   const theme = useTheme();
   const size = useTextRoles();
+  useWorkBack(filter !== "all", () => onFilter("all"));
   if (filter !== "all")
     return (
       <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
@@ -510,7 +518,15 @@ export function Standing({
     );
   if (!standing.need && !standing.shipped) return null;
   return (
-    <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingHorizontal: 8 }}>
+    <View
+      layout={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: 6,
+        paddingHorizontal: 8,
+      }}
+    >
       {standing.need ? (
         <Text fontSize={size("footnote")} color={theme.muted}>
           {standing.need}
@@ -522,7 +538,7 @@ export function Standing({
         </Text>
       ) : null}
       {standing.shipped ? (
-        <View>
+        <View layout={{ minHeight: 44, justifyContent: "center" }}>
           <Text fontSize={size("footnote")} color={theme.primaryText}>
             {standing.shipped}
           </Text>
@@ -589,6 +605,7 @@ export function WorkPane({
   const m = useMessages();
   const theme = useTheme();
   const size = useTextRoles();
+  const bottomPadding = useListBottomPadding(24);
   if (!node) return null;
   const { row } = node;
   const answer = view.answers.find(({ tasks }) =>
@@ -600,7 +617,7 @@ export function WorkPane({
       key={row.threadId}
       paddingTop={24}
       paddingHorizontal={24}
-      paddingBottom={24}
+      paddingBottom={bottomPadding}
       gap={12}
     >
       <View key="title" layout={{ gap: 4 }}>

@@ -521,7 +521,7 @@ export function WorkDetail({
   const ref = scopeThreadRef(environmentId, row.threadId);
   const shell = useQuietThreadShell(row.queuedLaunch || row.archived ? null : ref);
   const facts = useWorkFactContext(environmentId);
-  const summary = workSummary(node, facts);
+  const summary = workSummary(node, facts, pane);
   const agents = workAgents(node, m);
   const earlier = (row.agents ?? []).slice(1);
   const pr = workPullRequest(row, shell);
