@@ -94,9 +94,10 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
 const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update", {
   ...shared,
   description:
-    "Update environment preferences. Live full-access or default caller only. Omitted fields stay; `''` clears.",
+    "Environment settings. Live full-access/default only. Omit to keep, '' clears. For native MCP use setAgentMcpServerOff with driver codex, claudeAgent or githubCopilot. Omitting driver changes all supported agents.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    setAgentMcpServerOff: ServerSettingsPatch.fields.setAgentMcpServerOff,
     environmentName: ServerSettingsPatch.fields.environmentName,
     defaultThreadEnvMode: ServerSettingsPatch.fields.defaultThreadEnvMode,
     newWorktreesStartFromOrigin: ServerSettingsPatch.fields.newWorktreesStartFromOrigin,
@@ -150,7 +151,7 @@ const McpServersReadTool = Tool.make("t3_mcp_servers_read", {
 const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
   ...mcpShared,
   description:
-    "Add, replace or remove (`server: null`) an environment MCP server. Live full-access or default caller only. `command` (+ `args`, `env`) or `url` (+ `headers`, `oauth` for a client the user registered, as Google's need). `eager`: start `command` with every session, not on first use (watchers, ports). A secret is `${ENV_VAR}`, `{ secretRef, prefix? }` from `request_secret`, or `{ stored: true }` to keep one. With `projectId`, that project's; `{ enabled }` alone switches the environment's there.",
+    "Set MCP server or null to remove. Live full-access/default only. command (args, env, eager for session startup) or url (headers, oauth for user-registered clients like Google). Secrets use ${ENV_VAR}, request_secret's {secretRef,prefix?} or {stored:true} to keep. With projectId, {enabled} alone switches the inherited server there.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -165,7 +166,7 @@ const McpMigrationPreviewTool = Tool.make("t3_mcp_gateway_migration_preview", {
   ...mcpShared,
   dependencies: [...mcpShared.dependencies, McpServerMigration.McpServerMigration],
   description:
-    "Preview moving an existing MCP server into CCode's HTTP gateway. source.kind: configured for a server from t3_mcp_servers_read; native only with the exact source from the MCP manager. Native files and sign-ins stay under the provider's control. Show it to the user before applying.",
+    "Show the HTTP gateway preview before applying. source.kind configured uses t3_mcp_servers_read, native requires exact MCP manager source. Providers retain native files and sign-ins.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...McpMigrationInput.fields,

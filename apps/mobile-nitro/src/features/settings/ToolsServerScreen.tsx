@@ -1,3 +1,4 @@
+import { ToggleRow } from "./controls.tsx";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import {
   matrixState,
@@ -21,6 +22,8 @@ import {
   toolCellEdit,
   toolCellNote,
   toolAgents,
+  toolAgentSwitches,
+  writeToolAgentSwitch,
   toolAgentsCopy,
   toolAgentWhere,
   toolCopySource,
@@ -373,19 +376,38 @@ function ServerPage(props: {
             .map((line) => m(line))
             .join("\n")}
         >
-          {agents.map((agent) => (
-            <MatrixListRow
-              key={agent.driver}
-              leading={<ProviderIcon driver={agent.driver} size={22} />}
-              title={agent.label}
-              note={
-                agent.unsupported
-                  ? { tone: "muted", text: msg("Uses SSE, which CCode doesn't support.") }
-                  : null
-              }
-              {...(single ? {} : { value: m(toolAgentWhere(agent)) })}
-            />
-          ))}
+          {agents.flatMap((agent) => {
+            const switches = toolAgentSwitches(row, agent, projectSelected);
+            if (switches.length)
+              return switches.map((item) => (
+                <ToggleRow
+                  key={JSON.stringify([agent.driver, item.environment.environmentId, item.name])}
+                  title={item.label}
+                  disabled={item.locked || busy.has(item.environment.environmentId)}
+                  value={item.on}
+                  onChange={(on) =>
+                    void whileBusy([item.environment], () =>
+                      runToolWrite([item.environment], () =>
+                        writeToolAgentSwitch(item, on, toolCommands),
+                      ),
+                    )
+                  }
+                />
+              ));
+            return [
+              <MatrixListRow
+                key={agent.driver}
+                leading={<ProviderIcon driver={agent.driver} size={22} />}
+                title={agent.label}
+                note={
+                  agent.unsupported
+                    ? { tone: "muted", text: msg("Uses SSE, which CCode doesn't support.") }
+                    : null
+                }
+                {...(single ? {} : { value: m(toolAgentWhere(agent)) })}
+              />,
+            ];
+          })}
         </GroupedSection>
       ) : null}
       {removal.cells.length > 0 ? (

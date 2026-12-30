@@ -1,5 +1,6 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
@@ -93,6 +94,24 @@ describe("listAgentTools", () => {
 describe("resolveAgentTools", () => {
   it("turns off only the agents' own servers, never one T3 gives them", () => {
     const off = { ...settings, disabledAgentMcpServers: ["figma", "docs", "tracker", "figma"] };
+    const change = (base: ServerSettings, driver: string, disabled: boolean) =>
+      applyServerSettingsPatch(base, {
+        setAgentMcpServerOff: {
+          name: "figma",
+          driver: ProviderDriverKind.make(driver),
+          off: disabled,
+        },
+      });
+    const disabled = (base: ServerSettings, driver: string) =>
+      resolveAgentTools(base, projectId, undefined, driver).disabledAgentMcpServers;
+    const scoped = change(settings, "codex", true);
+    expect(disabled(scoped, "codex")).toEqual(["figma"]);
+    expect(disabled(scoped, "claudeAgent")).toBeUndefined();
+    expect(disabled(change(scoped, "codex", false), "codex")).toBeUndefined();
+    const partial = change(off, "claudeAgent", false);
+    expect(disabled(partial, "claudeAgent")).toBeUndefined();
+    expect(disabled(partial, "githubCopilot")).toEqual(["figma"]);
+    expect(disabled(partial, "codex")).toEqual(["figma"]);
     const tools = resolveAgentTools(off, projectId);
     expect(tools.disabledAgentMcpServers).toEqual(["figma"]);
     expect(tools.servers.map((server) => server.name)).toEqual(["docs", "tracker"]);

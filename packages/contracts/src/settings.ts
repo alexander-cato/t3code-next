@@ -1742,6 +1742,9 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   /** MCP servers from the agents' own configs that T3's agent sessions skip, by name. */
+  disabledAgentMcpServerCopies: Schema.Array(
+    Schema.Struct({ name: Schema.String, driver: ProviderDriverKind }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   disabledAgentMcpServers: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -2521,7 +2524,11 @@ export const ServerSettingsPatch = Schema.Struct({
   dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),
   disabledAgentMcpServers: Schema.optionalKey(Schema.Array(Schema.String)),
   setAgentMcpServerOff: Schema.optionalKey(
-    Schema.Struct({ name: Schema.String, off: Schema.Boolean }),
+    Schema.Struct({
+      name: Schema.String,
+      off: Schema.Boolean,
+      driver: Schema.optionalKey(ProviderDriverKind),
+    }),
   ),
   backgroundActivity: Schema.optionalKey(
     Schema.Struct({

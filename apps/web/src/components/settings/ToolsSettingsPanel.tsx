@@ -3,6 +3,8 @@ import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { McpGatewayServer } from "@t3tools/contracts/provider";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { toastManager } from "../ui/toast";
 import { codexMcpToolApprovalKey } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -102,12 +104,23 @@ function ToolsSections({
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.agentMcpServerUpdates === true,
   );
-  const switchNative = (name: string, off: boolean) => {
-    if (perServerUpdates) {
-      void updateSettings({
+  const perDriverUpdates = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.agentMcpDriverUpdates === true,
+  );
+  const switchNative = async (name: string, off: boolean, driver?: ProviderDriverKind) => {
+    if (driver !== undefined && !perDriverUpdates) return;
+    if (perServerUpdates || driver !== undefined) {
+      const result = await updateSettings({
         environmentId,
-        input: { patch: { setAgentMcpServerOff: { name, off } } },
+        input: {
+          patch: {
+            setAgentMcpServerOff: { name, off, ...(driver === undefined ? {} : { driver }) },
+          },
+        },
       });
+      if (result._tag === "Failure")
+        toastManager.add({ type: "error", title: formatEnvironmentQueryError(result.cause, m) });
       return;
     }
     void writeAgentMcpServerOff(
@@ -184,6 +197,7 @@ function ToolsSections({
     onRecheck: gatewayQuery.refresh,
     onEdit: servers.edit,
     onImport: (server) => servers.importServer(server, suggestMcpServerName(server.name, names)),
+    perDriverUpdates,
     onSwitchNative: switchNative,
     onPreviewSaved: canApply ? (name) => preview({ kind: "configured", name }) : undefined,
     onPreviewNative: canApply

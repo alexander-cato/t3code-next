@@ -696,7 +696,7 @@ export const layerWithOptions = (
         toolOverrides: thread.toolOverrides,
       });
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
-        function* (threadId: ThreadId) {
+        function* (threadId: ThreadId, driver: ProviderDriverKind) {
           if (Option.isNone(serverSettings))
             return {
               mcpProject: undefined,
@@ -711,7 +711,7 @@ export const layerWithOptions = (
             const thread = yield* projectionStore.getThread(threadId);
             const mcp = {
               mcpProject: mcpProjectFor(settings, thread),
-              tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+              tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides, driver),
             };
             const entries = Object.values(settings.projectSettingsOverrides);
             const browserOverridden = entries.some(
@@ -756,7 +756,8 @@ export const layerWithOptions = (
                 const serversOff =
                   settingsRead === undefined
                     ? lastTools?.disabledAgentMcpServers
-                    : resolveAgentTools(settingsRead, null).disabledAgentMcpServers;
+                    : resolveAgentTools(settingsRead, null, undefined, driver)
+                        .disabledAgentMcpServers;
                 const threadOff = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) =>
                     Object.entries(thread.toolOverrides?.skills ?? {}).flatMap(([name, on]) =>
@@ -952,7 +953,11 @@ export const layerWithOptions = (
         },
       );
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
-      const gatewayHooks = (threadId: ThreadId, fingerprint: string | undefined) => {
+      const gatewayHooks = (
+        threadId: ThreadId,
+        driver: ProviderDriverKind,
+        fingerprint: string | undefined,
+      ) => {
         if (Option.isNone(mcpGateway)) return {};
         const refreshGatewayTools = Effect.fn("ProviderSessionManagerV2.refreshGatewayTools")(
           function* (
@@ -964,14 +969,19 @@ export const layerWithOptions = (
               Effect.orElseSucceed(() => undefined),
             );
             if (!mcpGatewayEnabled || settings === undefined) return session;
-            const configured = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
+            const configured = resolveAgentTools(
+              settings,
+              thread.projectId,
+              thread.toolOverrides,
+              driver,
+            );
             // Compare before shell expansion and OAuth routing so unchanged turns do neither.
             if (configured.fingerprint === fingerprint) return session;
             const tools = yield* withEnvironmentReferences(threadId, configured);
             const updated = {
               ...session,
               mcpProject: mcpProjectFor(settings, thread),
-              ...gatewayHooks(threadId, configured.fingerprint),
+              ...gatewayHooks(threadId, driver, configured.fingerprint),
               tools: yield* routeThroughGateway(session, tools),
             };
             yield* mcpSessions.set(updated);
@@ -992,6 +1002,7 @@ export const layerWithOptions = (
       const prepareMcpSession = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
+        driver: ProviderDriverKind,
       ): Effect.Effect<PreparedMcpCredential> =>
         mcpPrepareLock.withLock(
           threadId,
@@ -1002,7 +1013,7 @@ export const layerWithOptions = (
               browser: browserToolsAvailable,
               device: deviceToolsAvailable,
               tools: configured,
-            } = yield* agentAccessSettings(threadId);
+            } = yield* agentAccessSettings(threadId, driver);
             const routedFingerprint = mcpGatewayEnabled ? configured.fingerprint : undefined;
             const tools = yield* withEnvironmentReferences(threadId, configured);
             const capabilities = new Set<import("../mcp/McpInvocationContext.ts").McpCapability>([
@@ -1060,7 +1071,7 @@ export const layerWithOptions = (
                   yield* mcpSessions.set({
                     ...existing,
                     mcpProject,
-                    ...gatewayHooks(threadId, routedFingerprint),
+                    ...gatewayHooks(threadId, driver, routedFingerprint),
                     tools: yield* routeThroughGateway(existing, tools),
                   });
                 }).pipe(
@@ -1095,7 +1106,7 @@ export const layerWithOptions = (
               ...credential.config,
               subagent,
               mcpProject,
-              ...gatewayHooks(threadId, routedFingerprint),
+              ...gatewayHooks(threadId, driver, routedFingerprint),
               tools: yield* routeThroughGateway(credential.config, tools),
               hasPendingWake: Effect.gen(function* () {
                 // Before the watches: a command gone from here has already ended its watch.
@@ -3457,7 +3468,11 @@ export const layerWithOptions = (
             );
             if (attached !== undefined) {
               yield* cancelIdleFiber(attached.idleFiber);
-              const prepared = yield* prepareMcpSession(input.threadId, input.providerInstanceId);
+              const prepared = yield* prepareMcpSession(
+                input.threadId,
+                input.providerInstanceId,
+                input.runtime.driver,
+              );
               preparedForCleanup = prepared;
               if (prepared.mcpCredentialId !== undefined) {
                 const mcpCredentialId = prepared.mcpCredentialId;
@@ -5716,6 +5731,7 @@ export const layerWithOptions = (
                 const prepared = yield* prepareMcpSession(
                   input.threadId,
                   input.modelSelection.instanceId,
+                  adapter.driver,
                 );
                 const mcpCredentialId = prepared.mcpCredentialId;
                 let reservationDropped = mcpCredentialId === undefined;

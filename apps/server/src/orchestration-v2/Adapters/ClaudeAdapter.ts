@@ -7478,7 +7478,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       Option.isNone(serverSettings)
         ? Effect.succeed(false)
         : serverSettings.value.getSettings.pipe(
-            Effect.map((settings) => isAgentMcpServerOff(settings, server)),
+            Effect.map((settings) => isAgentMcpServerOff(settings, server, "claudeAgent")),
             // Unreadable settings can't say the server is wanted.
             Effect.orElseSucceed(() => true),
           ),

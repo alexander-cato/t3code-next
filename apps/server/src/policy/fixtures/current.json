@@ -41,6 +41,7 @@
       "locked": true
     },
     "deviceOnboardingCompleted": { "value": false, "locked": true },
+    "disabledAgentMcpServerCopies": { "value": [], "locked": true },
     "disabledAgentMcpServers": { "value": [], "locked": true },
     "disabledSkills": { "value": [], "locked": true },
     "dismissedMcpSignIns": { "value": [], "locked": true },

@@ -31,11 +31,22 @@ export function isT3McpServer(
 export function isAgentMcpServerOff(
   settings: Pick<
     ServerSettings,
-    "disabledAgentMcpServers" | "mcpServers" | "projectSettingsOverrides"
+    | "disabledAgentMcpServerCopies"
+    | "disabledAgentMcpServers"
+    | "mcpServers"
+    | "projectSettingsOverrides"
   >,
   name: string,
+  driver?: string,
 ): boolean {
-  return settings.disabledAgentMcpServers.includes(name) && !isT3McpServer(settings, name);
+  return (
+    (settings.disabledAgentMcpServers.includes(name) ||
+      (driver !== undefined &&
+        settings.disabledAgentMcpServerCopies.some(
+          (copy) => copy.name === name && copy.driver === driver,
+        ))) &&
+    !isT3McpServer(settings, name)
+  );
 }
 
 /** Whether a command server starts with every session. A project's own server has its own choice. */
