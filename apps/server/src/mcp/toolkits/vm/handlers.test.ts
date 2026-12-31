@@ -406,10 +406,12 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
         open: ["native-tile"],
         guests: { "native-tile": guest },
         openInOtherThreads: { "native-tile": 2 },
+        problem: expect.stringContaining("Ask the user to update Cua Spaces"),
         needsAttention: [{ name: "deleted-copy", reason: expect.stringContaining("Lume") }],
         host: hostInventory,
       },
     });
+    expect(JSON.stringify(listed)).not.toContain("lumeRefused");
     const opened = yield* server.callTool({
       name: "device_open",
       arguments: { virtualMachine: "native-tile", reuseIdentity: "a".repeat(64) },
@@ -498,6 +500,8 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
           Effect.sync(() => void calls.push(`remove ${name} for ${options?.forThread}`)),
         list: Effect.succeed({
           ...vmState,
+          lumeRefused: true,
+          operations: [{ name: "new-mac", status: "failed", error: "Refused.", lumeRefused: true }],
           sessions: [
             ...vmState.sessions,
             { name: "native-tile", threadId: ThreadId.make("parent") },

@@ -14589,6 +14589,7 @@
   "a7c449875a6b6cfb": "Reintento",
   "c32a91cc31751eeb": "Reiniciado para redirigir",
   "512b9b5604508e81": "Recuperación del proveedor",
+  "79acb956031aac50": "Lume rechazó la solicitud de Cua, así que CCode no puede iniciar ni crear VM de macOS. Las versiones más recientes de Lume necesitan un token de inicio de sesión que las versiones anteriores de Cua Spaces no envían. Actualiza Cua Spaces en el ordenador que ejecuta las VM, lo que puede solucionarlo, y vuelve a intentarlo. Es posible que algunas VM copiadas o adoptadas sigan sin iniciarse después de la actualización.",
   "3c22944378fea57c": "Turnos de las últimas 24 horas",
   "7c566d9063cccacc": ["Turnos de las últimas 24 horas · ", ["environment"]],
   "14d8e8ca5150c1f1": "Agrupar turnos por",

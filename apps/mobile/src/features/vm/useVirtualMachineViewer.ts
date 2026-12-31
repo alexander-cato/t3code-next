@@ -1,8 +1,12 @@
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+import {
+  isLumeRefusedError,
+  LUME_REFUSED_MESSAGE,
+} from "@t3tools/client-runtime/state/virtual-machines-copy";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { VirtualMachineViewer } from "@t3tools/contracts/virtualMachine";
 import * as Cause from "effect/Cause";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
 
 /** Holds the viewer lease for one VM: opens it for the thread, expires it, and reopens on request. */
@@ -28,6 +32,7 @@ export function useVirtualMachineViewer(
   },
 ) {
   const gt = useGT();
+  const m = useMessages();
   const { onResume } = device;
   const [attempt, setAttempt] = useState(0);
   const [viewer, setViewer] = useState<{ viewerPath: string; expiresAt: number } | null>(null);
@@ -52,8 +57,10 @@ export function useVirtualMachineViewer(
         })
         .then((result) => {
           if (!isCurrent()) return;
-          if (result._tag === "Failure") setError(String(Cause.squash(result.cause)));
-          else
+          if (result._tag === "Failure") {
+            const failure = Cause.squash(result.cause);
+            setError(isLumeRefusedError(failure) ? m(LUME_REFUSED_MESSAGE) : String(failure));
+          } else
             setViewer({
               viewerPath: result.value.viewerPath,
               expiresAt: Date.now() + result.value.expiresInMs,

@@ -36,6 +36,17 @@ it("lists the thread's open VM, then the VMs it can start, skipping ones still b
     threadDevicesMenuItems({
       threadId,
       devices: null,
+      virtualMachines: { ...virtualMachines, lumeRefused: true },
+      canOpenVirtualMachines: true,
+    }).at(-1),
+  ).toMatchObject({
+    subtitle: "Lume refused Cua's request. Updating Cua Spaces may fix it.",
+    disabled: false,
+  });
+  expect(
+    threadDevicesMenuItems({
+      threadId,
+      devices: null,
       virtualMachines: { ...virtualMachines, enabled: false },
       canOpenVirtualMachines: true,
     }),

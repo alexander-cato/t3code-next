@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+import { LUME_REFUSED_MESSAGE } from "@t3tools/client-runtime/state/virtual-machines-copy";
 import {
   VIRTUAL_MACHINE_RETENTION_DAYS,
   TEMPORARY_VM_HOURS,
@@ -65,9 +66,10 @@ import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "~/componen
 import { formatBytes } from "~/lib/formatBytes";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
+import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import {
+  formatVirtualMachineError,
   virtualMachineEnvironment as vm,
   useVirtualMachinesSupported,
 } from "~/state/virtualMachines";
@@ -263,7 +265,7 @@ export function VirtualMachineSetup({ environmentId }: { readonly environmentId:
         ? {
             ...started,
             checking: false,
-            error: result._tag === "Failure" ? formatEnvironmentQueryError(result.cause, m) : null,
+            error: result._tag === "Failure" ? formatVirtualMachineError(result.cause, m) : null,
           }
         : current,
     );
@@ -279,7 +281,8 @@ export function VirtualMachineSetup({ environmentId }: { readonly environmentId:
   const state = query.data;
   if (!supported || !state) return null;
   const creating = state.operations.some((operation) => operation.status === "creating");
-  const ready = state.enabled && state.available;
+  const lumeRefused = state.enabled && state.available && state.lumeRefused === true;
+  const ready = state.enabled && state.available && !lumeRefused;
   return (
     <section className="space-y-3 text-sm">
       <h3 className="font-medium">
@@ -316,20 +319,22 @@ export function VirtualMachineSetup({ environmentId }: { readonly environmentId:
             setError(null);
             void configure({ environmentId, input: { enabled: Boolean(enabled) } })
               .then((result) => {
-                if (result._tag === "Failure")
-                  setError(formatEnvironmentQueryError(result.cause, m));
+                if (result._tag === "Failure") setError(formatVirtualMachineError(result.cause, m));
               })
               .finally(() => setPending(false));
           }}
         />
       </div>
       {!checking && state.unavailableReason && <LumeSetupGuide reason={state.unavailableReason} />}
+      {!checking && lumeRefused && (
+        <p className="text-xs text-muted-foreground">{m(LUME_REFUSED_MESSAGE)}</p>
+      )}
       {failure && (
         <p role="alert" className="text-xs text-destructive">
           {failure}
         </p>
       )}
-      {!checking && (failure || (state.enabled && !state.available)) && (
+      {!checking && (failure || (state.enabled && !ready)) && (
         <Button variant="outline" size="sm" onClick={() => void discover()}>
           <T>Retry VM discovery</T>
         </Button>
@@ -374,8 +379,11 @@ export function VirtualMachineDeviceSection(props: {
   const [inventoryAction, setInventoryAction] = useState<InventoryAction | null>(null);
   const [deleteName, setDeleteName] = useState<string | null>(null);
   const [adoptName, setAdoptName] = useState<string | null>(null);
-  const failure = error ?? props.discoveryError;
   if (!supported || !state) return null;
+  const lumeRefusedMessage = m(LUME_REFUSED_MESSAGE);
+  // A refusal ends when Lume accepts Cua again, not when its error is dismissed.
+  const currentError = error === lumeRefusedMessage && !state.lumeRefused ? null : error;
+  const failure = currentError ?? props.discoveryError;
 
   const nameError =
     name.length > 0 && !isValidName(name)
@@ -393,7 +401,7 @@ export function VirtualMachineDeviceSection(props: {
     setError(null);
     const result = await command();
     setBusy(null);
-    if (result._tag === "Failure") setError(formatEnvironmentQueryError(result.cause, m));
+    if (result._tag === "Failure") setError(formatVirtualMachineError(result.cause, m));
     return result._tag === "Success";
   };
   const openMachine = (machineName: string, reuseIdentity?: string) => {
@@ -482,7 +490,7 @@ export function VirtualMachineDeviceSection(props: {
       const failure = Cause.squash(result.cause);
       if (isVirtualMachineError(failure) && failure.reusable) {
         setDraft({ ...draft, reusable: failure.reusable });
-      } else setError(formatEnvironmentQueryError(result.cause, m));
+      } else setError(formatVirtualMachineError(result.cause, m));
       return;
     }
     setAttemptedSources((current) => ({ ...current, [name]: draft }));
@@ -621,11 +629,20 @@ export function VirtualMachineDeviceSection(props: {
           </Button>
         )}
       </div>
+      {state.enabled && state.available && state.lumeRefused && failure !== lumeRefusedMessage && (
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-md border border-border/60 px-3 py-2 text-xs text-foreground"
+        >
+          <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
+          <p className="min-w-0 flex-1">{lumeRefusedMessage}</p>
+        </div>
+      )}
       {failure && (
         <div role="alert" className="flex items-start gap-2 text-xs text-destructive">
           <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
           <p className="min-w-0 flex-1 whitespace-pre-wrap break-words">{failure}</p>
-          {error && (
+          {currentError && (
             <Button
               size="icon-xs"
               variant="ghost"
@@ -718,7 +735,9 @@ export function VirtualMachineDeviceSection(props: {
                         : copying
                           ? gt`Copying the source VM…`
                           : gt`Downloading and preparing macOS…`
-                      : operation.error}
+                      : operation.lumeRefused
+                        ? lumeRefusedMessage
+                        : operation.error}
                   </p>
                   {operation.status === "creating" && !copying && (
                     <div
@@ -1232,9 +1251,9 @@ export function VirtualMachineDeviceSection(props: {
                     </T>
                   </p>
                 )}
-                {error && (
+                {currentError && (
                   <p role="alert" className="text-xs text-destructive">
-                    {error}
+                    {currentError}
                   </p>
                 )}
               </div>
