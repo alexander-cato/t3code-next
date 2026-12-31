@@ -15639,5 +15639,8 @@
   "aa151eecad58577e": "Tura zakończona",
   "52867e9b23ef5fc4": "Ten serwer pokazuje tylko pracę dostępną na tym urządzeniu. Zaktualizuj serwer, aby zobaczyć całą pracę.",
   "b993df744621f519": ["Nic się nie dzieje w: ", ["projects"]],
-  "1063d9792060851b": [["count"], " oczekuje: ", ["reasons"]]
+  "1063d9792060851b": [["count"], " oczekuje: ", ["reasons"]],
+  "22db975cdbc134e0": "Zostanie wysłana, gdy ta tura się rozpocznie. Jeśli tura się zawiesiła, zatrzymaj ją, a potem wybierz „Wyślij teraz”.",
+  "1c2d1169591cd2f7": "Zostanie wysłana, gdy ta tura się rozpocznie.",
+  "819f1ef6326bd5a5": "Nadal wstrzymana."
 }

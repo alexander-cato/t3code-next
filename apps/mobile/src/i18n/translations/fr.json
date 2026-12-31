@@ -9206,5 +9206,8 @@
   "31c607186d32634e": "Autres résultats",
   "e622ef8b278a3af0": "Rechercher dans tout le travail terminé",
   "aa151eecad58577e": "Tour terminé",
-  "1c57740a33049061": "Travail terminé et historique"
+  "1c57740a33049061": "Travail terminé et historique",
+  "22db975cdbc134e0": "Sera envoyé au démarrage de ce tour. S’il est bloqué, arrêtez le tour, puis choisissez « Envoyer maintenant ».",
+  "1c2d1169591cd2f7": "Sera envoyé au démarrage de ce tour.",
+  "819f1ef6326bd5a5": "Toujours en pause."
 }

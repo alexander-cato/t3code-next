@@ -14465,5 +14465,8 @@
   "aa151eecad58577e": "Omgången avslutad",
   "52867e9b23ef5fc4": "Den här servern visar bara arbete som är tillgängligt på den här enheten. Uppdatera servern för att se allt arbete.",
   "b993df744621f519": ["Inget på gång i ", ["projects"]],
-  "1063d9792060851b": [["count"], " väntar: ", ["reasons"]]
+  "1063d9792060851b": [["count"], " väntar: ", ["reasons"]],
+  "22db975cdbc134e0": "Skickas när den här omgången startar. Om den har fastnat stoppar du omgången och väljer sedan Skicka nu.",
+  "1c2d1169591cd2f7": "Skickas när den här omgången startar.",
+  "819f1ef6326bd5a5": "Fortfarande pausat."
 }

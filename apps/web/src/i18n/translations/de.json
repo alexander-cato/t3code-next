@@ -15011,5 +15011,8 @@
   "aa151eecad58577e": "Runde beendet",
   "52867e9b23ef5fc4": "Dieser Server zeigt nur Arbeit, die auf diesem Gerät verfügbar ist. Aktualisiere den Server, um alles zu sehen.",
   "b993df744621f519": ["Keine Bewegung in ", ["projects"]],
-  "1063d9792060851b": [["count"], " warten: ", ["reasons"]]
+  "1063d9792060851b": [["count"], " warten: ", ["reasons"]],
+  "22db975cdbc134e0": "Wird gesendet, sobald diese Runde startet. Falls sie hängt, stoppe die Runde und wähle dann „Jetzt senden“.",
+  "1c2d1169591cd2f7": "Wird gesendet, sobald diese Runde startet.",
+  "819f1ef6326bd5a5": "Noch pausiert."
 }

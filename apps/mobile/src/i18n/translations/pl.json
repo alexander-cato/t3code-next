@@ -9869,5 +9869,8 @@
   "31c607186d32634e": "Inne wyniki",
   "e622ef8b278a3af0": "Przeszukaj całą zakończoną pracę",
   "aa151eecad58577e": "Tura zakończona",
-  "1c57740a33049061": "Zakończona praca i historia"
+  "1c57740a33049061": "Zakończona praca i historia",
+  "22db975cdbc134e0": "Zostanie wysłana, gdy ta tura się rozpocznie. Jeśli tura się zawiesiła, zatrzymaj ją, a potem wybierz „Wyślij teraz”.",
+  "1c2d1169591cd2f7": "Zostanie wysłana, gdy ta tura się rozpocznie.",
+  "819f1ef6326bd5a5": "Nadal wstrzymana."
 }
