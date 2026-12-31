@@ -9192,5 +9192,8 @@
   "31c607186d32634e": "Otros resultados",
   "e622ef8b278a3af0": "Buscar en todo el trabajo finalizado",
   "aa151eecad58577e": "Turno finalizado",
-  "1c57740a33049061": "Trabajo terminado e historial"
+  "1c57740a33049061": "Trabajo terminado e historial",
+  "22db975cdbc134e0": "Se enviará cuando empiece este turno. Si se ha atascado, detén el turno y elige «Enviar ahora».",
+  "1c2d1169591cd2f7": "Se enviará cuando empiece este turno.",
+  "819f1ef6326bd5a5": "Sigue en pausa."
 }

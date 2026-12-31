@@ -8941,5 +8941,8 @@
   "31c607186d32634e": "Andra utfall",
   "e622ef8b278a3af0": "Sök i allt avslutat arbete",
   "aa151eecad58577e": "Omgången avslutad",
-  "1c57740a33049061": "Avslutat arbete och historik"
+  "1c57740a33049061": "Avslutat arbete och historik",
+  "22db975cdbc134e0": "Skickas när den här omgången startar. Om den har fastnat stoppar du omgången och väljer sedan Skicka nu.",
+  "1c2d1169591cd2f7": "Skickas när den här omgången startar.",
+  "819f1ef6326bd5a5": "Fortfarande pausat."
 }
