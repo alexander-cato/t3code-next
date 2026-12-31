@@ -3320,7 +3320,7 @@ it.effect("runs Global's tasks as ordinary chats and returns each outcome to it 
       yield* sweepThrough("1 minute");
       const ended = yield* Queue.take(reports);
       expect(ended.text).toContain("words are withheld here because its access differs");
-      expect(ended.text).toContain("t3-thread://v1/thread%3Acat");
+      expect(ended.text).toContain("t3-thread://v1/thread:cat");
       expect(ended.text).not.toContain("Do this next");
       expect(yield* Queue.size(reports)).toBe(0);
       yield* service.updateTask(global, cat, {
