@@ -356,6 +356,7 @@
     "./state/jsDebugger": "./src/state/jsDebugger.ts",
     "./state/thread-notes": "./src/state/threadNotes.ts",
     "./state/designs": "./src/state/designs.ts",
+    "./state/sandbox-jobs": "./src/state/sandboxJobs.ts",
     "./state/todos": "./src/state/todos.ts",
     "./state/inbox-buckets": "./src/state/inboxBuckets.ts",
     "./state/delegated-worker-attention": "./src/state/delegatedWorkerAttention.ts",

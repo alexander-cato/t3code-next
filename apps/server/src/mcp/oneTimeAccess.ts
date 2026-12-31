@@ -69,6 +69,7 @@ const QUESTIONS = {
   "project-update": "change a project's settings",
   "project-delete": "delete a project",
   "project-clone": "clone a repository",
+  "sandbox-run": "run a job in a CCloud sandbox",
   "preferences-update": "change this environment's preferences",
   "theme-set": "change the app theme",
   "scheduled-task-run": "run a scheduled task now",

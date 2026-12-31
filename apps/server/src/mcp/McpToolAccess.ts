@@ -209,6 +209,44 @@ export const actsAsCaller = <P, A, E, R>(
   );
 
 /**
+ * As `actsAsCaller`, for a call some of whose inputs need a person first. `needs` returns what to
+ * show them, or nothing when the call may run as it is.
+ */
+export const actsAsCallerOnceAllowed = <P extends object, A, E, R, E2, R2>(
+  needs: (
+    params: P,
+    caller: Caller,
+  ) => Effect.Effect<OneTimeAccess.AccessDescription | undefined, E2, R2>,
+  handle: (params: P, caller: Caller, allowed: boolean) => Effect.Effect<A, E, R>,
+) =>
+  declare(
+    (params: P) =>
+      requireThreadCaller.pipe(
+        Effect.andThen(
+          OneTimeAccess.once(
+            params,
+            Effect.gen(function* () {
+              const caller = yield* writingCaller;
+              const described = yield* needs(params, caller);
+              if (described === undefined) return { allowed: handle(params, caller, false) };
+              return {
+                refusal: new OrchestratorMcpFailure({
+                  code: "capability_denied",
+                  message: `This needs the user's permission: ${described.values.map(({ field, value }) => `${field} ${value}`).join("; ")}. Nothing has run.`,
+                }),
+                caller,
+                reach: caller.limits.runtimeMode,
+                describe: Effect.succeed(described),
+                approved: () => handle(params, caller, true),
+              };
+            }),
+          ),
+        ),
+      ),
+    undefined,
+  );
+
+/**
  * Changes something that belongs to no thread, such as a pending upload or a
  * scheduled task. Work a linked environment started may not: none of it
  * carries the link's origin, so none of it is that link's.

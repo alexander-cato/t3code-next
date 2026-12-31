@@ -114,6 +114,11 @@ import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
+import * as SandboxApiHttp from "../sandbox/SandboxApiHttp.ts";
+import * as SandboxConnections from "../sandbox/SandboxConnections.ts";
+import * as SandboxJobs from "../sandbox/SandboxJobs.ts";
+import * as SandboxPreviews from "../sandbox/SandboxPreviews.ts";
+import * as SandboxSource from "../sandbox/SandboxSource.ts";
 import * as Todos from "../todos/Todos.ts";
 import * as SkillLibrary from "./SkillLibrary.ts";
 import budget from "./agentContextBudget.json" with { type: "json" };
@@ -319,6 +324,17 @@ const layerPeersAndHandoff = Layer.mergeAll(
 
 const layerForkToolServices = Layer.mergeAll(
   Designs.layer,
+  SandboxJobs.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        SandboxApiHttp.layer,
+        SandboxConnections.layer,
+        SandboxPreviews.layer,
+        SandboxSource.layer,
+        T3ProjectFileLoader.layer,
+      ),
+    ),
+  ),
   Todos.layer,
   SkillLibrary.layer,
   VirtualMachineService.layer,

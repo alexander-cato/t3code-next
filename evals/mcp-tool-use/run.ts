@@ -119,6 +119,7 @@ import {
   PullRequestsToolkit,
   UNLINKED_PULL_REQUEST_NEXT,
 } from "../../apps/server/src/mcp/toolkits/pullRequests/tools.ts";
+import { SandboxToolkit } from "../../apps/server/src/mcp/toolkits/sandbox/tools.ts";
 import { ThemeToolkit } from "../../apps/server/src/mcp/toolkits/theme/tools.ts";
 import { TodosToolkit } from "../../apps/server/src/mcp/toolkits/todos/tools.ts";
 import { HomeWidgetToolkit } from "../../apps/server/src/mcp/toolkits/homeWidgets/tools.ts";
@@ -627,6 +628,7 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   EnvironmentToolkit,
   ThemeToolkit,
   TodosToolkit,
+  SandboxToolkit,
   HomeWidgetToolkit,
   FeedbackToolkit,
   PreviewControlsToolkit,

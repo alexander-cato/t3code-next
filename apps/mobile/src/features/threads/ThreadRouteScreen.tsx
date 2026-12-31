@@ -19,6 +19,7 @@ import {
   backgroundWorkRefusedRunId,
   isBackgroundWorkRefusal,
 } from "@t3tools/client-runtime/state/thread-execution";
+import { isActiveSandboxJob } from "@t3tools/client-runtime/state/sandbox-jobs";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import {
@@ -121,6 +122,7 @@ import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTask
 import { GitOverviewSheet } from "./git/GitOverviewSheet";
 import { ThreadAgentsSheet, useThreadHasSubagents } from "./ThreadAgentsSheet";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
+import { useThreadSandboxJobs } from "../../state/sandboxJobs";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
 import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-state";
@@ -1659,14 +1661,21 @@ function ThreadRouteContent(
   // Work waiting on the user always shows its own line; the toggle is for the rest.
   const canShowBackground = canShowActivity && tasks.some((task) => task.needsUserAction !== true);
   const canShowSideChats = canShowActivity && sideChats.length > pendingSideChats.length;
+  const sandboxJobs = useThreadSandboxJobs(selectedThreadDetailRef);
+  const activeSandboxJobs = sandboxJobs.filter(isActiveSandboxJob);
+  const canShowSandboxJobs = canShowActivity && sandboxJobs.length > activeSandboxJobs.length;
   const [activity, setActivity] = useState<{
     thread: string | null;
-    kind: "side-chats" | "background";
+    kind: "side-chats" | "background" | "sandbox-jobs";
   } | null>(null);
   if (
     activity &&
     (activity.thread !== routeThreadIdentity ||
-      (activity.kind === "side-chats" ? !canShowSideChats : !canShowBackground))
+      !{
+        "side-chats": canShowSideChats,
+        background: canShowBackground,
+        "sandbox-jobs": canShowSandboxJobs,
+      }[activity.kind])
   ) {
     setActivity(null);
   }
@@ -1683,7 +1692,7 @@ function ThreadRouteContent(
     if (refusal !== null) setActivity({ thread: routeThreadIdentity, kind: "background" });
   }
   const hideActivity = () => setActivity(null);
-  const toggleActivity = (kind: "side-chats" | "background") =>
+  const toggleActivity = (kind: "side-chats" | "background" | "sandbox-jobs") =>
     setActivity((current) =>
       current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
     );
@@ -1711,6 +1720,15 @@ function ThreadRouteContent(
       icon: "bubble.left.and.bubble.right",
       selected: activity?.kind === "side-chats",
       onPress: () => toggleActivity("side-chats"),
+    });
+  }
+  if (canShowSandboxJobs) {
+    activityItems.push({
+      id: "thread-sandbox-jobs",
+      title: m(msg("CCloud jobs")),
+      icon: "cloud",
+      selected: activity?.kind === "sandbox-jobs",
+      onPress: () => toggleActivity("sandbox-jobs"),
     });
   }
   if (canShowBackground) {
@@ -1810,6 +1828,8 @@ function ThreadRouteContent(
         selectedThreadDetailRef={selectedThreadDetailRef}
         sideChats={activity?.kind === "side-chats" ? sideChats : pendingSideChats}
         onCloseSideChats={activity?.kind === "side-chats" ? hideActivity : undefined}
+        sandboxJobs={activity?.kind === "sandbox-jobs" ? sandboxJobs : activeSandboxJobs}
+        onCloseSandboxJobs={activity?.kind === "sandbox-jobs" ? hideActivity : undefined}
         onCloseBackground={activity?.kind === "background" ? hideActivity : undefined}
         onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
         contentPresentation={contentPresentation}

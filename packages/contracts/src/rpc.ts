@@ -578,6 +578,18 @@ import {
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
 import {
+  SandboxFileInput,
+  SandboxJob,
+  SandboxJobInput,
+  SandboxJobList,
+  SandboxJobsError,
+  SandboxJobsSubscribeInput,
+  SandboxLogInput,
+  SandboxLogPage,
+  SandboxOpenedFile,
+  SandboxOpenedPreview,
+} from "./sandboxJobs.ts";
+import {
   TodoCreateInput,
   TodoDeleteInput,
   TodoDeleteResult,
@@ -901,6 +913,13 @@ export const WS_METHODS = {
   dailyRecapsSubscribe: "dailyRecaps.subscribe",
   dailyRecapsSave: "dailyRecaps.save",
   dailyRecapsDelete: "dailyRecaps.delete",
+  sandboxJobsSubscribe: "sandboxJobs.subscribe",
+  sandboxJobsFollow: "sandboxJobs.follow",
+  sandboxJobsFollowLog: "sandboxJobs.followLog",
+  sandboxJobsCancel: "sandboxJobs.cancel",
+  sandboxJobsOpenFile: "sandboxJobs.openFile",
+  sandboxJobsOpenPreview: "sandboxJobs.openPreview",
+  sandboxJobsClosePreview: "sandboxJobs.closePreview",
   todosSubscribe: "todos.subscribe",
   todosGet: "todos.get",
   todosStartChat: "todos.startChat",
@@ -3218,6 +3237,46 @@ const WsDesignsDeleteRpc = Rpc.make(WS_METHODS.designsDelete, {
   error: DesignRpcError,
 });
 
+const SandboxJobsRpcError = Schema.Union([SandboxJobsError, EnvironmentAuthorizationError]);
+const WsSandboxJobsSubscribeRpc = Rpc.make(WS_METHODS.sandboxJobsSubscribe, {
+  payload: SandboxJobsSubscribeInput,
+  success: SandboxJobList,
+  error: SandboxJobsRpcError,
+  stream: true,
+});
+const WsSandboxJobsFollowRpc = Rpc.make(WS_METHODS.sandboxJobsFollow, {
+  payload: SandboxJobInput,
+  success: SandboxJob,
+  error: SandboxJobsRpcError,
+  stream: true,
+});
+const WsSandboxJobsFollowLogRpc = Rpc.make(WS_METHODS.sandboxJobsFollowLog, {
+  payload: SandboxLogInput,
+  success: SandboxLogPage,
+  error: SandboxJobsRpcError,
+  stream: true,
+});
+const WsSandboxJobsCancelRpc = Rpc.make(WS_METHODS.sandboxJobsCancel, {
+  payload: SandboxJobInput,
+  success: SandboxJob,
+  error: SandboxJobsRpcError,
+});
+const WsSandboxJobsOpenFileRpc = Rpc.make(WS_METHODS.sandboxJobsOpenFile, {
+  payload: SandboxFileInput,
+  success: SandboxOpenedFile,
+  error: SandboxJobsRpcError,
+});
+const WsSandboxJobsOpenPreviewRpc = Rpc.make(WS_METHODS.sandboxJobsOpenPreview, {
+  payload: SandboxJobInput,
+  success: SandboxOpenedPreview,
+  error: SandboxJobsRpcError,
+});
+const WsSandboxJobsClosePreviewRpc = Rpc.make(WS_METHODS.sandboxJobsClosePreview, {
+  payload: SandboxJobInput,
+  success: SandboxJob,
+  error: SandboxJobsRpcError,
+});
+
 const TodosRpcError = Schema.Union([TodosError, EnvironmentAuthorizationError]);
 const WsTodosSubscribeRpc = Rpc.make(WS_METHODS.todosSubscribe, {
   payload: TodosSubscribeInput,
@@ -3510,6 +3569,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsDailyRecapsSubscribeRpc,
   WsDailyRecapsSaveRpc,
   WsDailyRecapsDeleteRpc,
+  WsSandboxJobsSubscribeRpc,
+  WsSandboxJobsFollowRpc,
+  WsSandboxJobsFollowLogRpc,
+  WsSandboxJobsCancelRpc,
+  WsSandboxJobsOpenFileRpc,
+  WsSandboxJobsOpenPreviewRpc,
+  WsSandboxJobsClosePreviewRpc,
   WsTodosSubscribeRpc,
   WsTodosGetRpc,
   WsTodosStartChatRpc,

@@ -395,6 +395,7 @@ const ACCESS_REQUEST_QUESTIONS: Readonly<Record<string, string>> = {
   "project-update": msg("Change project settings?"),
   "project-delete": msg("Delete this project?"),
   "project-clone": msg("Clone a repository?"),
+  "sandbox-run": msg("Run a job in a CCloud sandbox?"),
   "preferences-update": msg("Change this environment's preferences?"),
   "theme-set": msg("Change the app theme?"),
   "scheduled-task-run": msg("Run this scheduled task now?"),
@@ -437,6 +438,18 @@ const ACCESS_REQUEST_FIELDS: Readonly<Record<string, string | Msg>> = {
   prompt: msg({ context: "noun, instructions for an agent" })`Prompt`,
   gateScript: msg("Check script"),
   "modelSelection.model": msg({ context: "noun, an AI model" })`Model`,
+  command: msg({ context: "noun, a shell command" })`Command`,
+  template: msg({ context: "noun, the kind of sandbox a job runs in" })`Template`,
+  image: msg("Container image"),
+  cpus: msg("CPUs"),
+  memoryMiB: msg("Memory (MiB)"),
+  diskMiB: msg("Disk space (MiB)"),
+  runMinutes: msg("Run time (minutes)"),
+  include: msg("New files to send"),
+  leaveOut: msg("Files to leave out"),
+  outputs: msg("Files to bring back"),
+  previewPort: msg("Preview port"),
+  history: msg("Compares with the main branch"),
 };
 
 const ACCESS_MODES: Readonly<Record<string, string | Msg>> = {
@@ -557,6 +570,7 @@ function accessRowKind(setting: string) {
     case "gateScript":
     case "outputSchema":
     case "tool":
+    case "command":
     case "modelSelection.model":
       return "code";
     default:
