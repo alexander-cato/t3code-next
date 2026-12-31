@@ -7,6 +7,7 @@ import {
 import {
   deriveThreadQueueWorkflowState,
   queuedRunMoves,
+  type QueuedThreadRun,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   assistantCitationsToPlainText,
@@ -163,12 +164,17 @@ export function QueuedRunsControl({
     AuthOrchestrationOperateScope,
   );
   const activeRun = workflow?.activeRun ?? null;
-  const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
+  const canSendRun = ({
+    startsOwnTurn,
+    stopBlocksPromotion,
+    waitsForTurnStart,
+  }: Pick<QueuedThreadRun, "startsOwnTurn" | "stopBlocksPromotion" | "waitsForTurnStart">) =>
     canOperate &&
     !props.workspaceMissing &&
     (workflow?.canSendNow === true ||
       (workflow?.canPromoteToSteer === true &&
         !stopBlocksPromotion &&
+        !waitsForTurnStart &&
         (!startsOwnTurn || workflow.promoteSkipsCompaction === true)));
   const queuedImageUrlById = new Map(
     queuedImageAttachmentUrls.flatMap((url, index) => {
@@ -187,6 +193,8 @@ export function QueuedRunsControl({
       messageId: run.userMessageId,
       startsOwnTurn: queued[serverIndex]!.startsOwnTurn,
       stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
+      waitsForTurnStart: queued[serverIndex]!.waitsForTurnStart,
+      sendNotice: queued[serverIndex]!.sendNotice,
       serverIndex,
       text,
       editable:
@@ -213,6 +221,8 @@ export function QueuedRunsControl({
       messageId: null,
       startsOwnTurn: false,
       stopBlocksPromotion: false,
+      waitsForTurnStart: false,
+      sendNotice: undefined,
       serverIndex: null,
       text: message.text,
       editable: true,
@@ -229,7 +239,7 @@ export function QueuedRunsControl({
       !entry ||
       props.editingRunId === queuedRunId ||
       !mayMutate() ||
-      !canSendRun(entry.startsOwnTurn, entry.stopBlocksPromotion) ||
+      !canSendRun(entry) ||
       steerInFlightRef.current
     )
       return;
@@ -267,11 +277,7 @@ export function QueuedRunsControl({
       if (!next) return optimisticQueued.length > 0;
       // Keep the chord whenever a queued head exists, even if blocked or being edited,
       // so it cannot fall through to submit the composer draft or insert a line break.
-      if (
-        !mayMutate() ||
-        next.run.id === props.editingRunId ||
-        !canSendRun(next.startsOwnTurn, next.stopBlocksPromotion)
-      ) {
+      if (!mayMutate() || next.run.id === props.editingRunId || !canSendRun(next)) {
         return true;
       }
       if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
@@ -501,7 +507,7 @@ export function QueuedRunsControl({
                     )}
                   </span>
                 ) : null}
-                {canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) && !isEditing ? (
+                {canSendRun(item) && !isEditing ? (
                   <>
                     <SharedTooltipTrigger
                       render={<span className="flex shrink-0" />}
@@ -623,6 +629,11 @@ export function QueuedRunsControl({
                   </>
                 )}
               </QueuedMessage>
+              {item.sendNotice && !isEditing ? (
+                <p role="status" className="px-2 text-xs text-muted-foreground">
+                  {messages(item.sendNotice)}
+                </p>
+              ) : null}
             </li>
           );
         })}

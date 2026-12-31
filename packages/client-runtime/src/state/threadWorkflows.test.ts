@@ -348,6 +348,84 @@ describe("thread workflows", () => {
     ).toEqual([["queued", blocked]]);
   });
 
+  const stopAdvice =
+    "Sends when this turn starts. If it's stuck, stop the turn, then choose Send now.";
+  const newWorktree = { startedAt: null, workspacePreparation: { type: "worktree" } };
+  it.each([
+    { name: "the turn has not started", waits: true, notice: stopAdvice },
+    {
+      name: "the provider turn is pending",
+      active: { status: "running" },
+      providerTurn: "pending",
+      waits: true,
+      notice: stopAdvice,
+    },
+    {
+      name: "the turn's worktree is being created",
+      active: { status: "preparing", ...newWorktree },
+      waits: true,
+      notice: "Sends when this turn starts.",
+    },
+    {
+      name: "the turn's worktree exists",
+      active: { status: "preparing", ...newWorktree },
+      worktreePath: "/worktree",
+      waits: true,
+      notice: stopAdvice,
+    },
+    {
+      name: "the server kept the message on hold",
+      queueHeld: true,
+      waits: false,
+      notice: "Still paused.",
+    },
+    { name: "Stop was requested", stopped: true, waits: false },
+    {
+      name: "the provider turn started",
+      active: { status: "running" },
+      providerTurn: "running",
+      waits: false,
+    },
+    { name: "the turn ended", active: { status: "cancelled" }, waits: false },
+  ])("explains Send now when $name", (row) => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: {
+        id: "thread",
+        activeProviderThreadId: null,
+        worktreePath: row.worktreePath ?? null,
+      },
+      turnItems: row.stopped ? [{ runId: "active", type: "run_interrupt_request" }] : [],
+      runs: [
+        { id: "active", status: "starting", activeAttemptId: "attempt", ordinal: 1, ...row.active },
+        {
+          id: "sent",
+          status: "queued",
+          userMessageId: "a",
+          ordinal: 2,
+          queueHeld: row.queueHeld,
+          steerWhenReadyRunId: "active",
+        },
+        { id: "queued", status: "queued", userMessageId: "b", ordinal: 3 },
+      ],
+      messages: [
+        { id: "a", text: "A", attachments: [] },
+        { id: "b", text: "B", attachments: [] },
+      ],
+      providerThreads: [],
+      providerTurns: row.providerTurn
+        ? [{ runAttemptId: "attempt", status: row.providerTurn }]
+        : [],
+      providerSessions: [],
+    } as never);
+
+    expect(state.queuedRuns.map((queued) => [queued.waitsForTurnStart, queued.sendNotice])).toEqual(
+      [
+        [row.waits, row.notice],
+        [false, undefined],
+      ],
+    );
+  });
+
   it("marks queued runs that must start their own turn", () => {
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: null },

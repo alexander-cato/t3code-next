@@ -202,11 +202,11 @@ it("does not re-render while assistant text streams into the thread", async () =
   expect(renders).toBeGreaterThan(settled);
 });
 
-it("keeps the send shortcut without sending while editing the first queued message", async () => {
+it("keeps the send shortcut without sending while the first queued message is edited or waiting", async () => {
   setup();
   const firstRunId = RunId.make("run:first");
   const secondRunId = RunId.make("run:second");
-  state.workflow = {
+  const workflow = {
     activeRun: { id: "run:active" },
     canPromoteToSteer: true,
     queuedRuns: [
@@ -224,6 +224,7 @@ it("keeps the send shortcut without sending while editing the first queued messa
       },
     ],
   };
+  state.workflow = workflow;
   const ref = createRef<QueuedRunsControlHandle>();
   await using screen = await renderQueue({ ref, editingRunId: firstRunId });
 
@@ -231,6 +232,15 @@ it("keeps the send shortcut without sending while editing the first queued messa
   expect(ref.current?.steerNext(false)).toBe(true);
   expect(state.commandCalls).toBe(0);
 
+  const [first, second] = workflow.queuedRuns;
+  state.workflow = { ...workflow, queuedRuns: [{ ...first, waitsForTurnStart: true }, second] };
+  await screen.rerender(<QueuedRunsControl {...baseProps} ref={ref} />);
+  await act(async () => {
+    expect(ref.current?.steerNext(false)).toBe(true);
+  });
+  expect(state.commandCalls).toBe(0);
+
+  state.workflow = workflow;
   await screen.rerender(<QueuedRunsControl {...baseProps} ref={ref} editingRunId={secondRunId} />);
   await act(async () => {
     expect(ref.current?.steerNext(false)).toBe(true);
