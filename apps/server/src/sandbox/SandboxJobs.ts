@@ -29,12 +29,15 @@ import {
   isFinalSandboxState,
   SANDBOX_JOBS_LISTED,
   SANDBOX_LOG_PAGE_MAX_BYTES,
+  SANDBOX_OUTPUTS_MAX,
+  SANDBOX_PATHS_MAX,
   type SandboxFileInput,
   SandboxJob,
   SandboxJobId,
   type SandboxJobList,
   SandboxJobsError,
   type SandboxJobState,
+  type SandboxJobSummary,
   type SandboxLimits,
   type SandboxLogInput,
   type SandboxLogPage,
@@ -54,7 +57,7 @@ import * as SandboxSource from "./SandboxSource.ts";
 
 /** CCloud keeps a finished job for 7 days; after that, asking again cannot find a result. */
 const GIVE_UP_AFTER = Duration.days(8);
-/** How long an unreachable CCloud is retried before a submission counts as unconfirmed. */
+/** How long a job is offered to CCloud. After that its files are too old to start on. */
 const SUBMIT_FOR = Duration.hours(24);
 const KEEP_RECORDS = Duration.days(30);
 const BUDGET_WINDOW = Duration.hours(24);
@@ -63,9 +66,15 @@ const POLL_LATER = Duration.seconds(10);
 const POLL_LATER_AFTER = Duration.minutes(5);
 /** Clean-up can need a person at CCloud, and nobody waits for it here. */
 const CLOSE_OUT_AT_MOST = Duration.minutes(15);
+/** A submit whose connection dropped can still be accepted once CCloud has checked its files. */
+const LATE_ACCEPT = Duration.minutes(1);
 const POLL_UNREACHABLE = Duration.seconds(60);
 /** One upload request, which is also how much of the checkout is in memory at once. */
 const UPLOAD_BYTES = 32 * 1024 * 1024;
+/** How soon a restored chat gets the result that waited for it. */
+const ARCHIVED_POLL = Duration.minutes(1);
+/** Rounds of the same files before CCloud counts as not keeping them. */
+const UPLOAD_ROUNDS = 3;
 const LOG_POLL = Duration.seconds(1);
 
 const storageBackoff = Schedule.exponential(Duration.seconds(2)).pipe(
@@ -78,10 +87,10 @@ const Submission = Schema.Struct({
   topLevel: Schema.String,
   key: Schema.String,
   command: Schema.String,
+  dir: Schema.String,
   template: Schema.String,
   image: Schema.NullOr(Schema.String),
   limits: SandboxJob.fields.limits,
-  network: Schema.Array(Schema.String),
   outputs: Schema.Array(Schema.String),
   previewPort: Schema.NullOr(Schema.Number),
   install: Schema.Boolean,
@@ -147,7 +156,7 @@ export class SandboxJobs extends Context.Service<
   {
     /** What the job would use and what of it needs the user's approval. Starts nothing. */
     readonly plan: (input: SandboxSubmitInput) => Effect.Effect<SandboxPlan, SandboxJobsError>;
-    /** Returns once the job is saved. The same `requestId` in a chat always returns the same job. */
+    /** Returns once the job is saved. The same `requestId` and input in a chat return the same job. */
     readonly submit: (
       input: SandboxSubmitInput,
       options?: { readonly approved?: boolean },
@@ -155,6 +164,8 @@ export class SandboxJobs extends Context.Service<
     readonly get: (id: SandboxJobId) => Effect.Effect<SandboxJob, SandboxJobsError>;
     readonly list: (threadId: ThreadId) => Effect.Effect<SandboxJobList, SandboxJobsError>;
     readonly subscribe: (threadId: ThreadId) => Stream.Stream<SandboxJobList, SandboxJobsError>;
+    /** One job with its files, again each time it changes. */
+    readonly follow: (id: SandboxJobId) => Stream.Stream<SandboxJob, SandboxJobsError>;
     /** Asks CCloud to stop it. A job that already ended keeps its result. */
     readonly cancel: (id: SandboxJobId) => Effect.Effect<SandboxJob, SandboxJobsError>;
     readonly log: (input: SandboxLogInput) => Effect.Effect<SandboxLogPage, SandboxJobsError>;
@@ -195,6 +206,37 @@ const refusesSubmission = (error: SandboxApi.SandboxApiError) =>
   error.reason === "not-possible" ||
   error.reason === "unauthorized";
 
+/**
+ * For a look at a job an earlier attempt may have started. Only CCloud's word that it does not
+ * know the job settles that; a refusal, as for a changed token, says nothing about it.
+ */
+const inconclusive = <A>(look: Effect.Effect<A, SandboxApi.SandboxApiError>) =>
+  Effect.mapError(look, (error) =>
+    refusesSubmission(error)
+      ? new SandboxApi.SandboxApiError({
+          reason: "invalid-reply",
+          message: error.message,
+          cause: error,
+        })
+      : error,
+  );
+
+export const sandboxJobSummary = (job: SandboxJob): SandboxJobSummary => ({
+  id: job.id,
+  title: job.title,
+  state: job.state,
+  cancelRequested: job.cancelRequested,
+  reachable: job.reachable,
+  exitCode: job.exitCode,
+  reason: job.reason,
+  cleanup: job.cleanup,
+  previewOpen: job.preview?.state === "open",
+  fileCount: job.files.length,
+  createdAt: job.createdAt,
+  startedAt: job.startedAt,
+  endedAt: job.endedAt,
+});
+
 const OUTCOMES: Partial<Record<SandboxJobState, "completed" | "failed" | "cancelled">> = {
   passed: "completed",
   failed: "failed",
@@ -216,7 +258,7 @@ const ENDINGS: Partial<Record<SandboxJobState, string>> = {
 };
 
 /** The one message a chat gets. The job's own output stays out: it is untrusted text. */
-export const completionText = (job: SandboxJob) => {
+const completionText = (job: SandboxJob) => {
   const ending =
     ENDINGS[job.state] ?? "has an unknown outcome, which is neither a pass nor a failure";
   return [
@@ -250,8 +292,11 @@ const make = Effect.gen(function* () {
   const api = yield* SandboxApi.SandboxApi;
   const previews = yield* SandboxPreviews.SandboxPreviews;
   const filesDir = path.join((yield* ServerConfig.ServerConfig).stateDir, "sandbox-files");
-  const revision = yield* SubscriptionRef.make(0);
-  const changed = SubscriptionRef.update(revision, (value) => value + 1);
+  const lastChange = yield* SubscriptionRef.make<Pick<SandboxJob, "id" | "threadId"> | undefined>(
+    undefined,
+  );
+  const changed = ({ id, threadId }: SandboxJob) =>
+    SubscriptionRef.set(lastChange, { id, threadId });
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
   const ago = (duration: Duration.Duration) =>
     Effect.map(DateTime.now, (now) => DateTime.formatIso(DateTime.subtractDuration(now, duration)));
@@ -283,13 +328,34 @@ const make = Effect.gen(function* () {
     Effect.map(find(id), ({ job }) => job),
   );
 
+  const requestHash = ({ threadId: _threadId, title: _title, ...input }: SandboxSubmitInput) =>
+    digester.digestHex(
+      Digest.sha256,
+      new TextEncoder().encode(
+        JSON.stringify(
+          Object.entries(input)
+            .filter(([, value]) => value !== undefined)
+            .toSorted(([left], [right]) => (left < right ? -1 : 1)),
+        ),
+      ),
+    );
+
   const findRequest = Effect.fnUntraced(function* (input: SandboxSubmitInput) {
-    const [row] = yield* sql<{ readonly jobJson: string }>`
-      SELECT job_json AS "jobJson" FROM sandbox_jobs
+    const [row] = yield* sql<{ readonly jobJson: string; readonly requestHash: string }>`
+      SELECT job_json AS "jobJson", request_hash AS "requestHash" FROM sandbox_jobs
       WHERE thread_id = ${input.threadId} AND request_id = ${input.requestId}
-    `;
-    return row === undefined ? undefined : yield* decodeJob(row.jobJson);
-  }, Effect.mapError(storageError));
+    `.pipe(Effect.mapError(storageError));
+    if (row === undefined) return undefined;
+    const job = yield* decodeJob(row.jobJson).pipe(Effect.mapError(storageError));
+    if (row.requestHash !== (yield* requestHash(input).pipe(Effect.mapError(storageError)))) {
+      return yield* new SandboxJobsError({
+        reason: "conflict",
+        message: `The requestId "${input.requestId}" already belongs to a job with other input. Use a new one.`,
+        jobId: job.id,
+      });
+    }
+    return job;
+  });
 
   /** A final state is written once: later news may only fill in clean-up and the preview. */
   const update = Effect.fnUntraced(function* (
@@ -309,14 +375,14 @@ const make = Effect.gen(function* () {
               }
             : changes;
           const merged = { ...job, ...kept };
-          if (Equal.equals(merged, job) && completionEvent == null) return job;
+          if (Equal.equals(merged, job) && completionEvent == null) return { job, wrote: false };
           const updated: SandboxJob = { ...merged, updatedAt: yield* nowIso };
           const json = yield* encodeJob(updated);
           yield* sql`UPDATE sandbox_jobs SET job_json = ${json} WHERE job_id = ${id}`;
           if (completionEvent != null) {
             yield* sql`UPDATE sandbox_jobs SET completion_event = ${completionEvent} WHERE job_id = ${id}`;
           }
-          return updated;
+          return { job: updated, wrote: true };
         }),
       )
       .pipe(
@@ -324,8 +390,8 @@ const make = Effect.gen(function* () {
           error._tag === "SandboxJobsError" ? error : storageError(error),
         ),
       );
-    yield* changed;
-    return next;
+    if (next.wrote) yield* changed(next.job);
+    return next.job;
   });
 
   const list: SandboxJobs["Service"]["list"] = Effect.fn("SandboxJobs.list")(function* (threadId) {
@@ -333,14 +399,29 @@ const make = Effect.gen(function* () {
       SELECT job_json AS "jobJson" FROM sandbox_jobs WHERE thread_id = ${threadId}
       ORDER BY created_at DESC, rowid DESC LIMIT ${SANDBOX_JOBS_LISTED}
     `;
-    return { jobs: yield* Effect.forEach(rows, ({ jobJson }) => decodeJob(jobJson)) };
+    return {
+      jobs: yield* Effect.forEach(rows, ({ jobJson }) =>
+        Effect.map(decodeJob(jobJson), sandboxJobSummary),
+      ),
+    };
   }, Effect.mapError(storageError));
 
-  const subscribe: SandboxJobs["Service"]["subscribe"] = (threadId) =>
-    SubscriptionRef.changes(revision).pipe(
-      Stream.mapEffect(() => list(threadId)),
+  /** Reads now and after each change that matters to the reader; the others cost it nothing. */
+  const watching = <A, E>(
+    matters: (change: Pick<SandboxJob, "id" | "threadId">) => boolean,
+    look: Effect.Effect<A, E>,
+  ) =>
+    SubscriptionRef.changes(lastChange).pipe(
+      Stream.zipWithIndex,
+      Stream.filter(([change, index]) => index === 0 || (change !== undefined && matters(change))),
+      Stream.mapEffect(() => look),
       Stream.changesWith((left, right) => Equal.equals(left, right)),
     );
+
+  const subscribe: SandboxJobs["Service"]["subscribe"] = (threadId) =>
+    watching((change) => change.threadId === threadId, list(threadId));
+  const follow: SandboxJobs["Service"]["follow"] = (id) =>
+    watching((change) => change.id === id, get(id));
 
   const notConfigured = new SandboxJobsError({
     reason: "not-configured",
@@ -358,6 +439,19 @@ const make = Effect.gen(function* () {
         ),
       );
     return Option.isNone(found) ? yield* notConfigured : found.value;
+  });
+
+  /** Counts what was asked for, not what was used, so a burst cannot slip in before it ends. */
+  const fitsBudget = Effect.fnUntraced(function* (
+    projectId: ProjectId,
+    runMinutes: number,
+    automaticMinutesPerDay: number,
+  ) {
+    const [spent] = yield* sql<{ readonly minutes: number }>`
+      SELECT COALESCE(SUM(automatic_minutes), 0) AS "minutes" FROM sandbox_jobs
+      WHERE project_id = ${projectId} AND created_at > ${yield* ago(BUDGET_WINDOW)}
+    `;
+    return (spent?.minutes ?? 0) + runMinutes <= automaticMinutesPerDay;
   });
 
   /** Everything a job needs that does not touch the checkout. */
@@ -380,15 +474,35 @@ const make = Effect.gen(function* () {
     const repository = yield* projectFiles
       .load(cwd)
       .pipe(Effect.mapError(storageError), Effect.map(Option.getOrUndefined));
+    const outputs = new Set([...(repository?.sandbox?.outputs ?? []), ...(input.outputs ?? [])]);
+    const leaveOut = new Set([...(repository?.sandbox?.leaveOut ?? []), ...(input.leaveOut ?? [])]);
+    if (outputs.size > SANDBOX_OUTPUTS_MAX || leaveOut.size > SANDBOX_PATHS_MAX) {
+      return yield* new SandboxJobsError({
+        reason: "refused",
+        message: `Together with those in t3.json, a job can name at most ${SANDBOX_OUTPUTS_MAX} outputs and ${SANDBOX_PATHS_MAX} paths to leave out. Name folders instead. Nothing was saved or sent.`,
+      });
+    }
+    // Before anything is saved, sent or shown for approval. The message must not repeat the value.
+    const words = [input.command, input.title ?? "", ...outputs];
+    if (words.some(SandboxSource.holdsSecret)) {
+      return yield* new SandboxJobsError({
+        reason: "refused",
+        message:
+          "The command, title or an output pattern holds what looks like a key or token. Nothing was saved or sent. Run a command that needs no secret.",
+      });
+    }
     const { templates, maximum, scanAllow } = yield* api
       .project(connection)
       .pipe(Effect.mapError(apiError()));
-    const name = input.template ?? repository?.sandbox?.template ?? templates[0]?.name;
+    const name =
+      input.template ??
+      repository?.sandbox?.template ??
+      (templates.length === 1 ? templates[0]?.name : undefined);
     const template = templates.find((candidate) => candidate.name === name);
     if (template === undefined) {
       return yield* new SandboxJobsError({
         reason: "refused",
-        message: `CCloud has no template "${name ?? ""}" for this project. It offers: ${templates.map((offered) => offered.name).join(", ") || "none"}.`,
+        message: `${name === undefined ? "Name the template to use." : `CCloud has no template "${name}" for this project.`} It offers: ${templates.map((offered) => offered.name).join(", ") || "none"}.`,
       });
     }
 
@@ -407,27 +521,33 @@ const make = Effect.gen(function* () {
       });
     }
 
-    const network = [...new Set(input.network ?? [])].toSorted();
     const asks: SandboxAsk[] = names
       .filter((limit) => limits[limit] > template.limits[limit])
       .map((field) => ({ field, value: `${limits[field]} (normally ${template.limits[field]})` }));
     if (input.image !== undefined) asks.push({ field: "image", value: input.image });
-    if (network.length > 0) asks.push({ field: "network", value: network.join(", ") });
 
-    // Counts what was asked for, not what was used, so a burst cannot slip in before it ends.
-    const [spent] = yield* sql<{ readonly minutes: number }>`
-      SELECT COALESCE(SUM(automatic_minutes), 0) AS "minutes" FROM sandbox_jobs
-      WHERE project_id = ${project.projectId} AND created_at > ${yield* ago(BUDGET_WINDOW)}
-    `.pipe(Effect.mapError(storageError));
-    const minutes = (spent?.minutes ?? 0) + limits.runMinutes;
-    if (minutes > automaticMinutesPerDay) {
+    const fits = yield* fitsBudget(
+      project.projectId,
+      limits.runMinutes,
+      automaticMinutesPerDay,
+    ).pipe(Effect.mapError(storageError));
+    if (!fits) {
       asks.push({
         field: "runMinutes",
         // Never the minutes used so far: they change while the user reads this.
         value: `${limits.runMinutes}, over the ${automaticMinutesPerDay} a day that need no permission`,
       });
     }
-    return { project, cwd, repository, scanAllow, template, limits, network, asks };
+    return {
+      project,
+      cwd,
+      repository,
+      scanAllow,
+      template,
+      limits,
+      asks,
+      automaticMinutesPerDay,
+    };
   });
 
   const plan: SandboxJobs["Service"]["plan"] = Effect.fn("SandboxJobs.plan")(function* (input) {
@@ -467,6 +587,8 @@ const make = Effect.gen(function* () {
           ),
         );
       const digest = api.digest(frozen.files);
+      const leftOut = [...frozen.leftOut, ...frozen.leftOutNew];
+      const hash = yield* requestHash(input).pipe(Effect.mapError(storageError));
       const now = yield* nowIso;
       const job: SandboxJob = {
         id,
@@ -483,17 +605,19 @@ const make = Effect.gen(function* () {
         cleanup: "pending",
         template: resolved.template.name,
         limits: resolved.limits,
-        network: resolved.network,
         source: {
           baseCommit: frozen.baseCommit,
           digest,
           edited: frozen.edited,
           fileCount: frozen.fileCount,
-          newFiles: frozen.newFiles,
-          leftOut: [...frozen.leftOut, ...frozen.leftOutNew],
+          newFiles: frozen.newFiles.slice(0, SANDBOX_PATHS_MAX),
+          newFileCount: frozen.newFiles.length,
+          leftOut: leftOut.slice(0, SANDBOX_PATHS_MAX),
+          leftOutCount: leftOut.length,
         },
         files: [],
         missingFiles: [],
+        missingFileCount: 0,
         preview: null,
         createdAt: now,
         startedAt: null,
@@ -504,12 +628,17 @@ const make = Effect.gen(function* () {
         topLevel: frozen.topLevel,
         key: id,
         command: input.command,
+        dir: frozen.dir,
         template: resolved.template.name,
         image: input.image ?? null,
         limits: resolved.limits,
-        network: resolved.network,
         outputs: [
-          ...new Set([...(resolved.repository?.sandbox?.outputs ?? []), ...(input.outputs ?? [])]),
+          ...new Set(
+            [...(resolved.repository?.sandbox?.outputs ?? []), ...(input.outputs ?? [])].map(
+              (output) =>
+                `${frozen.dir === "." ? "" : `${frozen.dir}/`}${output.replace(/^(\.\/)+/, "")}`,
+            ),
+          ),
         ],
         previewPort: input.previewPort ?? null,
         install: input.install ?? true,
@@ -526,13 +655,28 @@ const make = Effect.gen(function* () {
             // Two calls can freeze at once; the first one saved is the job for both.
             const raced = yield* findRequest(input);
             if (raced !== undefined) return raced;
+            // So can two that each fit the day's minutes, but not together.
+            if (
+              options?.approved !== true &&
+              !(yield* fitsBudget(
+                resolved.project.projectId,
+                resolved.limits.runMinutes,
+                resolved.automaticMinutesPerDay,
+              ))
+            ) {
+              return yield* new SandboxJobsError({
+                reason: "needs-approval",
+                message:
+                  "Other jobs just used the minutes that need no permission. Submit this one again to ask the user.",
+              });
+            }
             yield* sql`
               INSERT INTO sandbox_jobs (
-                job_id, thread_id, project_id, request_id, job_json, submission_json,
+                job_id, thread_id, project_id, request_id, request_hash, job_json, submission_json,
                 automatic_minutes, created_at
               ) VALUES (
                 ${id}, ${input.threadId}, ${resolved.project.projectId}, ${input.requestId},
-                ${yield* encodeJob(job)}, ${yield* encodeSubmission(submission)},
+                ${hash}, ${yield* encodeJob(job)}, ${yield* encodeSubmission(submission)},
                 ${options?.approved === true ? 0 : resolved.limits.runMinutes}, ${now}
               )`;
             return job;
@@ -544,8 +688,8 @@ const make = Effect.gen(function* () {
           ),
         );
       if (saved.id === id) {
-        yield* changed;
-        yield* follow(id);
+        yield* changed(saved);
+        yield* start(id);
       }
       return saved;
     },
@@ -572,9 +716,9 @@ const make = Effect.gen(function* () {
           exitCode: mismatch ? null : remote.exitCode,
           cleanup: remote.cleanup,
           limits: remote.limits,
-          network: remote.network,
           files: mismatch ? [] : remote.files,
           missingFiles: remote.missingFiles,
+          missingFileCount: remote.missingFileCount,
           preview: remote.preview,
           startedAt: remote.startedAt,
           endedAt: remote.endedAt,
@@ -595,16 +739,18 @@ const make = Effect.gen(function* () {
     };
     const byHash = new Map(submission.files.map((file) => [file.sha256, file]));
     let before: ReadonlySet<string> | undefined;
+    let rounds = 0;
     while (true) {
       const answer = yield* api.submit(connection, request);
       if (answer.job !== null) return answer.job;
       const missing = new Set(answer.missing);
       const files = [...missing].flatMap((sha256) => byHash.get(sha256) ?? []);
-      // Contents just sent can only be missing again if CCloud did not keep them.
-      if (missing.size === 0 || files.length < missing.size || Equal.equals(missing, before)) {
+      rounds = Equal.equals(missing, before) ? rounds + 1 : 1;
+      // This answer also says that no job was made, so ending here loses none.
+      if (missing.size === 0 || files.length < missing.size || rounds > UPLOAD_ROUNDS) {
         return yield* new SandboxApi.SandboxApiError({
-          reason: "invalid-reply",
-          message: "CCloud did not accept the files of this job.",
+          reason: "not-possible",
+          message: "CCloud did not keep the files of this job, so nothing has run.",
         });
       }
       before = missing;
@@ -637,15 +783,17 @@ const make = Effect.gen(function* () {
     if (cancelRequested) {
       if (row.submitAttempted === 0) return yield* finish(id, "cancelled", null);
       // An earlier attempt may have reached CCloud before its reply was lost.
-      const asked = yield* api.cancel(connection, id).pipe(
+      const ask = api.cancel(connection, id).pipe(
+        inconclusive,
         Effect.as(true),
         Effect.catchIf(
           (error) => error.reason === "unknown-job",
           () => Effect.succeed(false),
         ),
       );
+      const asked = (yield* ask) || (yield* Effect.delay(ask, LATE_ACCEPT));
       if (!asked) return yield* finish(id, "cancelled", null);
-      return yield* applyRemote(id, yield* api.status(connection, id));
+      return yield* applyRemote(id, yield* inconclusive(api.status(connection, id)));
     }
     if (row.submissionJson === null) {
       return yield* finish(
@@ -657,10 +805,21 @@ const make = Effect.gen(function* () {
     const submission = yield* decodeSubmission(row.submissionJson).pipe(
       Effect.mapError(storageError),
     );
+    // An earlier attempt may have been accepted before its reply was lost.
+    const known =
+      row.submitAttempted === 0
+        ? null
+        : yield* api.status(connection, id).pipe(
+            inconclusive,
+            Effect.catchIf(
+              (error) => error.reason === "unknown-job",
+              () => Effect.succeed(null),
+            ),
+          );
     yield* sql`UPDATE sandbox_jobs SET submit_attempted = 1 WHERE job_id = ${id}`.pipe(
       Effect.mapError(storageError),
     );
-    const accepted = yield* send(connection, submission);
+    const accepted = known ?? (yield* send(connection, submission));
     const job = yield* applyRemote(id, accepted);
     yield* sql`UPDATE sandbox_jobs SET submission_json = NULL WHERE job_id = ${id}`.pipe(
       Effect.mapError(storageError),
@@ -672,22 +831,20 @@ const make = Effect.gen(function* () {
   const advance = Effect.fn("SandboxJobs.advance")(function* (id: SandboxJobId) {
     const { row, job } = yield* find(id);
     if (isFinalSandboxState(job.state)) return job;
-    if (yield* past(row.createdAt, GIVE_UP_AFTER)) {
-      return yield* finish(id, "unknown", "CCloud no longer has a result for this job.");
-    }
     const saving = job.state === "saving";
-    if (saving && (yield* past(row.createdAt, SUBMIT_FOR))) {
-      return yield* row.submitAttempted === 0
-        ? finish(id, "not-started", "CCloud could not be reached for 24 hours. Nothing was sent.")
-        : job.reachable && job.reason !== null
-          ? finish(id, "not-started", job.reason)
-          : finish(id, "unknown", "CCloud could not be reached for 24 hours to confirm this job.");
+    const late = saving && !job.cancelRequested && (yield* past(row.createdAt, SUBMIT_FOR));
+    if (late && row.submitAttempted === 0) {
+      return yield* finish(
+        id,
+        "not-started",
+        "CCode could not send this job within 24 hours, for example because it was not running. Nothing was sent.",
+      );
     }
-    return yield* Effect.gen(function* () {
+    const seen = yield* Effect.gen(function* () {
       const { connection } = yield* connectionFor(row.projectId);
-      if (saving) return yield* submitOnce(id, row, connection, job.cancelRequested);
+      if (saving && !late) return yield* submitOnce(id, row, connection, job.cancelRequested);
       if (job.cancelRequested) yield* api.cancel(connection, id);
-      return yield* applyRemote(id, yield* api.status(connection, id));
+      return yield* applyRemote(id, yield* inconclusive(api.status(connection, id)));
     }).pipe(
       Effect.catchTags({
         SandboxSourceError: (error) => finish(id, "not-started", error.message),
@@ -695,8 +852,10 @@ const make = Effect.gen(function* () {
           if (error.reason === "gone") {
             return finish(id, "unknown", "CCloud no longer has a result for this job.");
           }
-          if (error.reason === "unknown-job" && !saving) {
-            return finish(id, "unknown", "CCloud accepted this job but no longer knows it.");
+          if (error.reason === "unknown-job") {
+            return saving
+              ? finish(id, "not-started", job.reason ?? "CCloud did not get this job in 24 hours.")
+              : finish(id, "unknown", "CCloud accepted this job but no longer knows it.");
           }
           if (error.reason === "conflict") {
             return finish(id, "unknown", "CCloud has a different job under this id.");
@@ -715,6 +874,10 @@ const make = Effect.gen(function* () {
             : Effect.fail(error),
       }),
     );
+    // Only after that look: this machine may have slept while CCloud had the result.
+    return !isFinalSandboxState(seen.state) && (yield* past(row.createdAt, GIVE_UP_AFTER))
+      ? yield* finish(id, "unknown", "CCloud no longer has a result for this job.")
+      : seen;
   });
 
   /**
@@ -724,7 +887,8 @@ const make = Effect.gen(function* () {
    */
   const deliver = Effect.fn("SandboxJobs.deliver")(function* (job: SandboxJob) {
     const thread = yield* threads.getThreadShell(job.threadId);
-    if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null) return;
+    if (thread === null || thread.deletedAt !== null) return true;
+    if (thread.archivedAt !== null) return false;
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`server:sandbox-job:${job.id}`),
@@ -741,12 +905,14 @@ const make = Effect.gen(function* () {
       createdBy: "agent",
       creationSource: "server",
     });
+    return true;
   });
 
+  /** False while the chat is archived: its message waits until it is restored. */
   const report = Effect.fnUntraced(function* (id: SandboxJobId) {
     const { row, job } = yield* find(id);
-    if (row.delivered === 1) return;
-    yield* deliver(job).pipe(
+    if (row.delivered === 1) return true;
+    const settled = yield* deliver(job).pipe(
       // oxlint-disable-next-line t3code/no-unbounded-retry -- the chat is owed this message; anything but a storage error ends it, and so does shutdown
       Effect.retry({
         schedule: storageBackoff,
@@ -758,10 +924,13 @@ const make = Effect.gen(function* () {
       Effect.catchCause((cause) =>
         Cause.hasInterrupts(cause)
           ? Effect.interrupt
-          : Effect.logWarning("A sandbox job's message was refused", { jobId: id, cause }),
+          : Effect.logWarning("A sandbox job's message was refused", { jobId: id, cause }).pipe(
+              Effect.as(true),
+            ),
       ),
     );
-    yield* sql`UPDATE sandbox_jobs SET delivered = 1 WHERE job_id = ${id}`;
+    if (settled) yield* sql`UPDATE sandbox_jobs SET delivered = 1 WHERE job_id = ${id}`;
+    return settled;
   });
 
   /**
@@ -797,6 +966,7 @@ const make = Effect.gen(function* () {
     let failures = 0;
     while (true) {
       const job = yield* untilStored(advance(id));
+      if (job.preview?.state !== "open") yield* previews.close(id);
       if (isFinalSandboxState(job.state)) break;
       failures = job.reachable && job.state !== "saving" ? 0 : failures + 1;
       const waited = DateTime.distance(startedAt, yield* DateTime.now);
@@ -809,7 +979,7 @@ const make = Effect.gen(function* () {
       );
     }
     yield* previews.close(id);
-    yield* untilStored(report(id));
+    while (!(yield* untilStored(report(id)))) yield* Effect.sleep(ARCHIVED_POLL);
     failures = 0;
     while (!(yield* untilStored(closeOut(id)))) {
       failures += 1;
@@ -822,7 +992,11 @@ const make = Effect.gen(function* () {
     );
   });
 
-  function follow(id: SandboxJobId) {
+  const running = new Set<SandboxJobId>();
+  function start(id: SandboxJobId) {
+    // A job saved while the start-up scan runs is found by it too.
+    if (running.has(id)) return Effect.void;
+    running.add(id);
     return run(id).pipe(
       Effect.catchCause((cause) =>
         Cause.hasInterrupts(cause)
@@ -832,6 +1006,7 @@ const make = Effect.gen(function* () {
               cause,
             }),
       ),
+      Effect.ensuring(Effect.sync(() => running.delete(id))),
       withoutParentSpan,
       Effect.forkIn(follows),
       Effect.asVoid,
@@ -902,20 +1077,27 @@ const make = Effect.gen(function* () {
           }),
     );
 
+  const previewClosed = (id: SandboxJobId) =>
+    new SandboxJobsError({
+      reason: "gone",
+      message: "This job's preview is not open.",
+      jobId: id,
+    });
   const openPreview: SandboxJobs["Service"]["openPreview"] = Effect.fn("SandboxJobs.openPreview")(
     function* (id) {
       const { row, job } = yield* find(id);
       if (job.preview?.state !== "open") {
-        return yield* new SandboxJobsError({
-          reason: "gone",
-          message: "This job's preview is not open.",
-          jobId: id,
-        });
+        return yield* previewClosed(id);
       }
       const { connection } = yield* connectionFor(row.projectId);
-      return yield* previews
+      const opened = yield* previews
         .open(id, connection, api.previewAccess(connection, id))
         .pipe(Effect.mapError(apiError(id)));
+      // The job can end during the sign-in, after its own loop closed what was open.
+      const now = yield* get(id);
+      if (now.preview?.state === "open" && !isFinalSandboxState(now.state)) return opened;
+      yield* previews.close(id);
+      return yield* previewClosed(id);
     },
   );
 
@@ -957,7 +1139,7 @@ const make = Effect.gen(function* () {
           jobId: id,
         });
       }
-      const partial = `${target}.partial`;
+      const partial = `${target}.${yield* random.uuidV4().pipe(Effect.orDie)}.partial`;
       yield* fileSystem
         .makeDirectory(folder, { recursive: true, mode: 0o700 })
         .pipe(
@@ -986,12 +1168,13 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const old = yield* sql<{ readonly id: string }>`
         SELECT job_id AS "id" FROM sandbox_jobs
-        WHERE settled = 1 AND created_at < ${yield* ago(KEEP_RECORDS)}`;
+        WHERE settled = 1
+          AND COALESCE(json_extract(job_json, '$.endedAt'), created_at) < ${yield* ago(KEEP_RECORDS)}`;
       for (const { id } of old) {
         yield* fileSystem.remove(path.join(filesDir, id), { recursive: true, force: true });
         yield* sql`DELETE FROM sandbox_jobs WHERE job_id = ${id}`;
       }
-    }).pipe(Effect.ignoreCause({ log: true })),
+    }).pipe(Effect.ignoreCause({ log: true }), Effect.repeat(Schedule.spaced(Duration.days(1)))),
   );
   yield* forkParked(
     sql<{ readonly id: SandboxJobId }>`
@@ -1001,7 +1184,7 @@ const make = Effect.gen(function* () {
         Effect.logWarning("Reading the open sandbox jobs failed; retrying", { cause }),
       ),
       untilStored,
-      Effect.flatMap((open) => Effect.forEach(open, ({ id }) => follow(id), { discard: true })),
+      Effect.flatMap((open) => Effect.forEach(open, ({ id }) => start(id), { discard: true })),
       Effect.ignoreCause({ log: true }),
     ),
   );
@@ -1012,6 +1195,7 @@ const make = Effect.gen(function* () {
     get,
     list,
     subscribe,
+    follow,
     cancel,
     log,
     followLog,

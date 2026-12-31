@@ -1,5 +1,5 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { SandboxJob, SandboxJobId } from "@t3tools/contracts/sandboxJobs";
+import type { SandboxJobId, SandboxJobSummary } from "@t3tools/contracts/sandboxJobs";
 import { sandboxJobStatus } from "@t3tools/client-runtime/state/sandbox-jobs";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -68,13 +68,19 @@ export function ThreadSandboxJobsPanel(props: {
         </ThreadDetailsControl>
       ) : null}
       {openJob === undefined ? null : (
-        <SandboxJobDialog threadRef={threadRef} job={openJob} onClose={() => setOpenId(null)} />
+        <SandboxJobDialog threadRef={threadRef} summary={openJob} onClose={() => setOpenId(null)} />
       )}
     </ThreadDetailsSection>
   );
 }
 
-function SandboxJobRow({ job, onOpen }: { readonly job: SandboxJob; readonly onOpen: () => void }) {
+function SandboxJobRow({
+  job,
+  onOpen,
+}: {
+  readonly job: SandboxJobSummary;
+  readonly onOpen: () => void;
+}) {
   const m = useMessages();
   const { label, tone } = sandboxJobStatus(job);
   return (

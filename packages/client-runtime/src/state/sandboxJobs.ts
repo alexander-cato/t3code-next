@@ -5,6 +5,7 @@ import {
   type SandboxJob,
   type SandboxJobList,
   type SandboxJobState,
+  type SandboxJobSummary,
   type SandboxJobsSubscribeInput,
   type SandboxLogPage,
 } from "@t3tools/contracts/sandboxJobs";
@@ -35,10 +36,7 @@ export interface SandboxLogView {
 }
 
 /** Joins pages. One that does not follow the last starts over, as after a reconnect. */
-export function appendSandboxLog(
-  view: SandboxLogView | null,
-  page: SandboxLogPage,
-): SandboxLogView {
+function appendSandboxLog(view: SandboxLogView | null, page: SandboxLogPage): SandboxLogView {
   const follows = view !== null && page.offset === view.nextOffset;
   const joined = follows ? view.text + page.text : page.text;
   let start = Math.max(0, joined.length - LOG_VIEW_MAX_CHARACTERS);
@@ -74,6 +72,12 @@ export function createSandboxJobsEnvironmentAtoms<R, E>(
       label: "environment-data:sandbox-jobs:live",
       tag: WS_METHODS.sandboxJobsSubscribe,
     }),
+    /** One job with its files, read only while it is open. */
+    job: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:sandbox-jobs:job",
+      tag: WS_METHODS.sandboxJobsFollow,
+      idleTtlMs: 0,
+    }),
     /** Read only while it is shown, so a closed log costs nothing. */
     log: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:sandbox-jobs:log",
@@ -104,7 +108,7 @@ export function createSandboxJobsEnvironmentAtoms<R, E>(
   };
 }
 
-const NO_JOBS: ReadonlyArray<SandboxJob> = [];
+const NO_JOBS: ReadonlyArray<SandboxJobSummary> = [];
 
 /** A chat's jobs, newest first; none on a server that does not know them. */
 export function createThreadSandboxJobsAtom<E>(input: {
@@ -117,7 +121,7 @@ export function createThreadSandboxJobsAtom<E>(input: {
 }) {
   const family = Atom.family((environmentId: EnvironmentId) =>
     Atom.family((threadId: ThreadId) =>
-      Atom.make((get): ReadonlyArray<SandboxJob> => {
+      Atom.make((get): ReadonlyArray<SandboxJobSummary> => {
         const { sandboxJobs } =
           get(input.serverConfigValueAtom(environmentId))?.environment.capabilities ?? {};
         if (sandboxJobs !== true) return NO_JOBS;
@@ -147,7 +151,9 @@ const STATE_LABELS: Record<SandboxJobState, string | Msg> = {
 };
 
 /** How a row names a job's state. Only a real result is ever shown as passed or failed. */
-export function sandboxJobStatus(job: SandboxJob): {
+export function sandboxJobStatus(
+  job: Pick<SandboxJob, "state" | "reachable" | "cancelRequested">,
+): {
   readonly label: string | Msg;
   readonly tone: SandboxJobTone;
 } {
@@ -171,14 +177,15 @@ export function sandboxJobStatus(job: SandboxJob): {
   return { label: STATE_LABELS[job.state], tone };
 }
 
-export const canCancelSandboxJob = (job: SandboxJob) =>
+export const canCancelSandboxJob = (job: Pick<SandboxJob, "state" | "cancelRequested">) =>
   !isFinalSandboxState(job.state) && !job.cancelRequested;
 
 /** CCloud could not show that a finished job's container is gone. The result still stands. */
-export const sandboxCleanupUnconfirmed = (job: SandboxJob) =>
+export const sandboxCleanupUnconfirmed = (job: Pick<SandboxJob, "state" | "cleanup">) =>
   isFinalSandboxState(job.state) && job.cleanup === "unconfirmed";
 
-export const isActiveSandboxJob = (job: SandboxJob) => !isFinalSandboxState(job.state);
+export const isActiveSandboxJob = (job: Pick<SandboxJob, "state">) =>
+  !isFinalSandboxState(job.state);
 
 const PATHS_NAMED = 8;
 
@@ -192,9 +199,9 @@ export interface SandboxJobFact {
 export function sandboxJobFacts(job: SandboxJob, m: M): ReadonlyArray<SandboxJobFact> {
   const facts: SandboxJobFact[] = [];
   const add = (id: string, label: string, value: string) => facts.push({ id, label, value });
-  const paths = (all: ReadonlyArray<string>) => {
+  const paths = (all: ReadonlyArray<string>, total = all.length) => {
     const names = all.slice(0, PATHS_NAMED).join(", ");
-    const count = all.length - PATHS_NAMED;
+    const count = total - PATHS_NAMED;
     return count > 0 ? m(msg`${{ names }} and ${{ count }} more`) : names;
   };
 
@@ -224,9 +231,11 @@ export function sandboxJobFacts(job: SandboxJob, m: M): ReadonlyArray<SandboxJob
     ),
   );
   if (job.source.newFiles.length > 0) {
-    add("new-files", m(msg("New files sent")), paths(job.source.newFiles));
+    add("new-files", m(msg("New files sent")), paths(job.source.newFiles, job.source.newFileCount));
   }
-  if (job.source.leftOut.length > 0) add("left-out", m(msg("Not sent")), paths(job.source.leftOut));
+  if (job.source.leftOut.length > 0) {
+    add("left-out", m(msg("Not sent")), paths(job.source.leftOut, job.source.leftOutCount));
+  }
   const { cpus, memoryMiB, diskMiB, runMinutes } = job.limits;
   const gigabytes = (mebibytes: number) => Math.round((mebibytes / 1024) * 10) / 10;
   add(
@@ -236,15 +245,12 @@ export function sandboxJobFacts(job: SandboxJob, m: M): ReadonlyArray<SandboxJob
       msg`${{ cpus }} CPU, ${{ memory: gigabytes(memoryMiB) }} GB memory, ${{ disk: gigabytes(diskMiB) }} GB disk, ${{ minutes: runMinutes }} min`,
     ),
   );
-  add(
-    "network",
-    m(msg({ context: "what a CCloud job may reach" })`Network`),
-    job.network.length === 0
-      ? m(msg({ context: "a CCloud job has no network" })`Off`)
-      : job.network.join(", "),
-  );
   if (job.missingFiles.length > 0) {
-    add("missing-files", m(msg("Files not returned")), paths(job.missingFiles));
+    add(
+      "missing-files",
+      m(msg("Files not returned")),
+      paths(job.missingFiles, job.missingFileCount),
+    );
   }
   return facts;
 }

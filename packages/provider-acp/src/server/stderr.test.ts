@@ -54,8 +54,8 @@ describe("AcpStderr", () => {
   it("redacts the whole key when its body contains underscores", () => {
     const excerpt = sanitizeAcpStderrExcerpt(
       [
-        "anthropic=sk-ant-api03-AbCdEf_GhIjKlMnOpQr-StUvWx_yz0123456789-AA",
-        "openai=sk-proj-AbCdEfGhIj_KlMnOpQrStUv-WxYz_0123456789",
+        "anthropic=sk-ant-api03-FakeKy_FakeFakeFake-FakeKy_fk0000000000-AA",
+        "openai=sk-proj-FakeFakeFk_FakeFakeFake-Fake_0000000000",
       ].join("\n"),
       "/Users/ada",
       {},

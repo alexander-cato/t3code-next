@@ -171,6 +171,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.threadNotesSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.dailyRecapsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.sandboxJobsSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.sandboxJobsFollow]: AuthOrchestrationReadScope,
   [WS_METHODS.sandboxJobsFollowLog]: AuthOrchestrationReadScope,
   // Its result is a path on this machine, which only a client that may read files can open.
   [WS_METHODS.sandboxJobsOpenFile]: AuthFilesystemReadScope,

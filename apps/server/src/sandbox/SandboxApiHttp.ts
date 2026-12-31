@@ -52,7 +52,6 @@ const Job = Schema.Struct({
   granted: Schema.Struct({
     resources: Resources,
     limits: Limits,
-    network: Schema.Struct({ hosts: Schema.Array(Schema.String) }),
   }),
   source: Schema.Struct({ digest: Schema.String }),
   verified_digest: Schema.NullOr(Schema.String),
@@ -70,6 +69,7 @@ const Job = Schema.Struct({
   ),
   artifacts_missing: Schema.Array(Schema.String),
   artifacts_skipped: Schema.Array(Schema.Struct({ path: Schema.String, reason: Schema.String })),
+  artifacts_skipped_more: Schema.optional(Schema.Number),
   cleanup: Schema.String,
   preview: Schema.NullOr(
     Schema.Struct({
@@ -89,7 +89,11 @@ const Refusal = Schema.fromJsonString(
       details: Schema.optional(
         Schema.Struct({
           missing: Schema.optional(Schema.Array(Schema.String)),
-          files: Schema.optional(Schema.Array(Schema.Struct({ path: Schema.String }))),
+          files: Schema.optional(
+            Schema.Array(
+              Schema.Struct({ path: Schema.NullOr(Schema.String), sha256: Schema.String }),
+            ),
+          ),
         }),
       ),
     }),
@@ -129,6 +133,8 @@ const REFUSALS: Record<string, SandboxApi.SandboxApiError["reason"]> = {
   isolation_unavailable: "busy",
   paused: "busy",
   store_full: "busy",
+  no_such_call: "not-possible",
+  internal: "unreachable",
 };
 
 const STATES: Record<string, SandboxApi.RemoteSandboxJob["state"]> = {
@@ -152,8 +158,14 @@ const REASONS: Record<string, string> = {
   store_too_large: "The installed packages are too large for CCloud, so the command did not run.",
   worker_restarted: "The CCloud worker restarted during the job.",
   lost: "CCloud lost track of the job.",
-  setup_failed: "CCloud could not set up the sandbox.",
+  setup_failed: "CCloud could not set up the sandbox, or could not tell how the job ended.",
+  stopped_by_machine:
+    "CCloud stopped its sandbox machine to protect its other services. Submitting a new job is safe.",
+  log_incomplete:
+    "The command ended without an error, but CCloud could not keep all of its output.",
   queue_expired: "It waited in the queue for too long.",
+  image_missing: "CCloud does not have this job's container image.",
+  settings_changed: "CCloud's settings no longer allow what this job was granted.",
 };
 
 const failure = (reason: SandboxApi.SandboxApiError["reason"], message: string, cause?: unknown) =>
@@ -197,10 +209,13 @@ const jobOf = (job: typeof Job.Type): SandboxApi.RemoteSandboxJob => {
         : (REASONS[job.reason] ?? `CCloud gave the reason "${job.reason.slice(0, 80)}".`),
     cleanup: job.cleanup === "confirmed" || job.cleanup === "unconfirmed" ? job.cleanup : "pending",
     limits: limitsOf(job.granted),
-    network: job.granted.network.hosts,
     digest: job.source.digest,
     files: job.artifacts.map(({ id, path, size, sha256 }) => ({ id, path, bytes: size, sha256 })),
     missingFiles: [...job.artifacts_missing, ...job.artifacts_skipped.map(({ path }) => path)],
+    missingFileCount:
+      job.artifacts_missing.length +
+      job.artifacts_skipped.length +
+      (job.artifacts_skipped_more ?? 0),
     preview:
       job.preview === null
         ? null
@@ -222,7 +237,7 @@ const jobOf = (job: typeof Job.Type): SandboxApi.RemoteSandboxJob => {
 };
 
 /** Bytes at the end of `bytes` that begin a UTF-8 character the next page finishes. */
-export const splitCharacterBytes = (bytes: Uint8Array) => {
+const splitCharacterBytes = (bytes: Uint8Array) => {
   for (let back = 1; back <= Math.min(3, bytes.length); back++) {
     const byte = bytes[bytes.length - back]!;
     if ((byte & 0xc0) === 0x80) continue;
@@ -315,8 +330,9 @@ const make = Effect.gen(function* () {
     const version = response.headers[VERSION_HEADER];
     if (version === undefined) return yield* unreachable();
     if (!version.startsWith(SUPPORTED_MAJOR)) {
+      // It answered, but what it did with the request cannot be told.
       return yield* failure(
-        "not-possible",
+        "invalid-reply",
         `CCloud's sandbox service speaks version ${version.slice(0, 20)}, which this CCode does not.`,
       );
     }
@@ -332,7 +348,9 @@ const make = Effect.gen(function* () {
   });
 
   const refused = Effect.fnUntraced(function* ({ code, message, details }: Refused) {
-    const paths = details?.files?.map(({ path }) => path).slice(0, 20) ?? [];
+    // An upload names contents only by their hash.
+    const paths =
+      details?.files?.map(({ path, sha256 }) => path ?? `SHA-256 ${sha256}`).slice(0, 20) ?? [];
     return yield* failure(
       REFUSALS[code] ?? "invalid-reply",
       `${code === "isolation_unavailable" ? "CCloud's sandbox needs a repair. Nothing has run." : "CCloud:"} ${message.slice(0, 500)}${paths.length === 0 ? "" : ` (${paths.join(", ")})`}`,
@@ -415,6 +433,7 @@ const make = Effect.gen(function* () {
             template: submission.template,
             image: submission.image,
             command: ["bash", "-c", submission.command],
+            dir: submission.dir,
             install: submission.install,
             resources: {
               cpus: submission.limits.cpus,
@@ -422,7 +441,6 @@ const make = Effect.gen(function* () {
               disk_mib: submission.limits.diskMiB,
             },
             limits: { run_seconds: submission.limits.runMinutes * 60 },
-            network: { hosts: submission.network },
             artifacts: submission.outputs,
             preview:
               submission.previewPort === null

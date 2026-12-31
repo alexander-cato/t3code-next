@@ -42,6 +42,13 @@ const LOOPBACK_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 const isLocal = (request: NodeHttp.IncomingMessage) =>
   LOOPBACK_HOST.test(request.headers.host ?? "");
 
+/**
+ * Cookies do not separate ports, so a browser sends this address those of CCode and every other
+ * local site. None may reach the sandbox, and nothing it answers may change them.
+ */
+const PRIVATE_REQUEST_HEADERS = ["cookie", "authorization", "proxy-authorization", "referer"];
+const REFUSED_RESPONSE_HEADERS = new Set(["set-cookie", "set-cookie2", "clear-site-data"]);
+
 const upstreamOptions = (
   at: SandboxApi.SandboxConnection,
   target: Target,
@@ -51,10 +58,9 @@ const upstreamOptions = (
   const { origin, cookie } = target.access;
   const { host, hostname } = new URL(origin);
   const headers: NodeHttp.OutgoingHttpHeaders = { ...request.headers, host };
-  // The page's own cookies follow; CCloud's is added here and never reaches the page.
-  headers.cookie = [request.headers.cookie, cookie].filter(Boolean).join("; ");
+  for (const name of PRIVATE_REQUEST_HEADERS) delete headers[name];
+  headers.cookie = cookie;
   if (headers.origin !== undefined) headers.origin = origin;
-  delete headers.referer;
   return {
     host: service.hostname.replace(/^\[|\]$/g, ""),
     port: service.port,
@@ -72,8 +78,6 @@ const makeServer = Effect.fn("SandboxPreviews.serve")((
 ) => {
   const { request: send } = new URL(at.url).protocol === "https:" ? NodeHttps : NodeHttp;
   const sockets = new Set<NodeNet.Socket>();
-  const cookieNames = () =>
-    target.access.cookie.split("; ").map((pair) => `${pair.split("=", 1)[0]}=`);
 
   const server = NodeHttp.createServer((request, response) => {
     if (!isLocal(request)) {
@@ -82,11 +86,7 @@ const makeServer = Effect.fn("SandboxPreviews.serve")((
     }
     const upstream = send(upstreamOptions(at, target, request), (answer) => {
       const headers = { ...answer.headers };
-      const own = cookieNames();
-      headers["set-cookie"] = answer.headers["set-cookie"]?.filter(
-        (header) => !own.some((name) => header.startsWith(name)),
-      );
-      if (headers["set-cookie"] === undefined) delete headers["set-cookie"];
+      for (const name of REFUSED_RESPONSE_HEADERS) delete headers[name];
       if (headers.location?.startsWith(target.access.origin) === true) {
         headers.location = headers.location.slice(target.access.origin.length) || "/";
       }
@@ -122,6 +122,7 @@ const makeServer = Effect.fn("SandboxPreviews.serve")((
     upstream.on("upgrade", (answer, remote, remoteHead) => {
       const lines = [`HTTP/1.1 101 Switching Protocols`];
       for (let index = 0; index < answer.rawHeaders.length; index += 2) {
+        if (REFUSED_RESPONSE_HEADERS.has(answer.rawHeaders[index]!.toLowerCase())) continue;
         lines.push(`${answer.rawHeaders[index]}: ${answer.rawHeaders[index + 1]}`);
       }
       socket.write(`${lines.join("\r\n")}\r\n\r\n`);

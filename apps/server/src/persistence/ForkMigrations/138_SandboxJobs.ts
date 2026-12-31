@@ -10,6 +10,7 @@ export default Effect.gen(function* () {
       thread_id TEXT NOT NULL,
       project_id TEXT NOT NULL,
       request_id TEXT NOT NULL,
+      request_hash TEXT NOT NULL,
       job_json TEXT NOT NULL,
       submission_json TEXT,
       submit_attempted INTEGER NOT NULL DEFAULT 0,

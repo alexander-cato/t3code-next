@@ -1,7 +1,7 @@
 import { useNavigation } from "@react-navigation/native";
 import { sandboxJobStatus } from "@t3tools/client-runtime/state/sandbox-jobs";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { SandboxJob } from "@t3tools/contracts/sandboxJobs";
+import type { SandboxJobSummary } from "@t3tools/contracts/sandboxJobs";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Pressable, ScrollView, View } from "react-native";
 
@@ -19,7 +19,7 @@ const DOT_CLASS: Record<ReturnType<typeof sandboxJobStatus>["tone"], string> = {
 /** The chat's CCloud jobs; each opens its log, files and preview. */
 export function ThreadSandboxJobsRow(props: {
   readonly threadRef: ScopedThreadRef;
-  readonly jobs: ReadonlyArray<SandboxJob>;
+  readonly jobs: ReadonlyArray<SandboxJobSummary>;
   readonly onClose?: (() => void) | undefined;
 }) {
   const navigation = useNavigation();

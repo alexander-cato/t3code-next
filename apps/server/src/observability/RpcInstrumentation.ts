@@ -165,6 +165,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.dailyRecapsSave]: "threadNotes",
   [WS_METHODS.dailyRecapsDelete]: "threadNotes",
   [WS_METHODS.sandboxJobsSubscribe]: "sandbox-jobs",
+  [WS_METHODS.sandboxJobsFollow]: "sandbox-jobs",
   [WS_METHODS.sandboxJobsFollowLog]: "sandbox-jobs",
   [WS_METHODS.sandboxJobsCancel]: "sandbox-jobs",
   [WS_METHODS.sandboxJobsOpenFile]: "sandbox-jobs",

@@ -60,10 +60,11 @@ export interface SandboxProject {
 export interface SandboxSubmission {
   readonly key: string;
   readonly command: string;
+  /** The folder in the source where the command runs. */
+  readonly dir: string;
   readonly template: string;
   readonly image: string | null;
   readonly limits: SandboxLimits;
-  readonly network: ReadonlyArray<string>;
   readonly outputs: ReadonlyArray<string>;
   readonly previewPort: number | null;
   readonly install: boolean;
@@ -83,10 +84,11 @@ export interface RemoteSandboxJob {
   readonly reason: string | null;
   readonly cleanup: SandboxCleanup;
   readonly limits: SandboxLimits;
-  readonly network: ReadonlyArray<string>;
   readonly digest: string;
   readonly files: ReadonlyArray<SandboxFile>;
   readonly missingFiles: ReadonlyArray<string>;
+  /** With those CCloud only counted. */
+  readonly missingFileCount: number;
   readonly preview: SandboxPreview | null;
   readonly startedAt: string | null;
   readonly endedAt: string | null;

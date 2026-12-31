@@ -441,11 +441,15 @@ const ACCESS_REQUEST_FIELDS: Readonly<Record<string, string | Msg>> = {
   command: msg({ context: "noun, a shell command" })`Command`,
   template: msg({ context: "noun, the kind of sandbox a job runs in" })`Template`,
   image: msg("Container image"),
-  network: msg("Allowed network hosts"),
   cpus: msg("CPUs"),
   memoryMiB: msg("Memory (MiB)"),
   diskMiB: msg("Disk space (MiB)"),
   runMinutes: msg("Run time (minutes)"),
+  include: msg("New files to send"),
+  leaveOut: msg("Files to leave out"),
+  outputs: msg("Files to bring back"),
+  previewPort: msg("Preview port"),
+  history: msg("Compares with the main branch"),
 };
 
 const ACCESS_MODES: Readonly<Record<string, string | Msg>> = {

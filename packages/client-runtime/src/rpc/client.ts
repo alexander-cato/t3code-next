@@ -80,6 +80,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.threadNotesSubscribe
   | typeof WS_METHODS.dailyRecapsSubscribe
   | typeof WS_METHODS.sandboxJobsSubscribe
+  | typeof WS_METHODS.sandboxJobsFollow
   | typeof WS_METHODS.sandboxJobsFollowLog
   | typeof WS_METHODS.todosSubscribe
   | typeof WS_METHODS.designsSubscribeLibrary

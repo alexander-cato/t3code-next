@@ -1,6 +1,6 @@
 import { sandboxJobStatus } from "@t3tools/client-runtime/state/sandbox-jobs";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { SandboxJob } from "@t3tools/contracts/sandboxJobs";
+import type { SandboxJobSummary } from "@t3tools/contracts/sandboxJobs";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -27,7 +27,7 @@ const toneColor = (theme: Theme, tone: ReturnType<typeof sandboxJobStatus>["tone
 /** apps/mobile's ThreadSandboxJobsRow: the chat's CCloud jobs, each opening its details. */
 export function ThreadSandboxJobsRow(props: {
   readonly threadRef: ScopedThreadRef;
-  readonly jobs: ReadonlyArray<SandboxJob>;
+  readonly jobs: ReadonlyArray<SandboxJobSummary>;
   readonly onClose: (() => void) | null;
 }) {
   const theme = useTheme();

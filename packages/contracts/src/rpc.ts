@@ -914,6 +914,7 @@ export const WS_METHODS = {
   dailyRecapsSave: "dailyRecaps.save",
   dailyRecapsDelete: "dailyRecaps.delete",
   sandboxJobsSubscribe: "sandboxJobs.subscribe",
+  sandboxJobsFollow: "sandboxJobs.follow",
   sandboxJobsFollowLog: "sandboxJobs.followLog",
   sandboxJobsCancel: "sandboxJobs.cancel",
   sandboxJobsOpenFile: "sandboxJobs.openFile",
@@ -3243,6 +3244,12 @@ const WsSandboxJobsSubscribeRpc = Rpc.make(WS_METHODS.sandboxJobsSubscribe, {
   error: SandboxJobsRpcError,
   stream: true,
 });
+const WsSandboxJobsFollowRpc = Rpc.make(WS_METHODS.sandboxJobsFollow, {
+  payload: SandboxJobInput,
+  success: SandboxJob,
+  error: SandboxJobsRpcError,
+  stream: true,
+});
 const WsSandboxJobsFollowLogRpc = Rpc.make(WS_METHODS.sandboxJobsFollowLog, {
   payload: SandboxLogInput,
   success: SandboxLogPage,
@@ -3563,6 +3570,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsDailyRecapsSaveRpc,
   WsDailyRecapsDeleteRpc,
   WsSandboxJobsSubscribeRpc,
+  WsSandboxJobsFollowRpc,
   WsSandboxJobsFollowLogRpc,
   WsSandboxJobsCancelRpc,
   WsSandboxJobsOpenFileRpc,

@@ -27,7 +27,7 @@ import { useState } from "react";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { sandboxJobsEnvironment, useThreadSandboxJobs } from "../../state/sandboxJobs.ts";
+import { sandboxJobsEnvironment } from "../../state/sandboxJobs.ts";
 import { Button } from "../../ui/Button.tsx";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -49,14 +49,22 @@ export function SandboxJobScreen() {
     environmentId: params.environmentId,
     threadId: params.threadId,
   }));
-  const job = useThreadSandboxJobs(threadRef).find((candidate) => candidate.id === params.jobId);
+  const result = useAtomValue(
+    sandboxJobsEnvironment.job({
+      environmentId: params.environmentId,
+      input: { id: params.jobId },
+    }),
+  );
+  const job = AsyncResult.getOrElse(result, () => null);
+  const error =
+    result._tag === "Failure" ? errorDisplayMessage(Cause.squash(result.cause), m) : null;
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: job?.title ?? m(msg("CCloud job")) }} />
       <ScrollPage gap={16} paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
-        {job === undefined ? (
+        {job === null ? (
           <Text key="loading" fontSize={14} color={theme.muted} textAlign="center">
-            {m(msg("Loading job…"))}
+            {error ?? m(msg("Loading job…"))}
           </Text>
         ) : (
           <SandboxJobDetails key="details" threadRef={threadRef} job={job} />

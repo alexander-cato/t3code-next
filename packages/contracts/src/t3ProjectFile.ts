@@ -149,7 +149,7 @@ export const T3ProjectFile = Schema.Struct({
       leaveOut: Schema.optionalKey(
         Schema.Array(Schema.String).annotate({
           description:
-            "Files or folders no job needs, as paths relative to the repository, such as vendor/reference. They are not sent, and each result names them.",
+            "Files or folders no job needs, as paths relative to this file's folder, such as vendor/reference. They are not sent, and each result names them.",
         }),
       ),
       outputs: Schema.optionalKey(
@@ -161,7 +161,7 @@ export const T3ProjectFile = Schema.Struct({
       history: Schema.optionalKey(
         Schema.Boolean.annotate({
           description:
-            "Send the branch's commits since the main branch too. Needed by commands that compare with it.",
+            "Also send the state the branch left main at. Needed by commands that compare with it.",
         }),
       ),
     }).annotate({

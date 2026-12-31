@@ -2,15 +2,31 @@ import * as Effect from "effect/Effect";
 
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import type { SandboxJobId, SandboxJobsError } from "@t3tools/contracts/sandboxJobs";
+import type { SandboxJob, SandboxJobId, SandboxJobsError } from "@t3tools/contracts/sandboxJobs";
 
 import * as SandboxJobs from "../../../sandbox/SandboxJobs.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { SandboxToolkit } from "./tools.ts";
+import { AGENT_PATHS_MAX, SandboxToolkit } from "./tools.ts";
 
 /** Enough of a log's end to see why a check failed. */
 const LOG_TAIL_BYTES = 12_000;
+
+const forAgent = (job: SandboxJob) => ({
+  ...SandboxJobs.sandboxJobSummary(job),
+  command: job.command,
+  queuePosition: job.queuePosition,
+  limits: job.limits,
+  missingFileCount: job.missingFileCount,
+  preview: job.preview,
+  source: {
+    ...job.source,
+    newFiles: job.source.newFiles.slice(0, AGENT_PATHS_MAX),
+    leftOut: job.source.leftOut.slice(0, AGENT_PATHS_MAX),
+  },
+  files: job.files.slice(0, AGENT_PATHS_MAX).map(({ path, bytes }) => ({ path, bytes })),
+  missingFiles: job.missingFiles.slice(0, AGENT_PATHS_MAX),
+});
 
 const toFailure = (error: SandboxJobsError) =>
   new OrchestratorMcpFailure({
@@ -56,6 +72,17 @@ export const layer = McpToolAccess.toLayer(SandboxToolkit, {
             { field: "command", value: input.command },
             { field: "template", value: plan.template },
             ...plan.asks,
+            ...(["include", "leaveOut", "outputs"] as const).flatMap((field) =>
+              input[field] === undefined || input[field].length === 0
+                ? []
+                : [{ field, value: input[field].join(", ") }],
+            ),
+            ...(input.previewPort === undefined
+              ? []
+              : [{ field: "previewPort", value: String(input.previewPort) }]),
+            ...(input.history === undefined
+              ? []
+              : [{ field: "history", value: String(input.history) }]),
           ],
           bound: plan.limits,
         };
@@ -66,7 +93,7 @@ export const layer = McpToolAccess.toLayer(SandboxToolkit, {
         const threadId = yield* callerThread;
         return yield* jobs
           .submit({ ...input, threadId }, { approved: allowed })
-          .pipe(Effect.mapError(toFailure));
+          .pipe(Effect.map(SandboxJobs.sandboxJobSummary), Effect.mapError(toFailure));
       }),
   ),
   sandbox_read: McpToolAccess.readsAsCaller(({ id, offset, file }) =>
@@ -78,7 +105,7 @@ export const layer = McpToolAccess.toLayer(SandboxToolkit, {
       const job = yield* ownJob(id);
       if (file !== undefined) {
         const { path } = yield* jobs.openFile({ id, path: file }).pipe(Effect.mapError(toFailure));
-        return { jobs: [job], path };
+        return { job: forAgent(job), path };
       }
       const log = yield* jobs
         .log({ id, offset: offset ?? -LOG_TAIL_BYTES, maxBytes: LOG_TAIL_BYTES })
@@ -87,13 +114,15 @@ export const layer = McpToolAccess.toLayer(SandboxToolkit, {
           // The state is still worth reading while CCloud cannot be reached.
           Effect.orElseSucceed(() => undefined),
         );
-      return { jobs: [job], ...(log === undefined ? {} : { log }) };
+      return { job: forAgent(job), ...(log === undefined ? {} : { log }) };
     }),
   ),
   sandbox_cancel: McpToolAccess.actsAsCaller(({ id }) =>
     Effect.gen(function* () {
       yield* ownJob(id);
-      return yield* (yield* SandboxJobs.SandboxJobs).cancel(id).pipe(Effect.mapError(toFailure));
+      return yield* (yield* SandboxJobs.SandboxJobs)
+        .cancel(id)
+        .pipe(Effect.map(SandboxJobs.sandboxJobSummary), Effect.mapError(toFailure));
     }),
   ),
 });

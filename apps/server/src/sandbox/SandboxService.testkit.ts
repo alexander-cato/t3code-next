@@ -36,7 +36,7 @@ const FINAL = new Set(["passed", "failed", "timed_out", "cancelled", "no_result"
 const sha256 = (bytes: string | Uint8Array) =>
   NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
-const resources = { cpus: 4, memory_mib: 4096, disk_mib: 16384, processes: 2048 };
+const resources = { cpus: 4, memory_mib: 4096, disk_mib: 15360, processes: 2048 };
 const limits = { queue_seconds: 7200, install_seconds: 3600, run_seconds: 1800 };
 
 const describe = (job: FakeJob) => {
@@ -71,7 +71,7 @@ export const make = Effect.gen(function* () {
   const contents = new Map<string, Buffer>();
   const jobs = new Map<string, FakeJob>();
   const expired = new Set<string>();
-  const state = { loseNextSubmitReply: false, reachable: true };
+  const state = { loseNextSubmitReply: false, tokenAccepted: true };
 
   const answer = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), {
@@ -129,9 +129,9 @@ export const make = Effect.gen(function* () {
   };
 
   const handle = async (request: Request): Promise<Response> => {
-    if (!state.reachable) throw new TypeError("fetch failed");
     const { pathname, searchParams } = new URL(request.url);
-    if (request.headers.get("authorization") !== "Bearer project-token") {
+    if (!state.tokenAccepted || request.headers.get("authorization") !== "Bearer project-token") {
+      Queue.offerUnsafe(calls, "unauthorized");
       return refuse(401, "unauthorized");
     }
     const path = decodeURIComponent(pathname.replace("/v1/projects/app", ""));
@@ -161,7 +161,10 @@ export const make = Effect.gen(function* () {
       return refuse(410, "gone");
     }
     const job = jobs.get(key);
-    if (job === undefined) return refuse(404, "unknown");
+    if (job === undefined) {
+      Queue.offerUnsafe(calls, "unknown");
+      return refuse(404, "unknown");
+    }
     if (action === "ack") {
       job.acked = true;
       Queue.offerUnsafe(calls, "acknowledged");
@@ -190,7 +193,7 @@ export const make = Effect.gen(function* () {
     jobs,
     contents,
     expired,
-    /** Waits for the next call of note; submits, lost replies and acknowledgements. */
+    /** Waits for the next call of note; submits, lost replies, unknown jobs, refusals and acknowledgements. */
     nextCall: Queue.take(calls),
     fetch: ((input: string | URL | Request, init?: RequestInit) =>
       handle(new Request(input, init))) as typeof globalThis.fetch,

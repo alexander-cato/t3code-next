@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -29,7 +28,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useEnvironmentQuery } from "../../state/query";
-import { sandboxJobsEnvironment, useThreadSandboxJobs } from "../../state/sandboxJobs";
+import { sandboxJobsEnvironment } from "../../state/sandboxJobs";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { fileRoutePathSegments } from "../files/filePath";
 
@@ -43,12 +42,12 @@ type SandboxJobTarget = {
 
 /** One CCloud job: its state, log, files and preview. */
 export function SandboxJobSheet({ route }: StaticScreenProps<SandboxJobTarget>) {
-  const { environmentId, threadId, jobId } = route.params;
+  const { environmentId, jobId } = route.params;
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const gt = useGT();
-  const job = useThreadSandboxJobs(scopeThreadRef(environmentId, threadId)).find(
-    (candidate) => candidate.id === jobId,
+  const { data: job, error } = useEnvironmentQuery(
+    sandboxJobsEnvironment.job({ environmentId, input: { id: jobId } }),
   );
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
@@ -61,9 +60,9 @@ export function SandboxJobSheet({ route }: StaticScreenProps<SandboxJobTarget>) 
           contentContainerClassName="gap-4 px-4 pt-2"
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
         >
-          {job === undefined ? (
+          {job === null ? (
             <Text className="pt-6 text-center text-sm text-foreground-muted">
-              <T>Loading job…</T>
+              {error ?? <T>Loading job…</T>}
             </Text>
           ) : (
             <SandboxJobDetails target={route.params} job={job} />

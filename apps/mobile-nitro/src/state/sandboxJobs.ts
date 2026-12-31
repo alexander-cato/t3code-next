@@ -4,7 +4,7 @@ import {
   createThreadSandboxJobsAtom,
 } from "@t3tools/client-runtime/state/sandbox-jobs";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { SandboxJob } from "@t3tools/contracts/sandboxJobs";
+import type { SandboxJobSummary } from "@t3tools/contracts/sandboxJobs";
 import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -18,7 +18,7 @@ const threadSandboxJobsAtom = createThreadSandboxJobsAtom({
   list: sandboxJobsEnvironment.list,
 });
 
-const NO_THREAD_ATOM = Atom.make((): ReadonlyArray<SandboxJob> => []);
+const NO_THREAD_ATOM = Atom.make((): ReadonlyArray<SandboxJobSummary> => []);
 
 /** The chat's CCloud jobs, newest first. */
 export const useThreadSandboxJobs = (threadRef: ScopedThreadRef | null) =>

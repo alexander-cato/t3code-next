@@ -59,7 +59,7 @@ Add `"$schema": "https://t3.codes/schema/t3.json"` for editor autocomplete and v
 | `worktreeSparsePatternsPath` | Repo-relative path to a Git sparse-checkout pattern file (non-cone syntax; Git 2.35+).                                                                                                        |
 | `ignoreRepositories`         | Repo-relative paths to exclude in [multi-repo projects](./multi-repo-projects.md).                                                                                                            |
 | `worktreeLayout`             | Custom `{ "create": "...", "remove": "..." }` commands for multi-repo or custom worktrees (requires approval; see [Custom worktree layout](./multi-repo-projects.md#custom-worktree-layout)). |
-| `sandbox`                    | Defaults for [CCloud jobs](./ccloud-jobs.md): `template`, `leaveOut` (files never sent), `outputs` (files to bring back) and `history` (send the branch's commits). It cannot raise limits.   |
+| `sandbox`                    | Defaults for [CCloud jobs](./ccloud-jobs.md): `template`, `leaveOut` (files never sent), `outputs` (files to bring back) and `history` (allow comparing with main). It cannot raise limits.   |
 | `scripts`                    | Up to 50 project actions (see below).                                                                                                                                                         |
 
 ## Project actions (`scripts`)

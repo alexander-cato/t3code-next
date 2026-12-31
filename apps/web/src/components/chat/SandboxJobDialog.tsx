@@ -13,7 +13,12 @@ import {
 } from "@t3tools/client-runtime/state/sandbox-jobs";
 import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { SandboxFile, SandboxJob } from "@t3tools/contracts/sandboxJobs";
+import type {
+  SandboxFile,
+  SandboxJob,
+  SandboxJobId,
+  SandboxJobSummary,
+} from "@t3tools/contracts/sandboxJobs";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { FileIcon, GlobeIcon } from "lucide-react";
@@ -43,10 +48,10 @@ const FOLLOW_SLACK_PX = 8;
 /** One CCloud job: its state, log, files and preview. Its log is read only while this is open. */
 export function SandboxJobDialog(props: {
   readonly threadRef: ScopedThreadRef;
-  readonly job: SandboxJob;
+  readonly summary: SandboxJobSummary;
   readonly onClose: () => void;
 }) {
-  const { job, threadRef, onClose } = props;
+  const { summary, threadRef, onClose } = props;
   const { environmentId } = threadRef;
   const gt = useGT();
   const m = useMessages();
@@ -81,7 +86,7 @@ export function SandboxJobDialog(props: {
     return null;
   };
 
-  const input = { id: job.id };
+  const input = { id: summary.id };
   const showFile = async (file: SandboxFile) => {
     const opened = await act(gt`Could not open the file`, () =>
       openFile({ environmentId, input: { ...input, path: file.path } }),
@@ -105,66 +110,27 @@ export function SandboxJobDialog(props: {
       <DialogPopup className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>
-            <bdi>{job.title}</bdi>
+            <bdi>{summary.title}</bdi>
           </DialogTitle>
           <DialogDescription>
-            {m(sandboxJobStatus(job).label)}
-            {job.reason === null ? null : (
+            {m(sandboxJobStatus(summary).label)}
+            {summary.reason === null ? null : (
               <>
                 {" · "}
-                <bdi>{job.reason}</bdi>
+                <bdi>{summary.reason}</bdi>
               </>
             )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <div className="flex flex-col gap-4">
-            <pre
-              dir="ltr"
-              className="m-0 max-h-32 overflow-auto rounded-lg bg-muted/50 px-3 py-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere"
-            >
-              {job.command}
-            </pre>
-            <SandboxJobLog threadRef={threadRef} job={job} />
-            {job.files.length > 0 ? (
-              <section aria-label={gt`Returned files`} className="flex flex-col gap-1">
-                <h3 className="text-xs font-medium text-muted-foreground">
-                  <T>Returned files</T>
-                </h3>
-                <ul className="m-0 list-none p-0">
-                  {job.files.map((file) => (
-                    <li key={file.id}>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="w-full justify-start"
-                        disabled={busy}
-                        onClick={() => void showFile(file)}
-                      >
-                        <FileIcon aria-hidden />
-                        <bdi dir="ltr" className="min-w-0 truncate">
-                          {file.path}
-                        </bdi>
-                        <span className="ms-auto shrink-0 text-xs text-muted-foreground">
-                          {formatBytes(file.bytes)}
-                        </span>
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ) : null}
-            <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
-              {sandboxJobFacts(job, m).map(({ id, label, value }) => (
-                <div key={id} className="contents">
-                  <dt className="text-muted-foreground">{label}</dt>
-                  <dd className="m-0 min-w-0 wrap-anywhere">
-                    <bdi>{value}</bdi>
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            {sandboxCleanupUnconfirmed(job) ? (
+            <SandboxJobDetails
+              threadRef={threadRef}
+              id={summary.id}
+              busy={busy}
+              onOpenFile={(file) => void showFile(file)}
+            />
+            {sandboxCleanupUnconfirmed(summary) ? (
               <p className="text-xs text-muted-foreground">
                 <T>CCloud could not confirm that this job&apos;s container is gone.</T>
               </p>
@@ -172,7 +138,7 @@ export function SandboxJobDialog(props: {
           </div>
         </DialogPanel>
         <DialogFooter variant="bare">
-          {canOperate && canCancelSandboxJob(job) ? (
+          {canOperate && canCancelSandboxJob(summary) ? (
             <Button
               size="sm"
               variant="destructive-outline"
@@ -184,7 +150,7 @@ export function SandboxJobDialog(props: {
               <T>Cancel job</T>
             </Button>
           ) : null}
-          {canOperate && job.preview?.state === "open" ? (
+          {canOperate && summary.previewOpen ? (
             <>
               <Button
                 size="sm"
@@ -209,6 +175,76 @@ export function SandboxJobDialog(props: {
         </DialogFooter>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+/** What only the open job reads: its command, log, files and facts. */
+function SandboxJobDetails(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly id: SandboxJobId;
+  readonly busy: boolean;
+  readonly onOpenFile: (file: SandboxFile) => void;
+}) {
+  const { threadRef } = props;
+  const gt = useGT();
+  const m = useMessages();
+  const { data: job, error } = useEnvironmentQuery(
+    sandboxJobsEnvironment.job({
+      environmentId: threadRef.environmentId,
+      input: { id: props.id },
+    }),
+  );
+  if (job === null) {
+    return <p className="text-xs text-muted-foreground">{error ?? <T>Loading job…</T>}</p>;
+  }
+  return (
+    <>
+      <pre
+        dir="ltr"
+        className="m-0 max-h-32 overflow-auto rounded-lg bg-muted/50 px-3 py-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere"
+      >
+        {job.command}
+      </pre>
+      <SandboxJobLog threadRef={threadRef} job={job} />
+      {job.files.length > 0 ? (
+        <section aria-label={gt`Returned files`} className="flex flex-col gap-1">
+          <h3 className="text-xs font-medium text-muted-foreground">
+            <T>Returned files</T>
+          </h3>
+          <ul className="m-0 list-none p-0">
+            {job.files.map((file) => (
+              <li key={file.id}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="w-full justify-start"
+                  disabled={props.busy}
+                  onClick={() => props.onOpenFile(file)}
+                >
+                  <FileIcon aria-hidden />
+                  <bdi dir="ltr" className="min-w-0 truncate">
+                    {file.path}
+                  </bdi>
+                  <span className="ms-auto shrink-0 text-xs text-muted-foreground">
+                    {formatBytes(file.bytes)}
+                  </span>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+        {sandboxJobFacts(job, m).map(({ id, label, value }) => (
+          <div key={id} className="contents">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="m-0 min-w-0 wrap-anywhere">
+              <bdi>{value}</bdi>
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </>
   );
 }
 

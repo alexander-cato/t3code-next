@@ -129,7 +129,25 @@ it.layer(layer)("SandboxSource", (it) => {
     }),
   );
 
-  it.effect("refuses a key in an edit, and one an unpushed commit still holds", () =>
+  // Root can read everything.
+  it.effect.skipIf(process.getuid === undefined || process.getuid() === 0)(
+    "a folder it cannot read is not sent as it was before",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const { cwd, write, freeze } = yield* checkout;
+        yield* write("vendor/big.txt", "edited\n");
+        yield* Effect.acquireRelease(fileSystem.chmod(`${cwd}/vendor`, 0o000), () =>
+          fileSystem.chmod(`${cwd}/vendor`, 0o755).pipe(Effect.orDie),
+        );
+        const refused = yield* freeze({}).pipe(Effect.flip);
+        expect(refused.reason).toBe("git");
+        expect(refused.message).toContain("vendor");
+        expect((yield* freeze({ leaveOut: ["vendor"] })).leftOut).toEqual(["vendor/"]);
+      }),
+  );
+
+  it.effect("refuses a key in any file it sends, pushed or not", () =>
     Effect.gen(function* () {
       const { cwd, write, freeze } = yield* checkout;
       const key = `ghp_${"a1B2".repeat(9)}`;
@@ -138,11 +156,67 @@ it.layer(layer)("SandboxSource", (it) => {
       expect(refused).toMatchObject({ reason: "secret", paths: ["edited.txt"] });
       expect(refused.message).not.toContain(key);
 
-      yield* git(cwd, "commit", "--quiet", "-am", "oops");
       yield* write("edited.txt", "clean\n");
-      yield* git(cwd, "commit", "--quiet", "-am", "remove it");
-      yield* freeze({});
-      expect((yield* freeze({ history: true }).pipe(Effect.flip)).reason).toBe("secret");
+      const header = ["-----BEGIN", "PRIVATE KEY-----"].join(" ");
+      yield* write(
+        "account.json",
+        JSON.stringify({ private_key: `${header}\n${"Ab1+".repeat(16)}` }),
+      );
+      yield* git(cwd, "add", ".");
+      yield* git(cwd, "commit", "--quiet", "-m", "account");
+      yield* git(cwd, "push", "--quiet", "origin", "main");
+      expect(yield* freeze({}).pipe(Effect.flip)).toMatchObject({
+        reason: "secret",
+        paths: ["account.json"],
+      });
+
+      // The branch removed it, but the state it is compared with still has it.
+      yield* git(cwd, "switch", "--quiet", "-c", "feature");
+      yield* git(cwd, "rm", "--quiet", "account.json");
+      yield* git(cwd, "commit", "--quiet", "-m", "remove it");
+      expect((yield* freeze({ history: true }).pipe(Effect.flip)).paths).toEqual(["account.json"]);
+      const frozen = yield* freeze({ history: true, leaveOut: ["account.json"] });
+      expect(frozen.leftOut).toEqual(["account.json"]);
+    }),
+  );
+
+  it.effect("a secret only a local commit holds is not sent", () =>
+    Effect.gen(function* () {
+      const { cwd, write, freeze } = yield* checkout;
+      yield* write(".env", "DB_PASSWORD=hunter2\n");
+      yield* git(cwd, "add", ".");
+      yield* git(cwd, "commit", "--quiet", "-m", "oops");
+      const secret = yield* git(cwd, "rev-parse", "HEAD:.env");
+      yield* git(cwd, "rm", "--quiet", "--cached", ".env");
+      yield* write(".gitignore", "ignored.txt\n.env\n");
+      yield* git(cwd, "commit", "--quiet", "-am", "ignore it");
+
+      const { files } = yield* freeze({ history: true });
+      expect(files.map(({ path }) => path)).toContain(".git/HEAD");
+      expect(files.map(({ oid }) => oid)).not.toContain(secret);
+    }),
+  );
+
+  it.effect("a project below the checkout's top names its own paths and runs there", () =>
+    Effect.gen(function* () {
+      const { cwd, write } = yield* checkout;
+      yield* write("packages/app/kept.txt", "kept\n");
+      yield* git(cwd, "add", ".");
+      yield* write("packages/app/new.txt", "new\n");
+      yield* write("beside.txt", "beside\n");
+      const path = yield* Path.Path;
+      const sources = yield* SandboxSource.SandboxSource;
+      const frozen = yield* sources.freeze({
+        cwd: path.join(cwd, "packages/app"),
+        id: "sandbox-test",
+        include: ["new.txt"],
+        leaveOut: ["../../beside.txt"],
+      });
+      expect(frozen).toMatchObject({
+        dir: "packages/app",
+        newFiles: ["packages/app/new.txt"],
+        leftOutNew: ["beside.txt"],
+      });
     }),
   );
 
@@ -170,11 +244,11 @@ it.layer(layer)("SandboxSource", (it) => {
             Effect.andThen(fileSystem.writeFile(path.join(box, file.path), contents[index]!.bytes)),
           ),
       );
-      expect(yield* git(box, "merge-base", "HEAD", "origin/main")).toBe(
-        yield* git(cwd, "rev-parse", "main"),
+      expect(yield* git(box, "diff", "--name-only", "origin/main...HEAD")).toBe(
+        "edited.txt\nstaged.txt",
       );
-      expect(yield* git(box, "diff", "--name-only", "origin/main")).toBe("edited.txt\nstaged.txt");
-      expect(yield* git(box, "status", "--porcelain")).toBe("M edited.txt");
+      expect(yield* git(box, "status", "--porcelain")).toBe("");
+      expect(yield* git(box, "log", "--format=%s")).toBe("snapshot\nbase");
     }),
   );
 });

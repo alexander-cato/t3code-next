@@ -4194,6 +4194,7 @@ const layerWsRpc = (
           [WS_METHODS.dailyRecapsSave]: (input) => threadNotes.saveRecap(input),
           [WS_METHODS.dailyRecapsDelete]: (input) => threadNotes.deleteRecap(input),
           [WS_METHODS.sandboxJobsSubscribe]: ({ threadId }) => sandboxJobs.subscribe(threadId),
+          [WS_METHODS.sandboxJobsFollow]: ({ id }) => sandboxJobs.follow(id),
           [WS_METHODS.sandboxJobsFollowLog]: (input) => sandboxJobs.followLog(input),
           [WS_METHODS.sandboxJobsCancel]: (input) =>
             Effect.annotateCurrentSpan({ "sandbox.job_id": input.id }).pipe(
@@ -5563,6 +5564,7 @@ export const layer = Layer.unwrap(
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
+    const sandboxJobs = yield* SandboxJobs.SandboxJobs;
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
@@ -5595,6 +5597,7 @@ export const layer = Layer.unwrap(
                   Layer.succeed(SqlClient.SqlClient, sql),
                   Layer.succeed(McpConnectors, connectors),
                   Layer.succeed(HostComputerUse.HostComputerUse, computerUse),
+                  Layer.succeed(SandboxJobs.SandboxJobs, sandboxJobs),
                 ),
               ),
               // Installs outlive the connection that started them and lock across clients.

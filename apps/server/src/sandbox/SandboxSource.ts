@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as HandoffGit from "../peer/handoff/HandoffGit.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -16,13 +17,38 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 const NAMED_PATHS = 20;
 const GIT_TIMEOUT_MS = 5 * 60_000;
 /** Enough of a file's end to find a key that two chunks split. */
-const SECRET_OVERLAP = 256;
+const SECRET_OVERLAP = 512;
+// CCloud accepts only exactly this. The real address can carry a credential, and nothing in the
+// job may fetch from it.
+const HISTORY_CONFIG = `[core]
+\trepositoryformatversion = 0
+\tfilemode = true
+\tbare = false
+[gc]
+\tauto = 0
+[remote "origin"]
+\turl = /not-available
+\tfetch = +refs/heads/*:refs/remotes/origin/*
+`;
+const MAX_FILES = 60_000;
+const MAX_FILE_BYTES = 100 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 1024 * 1024 * 1024;
+/** Set by CCloud's contract: equal files make equal commits, and no person is named in them. */
+const COMMIT_IDENTITY = {
+  GIT_AUTHOR_NAME: "sandbox",
+  GIT_AUTHOR_EMAIL: "sandbox@invalid",
+  GIT_AUTHOR_DATE: "@0 +0000",
+  GIT_COMMITTER_NAME: "sandbox",
+  GIT_COMMITTER_EMAIL: "sandbox@invalid",
+  GIT_COMMITTER_DATE: "@0 +0000",
+};
 const LFS_HEADER = "version https://git-lfs.github.com/spec/";
 
 const PRIVATE_NAME =
-  /(^|\/)(\.env(\.(?!example$|sample$|template$)[^/]*)?|\.netrc|\.git-credentials|id_(rsa|dsa|ed25519|ecdsa)(?!\.pub$)[^/]*|[^/]+\.(p12|pfx|p8|mobileprovision|jks|keystore))$/i;
+  /(^|\/)(\.env(\.(?!example$|sample$|template$)[^/]*)?|\.netrc|\.git-credentials|id_(rsa|dsa|ed25519|ecdsa)(?!\.pub$)[^/]*|[^/]+\.(p12|pfx|p8|pem|key|mobileprovision|jks|keystore))$/i;
+// A key's line breaks can be the two characters `\\n`, as in a service account's JSON file.
 const SECRET =
-  /gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60}|sk-ant-[A-Za-z0-9_-]{24}|sk-(?:proj-)?[A-Za-z0-9]{40}|AKIA[0-9A-Z]{16}|xox[abpr]-[A-Za-z0-9-]{20}|glpat-[A-Za-z0-9_-]{20}|npm_[A-Za-z0-9]{36}|lin_api_[A-Za-z0-9]{30}|AIza[0-9A-Za-z_-]{35}|_authToken=[^$\s]|-----BEGIN [A-Z ]*PRIVATE KEY-----\s+[A-Za-z0-9+/=]{40}/;
+  /gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60}|sk-ant-[A-Za-z0-9_-]{24}|sk-(?:proj-)?[A-Za-z0-9]{40}|sk_live_[A-Za-z0-9]{20}|AKIA[0-9A-Z]{16}|xox[abpr]-[A-Za-z0-9-]{20}|glpat-[A-Za-z0-9_-]{20}|npm_[A-Za-z0-9]{36}|lin_api_[A-Za-z0-9]{30}|AIza[0-9A-Za-z_-]{35}|_auth(?:Token)=[^$\s]|-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:\s|\\[nr]|(?:Proc-Type|DEK-Info|Version|Comment):[^\\\r\n]{1,100})+[A-Za-z0-9+/=]{40}/;
 
 export type SandboxSourceRefusal =
   | "not-a-repository"
@@ -66,8 +92,8 @@ export interface SandboxSourceFile {
 export interface FrozenSource {
   readonly topLevel: string;
   readonly baseCommit: string;
-  /** The newest commit of this branch a remote also has, for checks that compare with it. */
-  readonly pushedCommit: string | null;
+  /** The project folder below `topLevel`, or `.`. The command runs there. */
+  readonly dir: string;
   /** Whether the files differ from `baseCommit`. */
   readonly edited: boolean;
   /** Sorted by path, in UTF-8 byte order. With history, a small `.git` folder is among them. */
@@ -88,7 +114,10 @@ export interface FrozenSource {
 export class SandboxSource extends Context.Service<
   SandboxSource,
   {
-    /** Refuses secrets, ignored files and any untracked file neither list explains. */
+    /**
+     * Refuses secrets, ignored files and any untracked file neither list explains. Paths given
+     * and named in errors are relative to `cwd`; those in the result, to the checkout.
+     */
     readonly freeze: (input: {
       readonly cwd: string;
       readonly id: string;
@@ -96,7 +125,10 @@ export class SandboxSource extends Context.Service<
       readonly include: ReadonlyArray<string>;
       /** Files or folders to leave out, tracked or not. The result names them. */
       readonly leaveOut: ReadonlyArray<string>;
-      /** Send the commits since the last pushed one too, for commands that compare with it. */
+      /**
+       * Also send the state this branch left main at, for commands that compare with it. The
+       * branch's own commits stay here: they can hold what the files no longer do.
+       */
       readonly history?: boolean | undefined;
       /** Contents, by SHA-256, that only look like a secret. CCloud's project settings list them. */
       readonly allow?: ReadonlySet<string> | undefined;
@@ -127,14 +159,12 @@ const refuse = (reason: SandboxSourceRefusal, message: string, paths?: ReadonlyA
 const byBytes = (left: string, right: string) =>
   Buffer.compare(Buffer.from(left, "utf8"), Buffer.from(right, "utf8"));
 
-const normalized = (path: string) => path.replace(/^\.\//, "").replace(/\/+$/, "");
-
 /** `a` covers `a` itself and everything below it. */
-const covers = (entries: ReadonlyArray<string>, path: string) =>
-  entries.some((entry) => path === entry || path.startsWith(`${entry}/`));
+const covers = (entry: string, path: string) =>
+  entry === "." || path === entry || path.startsWith(`${entry}/`);
 
 export const holdsSecret = (text: string) => SECRET.test(text);
-export const hasPrivateName = (path: string) => PRIVATE_NAME.test(path);
+const hasPrivateName = (path: string) => PRIVATE_NAME.test(path);
 
 /** A link may only point inside the checkout: elsewhere it names something the sandbox lacks. */
 const linkEscapes = (path: string, target: string) => {
@@ -159,6 +189,12 @@ interface BlobFacts extends ContentFacts {
   readonly text: string;
 }
 
+interface TreeFile {
+  readonly mode: string;
+  readonly oid: string;
+  readonly path: string;
+}
+
 interface GitObject {
   readonly type: string;
   readonly bytes: Uint8Array;
@@ -176,7 +212,7 @@ const factsOf = (bytes: Uint8Array): ContentFacts => ({
 });
 
 /** Reads `git cat-file --batch` output, whose records are a header line, the bytes and a newline. */
-export function readBatch(
+function readBatch(
   onBlob: (oid: string, facts: BlobFacts, object: GitObject) => void,
   options: {
     /** Objects whose bytes the caller wants whole. */
@@ -322,73 +358,71 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const pushedCommitOf = Effect.fnUntraced(function* (topLevel: string, tip: string) {
+  /**
+   * Tracked files and folders Git cannot look at. Its `add` leaves these as they were, or out, and
+   * still succeeds, so the freeze would not be what is on disk. Only its warnings tell.
+   */
+  const unreadable = Effect.fnUntraced(function* (topLevel: string, tracked: ReadonlySet<string>) {
+    const { stderr, stderrTruncated } = yield* git(
+      topLevel,
+      [
+        "--no-optional-locks",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.untrackedCache=false",
+        "status",
+        "--porcelain",
+        "-z",
+        "--untracked-files=all",
+        "--ignore-submodules=all",
+      ],
+      { onStdoutChunk: () => {} },
+    );
+    if (stderrTruncated) {
+      return yield* refuse("git", "Git could not read much of this checkout. Nothing was sent.");
+    }
+    return stderr.split(/\r?\n/).flatMap((line) => {
+      const folder = /could not open directory '(.+)'/.exec(line)?.[1];
+      if (folder !== undefined) return [folder.replace(/\/+$/, "")];
+      const file = line.slice(0, line.lastIndexOf(": "));
+      return tracked.has(file) ? [file] : [];
+    });
+  });
+
+  const remoteBaseOf = Effect.fnUntraced(function* (topLevel: string, tip: string) {
     const refs = yield* git(topLevel, [
       "for-each-ref",
-      "--format=%(refname)",
+      "--format=%(refname) %(symref)",
       "refs/remotes/origin/HEAD",
       "refs/remotes/origin/main",
       "refs/remotes/origin/master",
     ]);
-    const ref = refs.stdout.split("\n").find((name) => name !== "");
+    const ref = refs.stdout
+      .split("\n")
+      .map((line) => line.trim().split(" ").at(-1) ?? "")
+      .find((name) => name !== "" && name !== "refs/remotes/origin/HEAD");
     if (ref === undefined) return null;
     const base = yield* git(topLevel, ["merge-base", tip, ref], { allowNonZeroExit: true });
-    return base.exitCode === 0 ? base.stdout.trim() : null;
+    return base.exitCode === 0 ? { ref, commit: base.stdout.trim() } : null;
   });
 
   /**
-   * The files of a `.git` folder that holds the last pushed commit and everything since, and
-   * nothing else of this repository: no hooks, configuration or other branches.
+   * The files of a `.git` folder with two commits made here: the files this branch left main
+   * with, and the ones that are sent. No real commit goes along, so no name, message or content
+   * that only the history holds, and no hooks, configuration or other branches.
    */
   const historyFiles = Effect.fn("SandboxSource.historyFiles")(function* (input: {
     readonly id: string;
     readonly topLevel: string;
-    readonly tip: string;
-    readonly base: string;
-    readonly leaveOut: ReadonlyArray<string>;
+    readonly base: { readonly ref: string; readonly commit: string };
+    readonly snapshot: ReadonlyArray<TreeFile>;
+    readonly isLeftOut: (path: string) => boolean;
   }) {
-    const { topLevel, tip, base, leaveOut } = input;
+    const { topLevel, base, snapshot, isLeftOut } = input;
     const out = (args: ReadonlyArray<string>, options?: Partial<VcsProcess.VcsProcessInput>) =>
       git(topLevel, args, options).pipe(Effect.map((result) => result.stdout.trim()));
     const store = (text: string) => out(["hash-object", "-w", "--stdin"], { stdin: text });
-
-    const objects = new Set<string>([base, yield* out(["rev-parse", `${base}^{tree}`])]);
-    // The tip too: `rev-list` names a content once, maybe at a path that is left out.
-    for (const commit of [base, tip]) {
-      const args = ["ls-tree", "-r", "-t", "-z", "--full-tree", commit];
-      for (const entry of yield* records(topLevel, args)) {
-        const tab = entry.indexOf("\t");
-        const [, type, oid = ""] = entry.slice(0, tab).split(" ");
-        // Trees still name what was left out; only its content stays here.
-        if (type === "tree" || (type === "blob" && !covers(leaveOut, entry.slice(tab + 1)))) {
-          objects.add(oid);
-        }
-      }
-    }
-    const since: string[] = [];
-    let partial = "";
-    const decoder = new TextDecoder("utf-8");
-    yield* git(topLevel, ["rev-list", "--objects", tip, "--not", base], {
-      onStdoutChunk: (chunk) => {
-        const lines = (partial + decoder.decode(chunk, { stream: true })).split("\n");
-        partial = lines.pop() ?? "";
-        since.push(...lines);
-      },
-    });
-    for (const line of since) {
-      const space = line.indexOf(" ");
-      const oid = space === -1 ? line : line.slice(0, space);
-      if (oid !== "" && (space === -1 || !covers(leaveOut, line.slice(space + 1))))
-        objects.add(oid);
-    }
-    const parents = yield* out(["rev-list", "--parents", tip, "--not", base], {
-      maxOutputBytes: 10_000_000,
-    });
-    const shallow = [base];
-    for (const line of parents.split("\n")) {
-      const [commit = "", ...above] = line.split(" ");
-      if (above.some((parent) => !objects.has(parent))) shallow.push(commit);
-    }
 
     const gitDir = (yield* git(topLevel, [
       "rev-parse",
@@ -396,25 +430,36 @@ const make = Effect.gen(function* () {
       "--git-dir",
     ])).stdout.replace(/\r?\n$/, "");
     const indexPath = NodePath.join(gitDir, `t3-sandbox-index-${input.id}`);
-    const index = yield* Effect.gen(function* () {
+    // The user's settings must not put parts of this index in other files or start a daemon.
+    const plainIndex = [
+      "-c",
+      "core.hooksPath=/dev/null",
+      "-c",
+      "core.splitIndex=false",
+      "-c",
+      "core.fsmonitor=false",
+      "-c",
+      "core.untrackedCache=false",
+    ];
+    const { index, tree } = yield* Effect.gen(function* () {
       const env = { GIT_INDEX_FILE: indexPath };
-      yield* git(topLevel, ["-c", "core.hooksPath=/dev/null", "read-tree", tip], { env });
-      const absent = (yield* records(topLevel, [
-        "ls-tree",
-        "-r",
-        "-z",
-        "--name-only",
-        "--full-tree",
-        tip,
-      ])).filter((path) => covers(leaveOut, path));
+      yield* git(topLevel, [...plainIndex, "update-index", "-z", "--index-info"], {
+        env,
+        stdin: snapshot.map(({ mode, oid, path }) => `${mode} ${oid}\t${path}\0`).join(""),
+      });
+      const written = yield* out([...plainIndex, "write-tree"], { env });
+      const absent = snapshot.filter(({ path }) => isLeftOut(path));
       if (absent.length > 0) {
         // Otherwise the job's Git reports every file left out as deleted.
-        yield* git(topLevel, ["update-index", "--skip-worktree", "-z", "--stdin"], {
+        yield* git(topLevel, [...plainIndex, "update-index", "--skip-worktree", "-z", "--stdin"], {
           env,
-          stdin: absent.map((path) => `${path}\0`).join(""),
+          stdin: absent.map(({ path }) => `${path}\0`).join(""),
         });
       }
-      return yield* out(["hash-object", "-w", "--no-filters", "--", indexPath]);
+      return {
+        tree: written,
+        index: yield* out(["hash-object", "-w", "--no-filters", "--", indexPath]),
+      };
     }).pipe(
       Effect.ensuring(
         Effect.forEach([indexPath, `${indexPath}.lock`], (file) =>
@@ -422,20 +467,46 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
+    const commit = (message: string, treeOid: string, parents: ReadonlyArray<string>) =>
+      // Another encoding in the user's settings would add a header, which CCloud refuses.
+      out(
+        [
+          "-c",
+          "i18n.commitEncoding=UTF-8",
+          "commit-tree",
+          "--no-gpg-sign",
+          ...parents,
+          "-m",
+          message,
+          treeOid,
+        ],
+        {
+          env: COMMIT_IDENTITY,
+        },
+      );
+    const baseTree = yield* out(["rev-parse", `${base.commit}^{tree}`]);
+    const start = yield* commit("base", baseTree, []);
+    const head = yield* commit("snapshot", tree, ["-p", start]);
+
+    const objects = new Set<string>([start, head, baseTree, tree]);
+    for (const root of [baseTree, tree]) {
+      const args = ["ls-tree", "-r", "-t", "-z", "--full-tree", root];
+      for (const entry of yield* records(topLevel, args)) {
+        const tab = entry.indexOf("\t");
+        const [, type, oid = ""] = entry.slice(0, tab).split(" ");
+        // Trees still name what was left out; only its content stays here.
+        if (type === "tree" || (type === "blob" && !isLeftOut(entry.slice(tab + 1)))) {
+          objects.add(oid);
+        }
+      }
+    }
 
     const plain: ReadonlyArray<readonly [string, string]> = [
-      [".git/HEAD", yield* store(`${tip}\n`)],
-      [
-        ".git/config",
-        // The real address can carry a credential, and nothing in the job may fetch from it.
-        yield* store(
-          '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n[remote "origin"]\n\turl = /not-available\n',
-        ),
-      ],
+      [".git/HEAD", yield* store("ref: refs/heads/sandbox\n")],
+      [".git/refs/heads/sandbox", yield* store(`${head}\n`)],
+      [".git/config", yield* store(HISTORY_CONFIG)],
       [".git/index", index],
-      [".git/shallow", yield* store(`${shallow.toSorted().join("\n")}\n`)],
-      [".git/refs/remotes/origin/HEAD", yield* store("ref: refs/remotes/origin/main\n")],
-      [".git/refs/remotes/origin/main", yield* store(`${base}\n`)],
+      [`.git/${base.ref}`, yield* store(`${start}\n`)],
     ];
     return [
       ...plain.map(([path, oid]) => ({ path, mode: "100644", oid, loose: false })),
@@ -448,6 +519,7 @@ const make = Effect.gen(function* () {
     ];
   });
 
+  const freezing = yield* Semaphore.make(1);
   const freeze: SandboxSource["Service"]["freeze"] = Effect.fn("SandboxSource.freeze")(
     function* (input) {
       const top = yield* git(input.cwd, ["rev-parse", "--show-toplevel"], {
@@ -457,6 +529,22 @@ const make = Effect.gen(function* () {
         return yield* refuse(
           "not-a-repository",
           "This chat's folder is not a Git checkout, so there is no exact source to send.",
+        );
+      }
+      const folder = (yield* git(input.cwd, ["rev-parse", "--show-prefix"])).stdout.replace(
+        /\/?\r?\n$/,
+        "",
+      );
+      const fromFolder = (entry: string) =>
+        NodePath.posix.join(folder, entry).replace(/(?<=.)\/+$/, "");
+      const shown = (path: string) => NodePath.posix.relative(folder, path);
+      const include = input.include.map(fromFolder);
+      const leaveOut = input.leaveOut.map(fromFolder);
+      const outside = [...include, ...leaveOut].filter((entry) => /^(\.\.)?(\/|$)/.test(entry));
+      if (outside.length > 0) {
+        return yield* refuse(
+          "unsupported",
+          `These paths are outside the checkout: ${named(outside.map(shown))}. Nothing was sent.`,
         );
       }
       // Read before the freeze, so a file staged in between is still reported as untracked.
@@ -480,49 +568,84 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-      const include = input.include.map(normalized);
-      const leaveOut = input.leaveOut.map(normalized);
-      const base = new Map((yield* readTree(topLevel, tipTree)).map((file) => [file.path, file]));
+      const tipFiles = new Map(
+        (yield* readTree(topLevel, tipTree)).map((file) => [file.path, file]),
+      );
       const frozen = yield* readTree(topLevel, tree);
 
       const leftOut = new Set<string>();
       const leftOutNew = new Set<string>();
       const newFiles: string[] = [];
       const unexplained: string[] = [];
+      // Leaving out wins, so naming a folder and one file in it to skip works.
+      const leftOutBy = (path: string) => {
+        const entry = leaveOut.find((candidate) => covers(candidate, path));
+        return entry === undefined || entry === path ? entry : `${entry}/`;
+      };
+      const isLeftOut = (path: string) => leftOutBy(path) !== undefined;
+      const unread = (yield* unreadable(topLevel, tracked)).filter((path) => !isLeftOut(path));
+      if (unread.length > 0) {
+        const paths = [...new Set(unread)].map(shown);
+        return yield* refuse(
+          "git",
+          `These files or folders cannot be read: ${named(paths)}. Fix their permissions or leave them out. Nothing was sent.`,
+          paths,
+        );
+      }
       const files = frozen.filter(({ path }) => {
-        // Leaving out wins, so naming a folder and one file in it to skip works.
-        const skipped = leaveOut.find((entry) => covers([entry], path));
+        const skipped = leftOutBy(path);
         if (skipped !== undefined) {
-          (tracked.has(path) ? leftOut : leftOutNew).add(
-            skipped === path ? skipped : `${skipped}/`,
-          );
+          (tracked.has(path) ? leftOut : leftOutNew).add(skipped);
           return false;
         }
         if (tracked.has(path)) return true;
-        (covers(include, path) ? newFiles : unexplained).push(path);
+        (include.some((entry) => covers(entry, path)) ? newFiles : unexplained).push(path);
         return true;
       });
       if (unexplained.length > 0) {
+        const paths = unexplained.map(shown);
         return yield* refuse(
           "untracked",
-          `These files are not in Git yet: ${named(unexplained)}. Name each one, or its folder, to include or to leave out, then submit again. Nothing was sent.`,
-          unexplained,
+          `These files are not in Git yet: ${named(paths)}. Name each one, or its folder, to include or to leave out, then submit again. Nothing was sent.`,
+          paths,
         );
       }
 
-      const missing = include.filter((entry) => !files.some(({ path }) => covers([entry], path)));
+      const missing = include.filter((entry) => !files.some(({ path }) => covers(entry, path)));
       if (missing.length > 0) {
+        const paths = missing.map(shown);
         return yield* refuse(
           "ignored",
-          `Nothing to include at ${named(missing)}: Git ignores it, or it does not exist. Ignored files are never sent. Nothing was sent.`,
-          missing,
+          `Nothing to include at ${named(paths)}: Git ignores it, or it does not exist. Ignored files are never sent. Nothing was sent.`,
+          paths,
         );
       }
 
-      const unreadable = files.filter(({ path }) => path.includes("\uFFFD"));
-      const submodules = files.filter(({ mode }) => mode === "160000");
-      if (unreadable.length > 0 || submodules.length > 0) {
-        const paths = [...unreadable, ...submodules].map(({ path }) => path);
+      const base = input.history === true ? yield* remoteBaseOf(topLevel, tip) : null;
+      if (input.history === true && (base === null || tip.length !== 40)) {
+        return yield* refuse(
+          "unsupported",
+          "This job compares with the main branch, but this branch has no commit in common with origin's, or uses SHA-256 object names. Nothing was sent.",
+        );
+      }
+      const baseTree = base === null ? [] : yield* readTree(topLevel, base.commit);
+      for (const { path } of baseTree) {
+        const skipped = leftOutBy(path);
+        if (skipped !== undefined) leftOut.add(skipped);
+      }
+      const sentOids = new Map(files.map(({ path, oid }) => [path, oid]));
+      /** What the base state sends besides: older contents, and files that are gone since. */
+      const older = baseTree.filter(
+        ({ path, oid }) => !isLeftOut(path) && sentOids.get(path) !== oid,
+      );
+      const checked: ReadonlyArray<TreeFile> = [...files, ...older];
+
+      const unsupported = [
+        ...checked.filter(({ path }) => path.includes("\uFFFD")),
+        ...[...files, ...baseTree].filter(({ mode }) => mode === "160000"),
+      ];
+      if (unsupported.length > 0) {
+        const paths = [...new Set(unsupported.map(({ path }) => shown(path)))];
         return yield* refuse(
           "unsupported",
           `A sandbox cannot receive submodules or file names that are not UTF-8 yet: ${named(paths)}. Nothing was sent.`,
@@ -530,59 +653,49 @@ const make = Effect.gen(function* () {
         );
       }
 
-      const added = files.filter(({ path }) => !base.has(path));
+      const added = [
+        ...files.filter(({ path }) => !tipFiles.has(path)),
+        ...older.filter(({ path }) => !sentOids.has(path)),
+      ];
       if (added.length > 0) {
         const ignored = yield* git(topLevel, ["check-ignore", "--no-index", "-z", "--stdin"], {
           stdin: added.map(({ path }) => `${path}\0`).join(""),
           allowNonZeroExit: true,
           maxOutputBytes: 10_000_000,
         });
-        const paths = ignored.stdout.split("\0").filter((path) => path !== "");
+        const paths = ignored.stdout
+          .split("\0")
+          .filter((path) => path !== "")
+          .map(shown);
         if (ignored.exitCode > 1 || paths.length > 0) {
           return yield* refuse(
             "ignored",
-            `Git ignores these files, so they are not sent: ${named(paths)}. Unstage them, then submit again. Nothing was sent.`,
+            `Git ignores these files, so they are not sent: ${named(paths)}. Unstage them or leave them out, then submit again. Nothing was sent.`,
             paths,
           );
         }
       }
 
-      const pushedCommit = yield* pushedCommitOf(topLevel, tip);
-      const published = new Set(
-        pushedCommit === null
-          ? []
-          : (yield* readTree(topLevel, pushedCommit)).map(({ oid }) => oid),
-      );
-      // What a remote already has was shared before; only this machine's own work can leak here.
-      const privateNames = files
-        .filter(({ path, oid }) => !published.has(oid) && hasPrivateName(path))
-        .map(({ path }) => path);
-      if (privateNames.length > 0) {
-        return yield* refuse(
-          "secret",
-          `These files usually hold credentials, so nothing was sent: ${named(privateNames)}.`,
-          privateNames,
-        );
-      }
-
-      if (input.history === true && (pushedCommit === null || tip.length !== 40)) {
-        return yield* refuse(
-          "unsupported",
-          "This job needs Git history, but the branch has no commit in common with origin's main branch, or uses SHA-256 object names. Nothing was sent.",
-        );
-      }
+      const frozenPaths = new Set(frozen.map(({ path }) => path));
+      const snapshot = [
+        ...files,
+        // As the base has them, so the job sees no change in what it did not get.
+        ...baseTree.filter(
+          ({ path }) => isLeftOut(path) && tracked.has(path) && frozenPaths.has(path),
+        ),
+      ];
       const sent = [
         ...files.map((file) => ({ ...file, loose: false })),
-        ...(input.history === true && pushedCommit !== null
-          ? yield* historyFiles({ id: input.id, topLevel, tip, base: pushedCommit, leaveOut })
-          : []),
+        ...(base === null
+          ? []
+          : yield* historyFiles({ id: input.id, topLevel, base, snapshot, isLeftOut })),
       ];
-      const oids = new Set(sent.map(({ oid }) => oid));
+      const oids = new Set([...sent, ...older].map(({ oid }) => oid));
       const facts = new Map<string, BlobFacts>();
       yield* git(topLevel, ["cat-file", "--batch"], {
         stdin: [...oids].map((oid) => `${oid}\n`).join(""),
         onStdoutChunk: readBatch((oid, fact) => facts.set(oid, fact), {
-          scan: new Set([...oids].filter((oid) => !published.has(oid))),
+          scan: oids,
           keep: new Set(files.filter(({ mode }) => mode === "120000").map(({ oid }) => oid)),
           loose: new Set(sent.filter(({ loose }) => loose).map(({ oid }) => oid)),
         }),
@@ -594,24 +707,37 @@ const make = Effect.gen(function* () {
         );
       }
 
-      const where = (test: (fact: BlobFacts, file: (typeof files)[number]) => boolean) =>
-        files.filter((file) => test(facts.get(file.oid)!, file)).map(({ path }) => path);
-      const isSecret = (fact: BlobFacts) => fact.secret && input.allow?.has(fact.sha256) !== true;
-      const secrets = where(isSecret);
-      if (secrets.length === 0 && sent.some(({ oid }) => isSecret(facts.get(oid)!))) {
+      const where = (
+        among: ReadonlyArray<TreeFile>,
+        test: (fact: BlobFacts, file: TreeFile) => boolean,
+      ) => [
+        ...new Set(
+          among.filter((file) => test(facts.get(file.oid)!, file)).map(({ path }) => shown(path)),
+        ),
+      ];
+      const allowed = (fact: BlobFacts) => input.allow?.has(fact.sha256) === true;
+      const inBase =
+        base === null ? "" : " A file can also be one that main still has and this branch removed.";
+      const privateNames = where(
+        checked,
+        (fact, { path }) => hasPrivateName(path) && !allowed(fact),
+      );
+      if (privateNames.length > 0) {
         return yield* refuse(
           "secret",
-          "A commit that is not pushed yet seems to contain a key or token, so nothing was sent. The files no longer show it, but the commit does.",
+          `These files usually hold credentials, so nothing was sent: ${named(privateNames)}. Leave them out if the job does not need them.${inBase}`,
+          privateNames,
         );
       }
+      const secrets = where(checked, (fact) => fact.secret && !allowed(fact));
       if (secrets.length > 0) {
         return yield* refuse(
           "secret",
-          `These files seem to contain a key or token, so nothing was sent: ${named(secrets)}.`,
+          `These files seem to contain a key or token, so nothing was sent: ${named(secrets)}. Leave them out if the job does not need them.${inBase}`,
           secrets,
         );
       }
-      const lfs = where((fact) => fact.lfs);
+      const lfs = where(checked, (fact) => fact.lfs);
       if (lfs.length > 0) {
         return yield* refuse(
           "unsupported",
@@ -620,6 +746,7 @@ const make = Effect.gen(function* () {
         );
       }
       const escaping = where(
+        files,
         (fact, { mode, path }) => mode === "120000" && linkEscapes(path, fact.text),
       );
       if (escaping.length > 0) {
@@ -630,36 +757,54 @@ const make = Effect.gen(function* () {
         );
       }
 
+      const result = sent.map(({ path, mode, oid, loose }) => {
+        const fact = facts.get(oid)!;
+        const { sha256, size } = loose ? fact.loose! : fact;
+        return {
+          path,
+          mode: mode as SandboxSourceFile["mode"],
+          size,
+          sha256,
+          oid,
+          ...(loose ? { loose } : {}),
+        };
+      });
+      const large = result.filter(({ size }) => size > MAX_FILE_BYTES).map(({ path }) => path);
+      if (large.length > 0) {
+        return yield* refuse(
+          "unsupported",
+          `These files are over 100 MiB: ${named(large.map(shown))}. Leave them out. Nothing was sent.`,
+        );
+      }
+      if (
+        result.length > MAX_FILES ||
+        result.reduce((total, { size }) => total + size, 0) > MAX_TOTAL_BYTES
+      ) {
+        return yield* refuse(
+          "unsupported",
+          "The checkout is over 1 GiB or 60,000 files. Leave out what the job does not need. Nothing was sent.",
+        );
+      }
+
       return {
         topLevel,
+        dir: folder === "" ? "." : folder,
         baseCommit: tip,
-        pushedCommit,
         edited:
-          files.length !== base.size ||
+          files.length !== tipFiles.size ||
           files.some(({ path, mode, oid }) => {
-            const before = base.get(path);
+            const before = tipFiles.get(path);
             return before?.oid !== oid || before.mode !== mode;
           }),
-        files: sent
-          .map(({ path, mode, oid, loose }) => {
-            const fact = facts.get(oid)!;
-            const { sha256, size } = loose ? fact.loose! : fact;
-            return {
-              path,
-              mode: mode as SandboxSourceFile["mode"],
-              size,
-              sha256,
-              oid,
-              ...(loose ? { loose } : {}),
-            };
-          })
-          .toSorted((left, right) => byBytes(left.path, right.path)),
+        files: result.toSorted((left, right) => byBytes(left.path, right.path)),
         fileCount: files.length,
         newFiles: newFiles.toSorted(byBytes),
         leftOut: [...leftOut].toSorted(byBytes),
         leftOutNew: [...leftOutNew].toSorted(byBytes),
       };
     },
+    // Each one reads and compresses a whole checkout.
+    (effect) => freezing.withPermit(effect),
   );
 
   const read: SandboxSource["Service"]["read"] = Effect.fn("SandboxSource.read")(

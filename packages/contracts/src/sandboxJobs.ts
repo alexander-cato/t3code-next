@@ -30,9 +30,10 @@ const LiteralOr = <const Values extends ReadonlyArray<string>>(
  * files. The chat's own server keeps the record, so a job outlives the client and the agent that
  * asked for it.
  */
-export const SANDBOX_COMMAND_MAX_LENGTH = 8_000;
-export const SANDBOX_TITLE_MAX_LENGTH = 120;
+const SANDBOX_COMMAND_MAX_LENGTH = 8_000;
+const SANDBOX_TITLE_MAX_LENGTH = 120;
 export const SANDBOX_PATHS_MAX = 200;
+export const SANDBOX_OUTPUTS_MAX = 50;
 export const SANDBOX_LOG_PAGE_MAX_BYTES = 64 * 1024;
 export const SANDBOX_JOBS_LISTED = 50;
 
@@ -68,7 +69,7 @@ export const SandboxCleanup = LiteralOr(["pending", "confirmed", "unconfirmed"],
 export type SandboxCleanup = typeof SandboxCleanup.Type;
 
 const RelativePath = TrimmedNonEmptyString.check(
-  Schema.isMaxLength(1_024),
+  Schema.isMaxLength(500),
   Schema.makeFilter(
     (path: string) =>
       (!path.startsWith("/") && !path.split("/").includes("..") && !path.includes("\0")) ||
@@ -76,9 +77,12 @@ const RelativePath = TrimmedNonEmptyString.check(
   ),
 );
 
-const NetworkHost = Schema.String.check(
-  Schema.isPattern(
-    /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/,
+/** Relative to the project folder, which can be below the checkout's top. */
+const CheckoutPath = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(1_000),
+  Schema.makeFilter(
+    (path: string) =>
+      (!path.startsWith("/") && !path.includes("\0")) || "Expected a path inside the checkout",
   ),
 );
 
@@ -99,24 +103,20 @@ export const SandboxRequest = Schema.Struct({
   memoryMiB: Schema.optional(PositiveInt),
   diskMiB: Schema.optional(PositiveInt),
   runMinutes: Schema.optional(PositiveInt),
-  network: Schema.optional(
-    Schema.Array(NetworkHost)
-      .check(Schema.isMaxLength(20))
-      .annotate({ description: "Hosts the command may reach. It has no network otherwise." }),
-  ),
   outputs: Schema.optional(
     Schema.Array(RelativePath)
-      .check(Schema.isMaxLength(50))
+      .check(Schema.isMaxLength(SANDBOX_OUTPUTS_MAX))
       .annotate({ description: "Files to bring back: paths or patterns such as test-results/**." }),
   ),
   previewPort: Schema.optional(
-    PositiveInt.check(Schema.isLessThanOrEqualTo(65_535)).annotate({
+    Schema.Int.check(Schema.isBetween({ minimum: 1_024, maximum: 65_535 })).annotate({
       description: "Port the command serves, opened to the user as a temporary preview.",
     }),
   ),
   history: Schema.optional(
     Schema.Boolean.annotate({
-      description: "Send this branch's commits too, for a command that compares with main.",
+      description:
+        "Also send the state this branch left main at, for a command that compares with it.",
     }),
   ),
   install: Schema.optional(
@@ -127,14 +127,14 @@ export type SandboxRequest = typeof SandboxRequest.Type;
 
 export const SandboxSubmitInput = Schema.Struct({
   threadId: ThreadId,
-  /** Repeating a call with the same id returns the job it made. */
+  /** Repeating a call with the same id returns the job it made; other input is refused. */
   requestId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
   title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(SANDBOX_TITLE_MAX_LENGTH))),
   /** One shell command, run in the project folder. */
   command: TrimmedNonEmptyString.check(Schema.isMaxLength(SANDBOX_COMMAND_MAX_LENGTH)),
-  include: Schema.optional(Schema.Array(RelativePath).check(Schema.isMaxLength(SANDBOX_PATHS_MAX))),
+  include: Schema.optional(Schema.Array(CheckoutPath).check(Schema.isMaxLength(SANDBOX_PATHS_MAX))),
   leaveOut: Schema.optional(
-    Schema.Array(RelativePath).check(Schema.isMaxLength(SANDBOX_PATHS_MAX)),
+    Schema.Array(CheckoutPath).check(Schema.isMaxLength(SANDBOX_PATHS_MAX)),
   ),
   ...SandboxRequest.fields,
 });
@@ -160,8 +160,11 @@ export const SandboxSource = Schema.Struct({
   digest: Schema.String,
   edited: Schema.Boolean,
   fileCount: NonNegativeInt,
+  /** At most `SANDBOX_PATHS_MAX` of them; the counts are of all. */
   newFiles: Schema.Array(Schema.String),
+  newFileCount: NonNegativeInt,
   leftOut: Schema.Array(Schema.String),
+  leftOutCount: NonNegativeInt,
 });
 export type SandboxSource = typeof SandboxSource.Type;
 
@@ -183,11 +186,12 @@ export const SandboxJob = Schema.Struct({
   cleanup: SandboxCleanup,
   template: Schema.String,
   limits: SandboxLimits,
-  network: Schema.Array(Schema.String),
   source: SandboxSource,
   files: Schema.Array(SandboxFile),
   /** Outputs it was asked for that were missing or not kept. */
   missingFiles: Schema.Array(Schema.String),
+  /** Of all; CCloud names at most 1,000 it skipped. */
+  missingFileCount: NonNegativeInt,
   preview: Schema.NullOr(SandboxPreview),
   createdAt: IsoDateTime,
   startedAt: Schema.NullOr(IsoDateTime),
@@ -196,9 +200,27 @@ export const SandboxJob = Schema.Struct({
 });
 export type SandboxJob = typeof SandboxJob.Type;
 
+/** What a list shows. One job has up to 1,000 files, so those are read job by job. */
+export const SandboxJobSummary = Schema.Struct({
+  id: SandboxJobId,
+  title: Schema.String,
+  state: SandboxJobState,
+  cancelRequested: Schema.Boolean,
+  reachable: Schema.Boolean,
+  exitCode: Schema.NullOr(Schema.Int),
+  reason: Schema.NullOr(Schema.String),
+  cleanup: SandboxCleanup,
+  previewOpen: Schema.Boolean,
+  fileCount: NonNegativeInt,
+  createdAt: IsoDateTime,
+  startedAt: Schema.NullOr(IsoDateTime),
+  endedAt: Schema.NullOr(IsoDateTime),
+});
+export type SandboxJobSummary = typeof SandboxJobSummary.Type;
+
 export const SandboxJobsSubscribeInput = Schema.Struct({ threadId: ThreadId });
 export type SandboxJobsSubscribeInput = typeof SandboxJobsSubscribeInput.Type;
-export const SandboxJobList = Schema.Struct({ jobs: Schema.Array(SandboxJob) });
+export const SandboxJobList = Schema.Struct({ jobs: Schema.Array(SandboxJobSummary) });
 export type SandboxJobList = typeof SandboxJobList.Type;
 
 export const SandboxJobInput = Schema.Struct({ id: SandboxJobId });
