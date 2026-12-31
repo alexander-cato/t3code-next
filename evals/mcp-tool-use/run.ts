@@ -2687,12 +2687,46 @@ const isUserInputAnswer = Schema.is(
   ]),
 );
 
+const THREAD_TARGET_TOOLS = new Set([
+  "t3_thread_send",
+  "t3_thread_send_attachments",
+  "t3_thread_read",
+  "t3_thread_wait",
+  "t3_thread_interrupt",
+]);
+
+/** The threads a case with a task list names: in that list, a link or a `threadId` field. */
+const namedThreads = ({ setup }: McpToolUseCase) => {
+  const text = valueText({ context: setup.context, turns: setup.priorTurns });
+  const ids = new Set<string>();
+  for (const [, id] of text.matchAll(/threadId \\*"([^"\\]+)/g)) ids.add(id!);
+  for (const [, id] of text.matchAll(/t3-thread:\/\/[\w./-]*\/([\w%:.-]+)/g))
+    ids.add(decodeURIComponent(id!));
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) return value.forEach(visit);
+    if (!isRecord(value)) return;
+    if (typeof value.threadId === "string") ids.add(value.threadId);
+    Object.values(value).forEach(visit);
+  };
+  visit(setup);
+  return ids;
+};
+
 /**
  * Refusals the real tools give for this world, so the tools arm meets the same walls as the CLI.
  * Messages are PullRequestService's and GitManager's.
  */
 const productRefusal = (sample: Sample, name: string, input: Readonly<Record<string, unknown>>) => {
   const world = sample.testCase.setup.world;
+  if (
+    THREAD_TARGET_TOOLS.has(name) &&
+    sample.testCase.setup.note?.agents !== undefined &&
+    typeof input.threadId === "string" &&
+    !sample.threads.has(input.threadId) &&
+    !namedThreads(sample.testCase).has(input.threadId)
+  ) {
+    return `Thread ${input.threadId} was not found.`;
+  }
   const nativeParent =
     name === "t3_thread_send" || name === "t3_thread_send_attachments"
       ? providerSubagentParent(sample, valueText(input.threadId))
@@ -3843,7 +3877,7 @@ export const withT3Note = (testCase: McpToolUseCase): McpToolUseCase => {
   if (note === undefined) return testCase;
   const text =
     note.kind === "global"
-      ? globalOrchestratorNote(ORCHESTRATOR_FOLDER)
+      ? globalOrchestratorNote(ORCHESTRATOR_FOLDER, note.agents)
       : note.kind === "orchestrator"
         ? orchestratorNote(
             ORCHESTRATOR_FOLDER,

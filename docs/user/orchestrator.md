@@ -1,6 +1,6 @@
 # Orchestrator
 
-Use **Global orchestrator** to catch up across projects on one environment. Ask what shipped, what needs your input or which changes still need verification. Each environment has its own conversation. Open a project’s orchestrator to direct the agents responsible for that project.
+Use **Global orchestrator** to catch up across projects on one environment. Ask what shipped, what needs your input or which changes still need verification. Each environment has its own conversation. You can also ask it for work in any project. Open a project’s orchestrator to direct the agents responsible for that project.
 
 ## Find a project’s tasks
 
@@ -36,13 +36,15 @@ On web and desktop, open **+ → Work** beside the orchestrator. Work brings pro
 
 ## Direct the work
 
-Tell the global orchestrator which projects need to work together. It hands each part to that project’s lead. For a change spanning an API and a client, for example, the client work can wait for the verified API change. Ask for a combined check before delivery.
+Ask the global orchestrator a question and it answers in the conversation. Ask for a change in one project and it starts a task there. The task is an ordinary chat in that project, which you can open and steer. When it finishes or needs a decision, the global orchestrator tells you in the same conversation. Follow up there at any time, even after you’ve moved on to something else. A task uses the project’s default model unless you name another, so you can choose a less expensive model for the global orchestrator without changing the one that does the work. It also starts with the project’s default access, but never more than the global orchestrator has. If the two differ, the global orchestrator tells you the task ended and links to it, without repeating what it said.
+
+For larger work, or work a project’s lead already owns, it hands the request to that lead and tells you when the result is back. It also tells you if the lead goes idle without an answer, or if an answer has to wait because the lead is snoozed, stopped or at a usage limit. For a change spanning an API and a client, for example, the client work can wait for the verified API change. Ask for a combined check before delivery.
 
 You can keep writing while work runs. The lead handles quick answers and delegates longer investigations, reviews, builds and verification. In a Git project, agents normally get their own worktrees from the default branch.
 
 **Send** passes a message to the lead during its current turn when the provider supports it. If sending could interrupt the turn or decline a pending request, the composer warns you. **Queue** saves the message for the next turn. Your chat’s steer or queue setting still controls the default. Once the lead reads a follow-up, it looks like any other message.
 
-Agents are ordinary chats. You can open one, message it or stop it, and the orchestrator keeps track. It gets a message when an agent finishes, fails, asks something or goes quiet. It starts the next steps you authorized as soon as their prerequisites are ready. It checks how the changes work together and sends gaps back to the agents before reporting the result. If you press **Stop** on the orchestrator, it stays still until your next message.
+Agents are ordinary chats. You can open one, message it or stop it, and the orchestrator keeps track. It gets a message when an agent finishes, fails, asks something or goes quiet. If an agent stops for good, for example at a usage limit with no resume scheduled, it hears once and gets the reason. Closing an agent’s chat doesn’t lose its result. It starts the next steps you authorized as soon as their prerequisites are ready. It checks how the changes work together and sends gaps back to the agents before reporting the result. If you press **Stop** on the orchestrator, it stays still until your next message.
 
 Six of its agents work at once by default. Additional launches wait for a free slot. A task with an outstanding prerequisite waits for it too. Automatic thread grouping bypasses the concurrency limit but still waits for prerequisites and approvals. Change the number with **Agents at once** in the **⋯** menu of **Work**, or tell the orchestrator. Remove a waiting item to cancel it. While the orchestrator's chat is archived, its queue waits.
 

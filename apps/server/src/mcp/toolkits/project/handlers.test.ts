@@ -963,6 +963,88 @@ it.effect("an automatically grouped orchestrator launch starts without queueing"
   }).pipe(Effect.scoped),
 );
 
+it.effect(
+  "Global starts a task only in a named project, once per key, on that project's model and access",
+  () =>
+    Effect.gen(function* () {
+      const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+      const joined: Array<{
+        readonly threadId: ThreadId;
+        readonly orchestratorThreadId: ThreadId;
+      }> = [];
+      const orchestratorThreadId = ThreadId.make("orchestrator:global:launching");
+      const own = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus" };
+      const projectModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
+      const harness = {
+        runtimeModeCeiling: "auto",
+        defaultRuntimeMode: "auto-accept-edits",
+        launched,
+        joined,
+        overrideModel: projectModel,
+        providers: [own, projectModel].map(({ instanceId, model }) => ({
+          instanceId,
+          driver: ProviderDriverKind.make(instanceId),
+          enabled: true,
+          installed: true,
+          status: "ready",
+          version: null,
+          auth: { status: "authenticated" },
+          checkedAt: "2026-01-01T00:00:00Z",
+          models: [{ slug: model, name: model, isCustom: false, capabilities: null }],
+          slashCommands: [],
+          skills: [],
+        })),
+        callerThread: {
+          ...liveThreadShell(orchestratorThreadId),
+          projectId: ProjectId.make("project:host"),
+          modelSelection: own,
+          providerInstanceId: own.instanceId,
+        },
+      } satisfies Parameters<typeof clientLaunchHarness>[0];
+      const { projectId, call } = yield* clientLaunchHarness(harness);
+      const task = {
+        title: "Fix login",
+        message: "Check the login flow.",
+        workspaceStrategy: { type: "root" },
+        projectId,
+        clientRequestId: "login",
+        plan: { outcome: "verified", nextAction: "Check the login flow" },
+      } as const;
+      const { projectId: _project, ...unplaced } = task;
+      const { clientRequestId: _key, ...unkeyed } = task;
+      const { plan: _plan, ...unplanned } = task;
+      for (const refused of [unplaced, unkeyed, unplanned, { ...unplaced, scratch: true }])
+        expect((yield* call("t3_thread_launch", refused)).at(-1)?.result).toMatchObject({
+          code: "invalid_request",
+          message: expect.stringContaining("projectId, clientRequestId and plan"),
+        });
+      expect(launched).toEqual([]);
+
+      yield* call("t3_thread_launch", task);
+      yield* call("t3_thread_launch", task);
+      yield* call("t3_thread_launch", { ...task, clientRequestId: "other", modelSelection: own });
+      const runtimeMode = "auto-accept-edits";
+      expect(launched).toMatchObject([
+        { projectId, modelSelection: projectModel, runtimeMode },
+        { threadId: launched[0]?.threadId, commandId: launched[0]?.commandId },
+        { projectId, modelSelection: own, runtimeMode },
+      ]);
+      expect(launched[2]?.threadId).not.toBe(launched[0]?.threadId);
+      expect(joined).toMatchObject(
+        launched.map(({ threadId }) => ({ threadId, orchestratorThreadId })),
+      );
+
+      // A project cannot raise a task above Global's own access.
+      launched.length = 0;
+      const stricter = yield* clientLaunchHarness({
+        ...harness,
+        callerThread: { ...harness.callerThread, runtimeMode: "approval-required" },
+      });
+      yield* stricter.call("t3_thread_launch", task);
+      expect(launched).toMatchObject([{ projectId, runtimeMode: "approval-required" }]);
+    }).pipe(Effect.scoped),
+);
+
 it.effect("a launch binds only an existing checkout that is one of the project's worktrees", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

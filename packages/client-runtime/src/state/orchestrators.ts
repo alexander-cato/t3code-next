@@ -185,6 +185,7 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
           const lead = leads.orchestrators.find(
             (entry) => entry.environmentId === environmentId && entry.projectId === projectId,
           );
+          const global = leads.globalByEnvironmentId.get(environmentId);
           // These quiet shells keep their identity through streaming ticks and recorded opens.
           const members = get(visibleThreads).filter(
             (chat) =>
@@ -196,7 +197,7 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
           const snoozed = members.filter(
             ({ snoozedUntil }) => snoozedUntil && Date.parse(snoozedUntil) > now,
           ).length;
-          const signal = [lead, snoozed, ...members];
+          const signal = [lead, global, snoozed, ...members];
           const previous = Option.getOrNull(get.self<typeof signal>());
           return previous && arrayElementsEqual(previous, signal) ? previous : signal;
         }),
@@ -208,9 +209,11 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       refreshTrigger: ({ environmentId }) =>
         Atom.make((get) => {
-          const leads = get(arrangementAtom).orchestrators.filter(
+          const arrangement = get(arrangementAtom);
+          const leads = arrangement.orchestrators.filter(
             (entry) => entry.environmentId === environmentId,
           );
+          const global = arrangement.globalByEnvironmentId.get(environmentId);
           const members = get(visibleThreads).filter(
             (chat) => chat.environmentId === environmentId,
           );
@@ -218,7 +221,7 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
           const snoozed = members.filter(
             ({ snoozedUntil }) => snoozedUntil && Date.parse(snoozedUntil) > now,
           ).length;
-          const signal = [snoozed, ...leads, ...members];
+          const signal = [snoozed, global, ...leads, ...members];
           const previous = Option.getOrNull(get.self<typeof signal>());
           return previous && arrayElementsEqual(previous, signal) ? previous : signal;
         }),

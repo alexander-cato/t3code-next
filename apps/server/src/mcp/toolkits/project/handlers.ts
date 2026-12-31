@@ -454,14 +454,16 @@ const launchesThread = McpToolAccess.startsThreads(
       if (
         caller &&
         isOrchestratorThreadId(caller.id) &&
-        (isGlobalOrchestratorThreadId(caller.id) ||
-          input.scratch === true ||
-          (input.projectId !== undefined && input.projectId !== caller.projectId))
+        (input.scratch === true ||
+          (isGlobalOrchestratorThreadId(caller.id)
+            ? !input.projectId || !input.clientRequestId || !input.plan
+            : input.projectId !== undefined && input.projectId !== caller.projectId))
       ) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
-          message:
-            "Use t3_orchestrator action handoff to give the work to its project orchestrator.",
+          message: isGlobalOrchestratorThreadId(caller.id)
+            ? "Pass projectId, clientRequestId and plan to start a task from the global chat, or use t3_orchestrator action handoff for the project's lead."
+            : "Start agents in this project only. Use t3_orchestrator action handoff for work in another project.",
         });
       }
       if (input.plan && (!caller || !isOrchestratorThreadId(caller.id) || !input.message?.trim())) {
@@ -748,8 +750,14 @@ const launchesThread = McpToolAccess.startsThreads(
       // project's effective defaults, as the composer does. Its mode stays
       // within the ceiling it was approved with.
       const projectDefaults = caller === undefined ? projectSettings : undefined;
-      const models = projectDefaults && {
-        settings: projectDefaults,
+      // Global coordinates many projects, so its own model and access must not become each
+      // project's. Its mode stays the ceiling.
+      const startDefaults =
+        orchestratorThreadId !== undefined && isGlobalOrchestratorThreadId(orchestratorThreadId)
+          ? projectSettings
+          : projectDefaults;
+      const models = startDefaults && {
+        settings: startDefaults,
         providers: yield* ProviderRegistry.ProviderRegistry.pipe(
           Effect.flatMap((registry) => registry.getProviders),
         ),
@@ -757,7 +765,7 @@ const launchesThread = McpToolAccess.startsThreads(
       const resolvedSelection =
         launchedModel ??
         validatedModelSelection ??
-        caller?.modelSelection ??
+        (projectDefaults === startDefaults ? caller?.modelSelection : undefined) ??
         (models
           ? resolveNewThreadModelSelection({
               defaultSelection: replaceHiddenModel(
@@ -775,7 +783,7 @@ const launchesThread = McpToolAccess.startsThreads(
               now: DateTime.toEpochMillis(yield* DateTime.now),
             }).selection
           : null) ??
-        undefined;
+        caller?.modelSelection;
       if (resolvedSelection === undefined)
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
@@ -786,7 +794,7 @@ const launchesThread = McpToolAccess.startsThreads(
       const modelSelection =
         !replaying &&
         OrchestrationMcp.isAgentCaller(scope) &&
-        (validatedModelSelection !== undefined || caller === undefined)
+        (validatedModelSelection !== undefined || startDefaults !== undefined)
           ? OrchestrationMcp.agentStartedSelection(
               resolvedSelection,
               yield* (yield* ProviderRegistry.ProviderRegistry).getProviders,
@@ -794,8 +802,8 @@ const launchesThread = McpToolAccess.startsThreads(
             )
           : resolvedSelection;
       let startedRuntimeMode =
-        projectDefaults !== undefined && input.runtimeMode === undefined
-          ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(
+        startDefaults !== undefined && input.runtimeMode === undefined
+          ? yield* resolveRuntimeMode(runtimeMode, startDefaults.defaultRuntimeMode).pipe(
               Effect.orElseSucceed(() => runtimeMode),
             )
           : runtimeMode;
@@ -956,7 +964,13 @@ const launchesThread = McpToolAccess.startsThreads(
       const thread = result.projection.thread;
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
-      if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
+      // Owned launches already have durable completion delivery, including queued starts.
+      if (
+        input.notifyOnCompletion === true &&
+        orchestratorThreadId === undefined &&
+        caller !== undefined &&
+        run !== undefined
+      )
         yield* (yield* LaunchNotices.LaunchNotices).watch({
           callerId: caller.id,
           environmentId: null,

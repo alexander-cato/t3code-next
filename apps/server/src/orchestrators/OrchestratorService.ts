@@ -177,6 +177,11 @@ interface News {
   readonly sourceQuestion?: NonNullable<OrchestrationV2Notification["sourceQuestion"]>;
   readonly dueAt: number;
   readonly recovery?: boolean;
+  /**
+   * A final notice stays in this conversation instead of answering another one's request. After a
+   * "gap", that request still counts the worker's result as missing.
+   */
+  readonly local?: "told" | "gap";
   readonly handoff?: { readonly key: string; readonly retry: boolean };
 }
 
@@ -282,6 +287,26 @@ function canReceiveReports(lead: OrchestrationV2ThreadShell, now: number) {
     )
   );
 }
+
+const describeOutcome = (task: OrchestratorTask) =>
+  `${task.outcome}${task.target ? ` on ${task.target}` : ""}`;
+
+/** When the task's work last moved: its run ended or a pull request merged. */
+const workEndedAt = (
+  shell: OrchestrationV2ThreadShell,
+  task: OrchestratorTask,
+  undatedMerge: (syncedAt: string) => number,
+) =>
+  Math.max(
+    shell.latestRunCompletedAt ? DateTime.toEpochMillis(shell.latestRunCompletedAt) : 0,
+    ...taskPullRequests(shell, task).map(({ snapshot }) =>
+      snapshot?.state !== "merged"
+        ? 0
+        : snapshot.mergedAt
+          ? Date.parse(snapshot.mergedAt)
+          : undatedMerge(snapshot.syncedAt),
+    ),
+  );
 
 const quote = (text: string) =>
   text
@@ -504,10 +529,21 @@ export const make = Effect.fnUntraced(function* ({
             : {
                 agentLimit: limits.get(orchestrator.projectId) ?? ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
               }),
-          queue: queue.flatMap(({ orchestratorThreadId, threadId, title, queuedAt, task }) =>
-            orchestratorThreadId === orchestrator.threadId
-              ? [{ threadId, title, queuedAt, ...(task ? { task: publicTask(task) } : {}) }]
-              : [],
+          queue: queue.flatMap(
+            ({ orchestratorThreadId, threadId, title, queuedAt, task, launch }) =>
+              orchestratorThreadId === orchestrator.threadId
+                ? [
+                    {
+                      threadId,
+                      title,
+                      queuedAt,
+                      ...(task ? { task: publicTask(task) } : {}),
+                      ...(launch.projectId === orchestrator.projectId
+                        ? {}
+                        : { projectId: launch.projectId }),
+                    },
+                  ]
+                : [],
           ),
           agents: [
             ...own.filter((agent) => !agent.settled),
@@ -550,6 +586,12 @@ export const make = Effect.fnUntraced(function* ({
   const watched = new Set<ThreadId>();
   const waitingForVisit = new Set<ThreadId>();
   const changedLeads = new Set<ThreadId>();
+  /** Answers from project leads to look for on the next sweep. True at the start, as after a crash. */
+  let returnsDue = true;
+  /** When to look for them again without an event. */
+  let returnsAt = Infinity;
+  /** Leads that owe Global an answer while their agents still work. An agent that ends may end the wait. */
+  const awaitedLeads = new Set<ThreadId>();
   let queueWakeAt = Infinity;
   const notice = (id: ThreadId) =>
     Effect.sync(() => watched.add(id)).pipe(Effect.andThen(Queue.offer(wake, undefined)));
@@ -722,6 +764,22 @@ export const make = Effect.fnUntraced(function* ({
           status: shell.status,
         });
 
+  const hasPendingInput = Effect.fnUntraced(function* (id: ThreadId) {
+    const pending = yield* threads.getThreadRecords(id, ["runs", "turnItems"], {
+      runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+      turnItemTypes: ["user_message"],
+      turnItemStatuses: ["pending"],
+    });
+    return (
+      pending.runs.length > 0 ||
+      pending.turnItems.some(
+        (item) =>
+          item.type === "user_message" &&
+          (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
+      )
+    );
+  });
+
   const tell = Effect.fn("OrchestratorService.tell")(function* (
     orchestrator: OrchestrationV2ThreadShell,
     reports: ReadonlyArray<{
@@ -738,7 +796,7 @@ export const make = Effect.fnUntraced(function* ({
         news.resultRunId === undefined ? null : yield* lastMessage(shell.id, news.resultRunId);
       // Hash the complete result before clipping. A new request, changed evidence or PR state must still get through.
       const digest =
-        news.resultRunId === undefined || news.recovery
+        news.resultRunId === undefined || news.recovery || news.local
           ? null
           : reportDigest(shell, news, text ?? "", row.task, row.assignmentId);
       if (digest !== null && digest === row.reportDigest) {
@@ -785,21 +843,7 @@ export const make = Effect.fnUntraced(function* ({
     ) {
       return;
     }
-    const pending = yield* threads.getThreadRecords(lead.id, ["runs", "turnItems"], {
-      runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
-      turnItemTypes: ["user_message"],
-      turnItemStatuses: ["pending"],
-    });
-    if (
-      pending.runs.length ||
-      pending.turnItems.some(
-        (item) =>
-          item.type === "user_message" &&
-          (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
-      )
-    ) {
-      return;
-    }
+    if (yield* hasPendingInput(lead.id)) return;
     const sources = new Map<ThreadId, number>();
     const restartSources = new Map<ThreadId, RunId>();
     const assignments = new Map<ThreadId, string | null>();
@@ -905,6 +949,7 @@ export const make = Effect.fnUntraced(function* ({
               if (
                 !news.handoff &&
                 !news.recovery &&
+                news.local !== "gap" &&
                 news.outcome !== "updated" &&
                 row.handoffKey &&
                 row.awaitingNotice &&
@@ -953,6 +998,54 @@ export const make = Effect.fnUntraced(function* ({
     if (!sent) return;
     refusals.delete(orchestrator.id);
     return true;
+  });
+
+  const threadName = Effect.fnUntraced(function* (id: ThreadId) {
+    const shell = yield* threads.getThreadShell(id);
+    return shell === null
+      ? `the removed chat ${id}`
+      : formatThreadLink({ environmentId: null, threadId: id }, shell.title);
+  });
+
+  /** When to say a prerequisite is gone. One out of recovery checks gets its last check's time. */
+  const prerequisiteDueAt = Effect.fnUntraced(function* (task: OrchestratorTask, id: ThreadId) {
+    const dependency = yield* store.task(id);
+    const shell = dependency && (yield* threads.getThreadShell(id));
+    const spent = shell && taskStatus(shell, dependency).reason === "recovery";
+    return Date.parse(task.updatedAt) + (spent ? RETRY_AFTER : SETTLE_DELAY);
+  });
+
+  /** A task that nothing will continue by itself: what to say about it, and when. */
+  const finalNotice = Effect.fnUntraced(function* (
+    shell: OrchestrationV2ThreadShell,
+    task: OrchestratorTask,
+    status: ReturnType<typeof taskStatus>,
+  ) {
+    if (status.state !== "blocked") return null;
+    const changedAt = Date.parse(task.updatedAt);
+    if (status.reason === "recovery")
+      return {
+        kind: "recovery",
+        text: `did not reach the requested outcome (${describeOutcome(task)}) after ${ORCHESTRATOR_RECOVERY_LIMIT} recovery checks. No more will be sent. Tell the user what is missing.`,
+        // The last check gets the same time to work as the ones before it.
+        dueAt: changedAt + RETRY_AFTER,
+      };
+    if (status.reason === "provider") {
+      const resetAt = shell.limitRecovery?.resetAt;
+      return {
+        kind: `limit:${resetAt ?? ""}`,
+        text: `reached its provider's usage limit${resetAt ? `, which resets at ${resetAt}` : ""}. No automatic resume is scheduled. Tell the user it needs one or another provider.`,
+        // A resume can be scheduled shortly after the failure.
+        dueAt: DateTime.toEpochMillis(shell.latestRunCompletedAt ?? shell.updatedAt) + SETTLE_DELAY,
+      };
+    }
+    if (status.reason === "dependency-missing" && task.missingDependency)
+      return {
+        kind: "dependency",
+        text: `cannot continue because its prerequisite ${yield* threadName(task.missingDependency)} can no longer finish by itself. Give it another prerequisite, or tell the user what is missing.`,
+        dueAt: yield* prerequisiteDueAt(task, task.missingDependency),
+      };
+    return null;
   });
 
   const resolveDependencies = Effect.fnUntraced(function* (task: OrchestratorTask, now: number) {
@@ -1005,6 +1098,7 @@ export const make = Effect.fnUntraced(function* ({
     // Report holds can wait on the recipient's snooze as well as this orchestrator's. Both end
     // on their own, so a timed wake must re-check the hold exactly then, not a sweep late.
     const recipientRow = yield* store.global;
+    if (isGlobalOrchestratorThreadId(id) && recipientRow?.threadId !== id) return;
     const recipientShell = recipientRow === null ? null : yield* liveShell(recipientRow.threadId);
     const holdWakeAt = Math.min(
       ...[orchestrator, recipientShell].flatMap((shell) => {
@@ -1113,34 +1207,122 @@ export const make = Effect.fnUntraced(function* ({
         continue;
       }
       let news: News | null = yield* newsOf(shell, now);
+      const differentAccess =
+        exceededDispatchModeLimit(orchestrator, shell) !== undefined ||
+        exceededDispatchModeLimit(shell, orchestrator) !== undefined;
+      const withheld = differentAccess && !busy;
+      if (withheld && news?.text) {
+        // The person who asked still hears it ended. Its words stay in its own chat.
+        const { resultRunId: _, ...ended } = news;
+        news = {
+          ...ended,
+          text: news.outcome === "failed" ? "stopped before it finished." : "finished its turn.",
+        };
+      }
       if (row.task && !busy) {
         const task = row.task;
-        const status = taskStatus(shell, task);
+        // Closing a chat ends its work, not the duty to say how it ended.
+        const closed = shell.settledOverride === "settled";
+        const status = taskStatus(closed ? { ...shell, settledOverride: null } : shell, task);
         if (status.state !== "needs-you") waitingForVisit.delete(shell.id);
-        const key = progressKey(shell, task, row.assignmentId, !!status.recover);
+        const final = yield* finalNotice(shell, task, status);
+        const key = progressKey(shell, task, row.assignmentId, !!status.recover || final !== null);
         const event = news?.key ?? `idle:${shell.id}`;
+        const toldOfRun = row.reported?.endsWith(event) === true;
+        const unconfirmed = news?.key.startsWith("unconfirmed:") === true;
+        const closedAt = shell.settledAt ? DateTime.toEpochMillis(shell.settledAt) : 0;
+        // Work closed before this orchestrator took over is part of the past it never asked about.
         if (
-          shell.settledOverride === "settled" ||
+          closed &&
+          row.reported === BASELINE &&
+          closedAt <= DateTime.toEpochMillis(orchestrator.createdAt)
+        ) {
+          yield* store.setReported(
+            row,
+            status.state === "complete" && !unconfirmed ? `delivered:${key}:${event}` : event,
+          );
+          continue;
+        }
+        // Work that ended before these notices existed must not flood a conversation on update.
+        const recent =
+          Math.max(
+            workEndedAt(shell, task, () => 0),
+            closed ? closedAt : Date.parse(task.updatedAt),
+          ) > store.handoffReports.returnsSince;
+        const failure = news?.outcome === "failed" ? news.text?.replace(/\.$/, "") : undefined;
+        if (
           status.state === "stopped" ||
           status.state === "needs-you" ||
-          exceededDispatchModeLimit(orchestrator, shell) ||
-          exceededDispatchModeLimit(shell, orchestrator)
+          (closed && !recent) ||
+          (differentAccess &&
+            !final &&
+            !(
+              shell.latestRunCompletedAt &&
+              DateTime.toEpochMillis(shell.latestRunCompletedAt) > store.handoffReports.returnsSince
+            ))
         ) {
           continue;
         }
-        if (status.recover) {
+        if (closed && status.state !== "complete" && !unconfirmed) {
+          if (toldOfRun || !news?.text || !(status.recover || final)) continue;
+          news = {
+            ...news,
+            key: `recover:${key}:closed:${event}`,
+            text: `${failure === undefined ? "finished its turn" : failure}. Its chat was closed before it reached the requested outcome (${describeOutcome(task)}). Tell the user, and resume it only if they ask.`,
+            outcome: failure === undefined ? "updated" : "failed",
+          };
+        } else if (final) {
+          if (!recent) continue;
+          // A run the user asked for since is news again, once. One the model restarted is not.
+          const told = `recover:${key}:final:${final.kind}:`;
+          const requestedAt = Math.max(
+            ...[shell.latestRunRequestedAt, shell.latestUserMessageAt].map((when) =>
+              when ? DateTime.toEpochMillis(when) : 0,
+            ),
+          );
+          const askedAt = yield* store.userAskedAt(
+            orchestrator.id,
+            DateTime.makeUnsafe(requestedAt),
+          );
+          if (
+            row.reported?.startsWith(told) &&
+            askedAt <= Number(row.reported.slice(told.length).split(":", 1)[0])
+          )
+            continue;
+          news = {
+            ...news,
+            key: `${told}${askedAt}:${event}`,
+            text: failure === undefined ? final.text : `${failure}. It ${final.text}`,
+            outcome: "failed",
+            dueAt: Math.max(news?.dueAt ?? 0, final.dueAt),
+            local: final.kind === "recovery" ? "gap" : "told",
+          };
+        } else if (differentAccess && status.state !== "complete") {
+          // A scheduled resume has not ended. Otherwise this chat only passes on that it did.
+          if (status.reason === "usage-reset") continue;
+        } else if (status.recover) {
           news = {
             ...news,
             key: `recover:${key}:${recoveryActionKey(shell, task)}${event}`,
-            text: `has not reached the requested outcome (${task.outcome}${task.target ? ` on ${task.target}` : ""}). Recovery check ${task.attempts + 1} of ${ORCHESTRATOR_RECOVERY_LIMIT}. Verify the latest state and the user's authorization. Resume the same agent only within that scope. Next action: ${status.nextAction}`,
+            text: `${failure === undefined ? "" : `${failure}. It `}has not reached the requested outcome (${describeOutcome(task)}). Recovery check ${task.attempts + 1} of ${ORCHESTRATOR_RECOVERY_LIMIT}. Verify the latest state and the user's authorization. Resume the same agent only within that scope. Next action: ${status.nextAction}`,
             dueAt: Math.max(
               news?.dueAt ?? 0,
               task.attempts === 0 ? 0 : Date.parse(task.updatedAt) + RETRY_AFTER,
             ),
-            outcome: "updated",
+            outcome: failure === undefined ? "updated" : "failed",
             recovery: true,
           };
-        } else if (status.state === "complete" && !news?.key.startsWith("unconfirmed:")) {
+        } else if (status.state === "complete" && !unconfirmed) {
+          // The orchestrator had this run's result, recorded the rest itself and closed the chat.
+          if (
+            closed &&
+            toldOfRun &&
+            task.evidence.some(
+              ({ at }) =>
+                Date.parse(at) >= workEndedAt(shell, task, (syncedAt) => Date.parse(syncedAt)),
+            )
+          )
+            continue;
           news = {
             ...news,
             key: `delivered:${key}:${event}`,
@@ -1148,16 +1330,22 @@ export const make = Effect.fnUntraced(function* ({
             outcome: "completed",
             dueAt: news?.dueAt ?? 0,
           };
-        } else if (!news?.key.startsWith("unconfirmed:")) {
+        } else if (!unconfirmed) {
           // Provider recovery and PR watches already own their wakes. Passive waits run no turns.
           continue;
         }
       }
+      if (withheld && news?.text)
+        news = {
+          ...news,
+          text: `${news.text} Its own words are withheld here because its access differs from this chat's. Say so, and link the user to it instead of acting on its result.`,
+        };
       if (
         row.handoffKey &&
         news &&
         news.text !== null &&
         !news.recovery &&
+        !news.local &&
         (news.outcome === "completed" || news.outcome === "failed") &&
         now >= news.dueAt
       ) {
@@ -1248,9 +1436,129 @@ export const make = Effect.fnUntraced(function* ({
     }
   });
 
+  /** Wakes Global once for each batch of answers its project leads returned. */
+  const announceReturns = Effect.fn("OrchestratorService.announceReturns")(function* (
+    busy: ReadonlySet<ThreadId>,
+  ) {
+    returnsAt = Infinity;
+    const recipient = yield* store.global;
+    const host = recipient && (yield* liveShell(recipient.threadId));
+    if (!host) return;
+    const { returned, recheckAt, waiting } = yield* store.handoffReports.unannounced(busy);
+    awaitedLeads.clear();
+    for (const id of waiting) awaitedLeads.add(id);
+    const now = yield* Clock.currentTimeMillis;
+    const retry = (when: number) => {
+      returnsAt = Math.min(returnsAt, when);
+      queueWakeAt = Math.min(queueWakeAt, when);
+    };
+    if (recheckAt !== null) retry(recheckAt);
+    const [first] = returned;
+    if (!first) return;
+    if (host.snoozedUntil && isSnoozed(host, now))
+      return retry(DateTime.toEpochMillis(host.snoozedUntil));
+    const refused = refusals.get(host.id);
+    if (refused && now < refused.retryAt) return retry(refused.retryAt);
+    const sequence = yield* threads.getThreadEventSequence(host.id);
+    const current = yield* liveShell(host.id);
+    // Its next event checks again.
+    if (!current || !canReceiveReports(current, now) || (yield* hasPendingInput(host.id))) return;
+    if ((yield* resuming(current)) || !(yield* providerReady(current)))
+      return retry(now + RETRY_AFTER);
+    const line = ({ key, runId, failure, held }: (typeof returned)[number]) =>
+      held === undefined
+        ? `${key} ${runId}${failure === undefined ? "" : `: ${failure}`}`
+        : `${key} held ${runId}: ${held}`;
+    const holds = returned.filter(({ held }) => held !== undefined);
+    const failures = returned.filter(({ failure }) => failure !== undefined);
+    const results = returned.filter(
+      ({ failure, held }) => failure === undefined && held === undefined,
+    );
+    const lines = returned.map(line).toSorted();
+    const id = `orchestrator-result:${OrchestratorContext.digest(
+      `${host.id} ${lines.join(" ")}${refused ? ` ${refused.count}` : ""}`,
+    )}`;
+    yield* threads
+      .dispatch(
+        {
+          type: "message.dispatch",
+          commandId: CommandId.make(id),
+          threadId: host.id,
+          messageId: MessageId.make(`message:${id}`),
+          text: [
+            ...(results.length
+              ? [
+                  `Project leads returned results for these handoffs. For each key, use read_report, then ack_report.\n${results.map(line).toSorted().join("\n")}`,
+                ]
+              : []),
+            ...(failures.length
+              ? [
+                  `These handoffs ended without a usable result. Tell the user which and why. Send the work again only if they ask.\n${failures.map(line).toSorted().join("\n")}`,
+                ]
+              : []),
+            ...(holds.length
+              ? [
+                  `These handoffs have an answer that cannot be read yet. Tell the user which and why. Do not message or resume the lead for it. The answer is announced here once it can be read.\n${holds.map(line).toSorted().join("\n")}`,
+                ]
+              : []),
+          ].join("\n\n"),
+          notification: {
+            source: {
+              kind: "subagent",
+              ...(returned.length === 1 ? { childThreadId: first.threadId } : {}),
+            },
+            outcome: failures.length ? "failed" : results.length ? "completed" : "updated",
+            summary: failures.length
+              ? returned.length === 1
+                ? "A project did not return a result"
+                : `${failures.length} of ${returned.length} project handoffs failed`
+              : results.length === 0
+                ? holds.length === 1
+                  ? "A project's result is on hold"
+                  : `${holds.length} project results are on hold`
+                : results.length === 1
+                  ? "A project returned a result"
+                  : `${results.length} project results are ready`,
+          },
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        },
+        sequence,
+        {
+          sources: new Map(),
+          validate: store.handoffReports.unannounced(busy).pipe(
+            Effect.map((latest) => {
+              const open = new Set(latest.returned.map(line));
+              return lines.every((entry) => open.has(entry));
+            }),
+            Effect.orElseSucceed(() => false),
+          ),
+          record: Effect.void,
+        },
+      )
+      .pipe(
+        Effect.andThen(Effect.sync(() => refusals.delete(host.id))),
+        Effect.catch((cause) =>
+          Effect.gen(function* () {
+            retry(now + RETRY_AFTER);
+            // A person wrote first. Their turn's end brings this back.
+            if ((yield* threads.getThreadEventSequence(host.id)) !== sequence) return;
+            refusals.set(host.id, {
+              count: (refused?.count ?? 0) + 1,
+              retryAt: now + RETRY_AFTER,
+            });
+            yield* Effect.logWarning("Could not return project results to Global", { cause });
+          }),
+        ),
+      );
+  });
+
   const sweep = Effect.gen(function* () {
-    queueWakeAt = Infinity;
-    if (!watched.size && !changedLeads.size) return;
+    queueWakeAt = returnsAt;
+    if ((yield* Clock.currentTimeMillis) >= returnsAt) returnsDue = true;
+    if (!watched.size && !changedLeads.size && !returnsDue) return;
     const byOrchestrator = new Map<ThreadId, AgentRow[]>();
     const rows = yield* store.agents;
     // Recovery can create its outbox after startup. Rebuild from committed notices when the
@@ -1270,6 +1578,7 @@ export const make = Effect.fnUntraced(function* ({
       if (row.retryAt && keys.has(row.handoffKey)) watched.add(row.threadId);
       if (row.task?.dependsOn?.some((id) => watched.has(id))) watched.add(row.threadId);
     }
+    const leadsChanged = changedLeads.size > 0;
     changedLeads.clear();
     for (const row of rows) {
       if (!watched.has(row.threadId)) continue;
@@ -1278,13 +1587,35 @@ export const make = Effect.fnUntraced(function* ({
       else byOrchestrator.set(row.orchestratorThreadId, [row]);
     }
     const known = new Set(rows.map((row) => row.threadId));
-    for (const id of watched) if (!known.has(id)) watched.delete(id);
+    for (const id of watched) {
+      if (known.has(id)) continue;
+      watched.delete(id);
+      // It may have been the last thing a lead waited for.
+      if (awaitedLeads.size) returnsDue = true;
+    }
     for (const [id, group] of byOrchestrator) {
       yield* sweepOrchestrator(id, group).pipe(
         Effect.catchCause((cause) => {
           for (const row of group) watched.add(row.threadId);
           return Effect.logWarning("Could not check an orchestrator's agents", { id, cause });
         }),
+      );
+      if (awaitedLeads.has(id) && group.some((row) => !watched.has(row.threadId)))
+        returnsDue = true;
+    }
+    if (returnsDue || leadsChanged) {
+      returnsDue = false;
+      const busy = new Set(
+        rows.filter((row) => watched.has(row.threadId)).map((row) => row.threadId),
+      );
+      yield* announceReturns(busy).pipe(
+        Effect.catchCause((cause) =>
+          Effect.gen(function* () {
+            returnsDue = true;
+            queueWakeAt = Math.min(queueWakeAt, (yield* Clock.currentTimeMillis) + RETRY_AFTER);
+            yield* Effect.logWarning("Could not check project results", { cause });
+          }),
+        ),
       );
     }
   }).pipe(lock.withPermits(1));
@@ -1294,7 +1625,7 @@ export const make = Effect.fnUntraced(function* ({
       !WATCHED_EVENTS.has(event.type) &&
       !(
         (event.type === "thread.visited" || event.type === "thread.visit-recorded") &&
-        waitingForVisit.has(event.threadId)
+        (waitingForVisit.has(event.threadId) || awaitedLeads.has(event.threadId))
       )
         ? Effect.void
         : isOrchestratorThreadId(event.threadId)
@@ -1474,7 +1805,7 @@ export const make = Effect.fnUntraced(function* ({
         createdBy: caller ? "agent" : automatic ? "system" : "user",
         creationSource: "server",
       });
-      if (!global) yield* store.adopt(threadId, projectId);
+      yield* store.adopt(threadId, projectId);
       yield* keepUnsettled(threadId);
       yield* publish;
       return threadId;
@@ -1499,14 +1830,6 @@ export const make = Effect.fnUntraced(function* ({
       caller?: ThreadId,
     ) {
       const { threadId, orchestratorThreadId } = input;
-      if (
-        (orchestratorThreadId && isGlobalOrchestratorThreadId(orchestratorThreadId)) ||
-        (caller && isGlobalOrchestratorThreadId(caller))
-      ) {
-        return yield* new OrchestratorError({
-          message: "Only project orchestrators own agents. Hand the work to the project.",
-        });
-      }
       const queued =
         orchestratorThreadId === null
           ? (yield* store.queue).find((row) => row.threadId === threadId)
@@ -1531,6 +1854,11 @@ export const make = Effect.fnUntraced(function* ({
             "Only the project orchestrator may add its agents. Hand the work to that project.",
         });
       if (owner === orchestratorThreadId) return;
+      const direct = orchestratorThreadId && isGlobalOrchestratorThreadId(orchestratorThreadId);
+      if (owner && direct)
+        return yield* new OrchestratorError({
+          message: "A project orchestrator owns this chat. Hand the work to that project.",
+        });
       if (caller && owner && caller !== owner) {
         return yield* new OrchestratorError({
           message:
@@ -1543,7 +1871,7 @@ export const make = Effect.fnUntraced(function* ({
       } else {
         const lead = yield* requireOrchestrator(orchestratorThreadId);
         const shell = yield* liveShell(threadId);
-        if (caller && shell && shell.projectId !== lead.projectId)
+        if (caller && shell && !direct && shell.projectId !== lead.projectId)
           return yield* new OrchestratorError({
             message: "Hand work in another project to its project orchestrator.",
           });
@@ -1606,6 +1934,7 @@ export const make = Effect.fnUntraced(function* ({
     ThreadId,
     {
       readonly owner: ThreadId;
+      readonly projectId: ProjectId;
       readonly newMembership: boolean;
       readonly reviewOf?: string;
       /** Still in the queue, while its files are copied. */
@@ -1615,20 +1944,13 @@ export const make = Effect.fnUntraced(function* ({
   >();
 
   /** The agents it launched that are working now. Chats the user added don't count. */
-  const workingAgents = Effect.fnUntraced(function* (
-    orchestratorThreadId: ThreadId,
-    besides?: ThreadId,
-  ) {
+  const workingAgents = Effect.fnUntraced(function* (projectId: ProjectId, besides?: ThreadId) {
     const active = new Set<ThreadId>();
     for (const [threadId, reservation] of starting) {
-      if (reservation.owner === orchestratorThreadId) active.add(threadId);
+      if (reservation.projectId === projectId) active.add(threadId);
     }
     for (const agent of yield* store.listedAgents) {
-      if (
-        agent.orchestratorThreadId !== orchestratorThreadId ||
-        agent.addedBy !== "orchestrator" ||
-        agent.settled
-      ) {
+      if (agent.projectId !== projectId || agent.addedBy !== "orchestrator" || agent.settled) {
         continue;
       }
       const shell = yield* liveShell(agent.threadId);
@@ -1667,6 +1989,7 @@ export const make = Effect.fnUntraced(function* ({
     owner: OrchestrationV2ThreadShell,
     reviewer: ThreadId,
     review: NonNullable<QueuedLaunch["reviewPullRequest"]>,
+    projectId: ProjectId,
   ) {
     const candidate = (yield* store.reviewCandidates([
       { owner: owner.id, reviewer, target: review },
@@ -1675,7 +1998,7 @@ export const make = Effect.fnUntraced(function* ({
     const target = yield* liveShell(candidate.threadId).pipe(Effect.orDie);
     if (
       !target ||
-      target.projectId !== owner.projectId ||
+      target.projectId !== projectId ||
       isFenced(target) ||
       target.settledOverride === "settled" ||
       exceededDispatchModeLimit(owner, target)
@@ -1706,14 +2029,12 @@ export const make = Effect.fnUntraced(function* ({
       assigned?.waitFor === "external";
     const admitted = Effect.acquireUseRelease(
       Effect.gen(function* () {
-        const orchestrator = yield* liveShell(agent.orchestratorThreadId).pipe(Effect.orDie);
-        if (
-          !orchestrator ||
-          isFenced(orchestrator) ||
-          !isOrchestratorThreadId(agent.orchestratorThreadId) ||
-          isGlobalOrchestratorThreadId(agent.orchestratorThreadId) ||
-          (queued && queued.projectId !== orchestrator.projectId)
-        )
+        const orchestrator = yield* requireOrchestrator(agent.orchestratorThreadId).pipe(
+          publicError("Could not check this orchestrator."),
+        );
+        const direct = isGlobalOrchestratorThreadId(orchestrator.id);
+        const projectId = queued?.projectId ?? orchestrator.projectId;
+        if (!direct && projectId !== orchestrator.projectId)
           return yield* new OrchestratorError({
             message: "This project orchestrator cannot start an agent here now.",
           });
@@ -1729,7 +2050,11 @@ export const make = Effect.fnUntraced(function* ({
         // The drain may have started this thread since the caller checked for a retry.
         const existing = yield* threads.getThreadShell(agent.threadId).pipe(Effect.orDie);
         if (existing !== null && existing.deletedAt === null) {
-          if (existing.projectId !== orchestrator.projectId)
+          if (
+            direct
+              ? (yield* store.ownerOf(agent.threadId)) !== orchestrator.id
+              : existing.projectId !== orchestrator.projectId
+          )
             return yield* new OrchestratorError({
               message: "Hand work in another project to its project orchestrator.",
             });
@@ -1738,6 +2063,18 @@ export const make = Effect.fnUntraced(function* ({
         const queue = yield* store.queuedThreadIds(agent.orchestratorThreadId);
         // A retry of a queued launch stays queued once.
         if (queue.includes(agent.threadId)) return "queued" as const;
+        if (
+          direct &&
+          (!assigned ||
+            !queued ||
+            agent.origin?.id !== orchestrator.id ||
+            queued.initialMessage.senderThreadId !== orchestrator.id ||
+            exceededDispatchModeLimit(orchestrator, queued))
+        ) {
+          return yield* new OrchestratorError({
+            message: "A direct task needs a tracked launch from the current Global chat.",
+          });
+        }
         if (orchestrator.latestRunStopRequested || orchestrator.settledOverride === "settled")
           return yield* new OrchestratorError({
             message: "Wait for the user to restart this orchestrator.",
@@ -1749,11 +2086,16 @@ export const make = Effect.fnUntraced(function* ({
             message:
               "This launch has to wait, and only a launch with a message can wait in the queue.",
           });
-        if (agent.origin?.id === orchestrator.id && agent.origin.activeRunId)
+        if (!direct && agent.origin?.id === orchestrator.id && agent.origin.activeRunId)
           yield* store.handoffReports.linkLaunch(agent.origin, agent.threadId);
         if (queued === undefined) return "direct" as const;
         const reviewOf = queued.reviewPullRequest
-          ? yield* reviewAssignment(orchestrator, agent.threadId, queued.reviewPullRequest)
+          ? yield* reviewAssignment(
+              orchestrator,
+              agent.threadId,
+              queued.reviewPullRequest,
+              projectId,
+            )
           : undefined;
         // Behind what already waits, so the queue keeps its order. A reservation left here belongs
         // to a removed launch of this thread that is still copying.
@@ -1762,9 +2104,15 @@ export const make = Effect.fnUntraced(function* ({
           held ||
           snoozed ||
           (!bypassLimit &&
-            (queue.length > 0 ||
-              (yield* workingAgents(agent.orchestratorThreadId).pipe(Effect.orDie)) >=
-                (yield* store.agentLimit(orchestrator.projectId))))
+            ((direct
+              ? (yield* store.queue).some(
+                  (row) =>
+                    row.orchestratorThreadId === orchestrator.id &&
+                    row.launch.projectId === projectId,
+                )
+              : queue.length > 0) ||
+              (yield* workingAgents(projectId).pipe(Effect.orDie)) >=
+                (yield* store.agentLimit(projectId))))
         ) {
           yield* store.enqueue(agent.orchestratorThreadId, queued, assigned ?? undefined, reviewOf);
           yield* Queue.offer(wake, undefined);
@@ -1772,6 +2120,7 @@ export const make = Effect.fnUntraced(function* ({
         }
         starting.set(agent.threadId, {
           owner: agent.orchestratorThreadId,
+          projectId,
           newMembership: (yield* store.ownerOf(agent.threadId)) === null,
           ...(reviewOf ? { reviewOf } : {}),
           attempts: 1,
@@ -1816,18 +2165,23 @@ export const make = Effect.fnUntraced(function* ({
 
   const reportQueued = Effect.fn("OrchestratorService.reportQueued")(function* (
     row: QueueRow,
-    kind: "unstarted" | "waiting",
+    kind: "unstarted" | "waiting" | "blocked",
     reason: string,
+    cause?: string,
   ) {
-    const id = `orchestrator-${kind}:${row.threadId}:${row.id}`;
-    const failed = kind === "unstarted";
+    const id = `orchestrator-${kind}:${row.threadId}:${row.id}${cause === undefined ? "" : `:${cause}`}`;
+    const failed = kind !== "waiting";
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(id),
       threadId: row.orchestratorThreadId,
       messageId: MessageId.make(`message:${id}`),
       text: failed
-        ? `Queued agent "${row.title}" could not start: ${reason.slice(0, 300)} Launch it again once that is fixed.`
+        ? `Queued agent "${row.title}" could not start: ${reason.slice(0, 300)} ${
+            kind === "blocked"
+              ? "It stays queued. Give it another prerequisite or cancel it, and tell the user what is missing."
+              : "Launch it again once that is fixed."
+          }`
         : `Queued agent "${row.title}" is still waiting: ${reason.slice(0, 300)} It stays queued and tries again by itself.`,
       notification: {
         source: { kind: "subagent" },
@@ -1841,6 +2195,27 @@ export const make = Effect.fnUntraced(function* ({
     });
   });
 
+  // The command id already keeps a notice from repeating. This only spares the repeat dispatch.
+  const blockedReported = new Set<string>();
+  /** Tells the owner once that a queued launch waits for something that will not happen. */
+  const reportBlocked = Effect.fnUntraced(function* (row: QueueRow, task: OrchestratorTask) {
+    const missing = task.missingDependency;
+    if (!missing || Date.parse(task.updatedAt) <= store.handoffReports.returnsSince) return;
+    const once = `${row.id} ${missing}`;
+    if (blockedReported.has(once)) return;
+    const dueAt = yield* prerequisiteDueAt(task, missing);
+    if ((yield* Clock.currentTimeMillis) < dueAt) {
+      queueWakeAt = Math.min(queueWakeAt, dueAt);
+      return;
+    }
+    yield* reportQueued(
+      row,
+      "blocked",
+      `its prerequisite ${yield* threadName(missing)} can no longer finish by itself.`,
+      missing,
+    );
+    blockedReported.add(once);
+  });
   /** Queued launches that could not start yet through no fault of their own, by row id. */
   const retryAt = new Map<number, number>();
   const retryLater = Effect.fnUntraced(function* (row: QueueRow) {
@@ -1874,6 +2249,7 @@ export const make = Effect.fnUntraced(function* ({
     const orchestrator = yield* liveShell(id);
     if (
       orchestrator === null ||
+      (isGlobalOrchestratorThreadId(id) && (yield* store.global)?.threadId !== id) ||
       orchestrator.latestRunStopRequested ||
       orchestrator.settledOverride === "settled" ||
       isFenced(orchestrator)
@@ -1885,7 +2261,8 @@ export const make = Effect.fnUntraced(function* ({
       return "blocked" as const;
     }
     if (
-      (yield* workingAgents(id, row.threadId)) >= (yield* store.agentLimit(orchestrator.projectId))
+      (yield* workingAgents(row.launch.projectId, row.threadId)) >=
+      (yield* store.agentLimit(row.launch.projectId))
     )
       return "blocked" as const;
     if (exceededDispatchModeLimit(orchestrator, row.launch)) return "blocked" as const;
@@ -1896,7 +2273,17 @@ export const make = Effect.fnUntraced(function* ({
       const resolved = yield* resolveDependencies(assignment, yield* Clock.currentTimeMillis);
       if (resolved !== assignment) yield* store.saveQueuedTask(row.id, resolved);
       assignment = resolved;
-      if (assignment.dependsOn?.length) return "next" as const;
+      if (assignment.dependsOn?.length) {
+        yield* reportBlocked(row, assignment).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not report a blocked launch", {
+              threadId: row.threadId,
+              cause,
+            }),
+          ),
+        );
+        return "next" as const;
+      }
     }
     return { assignment, reviewOf: currentRow.reviewOf };
   });
@@ -2002,6 +2389,7 @@ export const make = Effect.fnUntraced(function* ({
       if (accepted.value === undefined) {
         starting.set(row.threadId, {
           owner: row.orchestratorThreadId,
+          projectId: row.launch.projectId,
           newMembership: false,
           queued: true,
           attempts: 1,
@@ -2037,11 +2425,11 @@ export const make = Effect.fnUntraced(function* ({
   }, lock.withPermits(1));
 
   const drain = Effect.gen(function* () {
-    const blocked = new Set<ThreadId>();
+    // Global queues for many projects. One that is full must not hold back the others.
+    const blocked = new Set<string>();
     for (const row of yield* store.queue) {
-      if (!blocked.has(row.orchestratorThreadId) && !(yield* drainRow(row))) {
-        blocked.add(row.orchestratorThreadId);
-      }
+      const line = `${row.orchestratorThreadId} ${row.launch.projectId}`;
+      if (!blocked.has(line) && !(yield* drainRow(row))) blocked.add(line);
     }
   });
 
@@ -2203,7 +2591,7 @@ export const make = Effect.fnUntraced(function* ({
         target.projectId === row.projectId &&
         shell.projectId === row.projectId &&
         author.projectId === row.projectId &&
-        owner.projectId === row.projectId &&
+        (isGlobalOrchestratorThreadId(owner.id) || owner.projectId === row.projectId) &&
         !owner.deletedAt &&
         !owner.archivedAt &&
         !isFenced(owner) &&
@@ -2512,7 +2900,6 @@ export const make = Effect.fnUntraced(function* ({
       if (
         !modes ||
         (shell && isFenced(shell)) ||
-        isGlobalOrchestratorThreadId(owner) ||
         exceededDispatchModeLimit(lead, modes) ||
         (caller === threadId && exceededDispatchModeLimit(modes, lead))
       ) {

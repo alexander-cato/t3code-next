@@ -1724,6 +1724,12 @@ export function standingHostWork(chat: EnvironmentThreadShell, canWriteSourceCon
   return current;
 }
 
+/** Global's own tasks. They run in many projects, so `ownerByThreadKey` leaves them with theirs. */
+function globalTasks(arrangement: OrchestratorArrangement, environmentId: EnvironmentId) {
+  const lead = arrangement.globalByEnvironmentId.get(environmentId);
+  return { lead, threadIds: new Set(lead?.agents.map((agent) => agent.threadId)) };
+}
+
 export function orchestratorWork(
   host: EnvironmentOrchestrator,
   threads: ReadonlyArray<EnvironmentThreadShell>,
@@ -1734,8 +1740,12 @@ export function orchestratorWork(
   const now = DateTime.formatIso(DateTime.nowUnsafe());
   const global = isGlobalOrchestratorThreadId(host.threadId);
   const tasks = new Map<ThreadId, OrchestratorTask>();
-  for (const lead of arrangement.orchestrators) {
-    if (lead.environmentId !== host.environmentId || (!global && lead.threadId !== host.threadId))
+  const { lead: direct, threadIds: directThreadIds } = globalTasks(arrangement, host.environmentId);
+  for (const lead of direct ? [...arrangement.orchestrators, direct] : arrangement.orchestrators) {
+    if (
+      lead.environmentId !== host.environmentId ||
+      (!global && lead !== direct && lead.threadId !== host.threadId)
+    )
       continue;
     for (const agent of lead.agents) if (agent.task) tasks.set(agent.threadId, agent.task);
   }
@@ -1757,13 +1767,15 @@ export function orchestratorWork(
       continue;
     const task = tasks.get(chat.id) ?? null;
     const current = assignmentChat(chat, task);
-    const state = workState(current, task, owner !== undefined, canWriteSourceControl);
+    const owned = owner !== undefined || directThreadIds.has(chat.id);
+    const state = workState(current, task, owned, canWriteSourceControl);
     if (!state || (state.section === "progress" && isOrchestratorTurn(chat, host.threadId)))
       continue;
     result.push({
       chat: current,
       projectId,
-      ownerThreadId: owner?.threadId ?? chat.id,
+      ownerThreadId:
+        owner?.threadId ?? (direct && directThreadIds.has(chat.id) ? direct.threadId : chat.id),
       task,
       ...state,
       updatedAt: task && task.updatedAt > chat.updatedAt ? task.updatedAt : chat.updatedAt,
@@ -1778,9 +1790,15 @@ export function orchestratorQueue(
   work: readonly OrchestratorWorkItem[],
 ) {
   const global = isGlobalOrchestratorThreadId(ref.threadId);
-  const launches = arrangement.orchestrators.flatMap((owner) =>
+  const direct = global && arrangement.globalByEnvironmentId.get(ref.environmentId);
+  const owners = direct ? [...arrangement.orchestrators, direct] : arrangement.orchestrators;
+  const launches = owners.flatMap((owner) =>
     owner.environmentId === ref.environmentId && (global || owner.threadId === ref.threadId)
-      ? (owner.queue ?? []).map((entry) => ({ entry, owner }))
+      ? (owner.queue ?? []).map((entry) => ({
+          entry,
+          owner,
+          projectId: entry.projectId ?? owner.projectId,
+        }))
       : [],
   );
   if (!launches.length) return launches;
@@ -1907,11 +1925,18 @@ export function projectWorkPage(
     (!page?.nextCursor || !later(key, page.nextCursor)) &&
     (!term || terms.some((value) => value?.toLowerCase().includes(term)));
   const assignments = new Map<ThreadId, OrchestratorTask>();
-  for (const lead of overviewLeads ?? arrangement.orchestrators) {
-    if (lead.environmentId !== environmentId || lead.projectId !== projectId) continue;
+  const direct = globalTasks(arrangement, environmentId);
+  const leads = overviewLeads ?? arrangement.orchestrators;
+  for (const lead of direct.lead ? [...leads, direct.lead] : leads) {
+    if (
+      lead.environmentId !== environmentId ||
+      (lead !== direct.lead && lead.projectId !== projectId)
+    )
+      continue;
     for (const agent of lead.agents) if (agent.task) assignments.set(agent.threadId, agent.task);
     if (!page) {
       for (const entry of lead.queue ?? []) {
+        if ((entry.projectId ?? lead.projectId) !== projectId) continue;
         const updatedAt =
           entry.task && entry.task.updatedAt > entry.queuedAt
             ? entry.task.updatedAt
@@ -1996,8 +2021,9 @@ export function projectWorkPage(
       continue;
     }
     const scopedKey = threadKey({ environmentId, threadId });
-    const owner = arrangement.ownerByThreadKey.get(scopedKey);
-    if ((owner?.projectId ?? shell.projectId) !== projectId) continue;
+    const projectLead = arrangement.ownerByThreadKey.get(scopedKey);
+    if ((projectLead?.projectId ?? shell.projectId) !== projectId) continue;
+    const owner = projectLead ?? (direct.threadIds.has(threadId) ? direct.lead : undefined);
     seen.add(threadId);
     const receipt = receipts.get(scopedKey)?.row;
     const newerRun =
@@ -2261,7 +2287,8 @@ export function workDependencyIndex(
   // A live assignment can precede its shell. Its edges are current, its chat is not a target yet.
   const assignments = new Map<ThreadId, OrchestratorTask | null>();
   const nodes = new Map<ThreadId, Prerequisite>();
-  for (const lead of arrangement.orchestrators) {
+  const { lead: direct } = globalTasks(arrangement, environmentId);
+  for (const lead of direct ? [...arrangement.orchestrators, direct] : arrangement.orchestrators) {
     if (lead.environmentId !== environmentId) continue;
     const owner = { projectId: lead.projectId, ownerThreadId: lead.threadId };
     for (const { threadId, task } of lead.agents) {
@@ -2270,6 +2297,7 @@ export function workDependencyIndex(
       if (!task || !chat) continue;
       nodes.set(threadId, {
         ...owner,
+        ...(lead === direct ? { projectId: chat.projectId } : {}),
         task,
         target: { environmentId, threadId },
         title: chat.title,
@@ -2282,6 +2310,7 @@ export function workDependencyIndex(
       if (!entry.task || present.has(entry.threadId) || !visible.has(lead.threadId)) continue;
       nodes.set(entry.threadId, {
         ...owner,
+        ...(entry.projectId ? { projectId: entry.projectId } : {}),
         task: entry.task,
         title: entry.title,
         chat: null,
