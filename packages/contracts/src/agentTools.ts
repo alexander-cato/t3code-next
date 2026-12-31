@@ -238,6 +238,13 @@ export class AgentToolsListError extends Schema.TaggedError<AgentToolsListError>
 
 // ── Servers agents configure themselves ─────────────────────────────
 
+export const nativeMcpDrivers = ["claudeAgent", "githubCopilot", "codex"].map((driver) =>
+  ProviderDriverKind.make(driver),
+);
+
+export const canTurnOffNative = (driver: string, name: string) =>
+  nativeMcpDrivers.some((kind) => kind === driver) && (driver !== "codex" || !name.includes("."));
+
 /** Where an agent's own config names a server. */
 export const AgentMcpServerSource = Schema.Struct({
   /** The agent, as the user knows it: "Claude", "Codex", "Grok Build". */

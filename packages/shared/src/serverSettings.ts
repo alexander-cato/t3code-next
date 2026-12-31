@@ -1,3 +1,4 @@
+import { nativeMcpDrivers, canTurnOffNative } from "@t3tools/contracts/agentTools";
 import type { McpServerName, McpServerProjectOverride } from "@t3tools/contracts/agentTools";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -568,13 +569,33 @@ export function applyServerSettingsPatch(
     };
   }
   const next = deepMerge(current, patchForMerge);
+  const change = setAgentMcpServerOff;
+  let copies = next.disabledAgentMcpServerCopies;
+  if (change) {
+    copies = copies.filter(
+      (copy) =>
+        copy.name !== change.name || (change.driver !== undefined && copy.driver !== change.driver),
+    );
+    if (change.driver !== undefined) {
+      // Split a legacy all-agent exclusion when just one agent is enabled.
+      const globalOff = next.disabledAgentMcpServers.includes(change.name);
+      if (globalOff) {
+        copies = nativeMcpDrivers
+          .filter((driver) => driver !== change.driver && canTurnOffNative(driver, change.name))
+          .map((driver) => ({ driver, name: change.name }))
+          .concat(copies.filter((copy) => copy.name !== change.name));
+      }
+      if (change.off) copies = [...copies, { driver: change.driver, name: change.name }];
+    }
+  }
   const nextWithReplacementsBase = {
     ...next,
+    disabledAgentMcpServerCopies: copies,
     disabledAgentMcpServers: setAgentMcpServerOff
       ? setMembership(
           next.disabledAgentMcpServers,
           setAgentMcpServerOff.name,
-          setAgentMcpServerOff.off,
+          setAgentMcpServerOff.driver === undefined && setAgentMcpServerOff.off,
         )
       : next.disabledAgentMcpServers,
     eagerMcpServers: setMcpServerEager

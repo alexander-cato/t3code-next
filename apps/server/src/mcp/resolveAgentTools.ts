@@ -29,6 +29,7 @@ export function resolveAgentTools(
   settings: ServerSettings,
   projectId: ProjectId | null,
   threadOverrides?: ThreadToolOverrides,
+  driver?: string,
 ): McpProviderSessionTools {
   const effective = applyThreadToolOverrides(
     resolveProjectSettings(settings, projectId).settings,
@@ -45,9 +46,12 @@ export function resolveAgentTools(
     }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
   // A server T3 itself gives the agent has its own switch; the list only reaches the agent's own.
-  const agentServersOff = settings.disabledAgentMcpServers.filter(
-    (name) => !isT3McpServer(settings, name),
-  );
+  const agentServersOff = [
+    ...settings.disabledAgentMcpServers,
+    ...settings.disabledAgentMcpServerCopies.flatMap((copy) =>
+      copy.driver === driver ? [copy.name] : [],
+    ),
+  ].filter((name) => !isT3McpServer(settings, name));
   return agentTools(servers, effective.disabledSkills, agentServersOff);
 }
 

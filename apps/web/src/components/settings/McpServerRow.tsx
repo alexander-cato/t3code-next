@@ -77,7 +77,8 @@ export interface McpServerControls {
   readonly onRecheck: () => void;
   readonly onEdit: (name: string, config: McpServerConfig) => void;
   readonly onImport: (server: AgentMcpServer) => void;
-  readonly onSwitchNative: (name: string, off: boolean) => void;
+  readonly perDriverUpdates: boolean;
+  readonly onSwitchNative: (name: string, off: boolean, driver?: ProviderDriverKind) => void;
   readonly onPreviewSaved: ((name: string) => void) | undefined;
   readonly onPreviewNative:
     | ((server: AgentMcpServer, source: AgentMcpServerSource) => void)
@@ -920,7 +921,12 @@ function NativeLine({
     (failure) =>
       failure.definedBy === "agent" && source !== undefined && reportedFrom(source, failure),
   );
-  const turnOff = offersTurnOff(nativeSwitch, controls);
+  const individual = controls.perDriverUpdates && controls.canManage && source !== undefined;
+  const reason = nativeSwitchReason(controls, gt);
+  const locked =
+    controls.lockedReason("disabledAgentMcpServers") ??
+    controls.lockedReason("disabledAgentMcpServerCopies");
+  const turnOff = !individual && offersTurnOff(nativeSwitch, controls);
   const addable = controls.canManage && server.transport !== undefined && !copied;
   const relayable =
     controls.canManage &&
@@ -976,7 +982,21 @@ function NativeLine({
       detail={detail.join(" · ")}
     >
       {target ? <SignInButton target={target} label={gt`Sign in`} controls={controls} /> : null}
-      <NativeTurnOn scope={nativeSwitch} controls={controls} />
+      {individual ? (
+        <EditControl lockedReason={locked} disabledReason={reason}>
+          <Switch
+            size="sm"
+            aria-label={server.name + " · " + title}
+            checked={nativeSourceOn(settings, server.name, source)}
+            disabled={
+              !nativeSwitch || !controls.canEdit || locked !== undefined || reason !== undefined
+            }
+            onCheckedChange={(on) => controls.onSwitchNative(server.name, !on, source.driver)}
+          />
+        </EditControl>
+      ) : (
+        <NativeTurnOn scope={nativeSwitch} controls={controls} />
+      )}
       {addable || relayable || turnOff || signIn !== undefined ? (
         <LineMenu
           server={server.name}

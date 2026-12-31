@@ -50,6 +50,8 @@ import {
 import type { AtomCommandResult } from "./state/runtime.ts";
 import { type createServerEnvironmentAtoms, writeAgentMcpServerOff } from "./state/server.ts";
 import {
+  canTurnOffNative,
+  nativeSourceOn,
   configOf,
   type EnvironmentMcpFailures,
   GATEWAY_OFF_MESSAGES,
@@ -77,6 +79,7 @@ export interface ToolsEnvironment extends MatrixEnvironment {
   /** Null while offline, or until its settings arrive. */
   readonly settings: ServerSettings | null;
   readonly policy: ManagedPolicySummary | undefined;
+  readonly agentMcpDriverUpdates?: boolean;
   readonly agentMcpServerUpdates: boolean;
   /** Takes edits to a project's own server. */
   readonly projectMcpServerEdits: boolean;
@@ -136,6 +139,7 @@ export function createToolsEnvironmentsAtom(input: {
         online,
         settings,
         policy: config?.managedPolicy,
+        agentMcpDriverUpdates: config?.environment.capabilities.agentMcpDriverUpdates === true,
         agentMcpServerUpdates: config?.environment.capabilities.agentMcpServerUpdates === true,
         projectMcpServerEdits: config?.environment.capabilities.projectMcpServerEdits === true,
         canManage,
@@ -294,17 +298,17 @@ function agentState(
 ): MatrixState {
   const failed = failureState(cell.failures);
   if (failed !== null) return failed;
-  const on = cell.copies.filter((copy) => !cell.agentNamesOff.includes(copy.name));
+  const on = cell.copies.flatMap((copy) =>
+    copy.sources.filter((source) => nativeSourceOn(environment.settings, copy.name, source)),
+  );
   if (on.length > 0) {
-    const sources = new Map(
-      on.flatMap((copy) => copy.sources).map((source) => [source.driver as string, source]),
-    );
+    const sources = new Map(on.map((source) => [source.driver as string, source]));
     return {
       kind: "found",
       agents: [...sources].map(([driver, { agent }]) => ({ driver, label: agent })),
     };
   }
-  if (cell.agentNamesOff.length > 0) return { kind: "off" };
+  if (cell.copies.length > 0 || cell.agentNamesOff.length > 0) return { kind: "off" };
   if (environment.settings === null) return { kind: "unknown", failed: false };
   if (environment.canManage && environment.agents.data === null) {
     return { kind: "unknown", failed: environment.agents.failure !== null };
@@ -737,7 +741,8 @@ export const toolAddLock = (
 const agentLock = (environment: ToolsEnvironment, projectSelected: boolean): ToolLock | null =>
   permissionLock(environment) ??
   scopeLock(projectSelected) ??
-  managedLock(environment, "disabledAgentMcpServers");
+  managedLock(environment, "disabledAgentMcpServers") ??
+  managedLock(environment, "disabledAgentMcpServerCopies");
 
 /**
  * Whether T3 can keep agents from loading their own copy. Only Claude, Codex and Copilot sessions
@@ -746,12 +751,50 @@ const agentLock = (environment: ToolsEnvironment, projectSelected: boolean): Too
 const canTurnCopyOff = ({ settings }: ToolsEnvironment, copy: AgentMcpServer) =>
   settings !== null &&
   !isT3McpServer(settings, copy.name) &&
-  copy.sources.some(
-    ({ driver }) =>
-      driver === "claudeAgent" ||
-      driver === "githubCopilot" ||
-      (driver === "codex" && !copy.name.includes(".")),
+  copy.sources.some(({ driver, disabled }) => !disabled && canTurnOffNative(driver, copy.name));
+
+export function toolAgentSwitches(row: ToolRow, agent: ToolAgent, projectSelected: boolean) {
+  return row.cells.flatMap(({ environment, copies, config }) => {
+    if (config !== undefined || !environment.settings) return [];
+    const settings = environment.settings;
+    const names = new Set<string>();
+    return copies.flatMap((copy) => {
+      const sources = copy.sources.filter((s) => s.driver === agent.driver);
+      const source = sources.find((s) => !s.disabled) ?? sources[0];
+      if (!source || names.has(copy.name)) return [];
+      names.add(copy.name);
+      return [
+        {
+          environment,
+          name: copy.name,
+          label: [
+            agent.label,
+            ...(agent.environments.length > 1 ? [environment.label] : []),
+            ...(copy.name === row.name ? [] : [copy.name]),
+          ].join(" · "),
+          driver: source.driver,
+          on: nativeSourceOn(settings, copy.name, source),
+          locked:
+            !environment.agentMcpDriverUpdates ||
+            source.disabled === true ||
+            !canTurnOffNative(source.driver, copy.name) ||
+            isT3McpServer(settings, copy.name) ||
+            agentLock(environment, projectSelected) !== null,
+        },
+      ];
+    });
+  });
+}
+
+export function writeToolAgentSwitch(
+  { environment, name, driver }: ReturnType<typeof toolAgentSwitches>[number],
+  on: boolean,
+  commands: EnvironmentCommands,
+) {
+  return writeToEnvironments([environment], () =>
+    commands(environment.environmentId).save({ setAgentMcpServerOff: { name, driver, off: !on } }),
   );
+}
 
 export type ToolAction =
   | "sign-in"

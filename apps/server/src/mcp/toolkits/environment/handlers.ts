@@ -4,6 +4,7 @@ import {
 } from "@t3tools/contracts/settings";
 import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
 
+import { canTurnOffNative } from "@t3tools/contracts/agentTools";
 import type {
   McpServerConfig,
   McpServerProjectOverride,
@@ -13,7 +14,7 @@ import type { ProjectId, SecretRef } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 
-import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
+import { isT3McpServer, mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
@@ -344,6 +345,19 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           // The turn may have ended, or the thread's modes changed, while this waited for the lock.
           yield* check;
           const { settings } = yield* access;
+          const change = patch.setAgentMcpServerOff;
+          if (change) {
+            if (change.driver !== undefined && !canTurnOffNative(change.driver, change.name))
+              return yield* invalid("This agent cannot switch that native server.");
+            const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+            if (isT3McpServer(current, change.name))
+              return yield* invalid("Use t3_mcp_server_update for a configured server.");
+            if (
+              isManagedSettingPath(settings.managedPolicy, "disabledAgentMcpServers") ||
+              isManagedSettingPath(settings.managedPolicy, "disabledAgentMcpServerCopies")
+            )
+              return yield* invalid("A policy controls native MCP servers.");
+          }
           return preferences(
             yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable)),
           );

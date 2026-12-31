@@ -18,6 +18,7 @@ import type { McpGatewayServer, McpGatewaySignOutInput } from "@t3tools/contract
 
 import type { McpStartupFailure, ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { canTurnOffNative } from "@t3tools/contracts/agentTools";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { fileDisplayName } from "@t3tools/shared/path";
 import * as Atom from "effect/reactivity/Atom";
@@ -97,7 +98,7 @@ function mcpServerFailures(
     !provider.enabled
       ? []
       : (provider.mcpStartupFailures ?? [])
-          .filter(({ name }) => !isAgentMcpServerOff(settings, name))
+          .filter(({ name }) => !isAgentMcpServerOff(settings, name, provider.driver))
           .map((failure) => ({
             ...failure,
             instanceId: provider.instanceId,
@@ -463,10 +464,7 @@ type MutableEntry = {
     : McpServerEntry[Key];
 };
 
-/** Only Claude and Codex can leave one of their own servers out of CCode's sessions. */
-export const canTurnOffNative = (driver: string, name: string) =>
-  // Codex splits config override keys on every dot.
-  driver === "claudeAgent" || (driver === "codex" && !name.includes("."));
+export { canTurnOffNative } from "@t3tools/contracts/agentTools";
 
 const inProject = (
   folder: string | undefined,
@@ -689,7 +687,7 @@ export const nativeSourceOn = (
   source.disabled !== true &&
   !(
     settings !== null &&
-    isAgentMcpServerOff(settings, name) &&
+    isAgentMcpServerOff(settings, name, source.driver) &&
     canTurnOffNative(source.driver, name)
   );
 
@@ -893,7 +891,7 @@ export function mcpServerStartup(
     disabled:
       isManagedSettingPath(policy, "eagerMcpServers") ||
       (agent
-        ? isAgentMcpServerOff(settings, name)
+        ? isAgentMcpServerOff(settings, name, "claudeAgent")
         : isManagedSettingPath(policy, `mcpServers.${name}`)),
   };
 }
