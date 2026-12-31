@@ -158,11 +158,13 @@ it.layer(layer)("SandboxSource", (it) => {
 
       const header = ["-----BEGIN", "PRIVATE KEY-----"].join(" ");
       const body = "Ab1+".repeat(16);
-      yield* write(
-        "edited.txt",
-        `${header}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,00\n\n${body}\n`,
-      );
-      expect((yield* freeze({}).pipe(Effect.flip)).paths).toEqual(["edited.txt"]);
+      for (const gap of ["\n\n", "\n"]) {
+        yield* write(
+          "edited.txt",
+          `${header}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,00${gap}${body}\n`,
+        );
+        expect((yield* freeze({}).pipe(Effect.flip)).paths).toEqual(["edited.txt"]);
+      }
 
       // No key, and no exponential scan either.
       yield* write("edited.txt", `${header}Version:${"[Comment:".repeat(60)}\n`);
