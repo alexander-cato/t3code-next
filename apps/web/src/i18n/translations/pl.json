@@ -15482,7 +15482,7 @@
   "a7c449875a6b6cfb": "Ponowna próba",
   "c32a91cc31751eeb": "Uruchomiono ponownie, aby zmienić kierunek",
   "512b9b5604508e81": "Wznowienie po błędzie dostawcy",
-  "28bc81e33148849f": "Lume odrzuciło żądanie Cua, więc CCode nie może uruchamiać ani tworzyć maszyn wirtualnych macOS. Nowsze wersje Lume wymagają tokenu logowania, którego starsze wersje Cua Spaces nie wysyłają. Zaktualizuj Cua Spaces na komputerze, na którym działają maszyny, co może rozwiązać problem, a następnie spróbuj ponownie.",
+  "79acb956031aac50": "Lume odrzuciło żądanie Cua, więc CCode nie może uruchamiać ani tworzyć maszyn wirtualnych macOS. Nowsze wersje Lume wymagają tokenu logowania, którego starsze wersje Cua Spaces nie wysyłają. Zaktualizuj Cua Spaces na komputerze, na którym działają maszyny, co może rozwiązać problem, a następnie spróbuj ponownie. Niektóre skopiowane lub przejęte maszyny mogą nadal się nie uruchamiać po aktualizacji.",
   "3c22944378fea57c": "Tury z ostatnich 24 godzin",
   "7c566d9063cccacc": ["Tury z ostatnich 24 godzin · ", ["environment"]],
   "14d8e8ca5150c1f1": "Grupuj tury według",

@@ -983,7 +983,7 @@ const make = Effect.gen(function* () {
   });
   /**
    * Whether Lume turns Cua away. `cua sandbox ls` hides that and repeats each VM's last known
-   * status, so this asks about one VM. Undefined when Lume gave no answer.
+   * status, so this asks about one VM. Undefined when that failed without showing either way.
    */
   const lumeRefuses = (name: string) =>
     run("check", ["sandbox", "info", `local:${name}`], {
@@ -994,7 +994,11 @@ const make = Effect.gen(function* () {
         if (result.code === 0) return false;
         const text = `${result.stderr}\n${result.stdout}`;
         if (isLumeRefusal(text)) return true;
-        return commandFailure(text) === "local-service" ? undefined : false;
+        // Lume answered for this VM. Cua then leaves one alone that it did not make, such as
+        // CCode's copies of Lume VMs.
+        return /lume API 404\b|Lume has a VM named '/i.test(NodeUtil.stripVTControlCharacters(text))
+          ? false
+          : undefined;
       }),
       Effect.orElseSucceed(() => undefined),
     );

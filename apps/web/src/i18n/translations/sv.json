@@ -14188,7 +14188,7 @@
   "a7c449875a6b6cfb": "Nytt försök",
   "c32a91cc31751eeb": "Omstartad för att styra om",
   "512b9b5604508e81": "Återställning efter leverantörsfel",
-  "28bc81e33148849f": "Lume avvisade begäran från Cua, så CCode kan inte starta eller skapa virtuella macOS-datorer. Nyare versioner av Lume kräver en inloggningstoken som äldre versioner av Cua Spaces inte skickar. Uppdatera Cua Spaces på datorn som kör de virtuella datorerna, vilket kan lösa problemet, och försök sedan igen.",
+  "79acb956031aac50": "Lume avvisade begäran från Cua, så CCode kan inte starta eller skapa virtuella macOS-datorer. Nyare versioner av Lume kräver en inloggningstoken som äldre versioner av Cua Spaces inte skickar. Uppdatera Cua Spaces på datorn som kör de virtuella datorerna, vilket kan lösa problemet, och försök sedan igen. Vissa kopierade eller övertagna virtuella datorer kanske fortfarande inte startar efter uppdateringen.",
   "3c22944378fea57c": "Omgångar de senaste 24 timmarna",
   "7c566d9063cccacc": ["Omgångar de senaste 24 timmarna · ", ["environment"]],
   "14d8e8ca5150c1f1": "Gruppera omgångar efter",

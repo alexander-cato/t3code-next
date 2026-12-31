@@ -297,7 +297,7 @@ export type VirtualMachineScreenshot = typeof VirtualMachineScreenshot.Type;
 
 /** For agents. Apps show their own translated text when an error or the state has `lumeRefused`. */
 export const LUME_REFUSED_AGENT_MESSAGE =
-  "Lume refused Cua's request (401), so CCode can't open or create Mac VMs. Newer Lume versions need a sign-in token that older Cua Spaces versions don't send. Ask the user to update Cua Spaces on the VM host, which may fix it. Don't retry until they have, and don't start the VM with Lume directly.";
+  "Lume refused Cua's request (401), so CCode can't open or create Mac VMs. Newer Lume versions need a sign-in token that older Cua Spaces versions don't send. Ask the user to update Cua Spaces on the VM host, which may fix it. Tell them that some copied or adopted VMs may still not start after the update. Don't retry until they have, and don't start the VM with Lume directly.";
 
 export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>()(
   "VirtualMachineError",

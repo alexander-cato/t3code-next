@@ -2598,9 +2598,11 @@ it.effect("reports a Lume 401 before changing anything, until Lume accepts Cua a
       expect(removed.message).toContain("cua sandbox rm (exit 1). Cua reported a command failure.");
 
       expect((yield* vms.list).lumeRefused).toBe(true);
-      // A stopped Lume has not accepted Cua.
-      info = { ...output("", 1), stderr: "Error: failed to connect to lume: connection refused" };
-      expect((yield* vms.list).lumeRefused).toBe(true);
+      // Neither a stopped Lume nor a failure on this Mac shows that Lume accepts Cua.
+      for (const stderr of ["failed to connect to lume: connection refused", "Permission denied"]) {
+        info = { ...output("", 1), stderr: `Error: ${stderr}` };
+        expect((yield* vms.list).lumeRefused).toBe(true);
+      }
       info = output("{}");
       yield* vms.sweepExpired;
       // Nobody is looking, so nothing was checked.
@@ -2638,7 +2640,12 @@ it.effect("reports a Lume 401 on the first VM once it exists, and clears the fai
         machines: [{ name: "first-mac" }],
         operations: [{ name: "first-mac", lumeRefused: true }],
       });
-      info = output("{}");
+      // Lume accepted the request; Cua itself then left the VM alone.
+      info = {
+        ...output("", 1),
+        stderr:
+          "Error: Lume has a VM named 'first-mac', but this Cua home has no record of creating it, so Cua leaves it alone; manage it with `lume` directly",
+      };
       const cleared = yield* vms.list;
       expect(cleared.lumeRefused).toBeUndefined();
       expect(cleared.operations).toEqual([]);

@@ -153,7 +153,12 @@ each VM's last known status. So CCode runs `cua sandbox info` for one VM, and on
 401 counts as a refusal. It runs before a create, an adoption, or a start that would
 discard a release, because Cua would fail only after CCode had changed something.
 Ordinary listings skip it. They ask again only while a refusal is showing, to
-notice when it ends. No answer keeps the refusal.
+notice when it ends. A successful check ends it, also for a missing VM, which Cua
+reports as a success with status `missing`. So does Cua's own refusal of a VM it has
+no ownership record for, because Lume answered first. A Lume 404 is only a fallback.
+Any other failure proves nothing, so it keeps the refusal. With `lume serve` stopped,
+Cua can read the status without it, so a check can succeed too early. The next start
+or creation that Lume refuses brings the message back.
 
 With no VM in Cua's list there is nothing to ask about beforehand. A copy of a
 Lume VM needs no Cua command, so it would finish and look usable. CCode therefore

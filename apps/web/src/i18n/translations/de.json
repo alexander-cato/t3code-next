@@ -14854,7 +14854,7 @@
   "a7c449875a6b6cfb": "Wiederholung",
   "c32a91cc31751eeb": "Zum Umlenken neu gestartet",
   "512b9b5604508e81": "Wiederherstellung nach Anbieterfehler",
-  "28bc81e33148849f": "Lume hat die Anfrage von Cua abgelehnt. Deshalb kann CCode keine macOS-VMs starten oder erstellen. Neuere Lume-Versionen verlangen ein Anmeldetoken, das ältere Cua-Spaces-Versionen nicht senden. Aktualisiere Cua Spaces auf dem Computer, auf dem die VMs laufen, und versuche es dann erneut. Das behebt das Problem möglicherweise.",
+  "79acb956031aac50": "Lume hat die Anfrage von Cua abgelehnt. Deshalb kann CCode keine macOS-VMs starten oder erstellen. Neuere Lume-Versionen verlangen ein Anmeldetoken, das ältere Cua-Spaces-Versionen nicht senden. Aktualisiere Cua Spaces auf dem Computer, auf dem die VMs laufen, und versuche es dann erneut. Das behebt das Problem möglicherweise. Einige kopierte oder übernommene VMs starten nach dem Update möglicherweise trotzdem nicht.",
   "3c22944378fea57c": "Runden in den letzten 24 Stunden",
   "7c566d9063cccacc": ["Runden in den letzten 24 Stunden · ", ["environment"]],
   "14d8e8ca5150c1f1": "Runden gruppieren nach",

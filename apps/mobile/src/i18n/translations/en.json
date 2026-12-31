@@ -8561,7 +8561,7 @@
   "a7c449875a6b6cfb": "Retry",
   "c32a91cc31751eeb": "Restarted to steer",
   "512b9b5604508e81": "Provider recovery",
-  "28bc81e33148849f": "Lume refused Cua's request, so CCode can't start or create macOS VMs. Newer Lume versions need a sign-in token that older Cua Spaces versions don't send. Update Cua Spaces on the computer that runs the VMs, which may fix it, then try again.",
+  "79acb956031aac50": "Lume refused Cua's request, so CCode can't start or create macOS VMs. Newer Lume versions need a sign-in token that older Cua Spaces versions don't send. Update Cua Spaces on the computer that runs the VMs, which may fix it, then try again. Some copied or adopted VMs may still not start after the update.",
   "e2bff0cb36e9534d": "Several or unknown models",
   "c4dbb6883ec24931": "Other threads",
   "50b2c3120185b284": "Not recorded",
