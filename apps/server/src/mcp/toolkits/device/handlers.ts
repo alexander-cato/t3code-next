@@ -32,6 +32,7 @@ import {
 } from "./tools.ts";
 import {
   isVirtualMachineRecordLeftover,
+  LUME_REFUSED_AGENT_MESSAGE,
   VirtualMachineError,
   type VirtualMachineGuest,
 } from "@t3tools/contracts/virtualMachine";
@@ -405,6 +406,11 @@ const listVirtualMachines = Effect.fn("handlers.listVirtualMachines")(function* 
     enabled: state.enabled,
     available: state.available,
     unavailableReason: state.unavailableReason,
+    ...(state.enabled && state.available && state.lumeRefused
+      ? {
+          problem: `${LUME_REFUSED_AGENT_MESSAGE} VM statuses under machines may be out of date. Use host instead.`,
+        }
+      : {}),
     machines: state.machines,
     operations: state.operations,
     open: state.sessions

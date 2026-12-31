@@ -453,3 +453,33 @@ it("offers what resolves a leftover or unverified VM, and Start only where it wo
     expect(vm.setPolicy).toHaveBeenCalledWith({ ...gone, policy: "keep", filesMissing: true }),
   );
 });
+
+it("says what to do while Lume refuses Cua, and clears once it is accepted", async () => {
+  await using vm = await setup({
+    lumeRefused: true,
+    machines: [{ name: "native-tile", status: "stopped" }],
+  });
+  await using screen = await render(vm.section);
+  const message = screen.getByText(/^Lume refused Cua's request/);
+  await expect.element(message).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Start native-tile" })).toBeEnabled();
+  vm.create.mockReturnValueOnce(
+    Effect.fail(
+      new VirtualMachineError({
+        operation: "create",
+        reason: "command-failed",
+        failure: "local-service",
+        lumeRefused: true,
+      }),
+    ),
+  );
+  await screen.getByRole("button", { name: "Create VM", exact: true }).click();
+  await page.getByRole("textbox", { name: "Virtual machine name" }).fill("new-mac");
+  await page.getByRole("button", { name: "Create VM", exact: true }).click();
+  await vi.waitFor(() => expect(vm.create).toHaveBeenCalled());
+  await expect.element(page.getByText(/Ask the user/)).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(message).toBeVisible();
+  await vm.publish({ lumeRefused: false });
+  await expect.element(message).not.toBeInTheDocument();
+});

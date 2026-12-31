@@ -117,10 +117,20 @@ const VirtualMachineInventoryEntry = Schema.Struct({
 });
 export type VirtualMachineInventoryEntry = typeof VirtualMachineInventoryEntry.Type;
 
+export const VirtualMachineOperation = Schema.Struct({
+  name: VirtualMachineName,
+  status: Schema.Literals(["creating", "failed"]),
+  error: Schema.NullOr(Schema.String),
+  lumeRefused: Schema.optionalKey(Schema.Boolean),
+  input: Schema.optionalKey(VirtualMachineProvisionInput),
+});
+
 export const VirtualMachineState = Schema.Struct({
   enabled: Schema.Boolean,
   available: Schema.Boolean,
   unavailableReason: Schema.NullOr(Schema.String),
+  // The last check proved that Lume answers Cua with a 401, so no VM can be started or created.
+  lumeRefused: Schema.optionalKey(Schema.Boolean),
   machines: Schema.Array(VirtualMachine),
   // Lume VMs made outside Cua that the user can register in place with `vm.adopt`.
   external: Schema.optionalKey(
@@ -134,14 +144,7 @@ export const VirtualMachineState = Schema.Struct({
   closedSessions: Schema.optionalKey(
     Schema.Array(Schema.Struct({ ...VirtualMachineSession.fields, id: Schema.String })),
   ),
-  operations: Schema.Array(
-    Schema.Struct({
-      name: VirtualMachineName,
-      status: Schema.Literals(["creating", "failed"]),
-      error: Schema.NullOr(Schema.String),
-      input: Schema.optionalKey(VirtualMachineProvisionInput),
-    }),
-  ),
+  operations: Schema.Array(VirtualMachineOperation),
 });
 export type VirtualMachineState = typeof VirtualMachineState.Type;
 
@@ -292,6 +295,10 @@ export const VirtualMachineScreenshot = Schema.Struct({
 });
 export type VirtualMachineScreenshot = typeof VirtualMachineScreenshot.Type;
 
+/** For agents. Apps show their own translated text when an error or the state has `lumeRefused`. */
+export const LUME_REFUSED_AGENT_MESSAGE =
+  "Lume refused Cua's request (401), so CCode can't open or create Mac VMs. Newer Lume versions need a sign-in token that older Cua Spaces versions don't send. Ask the user to update Cua Spaces on the VM host, which may fix it. Tell them that some copied or adopted VMs may still not start after the update. Don't retry until they have, and don't start the VM with Lume directly.";
+
 export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>()(
   "VirtualMachineError",
   {
@@ -337,6 +344,9 @@ export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>
         "command-exit",
       ]),
     ),
+    // Lume answered Cua with a 401. A new `failure` value would not decode in older clients, so
+    // `failure` stays "local-service" here.
+    lumeRefused: Schema.optional(Schema.Boolean),
     diagnosticId: Schema.optional(Schema.String.check(Schema.isMaxLength(32))),
     // Running macOS VMs on the host when a start hit Apple's limit of two.
     runningMachines: Schema.optional(
@@ -416,6 +426,7 @@ export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>
       case "already-exists":
         return "A virtual machine with this name already exists. Choose a different name.";
       case "command-failed":
+        if (this.lumeRefused) return LUME_REFUSED_AGENT_MESSAGE;
         if (this.operation === "desktop-startup")
           return this.failure === "guest-route"
             ? "Cua’s gateway reported no route to the macOS guest service on port 3211. Check guest networking on the VM host. For a fork, use a fully shut down base without saved memory."

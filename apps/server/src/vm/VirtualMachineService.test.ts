@@ -96,6 +96,8 @@ const fixture = Effect.fn("vm.fixture")(function* (options?: {
   readonly list?: (
     count: number,
   ) => ProcessRunner.ProcessRunOutput | Effect.Effect<ProcessRunner.ProcessRunOutput> | undefined;
+  /** What `cua sandbox info` returns for any VM. */
+  readonly info?: () => ProcessRunner.ProcessRunOutput;
   readonly guestOrigin?: () => string;
   readonly view?: (count: number) => Effect.Effect<ProcessRunner.ProcessRunOutput>;
   // Contents of virtual-machines/adopted.json when the service starts.
@@ -254,6 +256,8 @@ const fixture = Effect.fn("vm.fixture")(function* (options?: {
         case "call":
           if (options?.view) return yield* options.view(++viewCount);
           return ticket("/viewer/#ticket=guest-view-ticket");
+        case "info":
+          return options?.info?.() ?? output("{}");
         case "resume":
           if (options?.resume)
             return Effect.isEffect(options.resume) ? yield* options.resume : options.resume;
@@ -2544,6 +2548,112 @@ it.effect("names the running VMs when a start hits Apple's two-guest limit", () 
   ),
 );
 
+const lumeRefusal: ProcessRunner.ProcessRunOutput = {
+  ...output("", 1),
+  stderr: "Error: lume API 401: Missing or wrong API token",
+};
+
+it.effect("reports a Lume 401 before changing anything, until Lume accepts Cua again", () =>
+  provide(
+    Effect.gen(function* () {
+      let info = output("{}");
+      const { vms, calls } = yield* fixture({
+        info: () => info,
+        resume: lumeRefusal,
+        power: lumeRefusal,
+        lume: output(
+          json([
+            {
+              name: "outside",
+              status: "stopped",
+              os: "macOS",
+              cpuCount: 4,
+              memorySize: 8 * 1024 ** 3,
+            },
+          ]),
+        ),
+      });
+      const ran = (...args: ReadonlyArray<string>) =>
+        calls.some((call) => args.some((arg) => call.args.includes(arg)));
+      yield* vms.list;
+      // Healthy listings do not pay for the check.
+      expect(ran("info")).toBe(false);
+
+      info = lumeRefusal;
+      const created = yield* vms.create({ name: "new-mac", cpu: 4, memoryGb: 8 }).pipe(Effect.flip);
+      const opened = yield* vms.open({ name: "native-tile", threadId }).pipe(Effect.flip);
+      const adopted = yield* vms.adopt("outside").pipe(Effect.flip);
+      expect(ran("create", "fork", "clone")).toBe(false);
+      expect((yield* vms.state).operations).toEqual([]);
+      for (const error of [created, opened, adopted]) {
+        // Clients without `lumeRefused` still need a `failure` they can decode.
+        expect(decodeVmError(encodeVmError(error))).toMatchObject({
+          failure: "local-service",
+          lumeRefused: true,
+        });
+        expect(error.message).toContain("Ask the user to update Cua Spaces");
+      }
+      const removed = yield* vms.remove("native-tile").pipe(Effect.flip);
+      expect(removed.lumeRefused).toBeUndefined();
+      expect(removed.message).toContain("cua sandbox rm (exit 1). Cua reported a command failure.");
+
+      expect((yield* vms.list).lumeRefused).toBe(true);
+      // Neither a stopped Lume nor a failure on this Mac shows that Lume accepts Cua.
+      for (const stderr of ["failed to connect to lume: connection refused", "Permission denied"]) {
+        info = { ...output("", 1), stderr: `Error: ${stderr}` };
+        expect((yield* vms.list).lumeRefused).toBe(true);
+      }
+      info = output("{}");
+      yield* vms.sweepExpired;
+      // Nobody is looking, so nothing was checked.
+      expect((yield* vms.state).lumeRefused).toBe(true);
+      yield* vms.subscribe;
+      yield* vms.sweepExpired;
+      expect((yield* vms.state).lumeRefused).toBeUndefined();
+    }),
+  ),
+);
+
+it.effect("reports a Lume 401 on the first VM once it exists, and clears the failure with it", () =>
+  provide(
+    Effect.gen(function* () {
+      let info = lumeRefusal;
+      let machines = "[]";
+      const { vms } = yield* fixture({
+        info: () => info,
+        list: () => output(machines),
+        create: Effect.sync(() => {
+          machines = json([
+            { name: "first-mac", status: "stopped", location: "local", runtime: "lume" },
+          ]);
+          return output("{}");
+        }),
+      });
+      const subscription = yield* vms.subscribe;
+      yield* vms.create({ name: "first-mac", cpu: 4, memoryGb: 8 });
+      const failed = yield* Stream.fromSubscription(subscription).pipe(
+        Stream.filter((state) => state.operations.some((entry) => entry.status === "failed")),
+        Stream.runHead,
+      );
+      expect(Option.getOrThrow(failed)).toMatchObject({
+        lumeRefused: true,
+        machines: [{ name: "first-mac" }],
+        operations: [{ name: "first-mac", lumeRefused: true }],
+      });
+      // Lume accepted the request; Cua itself then left the VM alone.
+      info = {
+        ...output("", 1),
+        stderr:
+          "Error: Lume has a VM named 'first-mac', but this Cua home has no record of creating it, so Cua leaves it alone; manage it with `lume` directly",
+      };
+      const cleared = yield* vms.list;
+      expect(cleared.lumeRefused).toBeUndefined();
+      expect(cleared.operations).toEqual([]);
+      expect(cleared.machines).toHaveLength(1);
+    }),
+  ),
+);
+
 const inventoryHost = (name: string, details: Record<string, unknown> = {}) => ({
   name,
   status: "stopped",
@@ -2922,14 +3032,18 @@ const temporaryHost = Effect.fn("vm.temporaryHost")(function* (
   yield* TestClock.setTime(Date.UTC(2100, 0, 1));
   const machines = new Map([["base", "stopped"]]);
   const job = { result: "T3JOB exited 0" };
-  const lume: { listing?: ProcessRunner.ProcessRunOutput; device: bigint; birthtime?: Date } = {
-    device: 1n,
-  };
+  const lume: {
+    listing?: ProcessRunner.ProcessRunOutput;
+    info?: ProcessRunner.ProcessRunOutput;
+    device: bigint;
+    birthtime?: Date;
+  } = { device: 1n };
   let createDisk: (name: string) => Effect.Effect<void> = () => Effect.void;
   const host = yield* fixture({
     ...(view ? { view } : {}),
     device: () => lume.device,
     birthtime: () => lume.birthtime,
+    info: () => lume.info ?? output("{}"),
     fork: (name) => createDisk(name),
     exec: (script) =>
       output(
@@ -3125,6 +3239,10 @@ it.effect(
           threadId,
           reuseIdentity: offer.reusable!.reuseIdentity,
         });
+        // A refused start keeps the release, so the same offer works once Lume accepts Cua.
+        host.lume.info = lumeRefusal;
+        expect(yield* reuse.pipe(Effect.flip)).toMatchObject({ lumeRefused: true });
+        host.lume.info = output("{}");
         yield* reuse;
         yield* vms.stop("released", { forThread: threadId });
         const nextOffer = yield* vms.create({ ...input, name: "again" }).pipe(Effect.flip);
