@@ -47,8 +47,9 @@ const LFS_HEADER = "version https://git-lfs.github.com/spec/";
 const PRIVATE_NAME =
   /(^|\/)(\.env(\.(?!example$|sample$|template$)[^/]*)?|\.netrc|\.git-credentials|id_(rsa|dsa|ed25519|ecdsa)(?!\.pub$)[^/]*|[^/]+\.(p12|pfx|p8|pem|key|mobileprovision|jks|keystore))$/i;
 // A key's line breaks can be the two characters `\\n`, as in a service account's JSON file.
+// A repeated header must end at its line break, or a crafted file takes exponential time to scan.
 const SECRET =
-  /gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60}|sk-ant-[A-Za-z0-9_-]{24}|sk-(?:proj-)?[A-Za-z0-9]{40}|sk_live_[A-Za-z0-9]{20}|AKIA[0-9A-Z]{16}|xox[abpr]-[A-Za-z0-9-]{20}|glpat-[A-Za-z0-9_-]{20}|npm_[A-Za-z0-9]{36}|lin_api_[A-Za-z0-9]{30}|AIza[0-9A-Za-z_-]{35}|_auth(?:Token)=[^$\s]|-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:\s|\\[nr]|(?:Proc-Type|DEK-Info|Version|Comment):[^\\\r\n]{1,100})+[A-Za-z0-9+/=]{40}/;
+  /gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60}|sk-ant-[A-Za-z0-9_-]{24}|sk-(?:proj-)?[A-Za-z0-9]{40}|sk_live_[A-Za-z0-9]{20}|AKIA[0-9A-Z]{16}|xox[abpr]-[A-Za-z0-9-]{20}|glpat-[A-Za-z0-9_-]{20}|npm_[A-Za-z0-9]{36}|lin_api_[A-Za-z0-9]{30}|AIza[0-9A-Za-z_-]{35}|_auth(?:Token)=[^$\s]|-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:\s|\\[nr]|(?:Proc-Type|DEK-Info|Version|Comment):[^\\\r\n]{1,100}(?:\\[nr]|[\r\n]))*(?:\s|\\[nr]|(?:Proc-Type|DEK-Info|Version|Comment):[^\\\r\n]{1,100})[A-Za-z0-9+/=]{40}/;
 
 export type SandboxSourceRefusal =
   | "not-a-repository"

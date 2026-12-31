@@ -156,12 +156,17 @@ it.layer(layer)("SandboxSource", (it) => {
       expect(refused).toMatchObject({ reason: "secret", paths: ["edited.txt"] });
       expect(refused.message).not.toContain(key);
 
-      yield* write("edited.txt", "clean\n");
       const header = ["-----BEGIN", "PRIVATE KEY-----"].join(" ");
+      const body = "Ab1+".repeat(16);
       yield* write(
-        "account.json",
-        JSON.stringify({ private_key: `${header}\n${"Ab1+".repeat(16)}` }),
+        "edited.txt",
+        `${header}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,00\n\n${body}\n`,
       );
+      expect((yield* freeze({}).pipe(Effect.flip)).paths).toEqual(["edited.txt"]);
+
+      // No key, and no exponential scan either.
+      yield* write("edited.txt", `${header}Version:${"[Comment:".repeat(60)}\n`);
+      yield* write("account.json", JSON.stringify({ private_key: `${header}\n${body}` }));
       yield* git(cwd, "add", ".");
       yield* git(cwd, "commit", "--quiet", "-m", "account");
       yield* git(cwd, "push", "--quiet", "origin", "main");
