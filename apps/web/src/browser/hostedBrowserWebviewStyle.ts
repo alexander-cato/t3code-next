@@ -18,8 +18,9 @@ export interface HostedBrowserWebviewWrapperStyle {
 }
 
 const HIDDEN_BROWSER_WEBVIEW_OFFSET = -100_000;
-// Translucent themes show the parked guest through the app; 0 would let the compositor skip it and stall captures.
-const PARKED_BROWSER_WEBVIEW_OPACITY = 0.01;
+// Zero can stall guest captures. At 0.001 the parked page matched the hidden
+// control in macOS window captures while the guest kept painting.
+const PARKED_BROWSER_WEBVIEW_OPACITY = 0.001;
 
 export function resolveHostedBrowserWebviewWrapperStyle(input: {
   readonly active: boolean;
