@@ -408,8 +408,8 @@ describe("thread workflows", () => {
         { id: "queued", status: "queued", userMessageId: "b", ordinal: 3 },
       ],
       messages: [
-        { id: "a", text: "A" },
-        { id: "b", text: "B" },
+        { id: "a", text: "A", attachments: [] },
+        { id: "b", text: "B", attachments: [] },
       ],
       providerThreads: [],
       providerTurns: row.providerTurn
